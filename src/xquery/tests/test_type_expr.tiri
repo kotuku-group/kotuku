@@ -905,3 +905,68 @@ end
    assert(err2 is ERR_Okay, 'Treating xs:QName constructor values should succeed when prefixes are bound: ' .. mSys.GetErrorMsg(err2))
    assert(treatQName is 'true', 'Treat as should preserve xs:QName typing, got: ' .. tostring(treatQName))
 end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function ExactIntegerRangeAndArithmetic()
+   local query <close> = obj.new('xquery', { statement='()' })
+   local cases = {
+      ['count(1 to array:size([1, 2]))'] = '2',
+      ['count(1 to map:size(map { "x": 1 }))'] = '1',
+      ['count(1 to compare("b", "a"))'] = '1',
+      ['123456789012345678 - 123456789012345677'] = '1',
+      ['123456789012345678 ne 123456789012345677'] = 'true',
+      ['9007199254740992 lt 9007199254740993'] = 'true',
+      ['xs:long("-9223372036854775808")'] = '-9223372036854775808',
+      ['xs:long(9223372036854775807)'] = '9223372036854775807',
+      ['xs:unsignedLong("18446744073709551615")'] = '18446744073709551615',
+      ['xs:unsignedLong("-0")'] = '0',
+      ['xs:integer(xs:decimal("-9223372036854775807.99"))'] = '-9223372036854775807',
+      ['xs:unsignedLong("18446744073709551615") idiv 2'] = '9223372036854775807',
+      ['-9223372036854775807 mod 2'] = '-1',
+      ['(9007199254740993 + 2 + 3) * 2'] = '18014398509481996',
+      ['abs(-9007199254740993)'] = '9007199254740993',
+      ['round(123456789012345675, -1)'] = '123456789012345680',
+      ['round-half-to-even(123456789012345665, -1)'] = '123456789012345660',
+      ['sum((123456789012345678, -123456789012345677))'] = '1',
+      ['max((9007199254740992, 9007199254740993))'] = '9007199254740993',
+      ['count(distinct-values((9007199254740992, 9007199254740993)))'] = '2',
+      ['index-of((9007199254740992, 9007199254740993), 9007199254740993)'] = '2',
+      ['deep-equal(9007199254740992, 9007199254740993)'] = 'false',
+      ['9007199254740993 gt 9007199254740992.0'] = 'true',
+      ['9007199254740993 + 0.01'] = '9007199254740993.01',
+      ['9007199254740993 + 1e0 instance of xs:double'] = 'true',
+      ['9007199254740993 eq xs:double("9007199254740992")'] = 'true',
+      ['string-join((123456789012345677 to 123456789012345678) ! string(.), "|")'] =
+         '123456789012345677|123456789012345678',
+      ['string-join((18446744073709551614 to 18446744073709551615) ! string(.), "|")'] =
+         '18446744073709551614|18446744073709551615',
+      ['let $a := 123456789012345677 return concat($a, "|", $a + 1)'] = '123456789012345677|123456789012345678',
+      ['string-join((for $x in (9007199254740993, 9007199254740992) order by $x return string($x)), "|")'] =
+         '9007199254740992|9007199254740993'
+   }
+   for statement, expected in pairs(cases) do
+      query.statement = statement
+      check query.acActivate()
+      assert(query.resultString is expected, f'{statement} expected {expected}, got {query.resultString}')
+   end
+end
+
+@Test function IntegerLimits()
+   local xml <close> = obj.new('xml', { statement='<root/>' })
+   for statement, expected in pairs({
+      ['xs:long("9223372036854775808")'] = 'FORG0001',
+      ['xs:long(-9223372036854775809)'] = 'FORG0001',
+      ['xs:unsignedLong("18446744073709551616")'] = 'FORG0001',
+      ['xs:unsignedLong(-1)'] = 'FORG0001',
+      ['xs:integer(1e100)'] = 'FOCA0003',
+      ['18446744073709551616'] = 'FOAR0002',
+      ['18446744073709551615 + 1'] = 'FOAR0002',
+      ['9223372036854775808 * 2'] = 'FOAR0002',
+      ['sum((18446744073709551615, 1))'] = 'FOAR0002',
+      ['1 idiv 0'] = 'FOAR0001'
+   }) do
+      local err = xml.mtEvaluate(statement)
+      assert(err != ERR_Okay and xml.errorMsg.find(expected) != nil, f'{statement} returned {xml.errorMsg}')
+   end
+end

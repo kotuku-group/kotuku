@@ -137,7 +137,7 @@ bool parse_clock(std::string_view &Text, ParsedCalendar &Result)
       Result.time = "00:00:00";
       if (parts.has_date) advance_date(Result);
    }
-   else Result.time = Text.substr(0, end);
+   else Result.time = Text.substr(0, Result.fraction.empty() ? 8 : 9 + Result.fraction.size());
 
    parts.has_time = true;
    Text.remove_prefix(end);
@@ -281,36 +281,23 @@ namespace
 
 void normalise_duration_components(DurationComponents &Components)
 {
-   int64_t total_months = (int64_t)Components.years.count() * 12ll + (int64_t)Components.months.count();
-   int64_t normalised_years = total_months / 12ll;
-   int64_t normalised_months = total_months % 12ll;
+   auto months = Components.total_months();
+   Components.years = std::chrono::years(months / 12);
+   Components.months = std::chrono::months(months % 12);
+   Components.has_year = Components.years.count() != 0;
+   Components.has_month = Components.months.count() != 0;
 
-   Components.years = std::chrono::years(normalised_years);
-   Components.months = std::chrono::months(normalised_months);
-   Components.has_year = (normalised_years != 0);
-   Components.has_month = (normalised_months != 0);
-
-   std::chrono::duration<double> total_seconds = Components.seconds;
-   total_seconds += std::chrono::duration_cast<std::chrono::duration<double>>(Components.minutes);
-   total_seconds += std::chrono::duration_cast<std::chrono::duration<double>>(Components.hours);
-   total_seconds += std::chrono::duration_cast<std::chrono::duration<double>>(Components.days);
-
-   auto whole_seconds = std::chrono::duration_cast<std::chrono::seconds>(total_seconds);
-   auto fractional_seconds = total_seconds - std::chrono::duration_cast<std::chrono::duration<double>>(whole_seconds);
-
-   auto total_minutes = std::chrono::duration_cast<std::chrono::minutes>(whole_seconds);
-   auto seconds_remainder = whole_seconds - std::chrono::duration_cast<std::chrono::seconds>(total_minutes);
-
-   auto total_hours = std::chrono::duration_cast<std::chrono::hours>(total_minutes);
-   auto minutes_remainder = total_minutes - std::chrono::duration_cast<std::chrono::minutes>(total_hours);
-
-   auto total_days = std::chrono::duration_cast<std::chrono::days>(total_hours);
-   auto hours_remainder = total_hours - std::chrono::duration_cast<std::chrono::hours>(total_days);
-
-   Components.days = total_days;
-   Components.hours = hours_remainder;
-   Components.minutes = minutes_remainder;
-   Components.seconds = fractional_seconds + std::chrono::duration_cast<std::chrono::duration<double>>(seconds_remainder);
+   auto seconds = Components.total_seconds();
+   Components.days = std::chrono::days(seconds / 86400);
+   Components.hours = std::chrono::hours(seconds / 3600 % 24);
+   Components.minutes = std::chrono::minutes(seconds / 60 % 60);
+   Components.whole_seconds = seconds % 60;
+   double remainder = double(Components.whole_seconds);
+   if (not Components.fraction.empty()) {
+      auto value = std::to_string(Components.whole_seconds) + '.' + Components.fraction;
+      parse_seconds_value(value, remainder);
+   }
+   Components.seconds = std::chrono::duration<double>(remainder);
 
    Components.has_day = (Components.days.count() != 0);
    Components.has_hour = (Components.hours.count() != 0);
@@ -377,7 +364,7 @@ bool parse_xs_duration(std::string_view Text, DurationComponents &Components)
       if (has_fraction and not (in_time and designator IS 'S')) return false;
 
       if (designator IS 'Y' and !in_time) {
-         if (Components.has_year) return false;
+         if (Components.has_year or Components.has_month or Components.has_day) return false;
          int value = 0;
          if (!parse_fixed_number_view(integer_view, value)) return false;
          Components.years = std::chrono::years(value);
@@ -387,7 +374,7 @@ bool parse_xs_duration(std::string_view Text, DurationComponents &Components)
       }
 
       if (designator IS 'M' and !in_time) {
-         if (Components.has_month) return false;
+         if (Components.has_month or Components.has_day) return false;
          int value = 0;
          if (!parse_fixed_number_view(integer_view, value)) return false;
          Components.months = std::chrono::months(value);
@@ -407,7 +394,7 @@ bool parse_xs_duration(std::string_view Text, DurationComponents &Components)
       }
 
       if (designator IS 'H' and in_time) {
-         if (Components.has_hour) return false;
+         if (Components.has_hour or Components.has_minute or Components.has_second) return false;
          int value = 0;
          if (!parse_fixed_number_view(integer_view, value)) return false;
          Components.hours = std::chrono::hours(value);
@@ -417,7 +404,7 @@ bool parse_xs_duration(std::string_view Text, DurationComponents &Components)
       }
 
       if (designator IS 'M' and in_time) {
-         if (Components.has_minute) return false;
+         if (Components.has_minute or Components.has_second) return false;
          int value = 0;
          if (!parse_fixed_number_view(integer_view, value)) return false;
          Components.minutes = std::chrono::minutes(value);
@@ -430,6 +417,13 @@ bool parse_xs_duration(std::string_view Text, DurationComponents &Components)
          if (Components.has_second) return false;
          double value = 0.0;
          if (!parse_seconds_value(number_view, value)) return false;
+         if (not integer_view.empty()) {
+            auto parsed = std::from_chars(integer_view.data(), integer_view.data() + integer_view.size(),
+               Components.whole_seconds);
+            if ((parsed.ec != std::errc()) or
+                (Components.whole_seconds > int64_t(std::numeric_limits<int>::max()) * 86400)) return false;
+         }
+         if (has_fraction) Components.fraction = number_view.substr(integer_view.size() + 1);
          Components.seconds = std::chrono::duration<double>(value);
          Components.has_second = true;
          found_component = true;
@@ -439,5 +433,29 @@ bool parse_xs_duration(std::string_view Text, DurationComponents &Components)
       return false;
    }
 
-   return found_component;
+   return found_component and (Components.total_months() / 12 <= std::numeric_limits<int>::max()) and
+      (Components.total_seconds() / 86400 <= std::numeric_limits<int>::max());
+}
+
+//********************************************************************************************************************
+// Month and day carries are independent. Retain lexical fractions through casts, even for large day counts.
+
+std::string format_duration(bool Negative, int64_t Months, int64_t Seconds, std::string_view Fraction, bool YearMonth)
+{
+   while (Fraction.ends_with('0')) Fraction.remove_suffix(1);
+   if (not Months and not Seconds and Fraction.empty()) return YearMonth ? "P0M" : "PT0S";
+
+   std::string text = Negative ? "-P" : "P";
+   if (Months >= 12) text += std::format("{}Y", Months / 12);
+   if (Months % 12) text += std::format("{}M", Months % 12);
+   if (Seconds >= 86400) text += std::format("{}D", Seconds / 86400);
+   if ((Seconds % 86400) or not Fraction.empty()) text += 'T';
+   if (auto hours = Seconds / 3600 % 24) text += std::format("{}H", hours);
+   if (auto minutes = Seconds / 60 % 60) text += std::format("{}M", minutes);
+   if ((Seconds % 60) or not Fraction.empty()) {
+      text += std::to_string(Seconds % 60);
+      if (not Fraction.empty()) text.append(".").append(Fraction);
+      text += 'S';
+   }
+   return text;
 }

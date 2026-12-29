@@ -88,7 +88,8 @@ class XPathVal : public XPathValue
    static double string_to_number(const std::string &Value);
 };
 
-std::string format_xpath_number(double Value);
+std::optional<uint64_t> xpath_integer_magnitude(double Value, std::string_view Magnitude);
+std::string format_xpath_number(double Value, xml::schema::SchemaType Family, std::string_view Magnitude = {});
 std::optional<bool> parse_schema_boolean(std::string_view Value, bool Trim = true);
 XPathVal xpath_nodeset_from_components(kt::vector<XTag *>, std::vector<const XMLAttrib *> Attributes = {},
    std::vector<std::string> Strings = {}, std::optional<std::string> Override = std::nullopt);

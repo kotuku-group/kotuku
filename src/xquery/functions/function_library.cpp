@@ -314,7 +314,9 @@ XPathVal XPathFunctionLibrary::call_function(std::string_view Name, std::vector<
       }
       if (message.empty()) {
          auto result = signature->invoke(Args, Context);
-         if ((result.Type IS XPVT::String) and ((Name IS "static-base-uri") or (Name IS "resolve-uri"))) {
+         if ((result.Type IS XPVT::String) and ((Name IS "static-base-uri") or (Name IS "resolve-uri") or
+             (Name IS "base-uri") or (Name IS "document-uri") or (Name IS "namespace-uri") or
+             (Name IS "namespace-uri-from-QName") or (Name IS "namespace-uri-for-prefix"))) {
             result.set_schema_type(xml::schema::registry().find_descriptor(xml::schema::SchemaType::XSAnyURI));
          }
          return result;

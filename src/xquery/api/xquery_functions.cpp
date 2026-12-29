@@ -80,7 +80,7 @@ void append_value_to_sequence(const XPathVal &Value, SequenceBuilder &Builder)
 
    Builder.nodes.push_back(nullptr);
    Builder.attributes.push_back(nullptr);
-   Builder.strings.push_back(Value.to_string());
+   Builder.strings.push_back(xpath_lexical_string(Value));
    Builder.typed_items.resize(Builder.nodes.size());
    Builder.typed_items.back() = std::make_shared<XPathValue>(Value);
    if (Value.has_schema_info()) {

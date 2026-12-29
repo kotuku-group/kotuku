@@ -39,6 +39,13 @@ struct DurationComponents
    std::chrono::hours hours{0};
    std::chrono::minutes minutes{0};
    std::chrono::duration<double> seconds{0.0};
+   int64_t whole_seconds = 0;
+   std::string fraction;
+
+   int64_t total_months() const { return int64_t(years.count()) * 12 + months.count(); }
+   int64_t total_seconds() const {
+      return ((int64_t(days.count()) * 24 + hours.count()) * 60 + minutes.count()) * 60 + whole_seconds;
+   }
 };
 
 bool is_valid_timezone(std::string_view Value);
@@ -54,3 +61,4 @@ std::optional<int> compare_xs_datetimes(std::string_view Left, std::string_view 
    int ImplicitOffset);
 bool parse_xs_duration(std::string_view Value, DurationComponents &Components);
 void normalise_duration_components(DurationComponents &Components);
+std::string format_duration(bool Negative, int64_t Months, int64_t Seconds, std::string_view Fraction, bool YearMonth);

@@ -17,7 +17,6 @@ struct SequenceBuilder
    std::vector<XPathVal::Descriptor> item_types;
 };
 
-XPathVal integer_result(double Number);
 std::string sequence_item_string(const XPathVal &Value, size_t Index);
 void append_value_to_sequence(const XPathVal &Value, SequenceBuilder &Builder);
 XPathVal make_sequence_value(SequenceBuilder &&Builder);

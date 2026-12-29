@@ -18,6 +18,30 @@ local MAP_ARRAY_DECLARE = 'declare namespace map = "' .. MAP_NAMESPACE .. '"; ' 
    end
 end
 
+@Test function NumericMapKeys()
+   local xml <close> = obj.new('xml', { statement='<r/>' })
+   for source, expected in pairs({
+      ['map:contains(map { 1000000: 1 }, 1e6)'] = 'true',
+      ['map:contains(map { 0: () }, xs:double("-0"))'] = 'true',
+      ['map:get(map:entry(1e6, "value"), 1000000)'] = 'value',
+      ['map:size(map:put(map { 1000000: 1 }, 1e6, 2))'] = '1',
+      ['map:size(map:merge((map { 1e6: 1 }, map { 1000000: 2 })))'] = '1',
+      ['map { 1e6: 2 }?1000000'] = '2',
+      ['map { 1000000: 3 }?(1e6)'] = '3',
+      ['map { (1e6, 2)[1]: 4 }?1000000'] = '4',
+      ['map:keys(map { 1e6: () }) instance of xs:double'] = 'true',
+      ['map:size(map { 1000000: 1, "1000000": 2 })'] = '2',
+      ['map:contains(map { 16777217: 1 }, xs:float("16777216"))'] = 'false',
+      ['map:contains(map { 9007199254740993: 1 }, 9007199254740992e0)'] = 'false',
+      ['map:get(map { 0.0000001: 4 }, 1e-7)'] = '4',
+      ['map:keys(map { -9007199254740993: 1 })'] = '-9007199254740993',
+      ['map:size(map { 9007199254740992: 1, 9007199254740993: 2 })'] = '2'
+   }) do
+      local _, result = check xml.mtEvaluate(MAP_ARRAY_DECLARE .. source)
+      assert(result is expected, f'{source} returned {result}, expected {expected}')
+   end
+end
+
 @Test function MapFunctions()
    local xq = obj.new('xquery')
 

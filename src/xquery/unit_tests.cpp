@@ -8,6 +8,7 @@
 #include "../xml/xml.h"
 
 #include "eval/checked_arith.h"
+#include "eval/eval_detail.h"
 #include <cmath>
 #include <string>
 
@@ -673,6 +674,14 @@ static void test_resolve_variable_callback()
       test_assert(ok and (result.to_number() IS 8.0), "ResolveVariable integer range",
          "Integer callback values should be usable in computed range bounds");
 
+      auto large = make_number_value(0x1p53);
+      large.is_integer = true;
+      large.StringValue = "9007199254740993";
+      context.values.insert_or_assign("large", large);
+      ok = evaluate_query_text(query, "$large - 9007199254740992", result, &context);
+      test_assert(ok and result.is_integer and (result.NumberValue IS 1), "Exact host integer",
+         "Resolving a public integer should preserve its matching magnitude");
+
       ok = evaluate_query_text(query, "$ratio * 2", result, &context);
       test_assert(ok and not result.is_integer, "ResolveVariable untyped number",
          "Numbers without the integer flag should be promoted to xs:double");
@@ -1173,7 +1182,8 @@ static void test_query_date_time()
       "string-join((current-date(), current-time(), current-dateTime(), implicit-timezone(),"
       "adjust-date-to-timezone(xs:date('2023-01-01Z')),"
       "adjust-time-to-timezone(xs:time('12:00:00Z')),"
-      "adjust-dateTime-to-timezone(xs:dateTime('2023-01-01T12:00:00Z'))), '|')";
+      "adjust-dateTime-to-timezone(xs:dateTime('2023-01-01T12:00:00Z')),"
+      "xs:gDay('---02') eq xs:gDay('---02-03:30'), xs:gYear('1956') ne xs:gYear('1956Z')), '|')";
    objXQuery::create object = { fl::Statement(statement) };
    if (not object.ok()) {
       test_assert(false, "Create date/time query", "Failed to initialise the test expression");
@@ -1192,7 +1202,7 @@ static void test_query_date_time()
    };
    auto result = evaluator.evaluate_expression(expression_body(root), 0).to_string();
    test_assert(result IS "2024-02-29-03:30|23:59:58-03:30|2024-02-29T23:59:58-03:30|-PT3H30M|"
-      "2022-12-31-03:30|08:30:00-03:30|2023-01-01T08:30:00-03:30",
+      "2022-12-31-03:30|08:30:00-03:30|2023-01-01T08:30:00-03:30|true|true",
       "Shared query timestamp and implicit timezone", result.c_str());
 
    evaluator.initialise_query_context(root.get());
@@ -1226,6 +1236,52 @@ static void test_sequence_cardinality()
    value.node_set_string_override.reset();
    value.node_set_composite_values.push_back(std::make_shared<XPathValue>(XPVT::Array));
    check_singleton(value, "Composite-only sequence");
+}
+
+//********************************************************************************************************************
+
+static void test_atomic_numbers()
+{
+   using Type = xml::schema::SchemaType;
+   auto round_trip = [](auto Number, Type Family) {
+      XPathVal value{double(Number)};
+      value.set_schema_type(xml::schema::registry().find_descriptor(Family));
+      auto text = value.to_string();
+      auto parsed = decltype(Number)(XPathVal::string_to_number(text));
+      test_assert((parsed IS Number) and (std::signbit(parsed) IS std::signbit(Number)),
+         "Numeric round trip", text.c_str());
+   };
+   round_trip(std::numeric_limits<double>::denorm_min(), Type::XSDouble);
+   round_trip(std::numeric_limits<double>::max(), Type::XSDouble);
+   round_trip(std::numeric_limits<float>::denorm_min(), Type::XSFloat);
+   round_trip(std::numeric_limits<float>::max(), Type::XSFloat);
+   round_trip(-0.0f, Type::XSFloat);
+   round_trip(0.0, Type::XSDouble);
+
+   XPathVal value(1.0e6);
+   test_assert(value.to_string() IS "1.0E6", "Untyped number", "Expected a double");
+   value.is_integer = true;
+   test_assert(value.to_string() IS "1000000", "Host integer hint", "Expected integer digits");
+   XPathVal single(0.1);
+   single.set_schema_type(xml::schema::registry().find_descriptor(Type::XSFloat));
+   test_assert((single.NumberValue IS double(0.1f)) and (single.to_string() IS "0.1"),
+      "Float storage", "Expected binary32 before formatting");
+
+   extXQuery query;
+   XPathVal result;
+   bool difference = evaluate_query_text(query, "123456789012345678 - 123456789012345677", result);
+   test_assert(difference and result.is_integer and (result.NumberValue IS 1),
+      "Adjacent integer difference", "Subtraction should return the integer one");
+   bool range = evaluate_query_text(query, "9007199254740992 to 9007199254740993", result);
+   test_assert(range and (for_sequence_length(result) IS 2) and
+      (atomise_sequence_item(result, 1).to_string() IS "9007199254740993"),
+      "Exact range items", "Sequence copies should retain integer digits");
+   for (auto statement : { "for $x in 1 return true()", "for $x in 1 return false()" }) {
+      bool ok = evaluate_query_text(query, statement, result);
+      auto item = atomise_sequence_item(result, 0);
+      test_assert(ok and (for_sequence_length(result) IS 1) and (item.Type IS XPVT::Boolean) and
+         (atomic_type(item) IS Type::XSBoolean), "Boolean sequence item", statement);
+   }
 }
 
 //********************************************************************************************************************
@@ -1267,6 +1323,7 @@ static void run_unit_tests(std::string_view Options, int &Passed, int &Total)
       test_prolog_api();
       test_query_date_time();
       test_sequence_cardinality();
+      test_atomic_numbers();
       test_range_length();
       test_registered_documents();
       test_prolog_in_xpath();

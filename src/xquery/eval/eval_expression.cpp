@@ -329,17 +329,80 @@ static ERR resolve_variable_callback(XPathEvaluator &Evaluator, std::string_view
 struct XPathSequenceTypes {
    XPathVal::Descriptor value_type;
    std::vector<XPathVal::Descriptor> item_types;
+   std::optional<xml::schema::SchemaType> numeric_key_type;
+   double key_number = 0;
 };
 
-void store_value_in_sequence(const XPathVal &Value, XPathValueSequence &Sequence)
+void store_value_in_sequence(const XPathVal &Value, XPathValueSequence &Sequence, const XPathVal *NumericKey)
 {
    Sequence.reset();
-   if (not for_sequence_length(Value)) return;
-   Sequence.items.push_back(Value);
-   if (Value.has_schema_info() or not Value.item_types.empty()) {
-      Sequence.types = std::make_shared<XPathSequenceTypes>(Value.schema_type_info, Value.item_types);
+   if (for_sequence_length(Value)) Sequence.items.push_back(Value);
+   if (NumericKey or Value.has_schema_info() or not Value.item_types.empty()) {
+      auto types = std::make_shared<XPathSequenceTypes>();
+      types->value_type = Value.schema_type_info;
+      types->item_types = Value.item_types;
+      if (NumericKey) {
+         types->numeric_key_type = NumericKey->get_schema_type();
+         types->key_number = NumericKey->NumberValue;
+      }
+      Sequence.types = std::move(types);
    }
 }
+
+//********************************************************************************************************************
+// Numeric keys use fixed decimal notation and a single zero. Keep the original type and binary value
+// for map:keys(), and distinguish numeric keys from host string keys with the same spelling.
+
+static std::string map_key_text(const XPathVal &Key)
+{
+   using Type = xml::schema::SchemaType;
+   auto type = Key.get_schema_type();
+   if ((type IS Type::XSFloat) or (type IS Type::XSDouble) or (type IS Type::XPathNumber)) {
+      auto family = std::trunc(Key.NumberValue) IS Key.NumberValue ? Type::XSInteger : Type::XSDecimal;
+      return format_xpath_number(Key.NumberValue, family);
+   }
+   return Key.to_string();
+}
+
+XPathVal map_entry_key(const XPathMapEntry &Entry)
+{
+   auto &types = Entry.value.types;
+   if (not types or not types->numeric_key_type) return XPathVal(Entry.key);
+
+   XPathVal key(types->key_number);
+   key.set_schema_type(xml::schema::registry().find_descriptor(*types->numeric_key_type));
+   if ((key.get_schema_type() IS xml::schema::SchemaType::XSDecimal) or is_single_integer(key)) {
+      key.StringValue = Entry.key.substr(Entry.key.starts_with('-') ? 1 : 0);
+   }
+   return key;
+}
+
+static XPathMapEntry * find_map_entry(XPathMapStorage &Storage, std::string_view Text, bool Numeric)
+{
+   for (auto &entry : Storage.entries) {
+      if (entry.key != Text) continue;
+      auto &types = entry.value.types;
+      if (Numeric IS (types and types->numeric_key_type.has_value())) return &entry;
+   }
+   return nullptr;
+}
+
+XPathMapEntry * find_map_entry(XPathMapStorage &Storage, const XPathVal &Key)
+{
+   return find_map_entry(Storage, map_key_text(Key), Key.Type IS XPVT::Number);
+}
+
+void put_map_entry(XPathMapStorage &Storage, const XPathVal &Key, const XPathVal &Value)
+{
+   auto text = map_key_text(Key);
+   bool numeric = Key.Type IS XPVT::Number;
+   auto entry = find_map_entry(Storage, text, numeric);
+   if (not entry) entry = &Storage.entries.emplace_back();
+   entry->key = std::move(text);
+   store_value_in_sequence(Value, entry->value, numeric ? &Key : nullptr);
+}
+
+//********************************************************************************************************************
 
 XPathVal restore_sequence_item(const XPathValueSequence &Sequence)
 {
@@ -446,9 +509,7 @@ static std::optional<bool> map_sequence_matches_type(const XPathVal &Value, cons
 
       if (check_keys) {
          for (const auto &entry : storage->entries) {
-            XPathVal key_candidate;
-            key_candidate.Type = XPVT::String;
-            key_candidate.StringValue = entry.key;
+            auto key_candidate = map_entry_key(entry);
             auto key_match = Evaluator.matches_sequence_type(key_candidate, key_requirements, ContextNode);
             if (!key_match.has_value()) return std::nullopt;
             if (!key_match.value()) return false;
@@ -560,20 +621,15 @@ static std::optional<XPathVal> atomize_singleton(XPathEvaluator &Evaluator, cons
       return std::nullopt;
    }
 
-   if (Value.Type IS XPVT::NodeSet) {
-      std::string lexical = nodeset_item_string(Value, 0);
-      return XPathVal(std::string(lexical));
-   }
-
-   if ((Value.Type IS XPVT::Map) or (Value.Type IS XPVT::Array)) {
+   auto item = atomise_sequence_item(Value, 0);
+   if ((item.Type IS XPVT::Map) or (item.Type IS XPVT::Array)) {
       auto message = std::format("XPTY0004: {} requires an atomic value, but encountered a {}.",
-         Description, describe_value_type(Value));
+         Description, describe_value_type(item));
       Evaluator.record_error(message, ContextNode, true);
-      Evaluator.expression_unsupported = true;
       return std::nullopt;
    }
 
-   return Value;
+   return item;
 }
 
 //********************************************************************************************************************
@@ -618,30 +674,15 @@ std::optional<double> parse_ieee_lexical_double(std::string_view Value)
    return result;
 }
 
-static std::optional<unsigned long long> parse_unsigned_integer_lexical(std::string_view Value,
-   unsigned long long Maximum)
-{
-   auto trimmed = trim_view(Value);
-   if (trimmed.empty()) return std::nullopt;
-   if (trimmed.front() IS '+') {
-      trimmed.remove_prefix(1);
-      if (trimmed.empty()) return std::nullopt;
-   }
-   else if (trimmed.front() IS '-') {
-      // Allow "-0" -> 0 for unsigned types, reject negative non-zero
-      auto rest = trimmed.substr(1);
-      if (rest.empty()) return std::nullopt;
-      for (char ch : rest) {
-         if (ch != '0') return std::nullopt;
-      }
-      return 0ULL;
-   }
+// Callers handle the sign and subtype limits separately.
 
-   unsigned long long parsed_value = 0;
-   auto result = std::from_chars(trimmed.data(), trimmed.data() + trimmed.size(), parsed_value);
-   if ((result.ec != std::errc()) or (result.ptr != trimmed.data() + trimmed.size())) return std::nullopt;
-   if (parsed_value > Maximum) return std::nullopt;
-   return parsed_value;
+static std::optional<uint64_t> parse_integer_magnitude(std::string_view Digits)
+{
+   uint64_t value;
+   auto end = Digits.data() + Digits.size();
+   auto parsed = std::from_chars(Digits.data(), end, value);
+   if ((parsed.ec != std::errc()) or (parsed.ptr != end)) return std::nullopt;
+   return value;
 }
 
 static bool is_valid_hex_binary(std::string_view Value, std::string &Canonical)
@@ -900,7 +941,7 @@ static void append_value_to_sequence(const XPathVal &Value, std::vector<Sequence
       return;
    }
 
-   std::string text = Value.to_string();
+   std::string text = xpath_lexical_string(Value);
    kt::vector<XMLAttrib> text_attribs;
    text_attribs.emplace_back("", text);
 
@@ -966,7 +1007,7 @@ void append_for_result(XPathVal &Result, const XPathVal &Value)
       Result.set_item_type(Result.node_set.size() - 1, Value.item_type(i));
       if (function_item) Result.node_set_string_values.emplace_back();
       else if (Value.Type IS XPVT::NodeSet) Result.node_set_string_values.push_back(nodeset_item_string(Value, i));
-      else Result.node_set_string_values.push_back(Value.to_string());
+      else Result.node_set_string_values.push_back(xpath_lexical_string(Value));
    }
 }
 
@@ -1021,7 +1062,7 @@ static bool evaluate_for_bindings_recursive(XPathEvaluator &Self, XPathContext &
 
       std::optional<VariableBindingGuard> position_guard;
       if (not binding.positional_name.empty()) {
-         position_guard.emplace(Context, binding.positional_name, XPathVal(double(index + 1)));
+         position_guard.emplace(Context, binding.positional_name, integer_result(double(index + 1)));
       }
 
       bool iteration_ok = evaluate_for_bindings_recursive(Self, Context, Bindings, BindingIndex + 1,
@@ -1336,6 +1377,8 @@ static bool matches_atomic_type(const XPathVal &Value, const xml::schema::Schema
    if ((Value.Type IS XPVT::Array) or (Value.Type IS XPVT::Map)) return false;
    auto target_schema = Target.schema_type;
    auto value_schema = Value.get_schema_type();
+   if (target_schema IS xml::schema::SchemaType::XSAnyAtomicType) return true;
+   if (value_schema IS xml::schema::SchemaType::XPathString) value_schema = xml::schema::SchemaType::XSString;
    auto value_descriptor = xml::schema::registry().find_descriptor(value_schema);
 
    auto is_boolean_schema = [](xml::schema::SchemaType Type) noexcept {
@@ -1353,7 +1396,10 @@ static bool matches_atomic_type(const XPathVal &Value, const xml::schema::Schema
       if (not is_boolean_schema(value_schema)) return false;
    }
    else if (xml::schema::is_string_like(target_schema)) {
-      if (not xml::schema::is_string_like(value_schema)) return false;
+      // XML data() has historically satisfied xs:string for untyped text and attribute nodes.
+      if ((target_schema IS xml::schema::SchemaType::XSString) and
+          (value_schema IS xml::schema::SchemaType::XSUntypedAtomic)) return true;
+      return value_descriptor and value_descriptor->is_derived_from(target_schema);
    }
    else if (value_descriptor) {
       if (not value_descriptor->is_derived_from(target_schema) and not Target.is_derived_from(value_schema)) {
@@ -1474,24 +1520,8 @@ XPathVal XPathEvaluator::handle_empty_sequence(const XPathNode *Node, uint32_t C
 //********************************************************************************************************************
 // Evaluates a NUMBER node and returns the computed value.
 //
-// The NUMBER node represents an xs:double literal parsed from the query text.
-//
-// **Preconditions**:
-// - Node must be non-null.
-// - Node type must match XQueryNodeType::NUMBER.
-// - Node value must contain the lexical form of an xs:double.
-//
-// **Behaviour**:
-// - Parses the lexical representation to double precision using std::strtod.
-// - Returns NaN if the literal cannot be parsed completely.
-//
-// **Returns**:
-// - On success: XPathVal containing the parsed double value.
-// - On failure: XPathVal containing NaN while leaving `expression_unsupported` false.
-//
-// **Examples**:
-// - `42` → 42.0.
-// - `1.2e3` → 1200.0.
+// Integer literals are checked before conversion to the public double. A decimal point selects
+// xs:decimal and an exponent selects xs:double. Out-of-range integers report FOAR0002.
 //
 // **Related**:
 // - XQuery spec section 3.1.7.
@@ -1501,14 +1531,19 @@ XPathVal XPathEvaluator::handle_empty_sequence(const XPathNode *Node, uint32_t C
 XPathVal XPathEvaluator::handle_number(const XPathNode *Node, uint32_t CurrentPrefix)
 {
    (void)CurrentPrefix;
-   char *end_ptr = nullptr;
    auto literal = Node->get_value_view();
+   if (literal.find_first_of(".eE") IS literal.npos) {
+      auto magnitude = parse_integer_magnitude(literal);
+      if (magnitude) return integer_result(XPathInteger(*magnitude));
+      record_error("FOAR0002: Integer literal exceeds the supported magnitude.", Node, true);
+      return XPathVal();
+   }
+
+   char *end_ptr = nullptr;
    double value = std::strtod(literal.data(), &end_ptr);
    if (end_ptr and (*end_ptr IS '\0')) {
       using Type = xml::schema::SchemaType;
-      Type type = Type::XSInteger;
-      if (literal.find_first_of("eE") != literal.npos) type = Type::XSDouble;
-      else if (literal.find('.') != literal.npos) type = Type::XSDecimal;
+      auto type = literal.find_first_of("eE") IS literal.npos ? Type::XSDecimal : Type::XSDouble;
       XPathVal result(value);
       // Keep the decimal magnitude for rounding. Unary signs are carried by NumberValue.
       if (type IS Type::XSDecimal) result.StringValue = literal;
@@ -1575,30 +1610,9 @@ XPathVal XPathEvaluator::handle_map_constructor(const XPathNode *Node, uint32_t 
       auto atomised_key = atomize_singleton(*this, key_value, entry->key_expression.get(), "Map constructor key");
       if (!atomised_key.has_value()) return XPathVal();
 
-      std::string canonical_key = atomised_key->to_string();
-
       auto value_result = evaluate_expression(entry->value_expression.get(), CurrentPrefix);
       if (expression_unsupported) return XPathVal();
-
-      auto update_entry = [&](XPathMapEntry &Target) {
-         store_value_in_sequence(value_result, Target.value);
-      };
-
-      bool replaced = false;
-      for (auto &existing : storage->entries) {
-         if (existing.key IS canonical_key) {
-            update_entry(existing);
-            replaced = true;
-            break;
-         }
-      }
-
-      if (!replaced) {
-         XPathMapEntry stored;
-         stored.key = std::move(canonical_key);
-         update_entry(stored);
-         storage->entries.push_back(std::move(stored));
-      }
+      put_map_entry(*storage, *atomised_key, value_result);
    }
 
    XPathVal result;
@@ -1689,25 +1703,15 @@ static std::string project_date(std::string_view Date, xml::schema::SchemaType T
 }
 
 //********************************************************************************************************************
-// Project a typed duration to either subtype, preserving fractional seconds without a floating-point round trip.
+// Project only after validation, retaining both components for xs:duration.
 
-static std::string project_duration(std::string_view Value, const DurationComponents &Parts, bool YearMonth)
+static std::string project_duration(const DurationComponents &Parts, xml::schema::SchemaType Target)
 {
-   std::string result = Parts.negative ? "-P" : "P";
-   if (YearMonth) {
-      auto months = int64_t(Parts.years.count()) * 12 + Parts.months.count();
-      if (not months) return "P0M";
-      if (months >= 12) result += std::format("{}Y", months / 12);
-      if (months % 12) result += std::format("{}M", months % 12);
-   }
-   else {
-      if (not (Parts.days.count() or Parts.hours.count() or Parts.minutes.count() or Parts.seconds.count())) {
-         return "PT0S";
-      }
-      auto start = Value.substr(0, Value.find('T')).find_last_of("PYM");
-      result.append(Value.substr(start + 1));
-   }
-   return result;
+   using Type = xml::schema::SchemaType;
+   auto months = Parts.total_months();
+   if (Target IS Type::XSYearMonthDuration) return format_duration(Parts.negative, months, 0, {}, true);
+   if (Target IS Type::XSDayTimeDuration) months = 0;
+   return format_duration(Parts.negative, months, Parts.total_seconds(), Parts.fraction, false);
 }
 
 //********************************************************************************************************************
@@ -1835,28 +1839,35 @@ static std::optional<XPathVal> cast_atomic_value(const XPathVal &Operand,
    }
    std::string_view lexical_view = trim_view(lexical_string);
 
-   auto integer_with_range = [&](long long Minimum, long long Maximum) -> std::optional<XPathVal> {
-      if (atomised.Type IS XPVT::Number) {
-         if (not std::isfinite(atomised.NumberValue)) return invalid_lexical(lexical_view);
-         double truncated = std::trunc(atomised.NumberValue);
-         if ((truncated < double(Minimum)) or (truncated > double(Maximum))) return invalid_lexical(lexical_view);
-         return assign_schema(XPathVal(truncated));
+   // Separate magnitude limits express the asymmetric bounds of signed types without signed overflow.
+   auto integer_with_range = [&](uint64_t NegativeLimit, uint64_t Maximum) -> std::optional<XPathVal> {
+      std::optional<XPathInteger> number;
+      if ((atomised.Type IS XPVT::Number) and (source_type != Type::XSDecimal)) {
+         atomised.NumberValue = std::trunc(atomised.NumberValue);
+         number = exact_integer(atomised);
       }
-      auto parsed = parse_integer_lexical(lexical_view, Minimum, Maximum);
-      if (not parsed.has_value()) return invalid_lexical(lexical_view);
-      return assign_schema(XPathVal(double(*parsed)));
-   };
+      else {
+         auto digits = lexical_view;
+         if (source_type IS Type::XSDecimal) digits = digits.substr(0, digits.find('.'));
+         bool negative = digits.starts_with('-');
+         if (negative or digits.starts_with('+')) digits.remove_prefix(1);
+         if (digits.empty() or (digits.find_first_not_of("0123456789") != digits.npos)) {
+            return invalid_lexical(lexical_view);
+         }
+         if (auto magnitude = parse_integer_magnitude(digits)) {
+            number = XPathInteger(*magnitude, negative);
+         }
+      }
 
-   auto unsigned_with_max = [&](unsigned long long Maximum) -> std::optional<XPathVal> {
-      if (atomised.Type IS XPVT::Number) {
-         if (not std::isfinite(atomised.NumberValue)) return invalid_lexical(lexical_view);
-         double truncated = std::trunc(atomised.NumberValue);
-         if ((truncated < 0.0) or (truncated > double(Maximum))) return invalid_lexical(lexical_view);
-         return assign_schema(XPathVal(truncated));
+      if (not number) {
+         if (target_type != Type::XSInteger) return invalid_lexical(lexical_view);
+         Error = "FOCA0003: Value exceeds the supported integer magnitude.";
+         return std::nullopt;
       }
-      auto parsed = parse_unsigned_integer_lexical(lexical_view, Maximum);
-      if (not parsed.has_value()) return invalid_lexical(lexical_view);
-      return assign_schema(XPathVal(double(*parsed)));
+      if (number->magnitude > (number->negative ? NegativeLimit : Maximum)) return invalid_lexical(lexical_view);
+      if (not number->magnitude and ((target_type IS Type::XSNegativeInteger) or
+          (target_type IS Type::XSPositiveInteger))) return invalid_lexical(lexical_view);
+      return assign_schema(integer_result(*number));
    };
 
    switch (target_type) {
@@ -1929,57 +1940,30 @@ static std::optional<XPathVal> cast_atomic_value(const XPathVal &Operand,
       case xml::schema::SchemaType::XPathNumber:
       case xml::schema::SchemaType::XSFloat:
       case xml::schema::SchemaType::XSDouble: {
-         if (atomised.Type IS XPVT::Number) return assign_schema(XPathVal(atomised.NumberValue));
+         if (atomised.Type IS XPVT::Number) {
+            auto value = atomised.NumberValue;
+            if ((value IS 0) and atomised.schema_type_info and
+                atomised.schema_type_info->is_derived_from(Type::XSDecimal)) value = 0;
+            return assign_schema(XPathVal(value));
+         }
          auto parsed = parse_ieee_lexical_double(lexical_view);
          if (not parsed.has_value()) return invalid_lexical(lexical_view);
          return assign_schema(XPathVal(*parsed));
       }
 
-      case xml::schema::SchemaType::XSInteger:
-      case xml::schema::SchemaType::XSLong:
-         return integer_with_range(std::numeric_limits<long long>::min(), std::numeric_limits<long long>::max());
-
-      case xml::schema::SchemaType::XSNonPositiveInteger:
-         return integer_with_range(std::numeric_limits<long long>::min(), 0LL);
-
-      case xml::schema::SchemaType::XSNegativeInteger:
-         return integer_with_range(std::numeric_limits<long long>::min(), -1LL);
-
-      case xml::schema::SchemaType::XSNonNegativeInteger:
-         return unsigned_with_max(std::numeric_limits<unsigned long long>::max());
-
-      case xml::schema::SchemaType::XSPositiveInteger: {
-         if (atomised.Type IS XPVT::Number) {
-            if (not std::isfinite(atomised.NumberValue)) return invalid_lexical(lexical_view);
-            double truncated = std::trunc(atomised.NumberValue);
-            if (truncated < 1.0) return invalid_lexical(lexical_view);
-            return assign_schema(XPathVal(truncated));
-         }
-         auto parsed = parse_unsigned_integer_lexical(lexical_view, std::numeric_limits<unsigned long long>::max());
-         if (not parsed.has_value() or (*parsed < 1ULL)) return invalid_lexical(lexical_view);
-         return assign_schema(XPathVal(double(*parsed)));
-      }
-
-      case xml::schema::SchemaType::XSUnsignedLong:
-         return unsigned_with_max(std::numeric_limits<unsigned long long>::max());
-
-      case xml::schema::SchemaType::XSUnsignedInt:
-         return unsigned_with_max(std::numeric_limits<unsigned int>::max());
-
-      case xml::schema::SchemaType::XSUnsignedShort:
-         return unsigned_with_max(std::numeric_limits<unsigned short>::max());
-
-      case xml::schema::SchemaType::XSUnsignedByte:
-         return unsigned_with_max(std::numeric_limits<unsigned char>::max());
-
-      case xml::schema::SchemaType::XSInt:
-         return integer_with_range(std::numeric_limits<int>::min(), std::numeric_limits<int>::max());
-
-      case xml::schema::SchemaType::XSShort:
-         return integer_with_range(std::numeric_limits<short>::min(), std::numeric_limits<short>::max());
-
-      case xml::schema::SchemaType::XSByte:
-         return integer_with_range(std::numeric_limits<signed char>::min(), std::numeric_limits<signed char>::max());
+      case Type::XSInteger:            return integer_with_range(UINT64_MAX, UINT64_MAX);
+      case Type::XSLong:               return integer_with_range(uint64_t(1) << 63, INT64_MAX);
+      case Type::XSNonPositiveInteger:
+      case Type::XSNegativeInteger:    return integer_with_range(UINT64_MAX, 0);
+      case Type::XSNonNegativeInteger:
+      case Type::XSPositiveInteger:
+      case Type::XSUnsignedLong:       return integer_with_range(0, UINT64_MAX);
+      case Type::XSUnsignedInt:        return integer_with_range(0, UINT32_MAX);
+      case Type::XSUnsignedShort:      return integer_with_range(0, UINT16_MAX);
+      case Type::XSUnsignedByte:       return integer_with_range(0, UINT8_MAX);
+      case Type::XSInt:                return integer_with_range(uint64_t(1) << 31, INT32_MAX);
+      case Type::XSShort:              return integer_with_range(32768, INT16_MAX);
+      case Type::XSByte:               return integer_with_range(128, INT8_MAX);
 
       case Type::XSDate:
       case Type::XSTime:
@@ -1996,15 +1980,14 @@ static std::optional<XPathVal> cast_atomic_value(const XPathVal &Operand,
       case xml::schema::SchemaType::XSDayTimeDuration: {
          DurationComponents components;
          if (not parse_xs_duration(lexical_view, components)) return invalid_lexical(lexical_view);
-         if (target_type IS Type::XSDuration) return assign_schema(XPathVal(std::string(lexical_view)));
 
          bool year_month = target_type IS Type::XSYearMonthDuration;
-         if (not xml::schema::is_duration(source_type)) {
+         if ((target_type != Type::XSDuration) and not xml::schema::is_duration(source_type)) {
             bool has_months = components.has_year or components.has_month;
             bool has_days = components.has_day or components.has_hour or components.has_minute or components.has_second;
             if (year_month ? has_days : has_months) return invalid_lexical(lexical_view);
          }
-         auto result = project_duration(lexical_view, components, year_month);
+         auto result = project_duration(components, target_type);
          return assign_schema(XPathVal(std::move(result)));
       }
 
@@ -2020,6 +2003,9 @@ static std::optional<XPathVal> cast_atomic_value(const XPathVal &Operand,
          }
          if (source_type IS Type::XSDate) return assign_schema(XPathVal(project_date(lexical_view, target_type)));
          if (not is_valid_xs_gregorian(target_type, lexical_view)) return invalid_lexical(lexical_view);
+         if (lexical_view.ends_with("+00:00") or lexical_view.ends_with("-00:00")) {
+            return assign_schema(XPathVal(std::string(lexical_view.substr(0, lexical_view.size() - 6)) + 'Z'));
+         }
          return assign_schema(XPathVal(std::string(lexical_view)));
       }
 
@@ -2105,8 +2091,7 @@ bool convert_function_value(XPathEvaluator &Evaluator, XPathVal &Value, std::str
       if ((item.Type IS XPVT::Map) or (item.Type IS XPVT::Array)) return mismatch();
       auto source = item.get_schema_type();
       if (source IS Type::XPathNumber) {
-         source = std::isfinite(item.NumberValue) and (std::trunc(item.NumberValue) IS item.NumberValue) ?
-            Type::XSInteger : Type::XSDouble;
+         source = item.is_integer ? Type::XSInteger : Type::XSDouble;
       }
       if (source IS Type::XPathBoolean) source = Type::XSBoolean;
       if (source IS Type::XPathString) source = Type::XSString;
@@ -3050,6 +3035,73 @@ static bool prepare_arithmetic_operand(XPathEvaluator &Evaluator, XPathVal &Valu
 }
 
 //********************************************************************************************************************
+// Both binary expressions and flattened chains must promote operands before calculating the result.
+
+static XPathVal numeric_arithmetic(XPathEvaluator &Evaluator, const XPathVal &Left, const XPathVal &Right,
+   BinaryOperationKind Operation, const XPathNode *Node)
+{
+   using Op = BinaryOperationKind;
+   using Type = xml::schema::SchemaType;
+   auto type = promoted_numeric_type(Left.get_schema_type(), Right.get_schema_type());
+   auto overflow = [&]() {
+      Evaluator.record_error("FOAR0002: Integer arithmetic exceeds the supported magnitude.", Node, true);
+      return XPathVal();
+   };
+   if (((Operation IS Op::IDIV) or ((Operation IS Op::MOD) and (type IS Type::XSInteger))) and
+       (Right.NumberValue IS 0)) {
+      Evaluator.record_error("FOAR0001: Integer division by zero.", Node, true);
+      return XPathVal();
+   }
+
+   if (type IS Type::XSInteger) {
+      auto a = exact_integer(Left);
+      auto b = exact_integer(Right);
+      if (not a or not b) return overflow();
+      if (Operation IS Op::DIV) {
+         type = Type::XSDecimal;
+         if (b->magnitude) return decimal_quotient(*a, *b);
+      }
+      else {
+         std::optional<XPathInteger> number;
+         switch (Operation) {
+            case Op::ADD:  number = a->add(*b); break;
+            case Op::SUB:  number = a->add(XPathInteger(b->magnitude, not b->negative)); break;
+            case Op::MUL:  number = a->multiply(*b); break;
+            case Op::IDIV: number = XPathInteger(a->magnitude / b->magnitude, a->negative != b->negative); break;
+            case Op::MOD:  number = XPathInteger(a->magnitude % b->magnitude, a->negative); break;
+            default: break;
+         }
+         return number ? integer_result(*number) : overflow();
+      }
+   }
+
+   if ((type IS Type::XSDecimal) and std::isfinite(Left.NumberValue) and std::isfinite(Right.NumberValue)) {
+      if (Operation IS Op::MUL) return decimal_product(Evaluator, Left, Right);
+      if ((Operation IS Op::ADD) or (Operation IS Op::SUB)) return decimal_sum(Left, Right, Operation IS Op::SUB);
+   }
+
+   auto calculate = [Operation](auto A, auto B) {
+      switch (Operation) {
+         case Op::ADD: return A + B;
+         case Op::SUB: return A - B;
+         case Op::MUL: return A * B;
+         case Op::MOD: return std::fmod(A, B);
+         default:      return A / B;
+      }
+   };
+   double value = type IS Type::XSFloat ? calculate(float(Left.NumberValue), float(Right.NumberValue)) :
+      calculate(Left.NumberValue, Right.NumberValue);
+   if (Operation IS Op::IDIV) {
+      auto integer = exact_integer(XPathVal(std::trunc(value)));
+      return integer ? integer_result(*integer) : overflow();
+   }
+
+   XPathVal result(value);
+   result.set_schema_type(xml::schema::registry().find_descriptor(type));
+   return result;
+}
+
+//********************************************************************************************************************
 // Iteratively evaluates a flattened arithmetic chain and combines the results.
 
 XPathVal XPathEvaluator::evaluate_arithmetic_chain(const std::vector<const XPathNode *> &Operands,
@@ -3071,11 +3123,8 @@ XPathVal XPathEvaluator::evaluate_arithmetic_chain(const std::vector<const XPath
       if (not prepare_arithmetic_operand(*this, operand, Operands[index])) return XPathVal();
 
       if ((first_value.Type IS XPVT::Number) and (operand.Type IS XPVT::Number)) {
-         first_value.StringValue.clear(); // The original decimal digits no longer describe the result.
-         if (OpKind IS BinaryOperationKind::ADD) first_value.NumberValue += operand.NumberValue;
-         else first_value.NumberValue *= operand.NumberValue;
-         auto type = promoted_numeric_type(first_value.get_schema_type(), operand.get_schema_type());
-         first_value.set_schema_type(xml::schema::registry().find_descriptor(type));
+         first_value = numeric_arithmetic(*this, first_value, operand, OpKind, Operands[index]);
+         if (expression_unsupported) return XPathVal();
       }
       else {
          first_value = temporal_arithmetic(first_value, operand, OpKind, context);
@@ -3350,55 +3399,17 @@ XPathVal XPathEvaluator::handle_binary_sequence(const XPathNode *Node, const XPa
    if (not convert_function_value(*this, left_value, "xs:integer", Left) or
        not convert_function_value(*this, right_value, "xs:integer", Right)) return XPathVal();
 
-   double start_numeric = left_value.to_number();
-   double end_numeric = right_value.to_number();
-
-   if (not std::isfinite(start_numeric) or not std::isfinite(end_numeric)) {
-      record_error("XPTY0004: Range boundaries must be finite numeric values.", Node, true);
-      return XPathVal();
-   }
-
-   double start_integral = 0.0;
-   double end_integral = 0.0;
-   double start_fraction = std::modf(start_numeric, &start_integral);
-   double end_fraction = std::modf(end_numeric, &end_integral);
-
-   if (not (start_fraction IS 0.0)) {
-      auto lexical = left_value.to_string();
-      auto message = std::format(
-         "XPTY0004: Range start value '{}' is not an integer.", lexical);
-      record_error(message, Node, true);
-      return XPathVal();
-   }
-
-   if (not (end_fraction IS 0.0)) {
-      auto lexical = right_value.to_string();
-      auto message = std::format(
-         "XPTY0004: Range end value '{}' is not an integer.", lexical);
-      record_error(message, Node, true);
-      return XPathVal();
-   }
-
-   if ((start_integral < (double)std::numeric_limits<int64_t>::min()) or
-       (start_integral >= -double(std::numeric_limits<int64_t>::min())) or
-       (end_integral < (double)std::numeric_limits<int64_t>::min()) or
-       (end_integral >= -double(std::numeric_limits<int64_t>::min()))) {
+   auto start = exact_integer(left_value);
+   auto end = exact_integer(right_value);
+   if (not start or not end) {
       record_error("FOAR0002: Range boundaries fall outside supported integer limits.", Node, true);
       return XPathVal();
    }
+   if (*start > *end) return XPathVal(NODES{});
 
-   int64_t start_int = (int64_t)start_integral;
-   int64_t end_int = (int64_t)end_integral;
-
-   if (start_int > end_int) {
-      NODES empty_nodes;
-      XPathVal empty_result(empty_nodes);
-      empty_result.preserve_node_order = true;
-      return empty_result;
-   }
-
-   uint64_t length_u64 = 0;
-   if (not compute_range_length_s64(start_int, end_int, length_u64)) {
+   auto distance = end->add(XPathInteger(start->magnitude, not start->negative));
+   uint64_t length_u64;
+   if (not distance or not checked_add_u64(distance->magnitude, 1, length_u64)) {
       record_error("FOAR0002: Range length exceeds supported integer limits.", Node, true);
       return XPathVal();
    }
@@ -3411,8 +3422,8 @@ XPathVal XPathEvaluator::handle_binary_sequence(const XPathNode *Node, const XPa
    }
 
    if (length_u64 > uint64_t(RANGE_ITEM_LIMIT)) {
-      auto start_lexical = format_xpath_number(start_numeric);
-      auto end_lexical = format_xpath_number(end_numeric);
+      auto start_lexical = left_value.to_string();
+      auto end_lexical = right_value.to_string();
       auto length_string = std::to_string(length_u64);
       auto message = std::format(
          "FOAR0002: Range from {} to {} produces {} items which exceeds the supported limit of {}.",
@@ -3433,12 +3444,11 @@ XPathVal XPathEvaluator::handle_binary_sequence(const XPathNode *Node, const XPa
 
    // Preserve the number alongside its text, as for comma-separated sequences.
    for (size_t index = 0; index < length; ++index) {
-      auto value = start_int + int64_t(index);
-      auto item = std::make_shared<XPathValue>(XPVT::Number);
-      item->NumberValue = double(value);
+      // The checked distance above guarantees that every intermediate value is representable.
+      auto value = integer_result(*start->add(XPathInteger(index)));
       range_result.node_set.push_back(nullptr);
-      range_result.node_set_string_values.push_back(format_xpath_number(item->NumberValue));
-      range_result.node_set_composite_values.push_back(std::move(item));
+      range_result.node_set_string_values.push_back(value.to_string());
+      range_result.node_set_composite_values.push_back(std::make_shared<XPathValue>(std::move(value)));
    }
 
    return range_result;
@@ -3592,9 +3602,17 @@ XPathVal XPathEvaluator::lookup_map_value(const XPathVal &BaseValue, const XPath
       return concatenate_sequence_values(concatenated);
    }
 
-   std::string lookup_key;
-   if ((Specifier.kind IS XPathLookupSpecifierKind::NCName) or (Specifier.kind IS XPathLookupSpecifierKind::IntegerLiteral)) {
-      lookup_key = Specifier.literal_value;
+   XPathVal lookup_key;
+   if (Specifier.kind IS XPathLookupSpecifierKind::NCName) {
+      lookup_key = XPathVal(Specifier.literal_value);
+   }
+   else if (Specifier.kind IS XPathLookupSpecifierKind::IntegerLiteral) {
+      auto magnitude = parse_integer_magnitude(Specifier.literal_value);
+      if (not magnitude) {
+         record_error("FOAR0002: Map key exceeds the supported integer magnitude.", ContextNode, true);
+         return XPathVal();
+      }
+      lookup_key = integer_result(XPathInteger(*magnitude));
    }
    else if (Specifier.kind IS XPathLookupSpecifierKind::Expression) {
       if (!Specifier.expression) {
@@ -3607,7 +3625,7 @@ XPathVal XPathEvaluator::lookup_map_value(const XPathVal &BaseValue, const XPath
 
       auto atomised_key = atomize_singleton(*this, key_value, Specifier.expression.get(), "Lookup expression");
       if (!atomised_key.has_value()) return XPathVal();
-      lookup_key = atomised_key->to_string();
+      lookup_key = std::move(*atomised_key);
    }
    else {
       record_error("XPTY0004: Map lookup requires an NCName, integer, or expression key.", ContextNode, true);
@@ -3615,11 +3633,7 @@ XPathVal XPathEvaluator::lookup_map_value(const XPathVal &BaseValue, const XPath
       return XPathVal();
    }
 
-   for (const auto &entry : storage->entries) {
-      if (entry.key IS lookup_key) {
-         return materialise_sequence_value(entry.value);
-      }
-   }
+   if (auto entry = find_map_entry(*storage, lookup_key)) return materialise_sequence_value(entry->value);
 
    return XPathVal(kt::vector<XTag *>{});
 }
@@ -3784,45 +3798,7 @@ XPathVal XPathEvaluator::handle_binary_arithmetic(const XPathNode *Node, const X
       return temporal_arithmetic(left_value, right_value, OpKind, context);
    }
 
-   auto numeric_result = [&](double Number) {
-      using Type = xml::schema::SchemaType;
-      auto type = promoted_numeric_type(left_value.get_schema_type(), right_value.get_schema_type());
-      if ((OpKind IS BinaryOperationKind::DIV) and (type IS Type::XSInteger)) type = Type::XSDecimal;
-      XPathVal result(Number);
-      result.set_schema_type(xml::schema::registry().find_descriptor(type));
-      return result;
-   };
-
-   switch (OpKind) {
-      case BinaryOperationKind::ADD: return numeric_result(left_value.NumberValue + right_value.NumberValue);
-      case BinaryOperationKind::SUB: return numeric_result(left_value.NumberValue - right_value.NumberValue);
-      case BinaryOperationKind::MUL: return numeric_result(left_value.NumberValue * right_value.NumberValue);
-      case BinaryOperationKind::DIV: return numeric_result(left_value.NumberValue / right_value.NumberValue);
-      case BinaryOperationKind::IDIV: {
-         const double dividend = left_value.to_number();
-         const double divisor = right_value.to_number();
-         if (divisor IS 0.0) {
-            record_error("FOAR0001: Integer division by zero.", Node, true);
-            return XPathVal();
-         }
-         const double quotient = dividend / divisor;
-         if (not std::isfinite(quotient)) {
-            record_error("FOAR0002: Integer division has no finite result.", Node, true);
-            return XPathVal();
-         }
-         XPathVal result(std::trunc(quotient));
-         if (context.schema_registry) result.set_schema_type(context.schema_registry->find_descriptor("xs:integer"));
-         return result;
-      }
-      case BinaryOperationKind::MOD: {
-         double left_number = left_value.to_number();
-         double right_number = right_value.to_number();
-         return numeric_result(std::fmod(left_number, right_number));
-      }
-      default:
-         expression_unsupported = true;
-         return XPathVal();
-   }
+   return numeric_arithmetic(*this, left_value, right_value, OpKind, Node);
 }
 
 //********************************************************************************************************************

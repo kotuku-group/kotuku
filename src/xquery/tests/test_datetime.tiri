@@ -247,3 +247,21 @@ end
       assert(query.resultString is expected, f'{source} returned {query.resultString}, expected {expected}')
    end
 end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function CanonicalTimeAndGregorianEquality()
+   local xml <close> = obj.new('xml', { statement='<root/>' })
+   local _, text = check xml.mtEvaluate([[
+      string-join((xs:time("21:01:23.100"), xs:time(xs:dateTime("2000-01-01T12:00:00.000-00:00")),
+         xs:time("00:01:02.123456789012345678900+03:00"), xs:gYear("1956+00:00")) ! string(.), "|")
+   ]])
+   assert(text is '21:01:23.1|12:00:00Z|00:01:02.1234567890123456789+03:00|1956Z', text)
+   local _, equal = check xml.mtEvaluate([[
+      let $a := xs:gMonthDay("--01-30-12:00"), $b := xs:gMonthDay("--01-31+12:00")
+      return ($a eq $b and $b eq $a and not($a ne $b or $b ne $a) and xs:gYear("1956+00:00") eq xs:gYear("1956Z"))
+   ]])
+   assert(equal is 'true', 'Gregorian equality must apply offsets before comparing dates')
+   local err = xml.mtEvaluate('xs:gDay("---01") lt xs:gDay("---02")')
+   assert(err != ERR_Okay, 'Partial dates do not support ordering')
+end

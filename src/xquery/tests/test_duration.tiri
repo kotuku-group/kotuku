@@ -65,3 +65,21 @@ end
    local errDayTimeNegative, dayTimeNegativeNode = xml.mtSearch('/root/duration[@id = "dt-negative" and days-from-dayTimeDuration(@value) = 0 and hours-from-dayTimeDuration(@value) = -12 and minutes-from-dayTimeDuration(@value) = -30 and seconds-from-dayTimeDuration(@value) = -45]')
    assert(errDayTimeNegative is ERR_Okay and dayTimeNegativeNode != nil, 'dayTimeDuration helpers should respect negative values across all components')
 end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function CanonicalDurationText()
+   local xml <close> = obj.new('xml', { statement='<root/>' })
+   local _, text = check xml.mtEvaluate([[
+      string-join((xs:duration("PT6000M"), xs:dayTimeDuration("-PT100M"), xs:yearMonthDuration("P12M"),
+         xs:duration("-P13M1DT23H59M60.12345678901234567890S"), xs:yearMonthDuration(xs:duration("-P2D")),
+         xs:dayTimeDuration(xs:duration("-P2M")), xs:duration("-PT0S")) ! string(.), "|")
+   ]])
+   assert(text is 'P4DT4H|-PT1H40M|P1Y|-P1Y1M2DT0.1234567890123456789S|P0M|PT0S|PT0S', text)
+   local _, valid = check xml.mtEvaluate('"P1M2Y" castable as xs:duration or "P0DT1H" castable as xs:yearMonthDuration')
+   assert(valid is 'false', 'Validate duration field order and subtype before carrying components')
+   local _, ratio = check xml.mtEvaluate([[
+      round-half-to-even(xs:dayTimeDuration("P2DT53M11S") div xs:dayTimeDuration("P1DT10H"), 15)
+   ]])
+   assert(ratio is '1.437834967320261', ratio)
+end
