@@ -275,7 +275,7 @@ static ERR CELLULARFX_Draw(extCellularFX *Self, struct acDraw *Args)
 
    primitive_frame frame;
    if (not frame.init(render)) return ERR::Okay;
-   const auto region = frame.map(step->Subregion);
+   const auto region = frame.map(filter_coverage_region(render, step->Subregion));
    const auto domain = frame.map(render.FilterRegion);
 
    auto sampling = frame.transform(render.Transform);

@@ -22,6 +22,24 @@ static void apply_gradient_transforms(const extGradient &Gradient, agg::trans_af
 }
 
 //********************************************************************************************************************
+// Keep alpha at floating-point precision when the gradient supports direct height rendering.
+
+bool SceneRenderer::try_render_height_gradient(const TClipRectangle<double> &Bounds, const agg::trans_affine &Transform,
+   double ViewWidth, double ViewHeight, extGradient &Gradient, double Opacity, agg::rasterizer_scanline_aa<> &Raster)
+{
+   const auto id = Gradient.classID();
+   if ((id IS CLASSID::GRADIENTLINEAR) or (id IS CLASSID::GRADIENTRADIAL) or
+       (id IS CLASSID::GRADIENTDIAMOND) or (id IS CLASSID::GRADIENTCONIC)) {
+      render_height_gradient(Bounds, Transform, ViewWidth, ViewHeight, Gradient, Opacity, Raster);
+   }
+   else if ((id IS CLASSID::GRADIENTGOURAUD) or (id IS CLASSID::GRADIENTMESH)) {
+      render_height_mesh(Bounds, Gradient, Opacity, Raster, Transform);
+   }
+   else return false;
+   return true;
+}
+
+//********************************************************************************************************************
 
 void SceneRenderer::render_height_fill(VectorState &State, extVector &Vector, agg::rasterizer_scanline_aa<> &Raster,
    extPainter &Painter)
@@ -46,23 +64,13 @@ void SceneRenderer::render_height_fill(VectorState &State, extVector &Vector, ag
 
    if (Painter.Gradient) {
       auto &gradient = *((extGradient *)Painter.Gradient);
-      const auto id = gradient.classID();
-      if ((id IS CLASSID::GRADIENTLINEAR) or (id IS CLASSID::GRADIENTRADIAL) or
-          (id IS CLASSID::GRADIENTDIAMOND) or (id IS CLASSID::GRADIENTCONIC)) {
-         render_height_gradient(Vector.Bounds,
-            build_fill_transform(Vector, gradient.Units IS VUNIT::USERSPACE),
-            mView->vpFixedWidth, mView->vpFixedHeight, gradient, State.mOpacity * Vector.FillOpacity, Raster);
-      }
-      else if ((id IS CLASSID::GRADIENTGOURAUD) or (id IS CLASSID::GRADIENTMESH)) {
-         render_height_mesh(Vector.Bounds, gradient, State.mOpacity * Vector.FillOpacity, Raster,
-            build_fill_transform(Vector, gradient.Units IS VUNIT::USERSPACE));
-      }
-      else {
+      const auto transform = build_fill_transform(Vector, gradient.Units IS VUNIT::USERSPACE);
+      const double opacity = State.mOpacity * Vector.FillOpacity;
+      if (not try_render_height_gradient(Vector.Bounds, transform, mView->vpFixedWidth, mView->vpFixedHeight,
+          gradient, opacity, Raster)) {
          render_bitmap_fallback("gradient fill", Vector, [&]() {
-            fill_gradient_dispatch(Vector.Bounds, Vector.BasePath,
-               build_fill_transform(Vector, gradient.Units IS VUNIT::USERSPACE),
-               mView->vpFixedWidth, mView->vpFixedHeight, gradient, State.mOpacity * Vector.FillOpacity,
-               mRenderBase, Raster, &Painter, this);
+            fill_gradient_dispatch(Vector.Bounds, Vector.BasePath, transform, mView->vpFixedWidth,
+               mView->vpFixedHeight, gradient, opacity, mRenderBase, Raster, &Painter, this);
          });
       }
    }
@@ -71,7 +79,7 @@ void SceneRenderer::render_height_fill(VectorState &State, extVector &Vector, ag
       render_bitmap_fallback("pattern fill", Vector, [&]() {
          fill_pattern(State, Vector.Bounds, &Vector.BasePath, Vector.Scene->SampleMethod,
             build_fill_transform(Vector, Painter.Pattern->Units IS VUNIT::USERSPACE),
-            mView->vpFixedWidth, mView->vpFixedHeight, *((extVectorPattern *)Painter.Pattern), mRenderBase, Raster,
+            view_width(), view_height(), *((extVectorPattern *)Painter.Pattern), mRenderBase, Raster,
             State.mOpacity * Vector.FillOpacity, this);
       });
    }
@@ -133,7 +141,7 @@ void SceneRenderer::render_fill(VectorState &State, extVector &Vector, agg::rast
    if (Painter.Pattern) {
       fill_pattern(State, Vector.Bounds, &Vector.BasePath, Vector.Scene->SampleMethod,
          build_fill_transform(Vector, Painter.Pattern->Units IS VUNIT::USERSPACE),
-         mView->vpFixedWidth, mView->vpFixedHeight, *((extVectorPattern *)Painter.Pattern), mRenderBase, Raster,
+         view_width(), view_height(), *((extVectorPattern *)Painter.Pattern), mRenderBase, Raster,
          State.mOpacity * Vector.FillOpacity, this);
    }
 }

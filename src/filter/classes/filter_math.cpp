@@ -321,6 +321,7 @@ struct math_evaluator {
    math_kernels::channels Offset = {};
    bool AllInBounds = true;
    bool Linear = false;
+   bool PartialCells = false;
 };
 
 static math_evaluator make_math_evaluator(const extMathFX *Self, const filter_step &Step,
@@ -351,6 +352,7 @@ static math_evaluator make_math_evaluator(const extMathFX *Self, const filter_st
 
       const auto &sub = Step.Subregion;
       const auto &inv = Render.Inverse;
+      eval.PartialCells = (Render.Scale < 1.0) and (inv.shx IS 0) and (inv.shy IS 0);
       const double width = sub.width(), height = sub.height();
       const double ox = Render.VectorClip.left, oy = Render.VectorClip.top;
       eval.PositionX = { inv.sx / width, inv.shx / width,
@@ -410,7 +412,7 @@ static bool math_full_region(const filter_render_context &Render, const filter_s
    // Match the early return in clip_to_subregion().  For rotated and skewed targets also check the
    // corners of the processing rectangle so they cannot cause domain errors outside the primitive.
 
-   const auto &sub = Step.Subregion;
+   const auto sub = filter_coverage_region(Render, Step.Subregion);
    auto region = Render.FilterRegion;
    if ((Step.Format != filter_surface_format::RGBA8) or (Render.Transform.shx != 0) or (Render.Transform.shy != 0)) {
       region = { double(Clip.left), double(Clip.top), double(Clip.right), double(Clip.bottom) };
@@ -680,6 +682,11 @@ static bool math_draw_rows(const math_evaluator &Eval, const filter_render_conte
             }
 
             for (int j = 0; j < lanes; j++) run[j](args[j], result[j].Data, result[1].Data, n);
+            if (Eval.PartialCells) {
+               adjust_position_edges(result[0].Data, n, Eval.PositionX[0], 0);
+               adjust_position_edges(result[1].Data, n, 0, Eval.PositionY[1]);
+            }
+
             bool error = false;
             if (Eval.Mode IS FOM::HDR) {
                for (int i=0; i < n; ++i) {
@@ -793,7 +800,7 @@ static ERR MATHFX_Draw(extMathFX *Self, struct acDraw *Args)
 
    if (not clip.valid()) return ERR::Okay;
 
-   const auto &sub = step->Subregion;
+   const auto sub = filter_coverage_region(render, step->Subregion);
    bool full = math_full_region(render, *step, clip);
    if ((not full) and (render.Inverse.shx IS 0) and (render.Inverse.shy IS 0)) {
       clip = intersect_subregion_box(render.Inverse, sub, clip);

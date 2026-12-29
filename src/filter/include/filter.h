@@ -1434,6 +1434,7 @@ void intersect_filter_axis(double, double, double, double, double, int &, int &)
 void intersect_subregion_row(const agg::trans_affine &, const TClipRectangle<double> &, int, int &, int &);
 TClipRectangle<int> intersect_subregion_box(const agg::trans_affine &, const TClipRectangle<double> &,
    TClipRectangle<int>);
+TClipRectangle<double> filter_coverage_region(const filter_render_context &, const TClipRectangle<double> &);
 TClipRectangle<int> filter_image_clip(const filter_render_context &, const TClipRectangle<double> &,
    TClipRectangle<int>);
 void clear_filter_margins(const filter_step &, const TClipRectangle<int> &);

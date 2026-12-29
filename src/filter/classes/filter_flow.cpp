@@ -2485,7 +2485,7 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
 
    primitive_frame frame;
    if (not frame.init(render)) return ERR::Okay;
-   const auto region = frame.map(step->Subregion);
+   const auto region = frame.map(filter_coverage_region(render, step->Subregion));
    const auto domain = frame.map(render.FilterRegion);
    const auto to_scene = frame.transform(render.ToScene);
 

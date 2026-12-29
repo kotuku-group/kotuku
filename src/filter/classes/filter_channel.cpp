@@ -353,7 +353,7 @@ static ERR CHANNELFX_Draw(extChannelFX *Self, struct acDraw *Args)
    // Match clip_to_subregion(): a rotated or skewed processing rectangle has corners outside the filter region, where
    // numerical inputs hold invalid samples.  Those pixels are cleared later and must not reach the gamut check.
 
-   auto sub = step->Subregion;
+   auto sub = filter_coverage_region(render, step->Subregion);
    if ((render.Transform.shx != 0) or (render.Transform.shy != 0)) sub.shrinking(render.FilterRegion);
 
    TClipRectangle<double> extent = { 0.0, 0.0, double(clip.right), double(clip.bottom) };

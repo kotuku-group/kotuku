@@ -784,7 +784,8 @@ static ERR HALFTONEFX_Draw(extHalftoneFX *Self, struct acDraw *Args)
    if (not step) return ERR::InvalidState;
    if (Self->InputMin IS Self->InputMax) return ERR::InvalidValue;
    const auto &render = *Self->Filter->Render;
-   const auto clip = filter_producer_region(render.Transform, step->Subregion, render.scratch_clip());
+   const auto coverage = filter_coverage_region(render, step->Subregion);
+   const auto clip = filter_producer_region(render.Transform, coverage, render.scratch_clip());
    if (not clip.valid()) return ERR::Okay;
 
    const bool height = step->Format IS filter_surface_format::SCALAR_F32;

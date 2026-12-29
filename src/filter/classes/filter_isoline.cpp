@@ -344,7 +344,8 @@ static ERR ISOLINEFX_Draw(extIsoLineFX *Self, struct acDraw *Args)
       return error;
    }
 
-   auto clip = filter_producer_region(render.Transform, step->Subregion, render.scratch_clip());
+   const auto coverage = filter_coverage_region(render, step->Subregion);
+   auto clip = filter_producer_region(render.Transform, coverage, render.scratch_clip());
    clip.shrinking(TClipRectangle<int> { bitmap->Clip.Left, bitmap->Clip.Top, bitmap->Clip.Right,
       bitmap->Clip.Bottom });
    if (not clip.valid()) return ERR::Okay;

@@ -369,7 +369,7 @@ static ERR SLOPEBLURFX_Draw(extSlopeBlurFX *Self, struct acDraw *Args)
       int(required.right) - scene_clip.left, int(required.bottom) - scene_clip.top });
    auto subregion = step->Subregion;
    subregion.shrinking(render.FilterRegion);
-   const auto output = filter_producer_region(render.Transform, subregion, clip);
+   const auto output = filter_producer_region(render.Transform, filter_coverage_region(render, subregion), clip);
    if (not output.valid()) return ERR::Okay;
 
    const auto producer = step->Inputs.front().Producer;

@@ -462,7 +462,8 @@ static ERR CONTOURFX_Draw(extContourFX *Self, struct acDraw *Args)
       return (error IS ERR::NothingDone) ? ERR::Okay : error;
    }
 
-   const auto output = filter_producer_region(render.Transform, step->Subregion, clip);
+   const auto coverage = filter_coverage_region(render, step->Subregion);
+   const auto output = filter_producer_region(render.Transform, coverage, clip);
    if (not output.valid()) return ERR::Okay;
 
    filter_surface_view source;

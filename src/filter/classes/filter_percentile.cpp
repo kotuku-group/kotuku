@@ -940,7 +940,8 @@ static ERR PERCENTILEFX_Draw(extPercentileFX *Self, struct acDraw *Args)
       clip = { bitmap->Clip.Left, bitmap->Clip.Top, bitmap->Clip.Right, bitmap->Clip.Bottom };
    }
 
-   const auto output = filter_producer_region(render.Transform, step->Subregion, clip);
+   const auto coverage = filter_coverage_region(render, step->Subregion);
+   const auto output = filter_producer_region(render.Transform, coverage, clip);
    if (not output.valid()) return ERR::Okay;
 
    percentile_control control { {}, {}, {}, render.VectorClip.left, render.VectorClip.top, Self->KernelShape };

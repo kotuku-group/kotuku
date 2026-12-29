@@ -947,7 +947,7 @@ static ERR TURBULENCEFX_Draw(extTurbulenceFX *Self, struct acDraw *Args)
    const double region_y = (step->Subregion.top - frame.Y) / frame.Height;
    const double region_width = step->Subregion.width() / frame.Width;
    const double region_height = step->Subregion.height() / frame.Height;
-   const TClipRectangle<double> region = { region_x, region_y, region_x + region_width, region_y + region_height };
+   const auto region = frame.map(filter_coverage_region(render, step->Subregion));
 
    auto sampling = frame.transform(render.Transform);
    TClipRectangle<double> samples = { filter_pixel_centre(0), filter_pixel_centre(0),

@@ -92,6 +92,15 @@ static void set_viewport_fixed_size(objVectorViewport *Viewport, double Width, d
 }
 
 //********************************************************************************************************************
+// Viewports paint gradients and patterns beneath their children, including any additional fill layers.
+
+static bool has_viewport_fill(const extVectorViewport &View)
+{
+   auto paints = [](const extPainter &Fill) { return Fill.Gradient or Fill.Pattern; };
+   return paints(View.Fill) or (View.ExtFill and std::ranges::any_of(*View.ExtFill, paints));
+}
+
+//********************************************************************************************************************
 // Returns true if a pattern applied as a viewport fill describes a single untransformed tile that covers the viewport.
 // This is the default configuration for a VectorPattern.
 
@@ -260,6 +269,8 @@ private:
    void render_fills(VectorState &, extVector &, agg::rasterizer_scanline_aa<> &);
    void render_stroke(VectorState &, extVector &, agg::rasterizer_scanline_aa<> &);
    void render_height_solid(agg::rasterizer_scanline_aa<> &, double, bool);
+   bool try_render_height_gradient(const TClipRectangle<double> &, const agg::trans_affine &, double, double,
+      extGradient &, double, agg::rasterizer_scanline_aa<> &);
    void render_height_gradient(const TClipRectangle<double> &, const agg::trans_affine &, double, double,
       extGradient &, double, agg::rasterizer_scanline_aa<> &);
    void render_height_mesh(const TClipRectangle<double> &, extGradient &, double,
@@ -283,7 +294,7 @@ private:
    void collect_svg_input_branch(extVector *, VectorState, bool);
    auto bind_bitmap(objBitmap &, int, int);
    void render_vector_filters(extVector *, VectorState &);
-   void render_viewport_patterns(extVectorViewport *, VectorState &);
+   void render_viewport_fills(extVectorViewport *, VectorState &);
    void render_buffered_viewport(extVectorViewport *, extVector *, VectorState &, bool, bool, const agg::rect_i &);
    void render_viewport(extVectorViewport *, VectorState &, bool, bool);
    void render_vector_content(extVector *, VectorState &, bool, bool);
@@ -1407,19 +1418,9 @@ void SceneRenderer::render_height_stroke(VectorState &State, extVector &Vector,
    if (can_paint_stroke(Vector.Bounds, Vector.Stroke.Gradient)) {
       if (Vector.Stroke.Gradient) {
          auto gradient = (extGradient *)Vector.Stroke.Gradient;
-         const auto id = gradient->classID();
-         if ((id IS CLASSID::GRADIENTLINEAR) or (id IS CLASSID::GRADIENTRADIAL) or
-             (id IS CLASSID::GRADIENTDIAMOND) or (id IS CLASSID::GRADIENTCONIC)) {
-            render_height_gradient(Vector.Bounds,
-               build_fill_transform(Vector, gradient->Units IS VUNIT::USERSPACE),
-               view_width(), view_height(), *gradient, State.mOpacity * Vector.StrokeOpacity, Raster);
-            return;
-         }
-         else if ((id IS CLASSID::GRADIENTGOURAUD) or (id IS CLASSID::GRADIENTMESH)) {
-            render_height_mesh(Vector.Bounds, *gradient, State.mOpacity * Vector.StrokeOpacity, Raster,
-               build_fill_transform(Vector, gradient->Units IS VUNIT::USERSPACE));
-            return;
-         }
+         const auto transform = build_fill_transform(Vector, gradient->Units IS VUNIT::USERSPACE);
+         if (try_render_height_gradient(Vector.Bounds, transform, view_width(), view_height(), *gradient,
+             State.mOpacity * Vector.StrokeOpacity, Raster)) return;
 
          render_bitmap_fallback("stroke gradient", Vector, [&]() {
             render_stroke(State, Vector, Raster);
@@ -1674,7 +1675,7 @@ static void apply_viewport_clip(extVectorViewport *View, VectorState &State, ARF
 // A group whose paints cannot overlap (a single paint, disjoint shapes, or a single translucent subgroup) can pass
 // its opacity directly at no extra cost.  Area receives the part of the render clip that the group can paint.
 //
-// Filters and buffered/patterned viewports always need an uncropped layer.  Plain viewports (such as SVG <use>
+// Filters and buffered or painted viewports need an uncropped layer.  Plain viewports (such as SVG <use>
 // symbols and nested <svg> elements) are inspected through their children so single-shape symbols avoid layers and
 // multi-shape symbols get tight bounds.
 
@@ -1736,13 +1737,8 @@ bool SceneRenderer::group_needs_layer(extVector &Group, const VectorState &State
             if (vp->dirty()) gen_vector_path(vp);
             if (not vp->ValidState) continue;
 
-            bool has_pattern = vp->Fill.Pattern != nullptr;
-            if ((not has_pattern) and vp->ExtFill) {
-               has_pattern = std::ranges::any_of(*vp->ExtFill, [](const auto &Fill) {
-                  return Fill.Pattern != nullptr;
-               });
-            }
-            if (vp->vpBuffered or has_pattern or ((Scene->Flags & VPF::OUTLINE_VIEWPORTS) != VPF::NIL)) {
+            if (vp->vpBuffered or has_viewport_fill(*vp) or
+                ((Scene->Flags & VPF::OUTLINE_VIEWPORTS) != VPF::NIL)) {
                needs_layer = true;
                bounded = false;
                return;
@@ -2467,31 +2463,12 @@ void SceneRenderer::render_vector_filters(extVector *Shape, VectorState &State)
 
 //********************************************************************************************************************
 
-void SceneRenderer::render_viewport_patterns(extVectorViewport *View, VectorState &State)
+void SceneRenderer::render_viewport_fills(extVectorViewport *View, VectorState &State)
 {
    // A single untransformed tile covering the viewport can be drawn as a live child scene.  Other layouts
    // use the bitmap tiler to honour tile size, position, pattern transforms and spread.
 
-   auto draw_pattern = [&](extVectorPattern *Pattern) {
-      if (Pattern->Opacity <= 0) return;
-      if (not pattern_covers_viewport(*Pattern)) {
-         auto render_tiled = [&]() {
-            const TClipRectangle<double> bounds(0, 0, View->vpFixedWidth, View->vpFixedHeight);
-            agg::rasterizer_scanline_aa<> raster;
-            agg::conv_transform path(View->BasePath, mSceneToDevice);
-            raster.add_path(path);
-            auto transform = View->Transform * mSceneToDevice;
-            fill_pattern(State, bounds, &View->BasePath, View->Scene->SampleMethod, transform,
-               View->vpFixedWidth, View->vpFixedHeight, *Pattern, mRenderBase, raster,
-               State.mOpacity * View->FillOpacity, this);
-         };
-         if (mHeightTarget or mGrey16Target or mHDRLayer) {
-            render_bitmap_fallback("viewport pattern", *View, render_tiled);
-         }
-         else render_tiled();
-         return;
-      }
-
+   auto draw_live_pattern = [&](extVectorPattern *Pattern) {
       {
          auto layout = Pattern->begin_layout();
          if (not set_render_transform(Pattern->Scene->Viewport, View->Transform)) return;
@@ -2529,12 +2506,79 @@ void SceneRenderer::render_viewport_patterns(extVectorViewport *View, VectorStat
       draw_vectors((extVectorViewport *)Pattern->Viewport, State);
    };
 
-   if (View->Fill.Pattern) draw_pattern((extVectorPattern *)View->Fill.Pattern);
+   const TClipRectangle<double> bounds(0, 0, View->vpFixedWidth, View->vpFixedHeight);
+   const auto transform = View->Transform * mSceneToDevice;
+   const double opacity = State.mOpacity * View->FillOpacity;
 
-   if (View->ExtFill) { // Support for foreground fill patterns
-      for (auto &fill : *View->ExtFill) {
-         if (fill.Pattern) draw_pattern((extVectorPattern *)fill.Pattern);
+   // Borrow mRasterScratch lazily on the first rasterised fill layer and share it across View->Fill and ExtFill.
+   std::unique_ptr<agg::rasterizer_scanline_aa<>> raster;
+   agg::path_storage local_path;
+   bool local_path_ready = false;
+   auto restore_raster = kt::Defer([&] {
+      if (raster) mRasterScratch = std::move(raster);
+   });
+
+   auto get_raster = [&]() -> agg::rasterizer_scanline_aa<> * {
+      if (not raster) {
+         raster = std::move(mRasterScratch);
+         if (not raster) raster.reset(new (std::nothrow) agg::rasterizer_scanline_aa<>);
+         if (not raster) return nullptr;
+         raster->reset();
+         raster->reset_clipping();
+         raster->filling_rule(agg::fill_non_zero);
+         raster->auto_close(true);
+         raster->gamma(nullptr);
+         agg::conv_transform path(View->BasePath, mSceneToDevice);
+         raster->add_path(path);
       }
+      return raster.get();
+   };
+
+   auto draw_fill = [&](extPainter &Fill) {
+      auto pattern = (extVectorPattern *)Fill.Pattern;
+      if (pattern) {
+         if (pattern->Opacity <= 0) return;
+         if (pattern_covers_viewport(*pattern)) {
+            if (raster) mRasterScratch = std::move(raster);
+            return draw_live_pattern(pattern);
+         }
+      }
+      else if (not Fill.Gradient) return;
+
+      if (opacity <= 0) return;
+
+      auto active_raster = get_raster();
+      if (not active_raster) return;
+
+      if (mHeightTarget and Fill.Gradient and try_render_height_gradient(bounds, transform, bounds.width(),
+          bounds.height(), *(extGradient *)Fill.Gradient, opacity, *active_raster)) return;
+
+      auto render_paint = [&]() {
+         if (Fill.Gradient) {
+            auto &gradient = *(extGradient *)Fill.Gradient;
+            const auto id = gradient.classID();
+            if ((not local_path_ready) and ((id IS CLASSID::GRADIENTCONTOUR) or (id IS CLASSID::GRADIENTDISTAL))) {
+               // The viewport's BasePath already includes its transform.  Path-based gradients need local geometry.
+               local_path = bounds.as_path();
+               local_path_ready = true;
+            }
+            fill_gradient_dispatch(bounds, local_path, transform, bounds.width(), bounds.height(),
+               gradient, opacity, mRenderBase, *active_raster, &Fill, this);
+         }
+         else {
+            fill_pattern(State, bounds, &View->BasePath, View->Scene->SampleMethod, transform,
+               bounds.width(), bounds.height(), *pattern, mRenderBase, *active_raster, opacity, this);
+         }
+      };
+      if (mHeightTarget or mGrey16Target or mHDRLayer) {
+         render_bitmap_fallback("viewport fill", *View, render_paint);
+      }
+      else render_paint();
+   };
+
+   draw_fill(View->Fill);
+   if (View->ExtFill) {
+      for (auto &fill : *View->ExtFill) draw_fill(fill);
    }
 }
 
@@ -2676,14 +2720,11 @@ void SceneRenderer::render_buffered_viewport(extVectorViewport *View, extVector 
 void SceneRenderer::render_viewport(extVectorViewport *View, VectorState &State, bool SourceRoot, bool DeferMask)
 {
    kt::Log log(__FUNCTION__);
-   bool has_fill_pattern = View->Fill.Pattern;
-   if ((not has_fill_pattern) and View->ExtFill) {
-      has_fill_pattern = std::ranges::any_of(*View->ExtFill, [](const auto &Fill) { return Fill.Pattern; });
-   }
+   const bool has_fill = has_viewport_fill(*View);
    auto capture_root = (Scene->FilterCapture and (View IS (extVectorViewport *)Scene->Viewport)) ?
       Scene->FilterCapture->Root : nullptr;
    auto child = capture_root ? capture_root : (extVector *)View->Child;
-   if (not child and not has_input_boundary(View) and not has_fill_pattern) return;
+   if (not child and not has_input_boundary(View) and not has_fill) return;
 
    auto clip = State.mClip;
    const auto source = viewport_source(View);
@@ -2752,7 +2793,7 @@ void SceneRenderer::render_viewport(extVectorViewport *View, VectorState &State,
       agg::render_scanlines(stroke_raster, mScanLine, renderer);
    }
 
-   if ((State.mVisible IS VIS::VISIBLE) and has_fill_pattern) render_viewport_patterns(View, State);
+   if ((State.mVisible IS VIS::VISIBLE) and has_fill) render_viewport_fills(View, State);
    if (not child) return;
 
    // Hidden viewports traverse children directly so their visibility overrides still apply.

@@ -328,7 +328,8 @@ static ERR TRANSFORMFX_Draw(extTransformFX *Self, struct acDraw *Args)
 
    auto subregion = step->Subregion;
    subregion.shrinking(render.FilterRegion);
-   const auto output = filter_producer_region(render.Transform, subregion, target.Valid);
+   const auto coverage = filter_coverage_region(render, subregion);
+   const auto output = filter_producer_region(render.Transform, coverage, target.Valid);
    const auto valid = (edge IS FEM::TRANSPARENT) ? source.Valid :
       filter_producer_region(render.Transform, domain, source.Valid);
    if ((not output.valid()) or (not valid.valid())) {

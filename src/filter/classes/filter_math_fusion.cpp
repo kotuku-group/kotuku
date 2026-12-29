@@ -25,12 +25,13 @@ bool can_fuse_math(const filter_render_context &Render, const filter_step &Step,
 
    if ((Render.Transform.shx != 0) or (Render.Transform.shy != 0)) return false;
 
-   // A full-region image can also write the rounded border of the bitmap.  Numerical inputs are clipped
-   // to pixel centres there, so leave the image separate if its evaluation would extend past the run.
+   // A full-region image can also write the rounded border of the bitmap.  Numerical inputs are clipped to pixel
+   // centres there unless the grid is reduced, so leave the image separate if its evaluation would extend past the run.
    if (Step.Format IS filter_surface_format::RGBA8) {
       const auto clip = Render.scratch_clip();
+      const auto coverage = filter_coverage_region(Render, Step.Subregion);
       if (math_full_region(Render, Step, clip) and
-          (intersect_subregion_box(Render.Inverse, Step.Subregion, clip).as_array() != clip.as_array())) return false;
+          (intersect_subregion_box(Render.Inverse, coverage, clip).as_array() != clip.as_array())) return false;
    }
 
    Strict = effect->DomainPolicy IS MDP::ERROR;
@@ -226,6 +227,7 @@ struct cluster {
             for (int j = 0; j < eval.Lanes; j++) out[j] = emit(op, { operand { -1, eval.Time[j] } });
          }
          else if (op IS MTH::POSITION) {
+            Code.PartialCells = eval.PartialCells;
             auto position = [&](const std::array<double, 3> &P) {
                return emit(op, { operand{}, { -1, P[0] }, { -1, P[1] }, { -1, P[2] } });
             };
@@ -361,7 +363,8 @@ ERR draw_math_cluster(filter_render_context &Render, std::span<filter_step> Step
          }
       #endif
 
-      const auto keep = intersect_subregion_box(Render.Inverse, Steps.front().Subregion, Render.scratch_clip());
+      const auto coverage = filter_coverage_region(Render, Steps.front().Subregion);
+      const auto keep = intersect_subregion_box(Render.Inverse, coverage, Render.scratch_clip());
       const bool ok = cluster.Code.Strict ? cluster.draw<Ops, true>(Render, keep) :
          cluster.draw<Ops, false>(Render, keep);
       return ok ? ERR::Okay : ERR::OutOfRange;

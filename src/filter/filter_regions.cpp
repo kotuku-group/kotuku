@@ -1012,6 +1012,30 @@ static bool covers_region(const TClipRectangle<double> &Sub, const TClipRectangl
 }
 
 //********************************************************************************************************************
+// The area that a primitive's results must cover on the active grid, in client user coordinates.  Compare pixel
+// centres with this area, and use the step's Subregion for geometry.
+//
+// On a reduced grid the last cell can lie partly inside the filter region while its centre is outside.  Pixels of
+// the base grid within the region still sample that cell, so clearing it fades the edge of the resampled result.
+// Where the primitive reaches the edge of the filter region, extend the area to the rounded edge of the surface.
+
+TClipRectangle<double> filter_coverage_region(const filter_render_context &Render, const TClipRectangle<double> &Sub)
+{
+   if ((Render.Scale >= 1.0) or (Render.Inverse.shx != 0) or (Render.Inverse.shy != 0) or (not Sub.valid())) return Sub;
+
+   TClipRectangle<double> surface = { 0, 0, double(Render.VectorClip.width()), double(Render.VectorClip.height()) };
+   if (not transform_filter_region(surface, Render.Inverse)) return Sub;
+
+   const auto &region = Render.FilterRegion;
+   auto area = Sub;
+   if (Sub.left <= region.left) area.left = std::min(Sub.left, surface.left);
+   if (Sub.top <= region.top) area.top = std::min(Sub.top, surface.top);
+   if (Sub.right >= region.right) area.right = std::max(Sub.right, surface.right);
+   if (Sub.bottom >= region.bottom) area.bottom = std::max(Sub.bottom, surface.bottom);
+   return area;
+}
+
+//********************************************************************************************************************
 // Full-region RGBA images retain the rounded border samples needed when resampling back to the base grid.
 // Leave rotated and skewed images to the scanline clipping in clip_to_subregion().
 
@@ -1020,7 +1044,7 @@ TClipRectangle<int> filter_image_clip(const filter_render_context &Render, const
 {
    const auto &inv = Render.Inverse;
    if ((inv.shx != 0) or (inv.shy != 0) or covers_region(Sub, Render.FilterRegion)) return Clip;
-   return intersect_subregion_box(inv, Sub, Clip);
+   return intersect_subregion_box(inv, filter_coverage_region(Render, Sub), Clip);
 }
 
 //********************************************************************************************************************
@@ -1099,6 +1123,7 @@ void clip_to_subregion(const filter_render_context &Render, const filter_step &S
       sub.shrinking(Render.FilterRegion);
    }
    else {
+      sub = filter_coverage_region(Render, sub);
       auto region = Render.FilterRegion;
       if (is_float_format(Step.Format)) {
          // Float surfaces can include padding around the primitive.
