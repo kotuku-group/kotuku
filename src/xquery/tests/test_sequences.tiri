@@ -212,3 +212,75 @@ end
    err, thirdValue = xml.mtEvaluate('distinct-values(/root/duplicates/value)[3]')
    assert(thirdValue is 'gamma', "distinct-values should keep gamma as last entry, got " .. tostring(thirdValue))
 end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function SimpleMapFocus()
+   for _, expr in array<str> {
+      '((\'London\') ! (string-length())) eq 6',
+      '-2!(.+1) eq -3',
+      'empty(() ! error()) and empty(1 ! () ! error())',
+      'deep-equal((1 to 3) ! (1 to .) ! position(), 1 to 6)',
+      'deep-equal((1 to 3) ! ((1 to .) ! position()), (1, 1, 2, 1, 2, 3))',
+      'deep-equal((10, 20) ! ((1, 2) ! position(), .), (1, 2, 10, 1, 2, 20))',
+      'deep-equal((1, 2) ! (., .) ! last(), (4, 4, 4, 4))',
+      'deep-equal((1, 2, 3)[((10, 20) ! .)[1] eq 10 and position() eq 2], 2)',
+      'deep-equal((1, 2, 3) ! (. != 2), (true(), false(), true()))',
+      '("!" ! (: ! :) (. || "!")) eq "!!"',
+      'string(<r><!-- ! --><![CDATA[!]]></r>) eq "!"',
+      '((1, 2) ! .) instance of xs:integer+',
+      'deep-equal((1, 2) ! ("", ., false()) ! position(), 1 to 6)',
+      'deep-equal((map { "k": 1 }, map { "k": 2 }) ! .?k, (1, 2))',
+      'deep-equal((1, "x", true()) ! (. instance of xs:string), (false(), true(), false()))',
+      '(map { "k": 7 } ! map:get(., "k")) eq 7',
+      '([1, 2] ! array:size(.)) eq 2'
+   } do
+      local err, result = glXMLSeq.mtEvaluate(expr)
+      assert(err is ERR_Okay and result is 'true', f'{expr} returned {result} ({glXMLSeq.errorMsg})')
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function SimpleMapNodes()
+   local xml <close> = obj.new('xml', { statement='<r><n id="A"/><n id="B"/></r>' })
+   local binding = 'let $s := (/r/n[2], /r/n[1], /r/n[2]) return '
+   for _, expr in array<str> {
+      'deep-equal($s ! . ! @id ! string(), ("B", "A", "B"))',
+      'deep-equal($s ! @id/string(), ("B", "A", "B"))',
+      'deep-equal($s ! @id ! name(), ("id", "id", "id"))',
+      'count(/r/n ! (., 1)) eq 4',
+      'deep-equal(/r/n ! (., 1) ! (. instance of node()), (true(), false(), true(), false()))',
+      '(/r/n[2] ! preceding-sibling::*[1] ! string(@id)) eq "A"',
+      'count(/ ! r) eq 1',
+      'count(/r/n except /r/n[1] ! ../n) eq 0',
+      'deep-equal(/r/n[(1 to 2) ! position() = 2 and @id eq "B"] ! string(@id), "B")',
+      'deep-equal((1, 2) ! <n>{.}</n> ! string(), ("1", "2"))'
+   } do
+      local err, result = xml.mtEvaluate(binding .. expr)
+      assert(err is ERR_Okay and result is 'true', f'{expr} returned {result} ({xml.errorMsg})')
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function SimpleMapErrors()
+   for expr, code in pairs({
+      ['! 1'] = 'XPST0003',
+      ['1 !'] = 'XPST0003',
+      ['1 !! 2'] = 'XPST0003',
+      ['1 ! child::x'] = 'XPTY0020',
+      ['(., 1) ! fn:has-children()'] = 'XPTY0004',
+      ['(., 1) ! fn:has-children(.)'] = 'XPTY0004'
+   }) do
+      local err = glXMLSeq.mtEvaluate(expr)
+      assert(err != ERR_Okay and glXMLSeq.errorMsg.find(code) != nil, f'{expr} expected {code}, got {glXMLSeq.errorMsg}')
+   end
+
+   local query <close> = obj.new('xquery', { statement='/* ! (if (@fail) then 1 ! child::x else name())' })
+   local bad <close> = obj.new('xml', { statement='<r fail="yes"/>' })
+   assert(query.mtEvaluate(bad, 0, 0) != ERR_Okay and query.errorMsg.find('XPTY0020') != nil, query.errorMsg)
+   check query.mtEvaluate(glXMLSeq, 0, 0)
+   assert(query.resultString is 'root', 'The failed inner map should restore the outer focus')
+   assert(query.acActivate() != ERR_Okay and query.errorMsg.find('XPDY0002') != nil, 'Expected absent focus')
+end

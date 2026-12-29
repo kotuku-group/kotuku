@@ -88,6 +88,7 @@ std::string canonicalise_qname_value(std::string_view NamespaceURI, std::string_
 // Function conversion and operator argument handling
 bool convert_function_value(XPathEvaluator &Evaluator, XPathVal &Value, std::string_view Declaration,
    const XPathNode *Node);
+std::string document_string_value(extXML *Document, XTag *Root);
 std::string nodeset_item_string(const XPathVal &Value, size_t Index);
 std::string node_set_string_value(const XPathVal &Value, size_t Index);
 xml::schema::SchemaType promoted_numeric_type(xml::schema::SchemaType Left, xml::schema::SchemaType Right);
@@ -101,6 +102,7 @@ std::optional<std::partial_ordering> compare_atomic_values(const XPathVal &Left,
 bool effective_boolean_value(const XPathVal &Value, const XPathContext &Context);
 bool compare_xpath_values(const XPathVal &LeftValue, const XPathVal &RightValue);
 
+bool is_node_item(const XPathVal &Value, size_t Index);
 size_t for_sequence_length(const XPathVal &Value);
 void apply_host_type(const XPathValue &Source, XPathVal &Value);
 bool is_single_integer(const XPathVal &Value);

@@ -92,6 +92,7 @@ constexpr std::array keyword_mappings{
 };
 
 constexpr std::array multi_char_operators{
+   std::pair{ std::string_view("||"), XPathTokenType::CONCAT },
    std::pair{ std::string_view("//"), XPathTokenType::DOUBLE_SLASH },
    std::pair{ std::string_view(".."), XPathTokenType::DOUBLE_DOT },
    std::pair{ std::string_view("::"), XPathTokenType::AXIS_SEPARATOR },
@@ -825,6 +826,7 @@ XPathToken XPathTokeniser::scan_operator()
       case '@': position++; return XPathToken(XPathTokenType::AT, single_char, start, 1);
       case ',': position++; return XPathToken(XPathTokenType::COMMA, single_char, start, 1);
       case ';': position++; return XPathToken(XPathTokenType::SEMICOLON, single_char, start, 1);
+      case '!': position++; return XPathToken(XPathTokenType::BANG, single_char, start, 1);
       case '|': position++; return XPathToken(XPathTokenType::PIPE, single_char, start, 1);
       case '=': position++; return XPathToken(XPathTokenType::EQUALS, single_char, start, 1);
       case '>': position++; return XPathToken(XPathTokenType::GREATER_THAN, single_char, start, 1);

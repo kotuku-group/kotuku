@@ -99,3 +99,147 @@ end
    local err, tagId = xml.mtSearch('//branch[@name="west"]/shelf[@code="B"]/book[text()="Advanced"]')
    assert(err is ERR_Okay, 'Complex descendant traversal should locate the advanced book entry: ' .. mSys.GetErrorMsg(err))
 end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function GeneralPathSteps()
+   local xml <close> = obj.new('xml', { statement='<r><n id="A"/><n id="B"/></r>' })
+   for _, expr in array<str> {
+      '/r/(n except n[1])/@id/string() eq "B"',
+      'deep-equal(/r//n/(position(), last()), (1, 2, 2, 2))',
+      '(/r//n/(position(), last())) instance of xs:integer+',
+      'deep-equal(/r/n/.[@id = "B"]/@id/string(), "B")',
+      'deep-equal(/r/n/3, (3, 3))',
+      'count((<a/>, <!--comment-->)/3) eq 2',
+      'empty(()/error())',
+      'count(/) eq 1',
+      'count(/r/n/..[1]) eq 1',
+      'deep-equal((/, /)/position(), (1, 2))',
+      'count((/, /)/.) eq 1',
+      'count(((/) | /r/n)//n) eq 2',
+      'count(((/) intersect (/))/r) eq 1',
+      'count(((/) except /r)/r) eq 1',
+      'count((document { <a><b/></a> })/a/b/(/)/a) eq 1',
+      'count(/r/n/(@id, ., /)/.) eq 5',
+      'not(/r/n/(position(), last()) instance of text()+)',
+      '/r/n/text { "real" } instance of node()+',
+      '/r/n/text { "real" } instance of text()+',
+      'deep-equal(//position(), (1, 2, 3, 4))',
+      'count(//(n)) eq 2',
+      'deep-equal(/r/n/(count(../n/position()), position()), (2, 1, 2, 2))',
+      'deep-equal(/r/n/<v>{string(@id)}</v>/text()/string(), ("A", "B"))',
+      'deep-equal(/r/n/map {"key":string(@id)}?key, ("A", "B"))',
+      'count(/r/n/(., @id, @id, .)) eq 4',
+      'declare ordering unordered; count(/r/n/(., @id, @id, .)) eq 4',
+      'count(<r a="1" b="2"/>/(@b, ., @a, @b)) eq 3',
+      'deep-equal(<r a="1" b="2"/>/(@b, ., @a, @b)/name(), ("r", "a", "b"))'
+   } do
+      local err, result = xml.mtEvaluate(expr)
+      assert(err is ERR_Okay and result is 'true', f'{expr} returned {result} ({xml.errorMsg})')
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function PathInputOrder()
+   local xml <close> = obj.new('xml', { statement='<r><n id="A"/><n id="B"/></r>' })
+   local binding = 'let $s := (/r/n[2], /r/n[1], /r/n[2]) return '
+   for _, expr in array<str> {
+      'deep-equal($s/./@id/string(), ("A", "B"))',
+      'deep-equal($s/string(@id), ("B", "A", "B"))',
+      '$s/string(@id) instance of xs:string+',
+      'deep-equal($s/(position(), last()), (1, 3, 2, 3, 3, 3))',
+      'deep-equal($s/./position(), (1, 2))',
+      'count(<e/>/$s) eq 2',
+      'count($s/element item { @id }) eq 3'
+   } do
+      local err, result = xml.mtEvaluate(binding .. expr)
+      assert(err is ERR_Okay and result is 'true', f'{expr} returned {result} ({xml.errorMsg})')
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function GeneralPathSearch()
+   local xml <close> = obj.new('xml', { statement='<r><n id="A"/><n id="B"/></r>' })
+   local query <close> = obj.new('xquery', { statement='/r/(n except n[1])/@id' })
+   check query.mtEvaluate(xml, 0, 0)
+   assert(query.resultString is 'B', 'Evaluate should return the selected attribute')
+   local hits = ''
+   check query.mtSearch(xml, function(XML, TagID, Attribute)
+      local err, value = XML.mtGetAttrib(TagID, Attribute)
+      assert(err is ERR_Okay and Attribute is 'id', 'Search should preserve the attribute reference')
+      hits ..= value
+   end, 0, 0)
+   assert(hits is 'B', f'Search returned {hits}')
+
+   query.statement = '/r/n/(position(), last())'
+   local count = 0
+   local err = query.mtSearch(xml, (XML, TagID) => count++, 0, 0)
+   assert((err is ERR_Search or err is ERR_Okay) and count is 0, 'Search exposed temporary atomic storage')
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function ReverseAxisStepOrder()
+   local xml <close> = obj.new('xml', { statement='<r><a/><b/><c/></r>' })
+   local err, result = xml.mtEvaluate('/r/c/preceding-sibling::*[1]/name()')
+   assert(err is ERR_Okay and result is 'b', 'Axis predicate should see the nearest sibling first')
+   err, result = xml.mtEvaluate('/r/c/(preceding-sibling::*)[1]/name()')
+   assert(err is ERR_Okay and result is 'a', 'Filter predicate should see document order')
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function GeneralPathErrors()
+   local xml <close> = obj.new('xml', { statement='<r><n id="A"/><n id="B"/></r>' })
+   for expr, code in pairs({
+      ['/r/n/(., 1)'] = 'XPTY0018',
+      ['/r/n/(1, .)'] = 'XPTY0018',
+      ['/r/n/(if (position() eq 1) then . else data(.))'] = 'XPTY0018',
+      ['(/r/n/(., 1))/.'] = 'XPTY0018',
+      ['/r/n/(if (position() eq 1) then . else 1)/.'] = 'XPTY0019',
+      ['/r/n/(if (position() eq 1) then 1 else .)/.'] = 'XPTY0019',
+      ['/r/n/string()/.'] = 'XPTY0019',
+      ['(/r, 1)/error()'] = 'XPTY0019',
+      ['(1 to 2)/.'] = 'XPTY0019',
+      ['1/n'] = 'XPTY0019',
+      ['<r/>/(/)'] = 'XPDY0050',
+      ['<r><n/></r>/n/(//n)'] = 'XPDY0050',
+      ['(/r, 1) union /r'] = 'XPTY0004',
+      ['/r intersect (1, 2)'] = 'XPTY0004',
+      ['1 except /r'] = 'XPTY0004',
+      ['(1, 2)[child::n]'] = 'XPTY0020',
+      ['//'] = 'XPST0003',
+      ['(<r/>)/'] = 'XPST0003',
+      ['/r//'] = 'XPST0003',
+      ['/r///n'] = 'XPST0003',
+      ['.[/ < 5]'] = 'XPST0003'
+   }) do
+      local err = xml.mtEvaluate(expr)
+      assert(err != ERR_Okay and xml.errorMsg.find(code) != nil, f'{expr} expected {code}, got {xml.errorMsg}')
+   end
+
+   local query <close> = obj.new('xquery', { statement='/r/n/(if (@id = "A") then . else 1)' })
+   assert(query.mtEvaluate(xml, 0, 0) != ERR_Okay and query.errorMsg.find('XPTY0018') != nil, query.errorMsg)
+   local single <close> = obj.new('xml', { statement='<r><n id="A">ok</n></r>' })
+   check query.mtEvaluate(single, 0, 0)
+   assert(query.resultString is 'ok', 'Reusing the query should restore the focus after an error')
+   assert(query.acActivate() != ERR_Okay and query.errorMsg.find('XPDY0002') != nil, 'Expected absent focus')
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function DocumentPathFocus()
+   local xml <close> = obj.new('xml', { statement='<?xml version="1.0"?><bid>23</bid>' })
+   for _, expr in array<str> {
+      'count(.[5 * /]) eq 0',
+      'count(.[5 < /]) eq 1',
+      'count(.[/<a/>]) eq 1',
+      '/string() eq "23"',
+      'let $doc := document {<a>123</a>} return deep-equal($doc[/<a/>]/node(), <a>123</a>)'
+   } do
+      local err, result = xml.mtEvaluate(expr)
+      assert(err is ERR_Okay and result is 'true', f'{expr} returned {result} ({xml.errorMsg})')
+   end
+end

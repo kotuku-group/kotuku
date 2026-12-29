@@ -13,6 +13,51 @@ end
 
 -----------------------------------------------------------------------------------------------------------------------
 
+@Test function StringConcatenation()
+   for expr, expected in pairs({
+      ['12 || 34 - 50'] = '12-16',
+      ['"1234" eq 12 || 34'] = 'true',
+      ['(() || ()) instance of xs:string and (() || ()) eq ""'] = 'true',
+      ['() || "abc" || ()'] = 'abc',
+      ['1 instance of xs:integer || 2 cast as xs:string'] = 'true2',
+      ['"a"||(: || :) "b" || "||"'] = 'ab||',
+      ['<n>||</n> || <n>{"a" || "b"}</n>'] = '||ab',
+      ['(/root/part[1] | /root/part[1]) || /root/part[2] || (1 != 2)'] = 'abtrue',
+      ['"base=" || /root/@base'] = 'base=http://example.com/docs/start.xml',
+      ['declare default function namespace "urn:test"; declare function concat($a,$b) { "wrong" }; "a"||"b"'] = 'ab'
+   }) do
+      local err, result = glTestXML.mtEvaluate(expr)
+      assert(err is ERR_Okay and result is expected, f'{expr} returned {result} ({glTestXML.errorMsg})')
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function LongConcatenation()
+   local expr = string.rep('"a" || ', 540) .. '"b"'
+   local err, result = glTestXML.mtEvaluate(expr)
+   assert(err is ERR_Okay and result is string.rep('a', 540) .. 'b', 'Long chains should preserve every operand')
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function ConcatenationErrors()
+   for expr, code in pairs({
+      ['(1, 2) || "x"'] = 'XPTY0004',
+      ['"x" || /root/part'] = 'XPTY0004',
+      ['"x" || (1, 2) || "y"'] = 'XPTY0004',
+      ['1 to 2 || "x"'] = 'XPTY0004',
+      ['|| "x"'] = 'XPST0003',
+      ['"x" ||'] = 'XPST0003',
+      ['"x" || || "y"'] = 'XPST0003'
+   }) do
+      local err = glTestXML.mtEvaluate(expr)
+      assert(err != ERR_Okay and glTestXML.errorMsg.find(code) != nil, f'{expr} expected {code}, got {glTestXML.errorMsg}')
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
 @Test function CodepointConversions()
    xml = glTestXML
 

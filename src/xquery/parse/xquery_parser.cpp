@@ -18,10 +18,12 @@
       BinaryOperationKind kind;
    };
 
-   static constexpr std::array<BinaryOperatorMapping, 28> mappings = {{
+   static constexpr std::array<BinaryOperatorMapping, 30> mappings = {{
       {"and", BinaryOperationKind::AND},
       {"or", BinaryOperationKind::OR},
       {"|", BinaryOperationKind::UNION},
+      {"||", BinaryOperationKind::CONCAT},
+      {"!", BinaryOperationKind::SIMPLE_MAP},
       {"intersect", BinaryOperationKind::INTERSECT},
       {"except", BinaryOperationKind::EXCEPT},
       {",", BinaryOperationKind::COMMA},
@@ -387,16 +389,6 @@ CompiledXQuery XPathParser::parse(TokenBlock TokenList, const std::shared_ptr<XQ
    if (expression->type IS XQueryNodeType::LOCATION_PATH) {
       result.expression = std::move(expression);
       return result;
-   }
-
-   if (expression->type IS XQueryNodeType::PATH) {
-      if (expression->child_count() IS 1) {
-         auto child = std::move(expression->children[0]);
-          if (child and (child->type IS XQueryNodeType::LOCATION_PATH)) {
-             result.expression = std::move(child);
-             return result;
-          }
-      }
    }
 
    auto root = std::make_unique<XPathNode>(XQueryNodeType::EXPRESSION);
@@ -1592,54 +1584,7 @@ std::unique_ptr<XPathNode> XPathParser::create_unary_op(const XPathToken &Op, st
 }
 
 //********************************************************************************************************************
-// Parses location path expressions handling both absolute (starting with / or //) and relative paths, collecting
-// individual steps separated by path separators.
-
-std::unique_ptr<XPathNode> XPathParser::parse_location_path()
-{
-   auto path = std::make_unique<XPathNode>(XQueryNodeType::LOCATION_PATH);
-
-   if (match(XPathTokenType::SLASH)) {
-      path->add_child(std::make_unique<XPathNode>(XQueryNodeType::ROOT, "/"));
-      if (check(XPathTokenType::LESS_THAN)) {
-         report_error("XPST0003: Parenthesise a lone '/' before '<'");
-         return nullptr;
-      }
-      if (not is_step_start_token(peek().type)) return path;
-   }
-   else if (match(XPathTokenType::DOUBLE_SLASH)) {
-      path->add_child(std::make_unique<XPathNode>(XQueryNodeType::ROOT, "//"));
-   }
-
-   while (true) {
-      if (not is_step_start_token(peek().type)) {
-         report_error("XPST0003: Expected a path step after '/' or '//'");
-         return nullptr;
-      }
-
-      auto step = parse_step();
-      if (not step) return nullptr;
-      path->add_child(std::move(step));
-
-      if (match(XPathTokenType::SLASH)) continue;
-
-      if (match(XPathTokenType::DOUBLE_SLASH)) {
-         auto descendant_step = std::make_unique<XPathNode>(XQueryNodeType::STEP);
-         descendant_step->add_child(std::make_unique<XPathNode>(XQueryNodeType::AXIS_SPECIFIER, "descendant-or-self"));
-         descendant_step->add_child(std::make_unique<XPathNode>(XQueryNodeType::NODE_TYPE_TEST, "node"));
-         path->add_child(std::move(descendant_step));
-         continue;
-      }
-
-      break;
-   }
-
-   return path;
-}
-
-//********************************************************************************************************************
-// Parses a single location path step, including abbreviated steps (. and ..), axis specifiers, node tests,
-// and predicates attached to the step.
+// Parse the axis and node test. The caller attaches predicates in axis order.
 
 std::unique_ptr<XPathNode> XPathParser::parse_step()
 {
@@ -1692,13 +1637,6 @@ std::unique_ptr<XPathNode> XPathParser::parse_step()
       return nullptr;
    }
    step->add_child(std::move(node_test));
-
-   while (check(XPathTokenType::LBRACKET)) {
-      auto predicate = parse_predicate();
-      if (not predicate) return nullptr;
-      step->add_child(std::move(predicate));
-   }
-
    return step;
 }
 
@@ -2397,7 +2335,7 @@ std::unique_ptr<XPathNode> XPathParser::parse_and_expr()
 
 std::unique_ptr<XPathNode> XPathParser::parse_comparison_expr()
 {
-   auto left = parse_instance_of_expr();
+   auto left = parse_concat_expr();
    if (not left) return nullptr;
 
    using Token = XPathTokenType;
@@ -2407,9 +2345,23 @@ std::unique_ptr<XPathNode> XPathParser::parse_comparison_expr()
        check(Token::GE) or check(Token::NODE_BEFORE) or check(Token::NODE_AFTER) or check_keyword("is")) {
       const auto &op = peek();
       advance();
-      return create_binary_op(std::move(left), op, parse_instance_of_expr());
+      return create_binary_op(std::move(left), op, parse_concat_expr());
    }
 
+   return left;
+}
+
+//********************************************************************************************************************
+// Concatenation associates to the left and binds between comparisons and ranges.
+
+std::unique_ptr<XPathNode> XPathParser::parse_concat_expr()
+{
+   auto left = parse_instance_of_expr();
+   while (left and match(XPathTokenType::CONCAT)) {
+      const auto &op = previous();
+      auto right = parse_instance_of_expr();
+      left = create_binary_op(std::move(left), op, std::move(right));
+   }
    return left;
 }
 
@@ -2595,12 +2547,12 @@ std::unique_ptr<XPathNode> XPathParser::parse_unary_expr()
 // Parses set intersection and exception expressions using 'intersect' and 'except' operators.
 
 std::unique_ptr<XPathNode> XPathParser::parse_intersect_expr() {
-   auto left = parse_path_expr();
+   auto left = parse_simple_map_expr();
    if (not left) return nullptr;
 
    while (match_keyword("intersect") or match_keyword("except")) {
       const auto &op = previous();
-      auto right = parse_path_expr();
+      auto right = parse_simple_map_expr();
       if (not right) {
          report_error("XPST0003: Expected expression after set operator");
          return nullptr;
@@ -2638,61 +2590,122 @@ std::unique_ptr<XPathNode> XPathParser::parse_union_expr()
 }
 
 //********************************************************************************************************************
-// Parses path expressions, distinguishing between location paths and filter expressions by examining token patterns.
+// A map operand is an entire path. Unary signs and set operators apply outside the map chain.
 
-std::unique_ptr<XPathNode> XPathParser::parse_path_expr()
+std::unique_ptr<XPathNode> XPathParser::parse_simple_map_expr()
 {
-   bool looks_like_path = false;
-
-   if (check(XPathTokenType::SLASH) or check(XPathTokenType::DOUBLE_SLASH)) looks_like_path = true;
-   else if (is_step_start_token(peek().type)) {
-      looks_like_path = true;
-
-      if (is_function_call_ahead(current_token)) {
-         looks_like_path = kind_test_ahead() or
-            ((tokens[current_token + 1].type IS XPathTokenType::LPAREN) and is_simple_node_test(peek().text));
-      }
-      else if (is_identifier_token(peek())) {
-         if (computed_constructor_type(peek())) {
-            size_t lookahead = current_token + 1;
-            if ((lookahead < tokens.size()) and is_identifier_token(tokens[lookahead])) {
-               lookahead++;
-               if ((lookahead + 1 < tokens.size()) and (tokens[lookahead].type IS XPathTokenType::COLON) and
-                   is_identifier_token(tokens[lookahead + 1])) lookahead += 2;
-            }
-
-            if (lookahead < tokens.size()) {
-               auto next_type = tokens[lookahead].type;
-               if ((next_type IS XPathTokenType::LBRACE) or (next_type IS XPathTokenType::STRING)) {
-                  looks_like_path = false;
-               }
-            }
-         }
-      }
+   auto left = parse_path_expr();
+   while (left and match(XPathTokenType::BANG)) {
+      const auto &op = previous();
+      auto right = parse_path_expr();
+      left = create_binary_op(std::move(left), op, std::move(right));
    }
-
-   if (looks_like_path) {
-      auto location = parse_location_path();
-      if (not location) return nullptr;
-
-      auto path_node = std::make_unique<XPathNode>(XQueryNodeType::PATH);
-      path_node->add_child(std::move(location));
-      return path_node;
-   }
-
-   return parse_filter_expr();
+   return left;
 }
 
 //********************************************************************************************************************
-// Parses filter expressions consisting of a primary expression optionally followed by predicates and path
-// continuations using / or // operators.
+// Collect an axis prefix as a LOCATION_PATH so searches can still stream it. A general step closes that
+// prefix. Each subsequent child of PATH represents one application of the slash operator.
+
+std::unique_ptr<XPathNode> XPathParser::parse_path_expr()
+{
+   std::unique_ptr<XPathNode> base;
+   std::unique_ptr<XPathNode> path;
+   bool axis_prefix = true;
+   bool lone_slash = match(XPathTokenType::SLASH);
+   if (lone_slash or match(XPathTokenType::DOUBLE_SLASH)) {
+      base = std::make_unique<XPathNode>(XQueryNodeType::LOCATION_PATH);
+      base->add_child(std::make_unique<XPathNode>(XQueryNodeType::ROOT, lone_slash ? "/" : "//"));
+      if (lone_slash and check(XPathTokenType::LESS_THAN)) {
+         report_error("XPST0003: Parenthesise a lone '/' before '<'");
+         return nullptr;
+      }
+   }
+
+   auto append_step = [&](std::unique_ptr<XPathNode> Step) {
+      if (axis_prefix and (Step->type IS XQueryNodeType::STEP)) {
+         if (not base) base = std::make_unique<XPathNode>(XQueryNodeType::LOCATION_PATH);
+         base->add_child(std::move(Step));
+         return;
+      }
+
+      axis_prefix = false;
+      if (not base and not path) base = std::move(Step);
+      else {
+         if (not path) {
+            path = std::make_unique<XPathNode>(XQueryNodeType::PATH);
+            path->add_child(std::move(base));
+         }
+         path->add_child(std::move(Step));
+      }
+   };
+
+   while (true) {
+      auto start = current_token;
+      auto step = parse_step_expr();
+      if (not step) {
+         if (lone_slash and (current_token IS start) and not has_errors()) return base;
+         if ((base or path) and not has_errors()) report_error("XPST0003: Expected a path step after '/' or '//'");
+         return nullptr;
+      }
+      append_step(std::move(step));
+      lone_slash = false;
+      if (match(XPathTokenType::SLASH)) continue;
+      if (not match(XPathTokenType::DOUBLE_SLASH)) break;
+
+      auto descendant = std::make_unique<XPathNode>(XQueryNodeType::STEP);
+      descendant->add_child(std::make_unique<XPathNode>(XQueryNodeType::AXIS_SPECIFIER, "descendant-or-self"));
+      descendant->add_child(std::make_unique<XPathNode>(XQueryNodeType::NODE_TYPE_TEST, "node"));
+      append_step(std::move(descendant));
+   }
+
+   if (path) return path;
+   return base;
+}
+
+//********************************************************************************************************************
+// Decide between an axis step and a postfix expression without consuming the next path separator.
+
+std::unique_ptr<XPathNode> XPathParser::parse_step_expr()
+{
+   if (check(XPathTokenType::DOT) and (current_token + 1 < tokens.size())) {
+      auto next = tokens[current_token + 1].type;
+      if ((next IS XPathTokenType::LBRACKET) or (next IS XPathTokenType::LOOKUP)) return parse_filter_expr();
+   }
+
+   if (not is_step_start_token(peek().type)) return parse_filter_expr();
+
+   if (is_function_call_ahead(current_token)) {
+      bool simple_test = (tokens[current_token + 1].type IS XPathTokenType::LPAREN) and
+         is_simple_node_test(peek().text);
+      if (not simple_test and not kind_test_ahead()) return parse_filter_expr();
+   }
+   else if (computed_constructor_type(peek())) {
+      size_t next = current_token + 1;
+      if ((next < tokens.size()) and is_identifier_token(tokens[next])) next += has_qname_suffix(next) ? 3 : 1;
+      if (next < tokens.size()) {
+         auto type = tokens[next].type;
+         if ((type IS XPathTokenType::LBRACE) or (type IS XPathTokenType::STRING)) return parse_filter_expr();
+      }
+   }
+
+   auto step = parse_step();
+   if (not step) return nullptr;
+   while (check(XPathTokenType::LBRACKET)) {
+      auto predicate = parse_predicate();
+      if (not predicate) return nullptr;
+      step->add_child(std::move(predicate));
+   }
+   return step;
+}
+
+//********************************************************************************************************************
+// Postfix predicates and lookups apply to the primary expression alone.
 
 std::unique_ptr<XPathNode> XPathParser::parse_filter_expr()
 {
-   auto primary = parse_primary_expr();
-   if (not primary) return nullptr;
-
-   std::unique_ptr<XPathNode> current = std::move(primary);
+   auto current = parse_primary_expr();
+   if (not current) return nullptr;
 
    bool has_predicate = false;
    XPathNode *predicate_node = nullptr;
@@ -2723,41 +2736,6 @@ std::unique_ptr<XPathNode> XPathParser::parse_filter_expr()
       }
 
       break;
-   }
-
-   while (true) {
-      XPathTokenType slash_type = XPathTokenType::UNKNOWN;
-
-      if (match(XPathTokenType::SLASH)) slash_type = XPathTokenType::SLASH;
-      else if (match(XPathTokenType::DOUBLE_SLASH)) slash_type = XPathTokenType::DOUBLE_SLASH;
-
-      if (slash_type IS XPathTokenType::UNKNOWN) break;
-
-      if (check(XPathTokenType::SLASH) or check(XPathTokenType::DOUBLE_SLASH)) {
-         report_error("XPST0003: Unexpected path separator");
-         return nullptr;
-      }
-
-      auto relative = parse_location_path();
-      if (not relative) return nullptr;
-
-      auto path_node = std::make_unique<XPathNode>(XQueryNodeType::PATH);
-      path_node->add_child(std::move(current));
-
-      if (slash_type IS XPathTokenType::DOUBLE_SLASH) {
-         auto descendant_step = std::make_unique<XPathNode>(XQueryNodeType::STEP);
-         descendant_step->add_child(std::make_unique<XPathNode>(XQueryNodeType::AXIS_SPECIFIER, "descendant-or-self"));
-         descendant_step->add_child(std::make_unique<XPathNode>(XQueryNodeType::NODE_TYPE_TEST, "node"));
-         path_node->add_child(std::move(descendant_step));
-      }
-
-      for (auto &child : relative->children) {
-         if (child and (child->type IS XQueryNodeType::STEP)) {
-            path_node->add_child(std::move(child));
-         }
-      }
-
-      current = std::move(path_node);
    }
 
    return current;
@@ -3057,6 +3035,12 @@ std::unique_ptr<XPathNode> XPathParser::parse_quantified_expr()
 
 std::unique_ptr<XPathNode> XPathParser::parse_primary_expr()
 {
+   if (check(XPathTokenType::DOT)) {
+      auto focus = std::make_unique<XPathNode>(XQueryNodeType::LOCATION_PATH);
+      focus->add_child(parse_step());
+      return focus;
+   }
+
    if (match(XPathTokenType::LPAREN)) {
       // Check for empty sequence ()
       if (check(XPathTokenType::RPAREN)) {
