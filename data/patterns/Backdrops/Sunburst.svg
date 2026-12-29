@@ -1,0 +1,1063 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2026-12-29 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="100%" height="100%">
+  <title>Sunburst</title>
+  <desc>Configurable sunburst backdrop with straight, spun, flared, petalled or wavy rays, radial, linear, conic and
+    faceted fills, tapered or dashed radial lines, concentric rings, colour maps, motion blur and turbulent warp.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Rays">
+        <xvg:param name="rays" type="int" default="16" min="3" max="120" step="1" clamp="true" label="Rays"
+          desc="Number of rays radiating from the centre."/>
+        <xvg:param name="rayWidth" type="number" default="0.5" min="0.02" max="1" step="0.02" clamp="true"
+          label="Ray Width" desc="Share of each sector filled by a ray.  1 fills the whole circle without gaps."/>
+        <xvg:param name="alternateWidth" type="number" default="1" min="0" max="1" step="0.05" clamp="true"
+          label="Alternate Width" desc="Width of every other ray relative to the rest.  0 hides them."/>
+        <xvg:param name="alternateLength" type="number" default="1" min="0.1" max="1" step="0.05" clamp="true"
+          label="Alternate Length" desc="Reach of every other ray relative to the rest."/>
+        <xvg:param name="rayShape" default="wedge" label="Ray Shape">
+          <xvg:option value="wedge" label="Wedge (classic)"/>
+          <xvg:option value="beam" label="Beam (parallel)"/>
+          <xvg:option value="needle" label="Needle (pointed)"/>
+          <xvg:option value="flare" label="Flare (concave)"/>
+          <xvg:option value="petal" label="Petal (bowed)"/>
+        </xvg:param>
+        <xvg:param name="rotation" type="number" default="0" min="-180" max="180" step="1" label="Rotation"
+          desc="Turns the sunburst around its centre, in degrees."/>
+        <xvg:param name="centreX" type="number" default="0.5" min="-0.5" max="1.5" step="0.02" clamp="true"
+          label="Centre X" desc="Horizontal position of the origin across the backdrop."/>
+        <xvg:param name="centreY" type="number" default="0.5" min="-0.5" max="1.5" step="0.02" clamp="true"
+          label="Centre Y" desc="Vertical position of the origin.  1 places it on the lower edge."/>
+        <xvg:param name="innerRadius" type="number" default="0" min="0" max="0.6" step="0.01" clamp="true"
+          label="Inner Radius" desc="Clear space around the origin before the rays begin."/>
+        <xvg:param name="outerRadius" type="number" default="1" min="0.2" max="1.5" step="0.02" clamp="true"
+          label="Outer Radius" desc="Reach of the rays.  1 covers the corners; lower values crop to a starburst."/>
+        <xvg:param name="stretch" type="number" default="1" min="0.3" max="3" step="0.05" clamp="true" label="Stretch"
+          desc="Stretches the sunburst vertically, or horizontally below 1."/>
+      </xvg:group>
+
+      <xvg:group label="Spin &amp; Distortion">
+        <xvg:param name="spin" type="number" default="0" min="-540" max="540" step="5" clamp="true" label="Spin"
+          desc="Twists the rays into a spiral from centre to edge, in degrees."/>
+        <xvg:param name="spinCurve" default="linear" label="Spin Curve"
+          desc="How the twist builds along each ray.">
+          <xvg:option value="linear" label="Linear (even swirl)"/>
+          <xvg:option value="outward" label="Outward (late curl)"/>
+          <xvg:option value="inward" label="Inward (tight vortex)"/>
+          <xvg:option value="sCurve" label="S-Curve (eased)"/>
+        </xvg:param>
+        <xvg:param name="wave" type="number" default="0" min="0" max="1" step="0.02" clamp="true" label="Wave"
+          desc="Bends the rays into ripples along their length."/>
+        <xvg:param name="waveFrequency" type="number" default="3" min="0.5" max="16" step="0.5" clamp="true"
+          label="Wave Cycles" desc="Number of ripples along each ray."/>
+        <xvg:param name="waveStyle" default="sway" label="Wave Style">
+          <xvg:option value="sway" label="Sway (parallel)"/>
+          <xvg:option value="pulse" label="Pulse (pinch &amp; swell)"/>
+          <xvg:option value="alternate" label="Alternate (opposed)"/>
+        </xvg:param>
+        <xvg:param name="distortion" type="number" default="0" min="0" max="1" step="0.02" clamp="true"
+          label="Warp Distortion" desc="Turbulent displacement across the whole backdrop."/>
+        <xvg:param name="distortionScale" type="number" default="3" min="0.5" max="16" step="0.5" clamp="true"
+          label="Warp Detail" desc="Low values give broad liquid waves; high values give fine heat haze."/>
+        <xvg:param name="distortionOctaves" type="int" default="3" min="1" max="5" step="1" clamp="true"
+          label="Warp Roughness" desc="Smooth waves at 1, crinkled turbulence at 5."/>
+        <xvg:param name="radialBlur" type="number" default="0" min="0" max="1" step="0.02" clamp="true"
+          label="Motion Blur" desc="Streaks the sunburst along its rays or around its centre."/>
+        <xvg:param name="blurMode" default="zoom" label="Blur Mode">
+          <xvg:option value="zoom" label="Zoom (light shafts)"/>
+          <xvg:option value="spin" label="Spin (rotational)"/>
+        </xvg:param>
+        <xvg:param name="jitter" type="number" default="0" min="0" max="1" step="0.02" clamp="true"
+          label="Irregularity" desc="Varies ray angles, widths and lengths for a hand-cut or starburst look."/>
+        <xvg:param name="seed" type="int" default="1" min="0" max="9999" step="1" label="Seed"/>
+      </xvg:group>
+
+      <xvg:group label="Fills &amp; Gradients">
+        <xvg:param name="fillStyle" default="radial" label="Ray Fill">
+          <xvg:option value="radial" label="Radial Gradient"/>
+          <xvg:option value="solid" label="Solid"/>
+          <xvg:option value="linear" label="Linear Gradient"/>
+          <xvg:option value="conic" label="Conic Gradient"/>
+          <xvg:option value="faceted" label="Faceted (pleated)"/>
+          <xvg:option value="none" label="None (lines only)"/>
+        </xvg:param>
+        <xvg:param name="scheme" default="plain" label="Ray Scheme">
+          <xvg:option value="plain" label="Plain (one colour)"/>
+          <xvg:option value="alternate" label="Alternate (two colours)"/>
+          <xvg:option value="cycle" label="Cycle (three colours)"/>
+          <xvg:option value="fade" label="Sweep (blend around)"/>
+          <xvg:option value="spectrum" label="Spectrum (rainbow)"/>
+          <xvg:option value="mixed" label="Mixed (random)"/>
+        </xvg:param>
+        <xvg:param name="colourMap" default="custom" label="Colour Map"
+          desc="Uses a preset palette for radial, linear and conic ray gradients.">
+          <xvg:option value="custom" label="Custom Colours"/>
+          <xvg:option value="inferno" label="Inferno"/>
+          <xvg:option value="flare" label="Flare"/>
+          <xvg:option value="plasma" label="Plasma"/>
+          <xvg:option value="magma" label="Magma"/>
+          <xvg:option value="rocket" label="Rocket"/>
+          <xvg:option value="viridis" label="Viridis"/>
+          <xvg:option value="crest" label="Crest"/>
+          <xvg:option value="mako" label="Mako"/>
+          <xvg:option value="icefire" label="Icefire"/>
+        </xvg:param>
+        <xvg:param name="groundStyle" default="radial" label="Ground Fill">
+          <xvg:option value="radial" label="Radial Gradient"/>
+          <xvg:option value="solid" label="Solid"/>
+          <xvg:option value="linear" label="Linear Gradient"/>
+          <xvg:option value="conic" label="Conic Gradient"/>
+          <xvg:option value="clear" label="Transparent"/>
+        </xvg:param>
+        <xvg:param name="gradientAngle" type="number" default="90" min="-180" max="180" step="5"
+          label="Gradient Angle" desc="Direction of linear gradients, in degrees.  90 runs top to bottom."/>
+        <xvg:param name="gradientMid" type="number" default="0.5" min="0.05" max="0.95" step="0.05" clamp="true"
+          label="Gradient Balance" desc="Midpoint position of custom radial and linear gradients."/>
+        <xvg:param name="interpolation" default="oklab" label="Colour Mixing">
+          <xvg:option value="oklab" label="OKLab (smooth)"/>
+          <xvg:option value="oklch" label="OKLCH (vivid)"/>
+          <xvg:option value="pigment" label="Pigment (painterly)"/>
+          <xvg:option value="sRGB" label="sRGB (standard)"/>
+        </xvg:param>
+        <xvg:param name="easing" default="linear" label="Gradient Easing">
+          <xvg:option value="linear" label="Linear"/>
+          <xvg:option value="in" label="Ease In"/>
+          <xvg:option value="out" label="Ease Out"/>
+          <xvg:option value="inOut" label="Ease In-Out"/>
+          <xvg:option value="cubicOut" label="Cubic Out"/>
+          <xvg:option value="circleOut" label="Circle Out"/>
+        </xvg:param>
+        <xvg:param name="colourBands" type="int" default="0" min="0" max="32" step="1" clamp="true"
+          label="Gradient Bands" desc="Steps gradients into flat colour rings.  0 keeps smooth ramps."/>
+        <xvg:param name="rayOpacity" type="number" default="1" min="0" max="1" step="0.05" clamp="true"
+          label="Ray Opacity"/>
+        <xvg:param name="rayFadeOut" type="number" default="0" min="0" max="1" step="0.05" clamp="true"
+          label="Outer Fade" desc="Fades ray fills smoothly to transparent towards the outer edge."/>
+        <xvg:param name="rayFadeIn" type="number" default="0" min="0" max="1" step="0.05" clamp="true"
+          label="Inner Fade" desc="Fades ray fills smoothly to transparent towards the centre."/>
+        <xvg:param name="facetStrength" type="number" default="0.35" min="-1" max="1" step="0.05" clamp="true"
+          label="Facet Contrast" desc="Light and shadow contrast on pleated rays.  Below 0 flips the lighting."/>
+      </xvg:group>
+
+      <xvg:group label="Lines">
+        <xvg:param name="lineStyle" default="edges" label="Line Placement">
+          <xvg:option value="none" label="None"/>
+          <xvg:option value="edges" label="Ray Edges"/>
+          <xvg:option value="centre" label="Ray Centres"/>
+          <xvg:option value="between" label="Between Rays"/>
+          <xvg:option value="edgesAndCentre" label="Edges &amp; Centres"/>
+          <xvg:option value="edgesAndBetween" label="Edges &amp; Gaps"/>
+          <xvg:option value="double" label="Double Edges (inset)"/>
+        </xvg:param>
+        <xvg:param name="lineWidth" type="number" default="1.75" min="0" max="24" step="0.25" clamp="true"
+          label="Line Width"/>
+        <xvg:param name="lineTaper" type="number" default="0" min="-1" max="1" step="0.05" clamp="true"
+          label="Line Taper" desc="Above 0 narrows lines towards the centre; below 0 tapers them to outer tips."/>
+        <xvg:param name="lineFill" default="radial" label="Line Fill">
+          <xvg:option value="solid" label="Solid"/>
+          <xvg:option value="radial" label="Radial Gradient"/>
+          <xvg:option value="linear" label="Linear Gradient"/>
+          <xvg:option value="rayMatch" label="Match Rays"/>
+        </xvg:param>
+        <xvg:param name="lineFade" type="number" default="0" min="-1" max="1" step="0.05" clamp="true"
+          label="Line Fade" desc="Above 0 fades lines out towards the edge; below 0 fades them near the centre."/>
+        <xvg:param name="lineInset" type="number" default="0.18" min="0.04" max="0.45" step="0.02" clamp="true"
+          label="Double Line Inset" desc="Position of the inner pinstripe inside each ray for Double Edges."/>
+        <xvg:param name="alternateLineScale" type="number" default="1" min="0" max="1" step="0.05" clamp="true"
+          label="Alternate Line Scale" desc="Weight of every other ray's lines relative to the rest."/>
+        <xvg:param name="dashes" type="number" default="0" min="0" max="80" step="0.5" clamp="true" label="Dashes"
+          desc="Length of one dash and its gap.  0 draws solid lines."/>
+        <xvg:param name="dashFill" type="number" default="0.65" min="0" max="1" step="0.05" clamp="true"
+          label="Dash Fill" desc="Share of the dash cycle taken by the stitch.  0 draws dots."/>
+        <xvg:param name="rings" type="int" default="0" min="0" max="24" step="1" clamp="true"
+          label="Concentric Rings" desc="Number of concentric rings overlaid around the centre."/>
+        <xvg:param name="ringWidth" type="number" default="1.5" min="0.25" max="16" step="0.25" clamp="true"
+          label="Ring Width"/>
+        <xvg:param name="ringSpread" type="number" default="0" min="-1" max="1" step="0.05" clamp="true"
+          label="Ring Spread" desc="Crowds rings towards the centre, or towards the edge below 0."/>
+      </xvg:group>
+
+      <xvg:group label="Colours">
+        <xvg:param name="ground" type="colour" default="#243447" label="Ground Inner"/>
+        <xvg:param name="groundOuter" type="colour" default="#111924" label="Ground Outer"/>
+        <xvg:param name="rayColour" type="colour" default="#374c68" label="Rays"/>
+        <xvg:param name="rayOuter" type="colour" default="#1b2838" label="Rays Outer"/>
+        <xvg:param name="secondary" type="colour" default="#b89454" label="Second Rays"/>
+        <xvg:param name="tertiary" type="colour" default="#c96f43" label="Third Rays"/>
+        <xvg:param name="lineColour" type="colour" default="none" label="Lines"/>
+        <xvg:param name="lineOuter" type="colour" default="none" label="Lines Outer"/>
+      </xvg:group>
+
+      <xvg:group label="Atmosphere">
+        <xvg:param name="glow" type="number" default="0" min="0" max="1" step="0.05" clamp="true"
+          label="Core Glow" desc="Soft radial light bloom centred on the origin."/>
+        <xvg:param name="glowSize" type="number" default="0.45" min="0.05" max="1.5" step="0.05" clamp="true"
+          label="Glow Size" desc="Radius of the core glow relative to the backdrop."/>
+        <xvg:param name="glowColour" type="colour" default="#f3d999" label="Glow Colour"/>
+        <xvg:param name="vignette" type="number" default="0" min="0" max="1" step="0.05" clamp="true"
+          label="Vignette" desc="Darkens the outer edges of the backdrop."/>
+        <xvg:param name="vignetteColour" type="colour" default="#070b12" label="Vignette Colour"/>
+      </xvg:group>
+    </xvg:params>
+
+    <xvg:prolog><![CDATA[
+      declare namespace math = "http://www.w3.org/2005/xpath-functions/math";
+
+      declare function local:tidy($n) { round($n * 100) div 100 };
+
+      declare function local:tidy4($n) { round($n * 10000) div 10000 };
+
+      declare function local:of($list, $n) { subsequence($list, $n, 1) };
+
+      declare function local:random($n) {
+        let $value := math:sin($n * 12.9898) * 43758.5453
+        return $value - floor($value)
+      };
+
+      (: Shared gradient extension attributes: interpolation, easing and optional banding resolution. :)
+
+      declare function local:gradAttrs($useMap) {
+        (
+          if ($useMap) then attribute href { concat('url(#cmap:', $colourMap, ')') }
+          else attribute color-interpolation { $interpAttr },
+          if ($easing != 'linear') then attribute easing { $easing } else (),
+          if ($colourBands > 0) then attribute resolution { $bandResolution } else ()
+        )
+      };
+
+      (: Two-colour ramp with an adjustable midpoint balance. :)
+
+      declare function local:twoStops($c0, $c1) {
+        let $mid := (xvg:mix-colour($c0, $c1, 0.5), $c0)[1]
+        return (
+          <stop offset="0" stop-color="{$c0}"/>,
+          if ($gradientMid != 0.5) then <stop offset="{$gradientMid}" stop-color="{$mid}"/> else (),
+          <stop offset="1" stop-color="{$c1}"/>
+        )
+      };
+
+      (: Palette lookup for ray $i according to the active scheme. :)
+
+      declare function local:spectrum($t) {
+        let $palette := ('#e4572e', '#f3a712', '#52b768', '#2c8fa3', '#5c66e0', '#cf4f94'),
+          $s := ($t - floor($t)) * 6,
+          $idx := xs:integer(floor($s)),
+          $f := $s - $idx,
+          $a := local:of($palette, ($idx mod 6) + 1),
+          $b := local:of($palette, (($idx + 1) mod 6) + 1)
+        return (xvg:mix-colour($a, $b, $f), $a)[1]
+      };
+
+      declare function local:rayColour($i) {
+        if ($scheme = 'plain') then $rayColour
+        else if ($scheme = 'alternate') then if ($i mod 2 = 0) then $rayColour else $secondary
+        else if ($scheme = 'cycle') then local:of(($rayColour, $secondary, $tertiary), ($i mod 3) + 1)
+        else if ($scheme = 'mixed') then
+          let $pick := xs:integer(floor(local:random($seed * 1.93 + $i * 7.13) * 3))
+          return local:of(($rayColour, $secondary, $tertiary), ($pick mod 3) + 1)
+        else if ($scheme = 'spectrum') then local:spectrum($i div $rays)
+        else
+          let $t := ($i div $rays) * 3
+          return if ($t < 1) then (xvg:mix-colour($rayColour, $secondary, $t), $rayColour)[1]
+            else if ($t < 2) then (xvg:mix-colour($secondary, $tertiary, $t - 1), $secondary)[1]
+            else (xvg:mix-colour($tertiary, $rayColour, $t - 2), $tertiary)[1]
+      };
+
+      (: Per-ray geometry parameters: base centre angle, half angular width and outer reach. :)
+
+      declare function local:rayAngle($i) {
+        if ($jitter > 0) then
+          $rotRad + $i * $sector + (local:random($seed * 2.71 + $i * 5.37) - 0.5) * 0.52 * $jitter * $sector
+        else $rotRad + $i * $sector
+      };
+
+      declare function local:rayHalf($i) {
+        let $alt := if ($i mod 2 = 1) then $alternateWidth else 1
+        return if ($alt <= 0) then 0
+          else if ($jitter > 0) then
+            0.5 * $sector * xvg:clamp($rayWidth * $alt * (1 + (local:random($seed * 3.47 + $i * 9.11) - 0.5)
+              * 0.7 * $jitter), 0.005, 1)
+          else 0.5 * $sector * xvg:clamp($rayWidth * $alt, 0.005, 1)
+      };
+
+      declare function local:rayReach($i) {
+        let $alt := if ($i mod 2 = 1) then $alternateLength else 1
+        return if ($jitter > 0) then
+            $rMin + ($rEnd - $rMin) * xvg:clamp($alt * (1 - 0.45 * $jitter
+              * local:random($seed * 4.19 + $i * 3.83)), 0.08, 1)
+          else $rMin + ($rEnd - $rMin) * $alt
+      };
+
+      (: Twist at radial fraction $u, and its first and second derivatives by $u. :)
+
+      declare function local:twist($u) {
+        if ($spin = 0) then 0
+        else if ($spinCurve = 'outward') then $spinRad * $u * $u
+        else if ($spinCurve = 'inward') then $spinRad * math:sqrt($u)
+        else if ($spinCurve = 'sCurve') then
+          if ($u < 1) then $spinRad * $u * $u * (3 - 2 * $u) else $spinRad * $u
+        else $spinRad * $u
+      };
+
+      declare function local:twistRate($u) {
+        if ($spin = 0) then 0
+        else if ($spinCurve = 'outward') then 2 * $spinRad * $u
+        else if ($spinCurve = 'inward') then 0.5 * $spinRad div math:sqrt(max(($u, 0.0001)))
+        else if ($spinCurve = 'sCurve') then
+          if ($u < 1) then 6 * $spinRad * $u * (1 - $u) else $spinRad
+        else $spinRad
+      };
+
+      declare function local:twistBend($u) {
+        if ($spin = 0) then 0
+        else if ($spinCurve = 'outward') then 2 * $spinRad
+        else if ($spinCurve = 'inward') then -0.25 * $spinRad div math:pow(max(($u, 0.01)), 1.5)
+        else if ($spinCurve = 'sCurve' and $u < 1) then 6 * $spinRad * (1 - 2 * $u)
+        else 0
+      };
+
+      (: One path knot at $x,$y.  Curved rays are joined by cubic Beziers, with ($dx,$dy) as the control handle. :)
+
+      declare function local:knot($j, $firstCmd, $x, $y, $dx, $dy) {
+        if ($curved) then concat(
+          if ($j = 0) then $firstCmd else concat(local:tidy($x - $dx), ',', local:tidy($y - $dy), ' '),
+          local:tidy($x), ',', local:tidy($y),
+          if ($j < $steps) then concat('C', local:tidy($x + $dx), ',', local:tidy($y + $dy), ' ') else '')
+        else concat(if ($j = 0) then $firstCmd else 'L', local:tidy($x), ',', local:tidy($y))
+      };
+
+      (: SVG path emitter for one radial curve.  Each knot takes its handles from the exact tangent of the polar curve,
+         so few knots are needed.  Parallel beams, needles and tapered ribbons are offset along the curve's normal, and
+         their handles are scaled by its curvature.
+         $ribbonW = 0 emits a single edge curve; $ribbonW > 0 emits one offset side of a tapered ribbon. :)
+
+      declare function local:curvePath($i, $a0, $half, $rRay, $sideFrac, $rev, $firstCmd, $ribbonW, $ribbonSide) {
+        let $isPhys := ($rayShape = 'beam' or $rayShape = 'needle') and $sideFrac != 0,
+          $side := if ($isPhys) then 0 else $sideFrac,
+          $sway := if ($waveStyle = 'pulse') then 0 else if ($waveStyle = 'alternate' and $i mod 2 = 1) then -1 else 1,
+          $pulse := if ($waveStyle = 'pulse') then 0.55 else 0,
+          $rSpan := $rRay - $rMin,
+          $h := $rSpan * $invSteps * (if ($rev) then -1 else 1) div 3
+        (: Straight wedge edges need just the two endpoints and a single direction. :)
+        return if (not($curved) and not($isPhys) and $ribbonW <= 0) then
+          let $ang := $a0 + $side * max((0.001, $half)),
+            $ca := math:cos($ang),
+            $sa := math:sin($ang),
+            $start := if ($rev) then $rRay else $rMin,
+            $end := if ($rev) then $rMin else $rRay
+          return concat($firstCmd, local:tidy($cx + $start * $ca * $rxScale), ',',
+            local:tidy($cy + $start * $sa * $ryScale), 'L', local:tidy($cx + $end * $ca * $rxScale), ',',
+            local:tidy($cy + $end * $sa * $ryScale))
+        else if (not($isPhys) and $ribbonW <= 0) then
+          string-join(
+            for $j in 0 to $steps
+            let $t := (if ($rev) then $steps - $j else $j) * $invSteps,
+              $r := $rMin + $rSpan * $t,
+              $u := $r * $invREnd,
+              $env := min((1, $u * 6)),
+              $wv := if ($wave = 0) then 0 else $waveAmp * $env * math:sin($u * $waveFreqRad),
+              $dwv := if ($wave = 0) then 0
+                else $waveAmp * $invREnd * ($env * $waveFreqRad * math:cos($u * $waveFreqRad)
+                  + (if ($env < 1) then 6 * math:sin($u * $waveFreqRad) else 0)),
+              $sh := if ($rayShape = 'flare') then 0.14 + 0.86 * $t * $t
+                else if ($rayShape = 'petal') then math:sin($t * 3.141592653589793)
+                else 1,
+              $dsh := if ($rayShape = 'flare') then 1.72 * $t div $rSpan
+                else if ($rayShape = 'petal') then 3.141592653589793 * math:cos($t * 3.141592653589793) div $rSpan
+                else 0,
+              $ang := $a0 + local:twist($u) + $sway * $wv + $side * max((0.001, $half * $sh + $pulse * $wv)),
+              $dTheta := local:twistRate($u) * $invREnd + $sway * $dwv + $side * ($half * $dsh + $pulse * $dwv),
+              $ca := math:cos($ang),
+              $sa := math:sin($ang)
+            return local:knot($j, $firstCmd, $cx + $r * $ca * $rxScale, $cy + $r * $sa * $ryScale,
+              $h * ($ca - $r * $sa * $dTheta) * $rxScale, $h * ($sa + $r * $ca * $dTheta) * $ryScale), '')
+        else
+          let $wBase := if (not($isPhys)) then 0
+              else $sideFrac * (if ($rayShape = 'needle') then max((1.5, $rEnd * 0.34 * $half))
+                else max((1, $rEnd * 0.24 * $half))),
+            $point := if ($rayShape = 'needle') then 1 else 0,
+            $s0 := if ($lineTaper > 0) then 1 - $lineTaper else 1,
+            $s1 := if ($lineTaper < 0) then 1 + $lineTaper else 1,
+            $hw0 := 0.5 * $ribbonW * $ribbonSide * $s0,
+            $hwSpan := 0.5 * $ribbonW * $ribbonSide * ($s1 - $s0)
+          return string-join(
+            for $j in 0 to $steps
+            let $t := (if ($rev) then $steps - $j else $j) * $invSteps,
+              $r := $rMin + $rSpan * $t,
+              $u := $r * $invREnd,
+              $env := min((1, $u * 6)),
+              $dEnv := if ($env < 1) then 6 else 0,
+              $wSin := if ($wave = 0) then 0 else math:sin($u * $waveFreqRad),
+              $wCos := if ($wave = 0) then 0 else math:cos($u * $waveFreqRad),
+              $wv := $env * $wSin,
+              $dwv := $invREnd * ($env * $waveFreqRad * $wCos + $dEnv * $wSin),
+              $sh := if ($rayShape = 'flare') then 0.14 + 0.86 * $t * $t
+                else if ($rayShape = 'petal') then math:sin($t * 3.141592653589793)
+                else 1,
+              $dsh := if ($rayShape = 'flare') then 1.72 * $t div $rSpan
+                else if ($rayShape = 'petal') then 3.141592653589793 * math:cos($t * 3.141592653589793) div $rSpan
+                else 0,
+              $ang := $a0 + local:twist($u) + $sway * $waveAmp * $wv
+                + $side * max((0.001, $half * $sh + $pulse * $waveAmp * $wv)),
+              $dTheta := local:twistRate($u) * $invREnd + $sway * $waveAmp * $dwv
+                + $side * ($half * $dsh + $pulse * $waveAmp * $dwv),
+              $bend := $invREnd * $invREnd * (local:twistBend($u)
+                + $sway * $waveAmp * $waveFreqRad * (2 * $dEnv * $wCos - $env * $waveFreqRad * $wSin)),
+              $ca := math:cos($ang),
+              $sa := math:sin($ang),
+              $rt := $r * $dTheta,
+              $tx := $ca - $sa * $rt,
+              $ty := $sa + $ca * $rt,
+              $tl := math:sqrt(1 + $rt * $rt),
+              (: Turning rate of the tangent, multiplied by the squared length of the tangent. :)
+              $turn := 2 * $dTheta + $r * $bend + $rt * $rt * $dTheta,
+              $swell := 1 + $pulse * $wave * $wv,
+              $wPhys := $wBase * (1 - $point * $t) * max((0.05, $swell)),
+              $dwPhys := $wBase * ((1 - $point * $t) * (if ($swell > 0.05) then $pulse * $wave * $dwv else 0)
+                - $point * max((0.05, $swell)) div $rSpan),
+              $grow := xvg:clamp(1 - $wPhys * $turn div ($tl * $tl * $tl), 0, 3),
+              $ctx := $tx * $rxScale,
+              $cty := $ty * $ryScale,
+              $ctl := math:sqrt($ctx * $ctx + $cty * $cty),
+              $hw := ($hw0 + $hwSpan * $t) div $ctl,
+              $dhw := $hwSpan div $rSpan div $ctl,
+              $trim := $hw * $turn div ($ctl * $ctl)
+            return local:knot($j, $firstCmd,
+              $cx + ($r * $ca - $ty * $wPhys div $tl) * $rxScale - $cty * $hw,
+              $cy + ($r * $sa + $tx * $wPhys div $tl) * $ryScale + $ctx * $hw,
+              $h * (($tx * $grow - $ty * $dwPhys div $tl) * $rxScale - $cty * $dhw - $ctx * $trim),
+              $h * (($ty * $grow + $tx * $dwPhys div $tl) * $ryScale + $ctx * $dhw - $cty * $trim)), '')
+      };
+
+      (: Join wedge and flare edges along the outer ellipse. A chord cuts the corners off wide sectors.
+         Beams have a flat end, while needles and petals close at the tip. :)
+
+      declare function local:rayBand($i, $a0, $half, $rRay, $f0, $f1) {
+        let $join := if ($rayShape = ('wedge', 'flare')) then
+          let $u := $rRay * $invREnd,
+            $pulse := if ($waveStyle = 'pulse') then
+              0.55 * $waveAmp * min((1, $u * 6)) * math:sin($u * $waveFreqRad) else 0,
+            $large := if (($f1 - $f0) * ($half + $pulse) > math:pi()) then 1 else 0
+          return concat('A', local:tidy($rRay * $rxScale), ',', local:tidy($rRay * $ryScale), ' 0 ', $large, ' 1 ')
+          else 'L'
+        return concat(
+          local:curvePath($i, $a0, $half, $rRay, $f0, false(), 'M', 0, 0),
+          local:curvePath($i, $a0, $half, $rRay, $f1, true(), $join, 0, 0),
+          'Z')
+      };
+
+      (: One radial line (stroked subpath when $tapered is false, or closed tapered ribbon when true). :)
+
+      declare function local:oneLine($i, $a0, $half, $rRay, $sideFrac, $w, $tapered) {
+        if ($tapered) then
+          concat(
+            local:curvePath($i, $a0, $half, $rRay, $sideFrac, false(), 'M', $w, -1),
+            local:curvePath($i, $a0, $half, $rRay, $sideFrac, true(), 'L', $w, 1),
+            'Z')
+        else local:curvePath($i, $a0, $half, $rRay, $sideFrac, false(), 'M', 0, 0)
+      };
+
+      (: Dash attributes for untapered stroked lines.  A dot needs a dash above zero, so keep four decimals. :)
+
+      declare function local:dashAttrs($w) {
+        if ($dashes <= 0) then ()
+        else
+          let $dash := max((0.001, $dashes * $dashFill - $w)),
+            $gap := max((0.001, $dashes - $dash))
+          return (attribute stroke-dasharray { concat(local:tidy4($dash), ' ', local:tidy4($gap)) },
+            attribute stroke-linecap { 'round' })
+      };
+
+      (: Emit radial line curves belonging to ray $i.  $insetOnly selects only the inner pinstripes for Double Edges. :)
+
+      declare function local:rayLines($i, $w, $tapered, $insetOnly) {
+        let $a0 := local:rayAngle($i),
+          $half := local:rayHalf($i),
+          $rRay := local:rayReach($i),
+          $gapA := $a0 + 0.5 * $sector,
+          $inFrac := max((0.05, 1 - 2 * $lineInset))
+        return if ($insetOnly) then
+          if ($half <= 0 or $lineStyle != 'double') then ''
+          else concat(
+            local:oneLine($i, $a0, $half, $rRay, -$inFrac, $w, $tapered),
+            local:oneLine($i, $a0, $half, $rRay, $inFrac, $w, $tapered))
+        else
+          string-join((
+            if ($half > 0 and $lineStyle = ('edges', 'edgesAndCentre', 'edgesAndBetween', 'double'))
+              then local:oneLine($i, $a0, $half, $rRay, -1, $w, $tapered) else (),
+            if ($half > 0 and not($dedupeEdges)
+              and $lineStyle = ('edges', 'edgesAndCentre', 'edgesAndBetween', 'double'))
+              then local:oneLine($i, $a0, $half, $rRay, 1, $w, $tapered) else (),
+            if ($half > 0 and $lineStyle = ('centre', 'edgesAndCentre'))
+              then local:oneLine($i, $a0, $half, $rRay, 0, $w, $tapered) else (),
+            if ($lineStyle = ('between', 'edgesAndBetween'))
+              then local:oneLine($i, $gapA, 0, $rEnd, 0, $w, $tapered) else ()
+          ), '')
+      };
+
+      (: First ray in slice $n, counting from 0.  Slices past the last are empty. :)
+
+      declare function local:sliceStart($n) { xs:integer(floor(min(($n, $slices)) * $rays div $slices)) };
+
+      (: Render a slice of rays ($i0 to $i1) for ray fills, keeping each query comfortably within sandbox limits. :)
+
+      declare function local:fillSlice($i0, $i1) {
+        if ($i0 > $i1) then ()
+        else if ($fillStyle = 'faceted') then
+          let $s := abs($facetStrength) * 0.45,
+            $flip := $facetStrength < 0
+          for $i in $i0 to $i1
+          let $half := local:rayHalf($i)
+          where $half > 0
+          return
+            let $a0 := local:rayAngle($i),
+              $rRay := local:rayReach($i),
+              $c := local:rayColour($i),
+              $cLit := (xvg:lighten($c, $s), $c)[1],
+              $cDark := (xvg:darken($c, $s), $c)[1]
+            return (
+              <path d="{local:rayBand($i, $a0, $half, $rRay, -1, 0)}" fill="{if ($flip) then $cDark else $cLit}"/>,
+              <path d="{local:rayBand($i, $a0, $half, $rRay, 0, 1)}" fill="{if ($flip) then $cLit else $cDark}"/>
+            )
+        else if ($fillStyle = 'conic'
+          or ($fillStyle = 'linear' and ($useCmap or $scheme = ('plain', 'fade', 'spectrum')))
+          or ($fillStyle = 'radial' and ($useCmap or $scheme = 'plain'))
+          or ($fillStyle = 'solid' and $scheme = 'plain')) then
+          let $paint := if ($fillStyle = 'conic') then 'url(#backdropsSunburst-rayConic)'
+              else if ($fillStyle = 'linear') then 'url(#backdropsSunburst-rayLin0)'
+              else if ($fillStyle = 'radial') then 'url(#backdropsSunburst-rayRad0)'
+              else $rayColour
+          (: Draw a continuous fill once to avoid antialiasing seams between slices. :)
+          return if ($sharedEdges and $rMin = 0) then
+            if ($i0 = 0) then <ellipse cx="{$cx}" cy="{$cy}" rx="{$rEnd * $rxScale}" ry="{$rEnd * $ryScale}"
+              fill="{$paint}"/> else ()
+          else
+            let $d := string-join(
+                for $i in $i0 to $i1
+                let $half := local:rayHalf($i)
+                where $half > 0
+                return local:rayBand($i, local:rayAngle($i), $half, local:rayReach($i), -1, 1), '')
+            return if ($d != '') then <path d="{$d}" fill="{$paint}"/> else ()
+        else if ($scheme = ('alternate', 'cycle', 'mixed')) then
+          let $groups := if ($scheme = 'alternate') then 2 else 3
+          for $g in 0 to $groups - 1
+          let $paint := if ($fillStyle = 'radial') then concat('url(#backdropsSunburst-rayRad', $g, ')')
+              else if ($fillStyle = 'linear') then concat('url(#backdropsSunburst-rayLin', $g, ')')
+              else local:of(($rayColour, $secondary, $tertiary), $g + 1),
+            $d := string-join(
+              for $i in $i0 to $i1
+              let $slot := if ($scheme = 'alternate') then $i mod 2
+                else if ($scheme = 'cycle') then $i mod 3
+                else xs:integer(floor(local:random($seed * 1.93 + $i * 7.13) * 3)) mod 3,
+                $half := local:rayHalf($i)
+              where $slot = $g and $half > 0
+              return local:rayBand($i, local:rayAngle($i), $half, local:rayReach($i), -1, 1), '')
+          where $d != ''
+          return <path d="{$d}" fill="{$paint}"/>
+        else
+          let $bins := xs:integer(min(($rays, 24)))
+          for $i in $i0 to $i1
+          let $half := local:rayHalf($i)
+          where $half > 0
+          return
+            let $bin := xs:integer(floor($i * $bins div $rays)) mod $bins,
+              $paint := if ($fillStyle = 'radial') then concat('url(#backdropsSunburst-rayRad', $bin, ')')
+                else local:rayColour($i)
+            return <path d="{local:rayBand($i, local:rayAngle($i), $half, local:rayReach($i), -1, 1)}"
+              fill="{$paint}"/>
+      };
+
+      (: Render a slice of rays ($i0 to $i1) for radial lines. :)
+
+      declare function local:lineSlice($i0, $i1, $insetOnly) {
+        if ($i0 > $i1) then ()
+        else
+          let $basePaint := if ($lineFill = ('radial', 'linear')) then 'url(#backdropsSunburst-lineGrad)'
+              else $lineColour,
+            $tapered := $lineTaper != 0,
+            $wScale := if ($insetOnly) then 0.6 else 1
+          return if ($lineFill = 'rayMatch') then
+            for $i in $i0 to $i1
+            let $w := $lineWidth * $wScale * (if ($i mod 2 = 1) then $alternateLineScale else 1)
+            where $w > 0
+            return
+              let $c := (xvg:lighten(local:rayColour($i), 0.35), $lineColour)[1],
+                $d := local:rayLines($i, $w, $tapered, $insetOnly)
+              return if ($d = '') then ()
+                else if ($tapered) then <path d="{$d}" fill="{$c}"/>
+                else <path d="{$d}" fill="none" stroke="{$c}" stroke-width="{$w}">{ local:dashAttrs($w) }</path>
+          else if ($alternateLineScale = 1) then
+            let $w := $lineWidth * $wScale,
+              $d := string-join(for $i in $i0 to $i1 return local:rayLines($i, $w, $tapered, $insetOnly), '')
+            return if ($d = '') then ()
+              else if ($tapered) then <path d="{$d}" fill="{$basePaint}"/>
+              else <path d="{$d}" fill="none" stroke="{$basePaint}" stroke-width="{$w}">{ local:dashAttrs($w) }</path>
+          else
+            for $parity in (0, 1)
+            let $w := $lineWidth * $wScale * (if ($parity = 1) then $alternateLineScale else 1)
+            where $w > 0
+            return
+              let $d := string-join(
+                for $i in $i0 to $i1 where $i mod 2 = $parity return local:rayLines($i, $w, $tapered, $insetOnly), '')
+              return if ($d = '') then ()
+                else if ($tapered) then <path d="{$d}" fill="{$basePaint}"/>
+                else <path d="{$d}" fill="none" stroke="{$basePaint}" stroke-width="{$w}">{ local:dashAttrs($w) }</path>
+      };
+
+      (: Draw slice $n of the ray fills or radial lines. :)
+
+      declare function local:fillPart($n) {
+        if ($hasRayFill and $n < $slices) then
+          local:fillSlice(local:sliceStart($n), local:sliceStart($n + 1) - 1) else ()
+      };
+
+      declare function local:linePart($n, $insetOnly) {
+        if ($hasLines and $n < $slices and (not($insetOnly) or $lineStyle = 'double')) then
+          local:lineSlice(local:sliceStart($n), local:sliceStart($n + 1) - 1, $insetOnly) else ()
+      };
+    ]]></xvg:prolog>
+
+    <!-- Core geometric constants in the 512x512 pattern coordinate space. -->
+
+    <xvg:let name="size" expr="512"/>
+    <xvg:let name="cx" expr="$centreX * $size"/>
+    <xvg:let name="cy" expr="$centreY * $size"/>
+    <xvg:let name="rxScale" expr="1 div math:sqrt($stretch)"/>
+    <xvg:let name="ryScale" expr="math:sqrt($stretch)"/>
+    <xvg:let name="maxDx" expr="max((abs($cx), abs($size - $cx))) div $rxScale"/>
+    <xvg:let name="maxDy" expr="max((abs($cy), abs($size - $cy))) div $ryScale"/>
+    <xvg:let name="fullR" expr="math:sqrt($maxDx * $maxDx + $maxDy * $maxDy) * 1.04 + $distortion * 48"/>
+    <xvg:let name="rMin" expr="$innerRadius * $size * 0.5"/>
+    <xvg:let name="rEnd" expr="max(($rMin + 2, $fullR * $outerRadius))"/>
+    <xvg:let name="invREnd" expr="1 div $rEnd"/>
+    <xvg:let name="sector" expr="6.283185307179586 div $rays"/>
+    <xvg:let name="rotRad" expr="xvg:rad($rotation)"/>
+    <xvg:let name="spinRad" expr="xvg:rad($spin)"/>
+    <xvg:let name="waveFreqRad" expr="$waveFrequency * 6.283185307179586"/>
+    <xvg:let name="waveAmp" expr="$wave * $sector * 0.65"/>
+
+    <!-- Match Rays supplies its own stroke colours. Rings always use the explicit line paint. -->
+    <xvg:let name="hasLinePaint" expr="not($lineColour = ('none', 'transparent')) or
+      ($lineFill = ('radial', 'linear') and not($lineOuter = ('none', 'transparent')))"/>
+    <xvg:let name="hasLines" expr="$lineStyle != 'none' and $lineWidth > 0
+      and ($hasLinePaint or $lineFill = 'rayMatch')"/>
+    <xvg:let name="hasRings" expr="$rings > 0 and $ringWidth > 0 and $hasLinePaint"/>
+
+    <!-- Adaptive knot counts keep straight wedges minimal and curves smooth.  Rays are drawn in slices, each with its
+      own allowance of 100,000 XQuery steps.  A knot costs about 325 steps, or 540 when it is offset from the curve.
+      Straight rays use fewer slices, which leaves fewer seams where rays touch. -->
+
+    <xvg:let name="curved" expr="$spin != 0 or $wave != 0 or $rayShape = ('flare', 'petal')"/>
+    <xvg:let name="slices" expr="if ($curved) then 16 else 8"/>
+    <xvg:let name="needSpin" expr="if ($spin = 0) then 1 else max((4, ceiling(abs($spin) div 25)))"/>
+    <xvg:let name="needWave" expr="if ($wave = 0) then 1 else max((12, ceiling($waveFrequency * 8)))"/>
+    <xvg:let name="needShape" expr="if ($rayShape = ('flare', 'petal')) then 6 else 1"/>
+    <xvg:let name="edgeCost" expr="if ($rayShape = ('beam', 'needle')) then 540 else 325"/>
+    <xvg:let name="fillCost" expr="if ($fillStyle = 'none') then 0
+      else 2 * $edgeCost + (if ($fillStyle = 'faceted') then 650 else 0)"/>
+    <xvg:let name="lineCost" expr="(if (not($hasLines)) then 0
+      else if ($lineStyle = ('centre', 'between')) then 1
+      else if ($lineStyle = ('edges', 'double')) then 2 else 3)
+      * (if ($lineTaper != 0) then 1080 else $edgeCost)"/>
+    <xvg:let name="sliceCost" expr="ceiling($rays div $slices) * max(($fillCost, $lineCost, 325))"/>
+    <xvg:let name="steps" expr="xs:integer(xvg:clamp(max(($needSpin, $needWave, $needShape)), 1,
+      min((96, max((2, floor(90000 div $sliceCost) - 1))))))"/>
+    <xvg:let name="invSteps" expr="1 div $steps"/>
+
+    <!-- Shared gradient settings and transforms. -->
+
+    <xvg:let name="interpAttr" expr="if ($interpolation = 'oklch') then 'oklch shorter hue' else $interpolation"/>
+    <xvg:let name="bandResolution" expr="if ($colourBands > 0)
+      then local:tidy4(xvg:clamp(1 - 1 div max((2, $colourBands)), 0.01, 0.99)) else 1"/>
+    <xvg:let name="useCmap" expr="$colourMap != 'custom'"/>
+    <xvg:let name="ga" expr="xvg:rad($gradientAngle)"/>
+    <xvg:let name="gSpan" expr="256 * (abs(math:cos($ga)) + abs(math:sin($ga)))"/>
+    <xvg:let name="lx1" expr="local:tidy(256 - math:cos($ga) * $gSpan)"/>
+    <xvg:let name="ly1" expr="local:tidy(256 - math:sin($ga) * $gSpan)"/>
+    <xvg:let name="lx2" expr="local:tidy(256 + math:cos($ga) * $gSpan)"/>
+    <xvg:let name="ly2" expr="local:tidy(256 + math:sin($ga) * $gSpan)"/>
+    <xvg:let name="radXform" expr="if ($stretch = 1) then ''
+      else concat('translate(', local:tidy($cx), ',', local:tidy($cy), ') scale(', local:tidy4($rxScale), ',',
+        local:tidy4($ryScale), ') translate(', local:tidy(-$cx), ',', local:tidy(-$cy), ')')"/>
+    <xvg:let name="conicXform" expr="concat('translate(', local:tidy($cx), ',', local:tidy($cy), ')',
+      if ($stretch != 1) then concat(' scale(', local:tidy4($rxScale), ',', local:tidy4($ryScale), ')') else '',
+      if ($rotation != 0) then concat(' rotate(', $rotation, ')') else '',
+      ' translate(', local:tidy(-$cx), ',', local:tidy(-$cy), ')')"/>
+
+    <xvg:let name="hasRayFill" expr="$fillStyle != 'none' and $rayOpacity > 0"/>
+    <xvg:let name="hasRayMask" expr="$hasRayFill and ($rayFadeOut > 0 or $rayFadeIn > 0)"/>
+    <xvg:let name="hasLineMask" expr="($hasLines or $hasRings) and $lineFade != 0"/>
+    <xvg:let name="hasFilter" expr="$distortion > 0 or $radialBlur > 0"/>
+    <xvg:let name="sharedEdges" expr="$rayWidth = 1 and $alternateWidth = 1 and $alternateLength = 1
+      and $jitter = 0 and $rayShape = 'wedge' and ($wave = 0 or $waveStyle = 'sway')"/>
+    <xvg:let name="dedupeEdges" expr="$sharedEdges and $lineStyle != 'double'"/>
+
+    <!-- Ground gradients. -->
+
+    <xvg:query><![CDATA[
+      if ($groundStyle = 'radial') then
+        <radialGradient id="backdropsSunburst-ground" gradientUnits="userSpaceOnUse"
+          cx="{local:tidy($cx)}" cy="{local:tidy($cy)}" r="{local:tidy($fullR)}">{
+          if ($radXform != '') then attribute gradientTransform { $radXform } else (),
+          local:gradAttrs(false()),
+          local:twoStops($ground, $groundOuter)
+        }</radialGradient>
+      else if ($groundStyle = 'linear') then
+        <linearGradient id="backdropsSunburst-ground" gradientUnits="userSpaceOnUse"
+          x1="{$lx1}" y1="{$ly1}" x2="{$lx2}" y2="{$ly2}">{
+          local:gradAttrs(false()),
+          local:twoStops($ground, $groundOuter)
+        }</linearGradient>
+      else if ($groundStyle = 'conic') then
+        <conicGradient id="backdropsSunburst-ground" gradientUnits="userSpaceOnUse"
+          cx="{local:tidy($cx)}" cy="{local:tidy($cy)}" r="{local:tidy($fullR)}" spreadMethod="reflect">{
+          attribute gradientTransform { $conicXform },
+          local:gradAttrs(false()),
+          local:twoStops($ground, $groundOuter)
+        }</conicGradient>
+      else ()
+    ]]></xvg:query>
+
+    <!-- Ray gradients for radial, linear and conic fill styles. -->
+
+    <xvg:query><![CDATA[
+      if (not($hasRayFill)) then ()
+      else if ($fillStyle = 'conic') then
+        <conicGradient id="backdropsSunburst-rayConic" gradientUnits="userSpaceOnUse"
+          cx="{local:tidy($cx)}" cy="{local:tidy($cy)}" r="{local:tidy($rEnd)}"
+          gradientTransform="{$conicXform}">{
+          if ($useCmap) then (attribute spreadMethod { 'reflect' }, local:gradAttrs(true()))
+          else (
+            if ($scheme = 'spectrum') then attribute color-interpolation { 'oklch shorter hue' }
+            else attribute color-interpolation { $interpAttr },
+            if ($easing != 'linear') then attribute easing { $easing } else (),
+            if ($colourBands > 0) then attribute resolution { $bandResolution } else (),
+            if ($scheme = 'plain') then (
+              <stop offset="0" stop-color="{$rayColour}"/>,
+              <stop offset="0.5" stop-color="{$rayOuter}"/>,
+              <stop offset="1" stop-color="{$rayColour}"/>
+            ) else if ($scheme = 'alternate') then (
+              <stop offset="0" stop-color="{$rayColour}"/>,
+              <stop offset="0.5" stop-color="{$secondary}"/>,
+              <stop offset="1" stop-color="{$rayColour}"/>
+            ) else if ($scheme = 'spectrum') then (
+              <stop offset="0" stop-color="#e4572e"/>,
+              <stop offset="0.1667" stop-color="#f3a712"/>,
+              <stop offset="0.3333" stop-color="#52b768"/>,
+              <stop offset="0.5" stop-color="#2c8fa3"/>,
+              <stop offset="0.6667" stop-color="#5c66e0"/>,
+              <stop offset="0.8333" stop-color="#cf4f94"/>,
+              <stop offset="1" stop-color="#e4572e"/>
+            ) else (
+              <stop offset="0" stop-color="{$rayColour}"/>,
+              <stop offset="0.3333" stop-color="{$secondary}"/>,
+              <stop offset="0.6667" stop-color="{$tertiary}"/>,
+              <stop offset="1" stop-color="{$rayColour}"/>
+            )
+          )
+        }</conicGradient>
+      else if ($fillStyle = 'linear') then
+        if ($useCmap or $scheme = ('plain', 'fade', 'spectrum')) then
+          <linearGradient id="backdropsSunburst-rayLin0" gradientUnits="userSpaceOnUse"
+            x1="{$lx1}" y1="{$ly1}" x2="{$lx2}" y2="{$ly2}">{
+            local:gradAttrs($useCmap),
+            if ($useCmap) then ()
+            else if ($scheme = 'fade') then (
+              <stop offset="0" stop-color="{$rayColour}"/>,
+              <stop offset="{$gradientMid}" stop-color="{$secondary}"/>,
+              <stop offset="1" stop-color="{$tertiary}"/>
+            ) else if ($scheme = 'spectrum') then (
+              <stop offset="0" stop-color="#e4572e"/>,
+              <stop offset="0.2" stop-color="#f3a712"/>,
+              <stop offset="0.4" stop-color="#52b768"/>,
+              <stop offset="0.6" stop-color="#2c8fa3"/>,
+              <stop offset="0.8" stop-color="#5c66e0"/>,
+              <stop offset="1" stop-color="#cf4f94"/>
+            ) else local:twoStops($rayColour, $rayOuter)
+          }</linearGradient>
+        else
+          let $cols := if ($scheme = 'alternate') then ($rayColour, $secondary)
+            else ($rayColour, $secondary, $tertiary)
+          for $c at $k in $cols
+          let $endC := if ($k = 1) then $rayOuter else (xvg:mix-colour($c, $rayOuter, 0.75), $rayOuter)[1]
+          return <linearGradient id="backdropsSunburst-rayLin{$k - 1}" gradientUnits="userSpaceOnUse"
+            x1="{$lx1}" y1="{$ly1}" x2="{$lx2}" y2="{$ly2}">{
+            local:gradAttrs(false()),
+            local:twoStops($c, $endC)
+          }</linearGradient>
+      else if ($fillStyle = 'radial') then
+        if ($useCmap) then
+          <radialGradient id="backdropsSunburst-rayRad0" gradientUnits="userSpaceOnUse"
+            cx="{local:tidy($cx)}" cy="{local:tidy($cy)}" r="{local:tidy($rEnd)}">{
+            if ($radXform != '') then attribute gradientTransform { $radXform } else (),
+            local:gradAttrs(true())
+          }</radialGradient>
+        else
+          let $bins := if ($scheme = 'plain') then 1
+              else if ($scheme = 'alternate') then 2
+              else if ($scheme = ('cycle', 'mixed')) then 3
+              else xs:integer(min(($rays, 24))),
+            $rStartFrac := local:tidy4(xvg:clamp($rMin div $rEnd, 0, 0.92))
+          for $b in 0 to $bins - 1
+          let $c := if ($scheme = ('plain', 'alternate', 'cycle', 'mixed'))
+              then local:of(($rayColour, $secondary, $tertiary), $b + 1)
+              else if ($scheme = 'spectrum') then local:spectrum($b div $bins)
+              else
+                let $t := ($b div $bins) * 3
+                return if ($t < 1) then (xvg:mix-colour($rayColour, $secondary, $t), $rayColour)[1]
+                  else if ($t < 2) then (xvg:mix-colour($secondary, $tertiary, $t - 1), $secondary)[1]
+                  else (xvg:mix-colour($tertiary, $rayColour, $t - 2), $tertiary)[1],
+            $endC := if ($b = 0 and $scheme = ('plain', 'alternate', 'cycle', 'mixed')) then $rayOuter
+              else (xvg:mix-colour($c, $rayOuter, 0.78), $rayOuter)[1],
+            $midC := (xvg:mix-colour($c, $endC, 0.5), $c)[1],
+            $midOff := local:tidy4($rStartFrac + (1 - $rStartFrac) * $gradientMid)
+          return <radialGradient id="backdropsSunburst-rayRad{$b}" gradientUnits="userSpaceOnUse"
+            cx="{local:tidy($cx)}" cy="{local:tidy($cy)}" r="{local:tidy($rEnd)}">{
+            if ($radXform != '') then attribute gradientTransform { $radXform } else (),
+            local:gradAttrs(false()),
+            <stop offset="{$rStartFrac}" stop-color="{$c}"/>,
+            if ($gradientMid != 0.5) then <stop offset="{$midOff}" stop-color="{$midC}"/> else (),
+            <stop offset="1" stop-color="{$endC}"/>
+          }</radialGradient>
+      else ()
+    ]]></xvg:query>
+
+    <!-- Line gradients when radial or linear line fill is selected. -->
+
+    <xvg:query><![CDATA[
+      if (not($hasLines or $hasRings)) then ()
+      else if ($lineFill = 'radial') then
+        <radialGradient id="backdropsSunburst-lineGrad" gradientUnits="userSpaceOnUse"
+          cx="{local:tidy($cx)}" cy="{local:tidy($cy)}" r="{local:tidy($rEnd)}">{
+          if ($radXform != '') then attribute gradientTransform { $radXform } else (),
+          local:gradAttrs(false()),
+          local:twoStops($lineColour, $lineOuter)
+        }</radialGradient>
+      else if ($lineFill = 'linear') then
+        <linearGradient id="backdropsSunburst-lineGrad" gradientUnits="userSpaceOnUse"
+          x1="{$lx1}" y1="{$ly1}" x2="{$lx2}" y2="{$ly2}">{
+          local:gradAttrs(false()),
+          local:twoStops($lineColour, $lineOuter)
+        }</linearGradient>
+      else ()
+    ]]></xvg:query>
+
+    <!-- Soft radial fade masks for rays and lines, compatible with every fill style and colour map. -->
+
+    <xvg:query><![CDATA[
+      if (not($hasRayMask)) then () else
+      let $r0 := local:tidy4(xvg:clamp($rMin div $rEnd, 0, 0.8)),
+        $inStop := local:tidy4(xvg:clamp($r0 + $rayFadeIn * 0.55, $r0 + 0.02, 0.9)),
+        $outStop := local:tidy4(xvg:clamp(1 - $rayFadeOut * 0.85, 0.08, 0.98)),
+        $midPeak := local:tidy4(($inStop + $outStop) * 0.5)
+      return (
+        <radialGradient id="backdropsSunburst-rayMaskGrad" gradientUnits="userSpaceOnUse"
+          cx="{local:tidy($cx)}" cy="{local:tidy($cy)}" r="{local:tidy($rEnd)}">{
+          if ($radXform != '') then attribute gradientTransform { $radXform } else (),
+          if ($rayFadeIn > 0 and $rayFadeOut > 0 and $outStop <= $inStop) then (
+            <stop offset="{$r0}" stop-color="#ffffff" stop-opacity="{local:tidy4(1 - $rayFadeIn)}"/>,
+            <stop offset="{$midPeak}" stop-color="#ffffff" stop-opacity="1"/>,
+            <stop offset="1" stop-color="#ffffff" stop-opacity="{local:tidy4(1 - $rayFadeOut)}"/>
+          ) else (
+            if ($rayFadeIn > 0) then (
+              <stop offset="{$r0}" stop-color="#ffffff" stop-opacity="{local:tidy4(1 - $rayFadeIn)}"/>,
+              <stop offset="{$inStop}" stop-color="#ffffff" stop-opacity="1"/>
+            ) else <stop offset="0" stop-color="#ffffff" stop-opacity="1"/>,
+            if ($rayFadeOut > 0) then (
+              <stop offset="{$outStop}" stop-color="#ffffff" stop-opacity="1"/>,
+              <stop offset="1" stop-color="#ffffff" stop-opacity="{local:tidy4(1 - $rayFadeOut)}"/>
+            ) else <stop offset="1" stop-color="#ffffff" stop-opacity="1"/>
+          )
+        }</radialGradient>,
+        <mask id="backdropsSunburst-rayMask" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+          <rect width="512" height="512" fill="url(#backdropsSunburst-rayMaskGrad)"/>
+        </mask>
+      )
+    ]]></xvg:query>
+
+    <xvg:query><![CDATA[
+      if (not($hasLineMask)) then () else
+      let $a := abs($lineFade)
+      return (
+        <radialGradient id="backdropsSunburst-lineMaskGrad" gradientUnits="userSpaceOnUse"
+          cx="{local:tidy($cx)}" cy="{local:tidy($cy)}" r="{local:tidy($rEnd)}">{
+          if ($radXform != '') then attribute gradientTransform { $radXform } else (),
+          if ($lineFade > 0) then (
+            <stop offset="{local:tidy4(xvg:clamp(1 - $a * 0.9, 0, 0.9))}" stop-color="#ffffff" stop-opacity="1"/>,
+            <stop offset="1" stop-color="#ffffff" stop-opacity="{local:tidy4(1 - $a)}"/>
+          ) else (
+            <stop offset="0" stop-color="#ffffff" stop-opacity="{local:tidy4(1 - $a)}"/>,
+            <stop offset="{local:tidy4(xvg:clamp($a * 0.85, 0.05, 0.95))}" stop-color="#ffffff" stop-opacity="1"/>,
+            <stop offset="1" stop-color="#ffffff" stop-opacity="1"/>
+          )
+        }</radialGradient>,
+        <mask id="backdropsSunburst-lineMask" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+          <rect width="512" height="512" fill="url(#backdropsSunburst-lineMaskGrad)"/>
+        </mask>
+      )
+    ]]></xvg:query>
+
+    <!-- Atmospheric core glow and outer vignette gradients. -->
+
+    <xvg:query><![CDATA[
+      if ($glow <= 0) then () else
+      <radialGradient id="backdropsSunburst-glow" gradientUnits="userSpaceOnUse"
+        cx="{local:tidy($cx)}" cy="{local:tidy($cy)}" r="{local:tidy($size * $glowSize)}"
+        color-interpolation="oklab" easing="cubicOut">{
+        if ($radXform != '') then attribute gradientTransform { $radXform } else (),
+        <stop offset="0" stop-color="{$glowColour}" stop-opacity="{local:tidy4($glow)}"/>,
+        <stop offset="0.45" stop-color="{$glowColour}" stop-opacity="{local:tidy4($glow * 0.38)}"/>,
+        <stop offset="1" stop-color="{$glowColour}" stop-opacity="0"/>
+      }</radialGradient>
+    ]]></xvg:query>
+
+    <xvg:query><![CDATA[
+      if ($vignette <= 0) then () else
+      <radialGradient id="backdropsSunburst-vignette" gradientUnits="userSpaceOnUse"
+        cx="256" cy="256" r="365" color-interpolation="oklab" easing="in">
+        <stop offset="0.32" stop-color="{$vignetteColour}" stop-opacity="0"/>
+        <stop offset="1" stop-color="{$vignetteColour}" stop-opacity="{local:tidy4($vignette * 0.92)}"/>
+      </radialGradient>
+    ]]></xvg:query>
+
+    <!-- Optional turbulent warp distortion and radial motion blur filter. -->
+
+    <xvg:query><![CDATA[
+      if (not($hasFilter)) then () else
+      let $freq := local:tidy4(0.003 * $distortionScale),
+        $warpScale := local:tidy($distortion * 90)
+      return <filter id="backdropsSunburst-fx" filterUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">{
+        if ($distortion > 0) then (
+          <xvg:feFractalNoise baseFrequency="{$freq}" numOctaves="{$distortionOctaves}"
+            seed="{$seed * 2 + 1}" outputMode="height" result="nx"/>,
+          <xvg:feFractalNoise baseFrequency="{$freq}" numOctaves="{$distortionOctaves}"
+            seed="{$seed * 2 + 2}" outputMode="height" result="ny"/>,
+          <xvg:feMath in="nx" in2="ny" operator="pack" outputMode="vector" result="flow"/>,
+          <xvg:feMath in="flow" operator="subtract" valueB="0.5" outputMode="vector" result="off"/>,
+          <feDisplacementMap in="SourceGraphic" scale="{$warpScale}" xvg:vectorMap="off"
+            xvg:edgeMode="clamp" result="warped"/>
+        ) else (),
+        if ($radialBlur > 0) then
+          <xvg:feRadialBlur in="{if ($distortion > 0) then 'warped' else 'SourceGraphic'}"
+            cx="{local:tidy($cx)}" cy="{local:tidy($cy)}" mode="{$blurMode}" edgeMode="clamp">{
+            if ($blurMode = 'spin') then attribute angle { local:tidy($radialBlur * 90) }
+            else attribute zoom { local:tidy4($radialBlur * 0.65) }
+          }</xvg:feRadialBlur>
+        else ()
+      }</filter>
+    ]]></xvg:query>
+
+    <!-- Keep the chosen centre at the same fraction of the target when slice crops the square. The inner
+         viewport spans twice the target so its midpoint can move to either edge without clipping the artwork.
+         For a centre outside the artwork, anchor the crop at the nearest edge. -->
+    <xvg:let name="anchorX" expr="xvg:clamp($centreX, 0, 1) - 1"/>
+    <xvg:let name="anchorY" expr="xvg:clamp($centreY, 0, 1) - 1"/>
+
+    <pattern id="pidBackdropsSunburst" patternUnits="objectBoundingBox" x="0" y="0" width="1" height="1"
+      overflow="hidden">
+      <svg x="{$anchorX * 100}%" y="{$anchorY * 100}%" width="200%" height="200%"
+        viewBox="{$anchorX * $size} {$anchorY * $size} {$size * 2} {$size * 2}"
+        preserveAspectRatio="xMidYMid slice">
+        <g filter="{if ($hasFilter) then 'url(#backdropsSunburst-fx)' else ()}">
+          <!-- Backdrop ground. -->
+          <xvg:query><![CDATA[
+            if ($groundStyle = 'clear') then ()
+            else <rect width="512" height="512"
+              fill="{if ($groundStyle = 'solid') then $ground else 'url(#backdropsSunburst-ground)'}"/>
+          ]]></xvg:query>
+
+          <!-- Ray fills, split into slices so dense spun or wavy bursts stay well within XQuery limits. -->
+          <g xvg:if="$hasRayFill"
+            opacity="{if ($rayOpacity &lt; 1) then $rayOpacity else ()}"
+            mask="{if ($hasRayMask) then 'url(#backdropsSunburst-rayMask)' else ()}">
+            <xvg:query expr="local:fillPart(0)"/>
+            <xvg:query expr="local:fillPart(1)"/>
+            <xvg:query expr="local:fillPart(2)"/>
+            <xvg:query expr="local:fillPart(3)"/>
+            <xvg:query expr="local:fillPart(4)"/>
+            <xvg:query expr="local:fillPart(5)"/>
+            <xvg:query expr="local:fillPart(6)"/>
+            <xvg:query expr="local:fillPart(7)"/>
+            <xvg:query expr="local:fillPart(8)"/>
+            <xvg:query expr="local:fillPart(9)"/>
+            <xvg:query expr="local:fillPart(10)"/>
+            <xvg:query expr="local:fillPart(11)"/>
+            <xvg:query expr="local:fillPart(12)"/>
+            <xvg:query expr="local:fillPart(13)"/>
+            <xvg:query expr="local:fillPart(14)"/>
+            <xvg:query expr="local:fillPart(15)"/>
+          </g>
+
+          <!-- Radial lines and optional concentric rings. -->
+          <g xvg:if="$hasLines or $hasRings"
+            mask="{if ($hasLineMask) then 'url(#backdropsSunburst-lineMask)' else ()}">
+            <xvg:query expr="local:linePart(0, false())"/>
+            <xvg:query expr="local:linePart(1, false())"/>
+            <xvg:query expr="local:linePart(2, false())"/>
+            <xvg:query expr="local:linePart(3, false())"/>
+            <xvg:query expr="local:linePart(4, false())"/>
+            <xvg:query expr="local:linePart(5, false())"/>
+            <xvg:query expr="local:linePart(6, false())"/>
+            <xvg:query expr="local:linePart(7, false())"/>
+            <xvg:query expr="local:linePart(8, false())"/>
+            <xvg:query expr="local:linePart(9, false())"/>
+            <xvg:query expr="local:linePart(10, false())"/>
+            <xvg:query expr="local:linePart(11, false())"/>
+            <xvg:query expr="local:linePart(12, false())"/>
+            <xvg:query expr="local:linePart(13, false())"/>
+            <xvg:query expr="local:linePart(14, false())"/>
+            <xvg:query expr="local:linePart(15, false())"/>
+            <xvg:query expr="local:linePart(0, true())"/>
+            <xvg:query expr="local:linePart(1, true())"/>
+            <xvg:query expr="local:linePart(2, true())"/>
+            <xvg:query expr="local:linePart(3, true())"/>
+            <xvg:query expr="local:linePart(4, true())"/>
+            <xvg:query expr="local:linePart(5, true())"/>
+            <xvg:query expr="local:linePart(6, true())"/>
+            <xvg:query expr="local:linePart(7, true())"/>
+            <xvg:query expr="local:linePart(8, true())"/>
+            <xvg:query expr="local:linePart(9, true())"/>
+            <xvg:query expr="local:linePart(10, true())"/>
+            <xvg:query expr="local:linePart(11, true())"/>
+            <xvg:query expr="local:linePart(12, true())"/>
+            <xvg:query expr="local:linePart(13, true())"/>
+            <xvg:query expr="local:linePart(14, true())"/>
+            <xvg:query expr="local:linePart(15, true())"/>
+            <xvg:query><![CDATA[
+              if ($hasRings) then
+                let $exp := math:pow(2, $ringSpread),
+                  $r0 := max(($rMin, $rEnd * 0.06)),
+                  $ringPaint := if ($lineFill = ('radial', 'linear')) then 'url(#backdropsSunburst-lineGrad)'
+                    else $lineColour
+                return <g fill="none" stroke="{$ringPaint}" stroke-width="{$ringWidth}">{
+                  local:dashAttrs($ringWidth),
+                  for $k in 1 to $rings
+                  let $u := $k div ($rings + 1),
+                    $r := $r0 + ($rEnd - $r0) * math:pow($u, $exp)
+                  return <ellipse cx="{local:tidy($cx)}" cy="{local:tidy($cy)}"
+                    rx="{local:tidy($r * $rxScale)}" ry="{local:tidy($r * $ryScale)}"/>
+                }</g>
+              else ()
+            ]]></xvg:query>
+          </g>
+
+          <!-- Atmospheric core glow and outer vignette. -->
+          <xvg:query><![CDATA[
+            (
+              if ($glow > 0) then
+                <rect width="512" height="512" fill="url(#backdropsSunburst-glow)"/> else (),
+              if ($vignette > 0) then
+                <rect width="512" height="512" fill="url(#backdropsSunburst-vignette)"/> else ()
+            )
+          ]]></xvg:query>
+        </g>
+      </svg>
+    </pattern>
+  </defs>
+
+  <rect width="100%" height="100%" fill="url(#pidBackdropsSunburst)"/>
+</svg>

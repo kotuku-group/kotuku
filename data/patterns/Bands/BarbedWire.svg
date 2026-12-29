@@ -52,7 +52,7 @@
         <xvg:param name="accent" type="colour" default="none" label="Barbs" desc="None follows Wire."/>
         <xvg:param name="rustColour" type="colour" default="#8f5232" label="Rust Colour"/>
         <xvg:param name="highlight" type="colour" default="#f4f8fa" label="Highlight"/>
-        <xvg:param name="shade" type="colour" default="#14181c" label="Shade"/>
+        <xvg:param name="shade" type="colour" default="#14181c80" label="Shade"/>
         <xvg:param name="ground" type="colour" default="#00000000" label="Background"/>
       </xvg:group>
     </xvg:params>

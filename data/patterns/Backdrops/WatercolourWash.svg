@@ -1,0 +1,463 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2026-12-29 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="100%" height="100%">
+  <title>Watercolour Wash</title>
+  <desc>The wash is painted on cold-pressed watercolour paper. Set surface to another image to paint on a different
+    material, or leave it empty for the paint alone. Offsets move the wash over the surface. Water carries the pigment
+    to the edges of each layer, feathers them where the surface is wet and leaves blooms. The grain of the surface
+    gathers pigment and breaks the edges. Set edges, bleed, blooms, granulation and dryBrush to zero for a plain
+    wash.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Paint">
+        <xvg:param name="paintAmount" type="number" default="1" min="0" max="1" clamp="true" label="Paint Amount"/>
+        <xvg:param name="paintVariation" type="number" default="0.6"
+          min="0" max="1" clamp="true" label="Paint Variation"/>
+        <xvg:param name="paintAngle" type="number" default="0.35" min="0" max="1" clamp="true" label="Paint Angle"/>
+        <xvg:param name="offsetX" type="int" default="1" min="1" max="100" clamp="true" label="Offset X"/>
+        <xvg:param name="offsetY" type="int" default="1" min="1" max="100" clamp="true" label="Offset Y"/>
+      </xvg:group>
+
+      <xvg:group label="Colour">
+        <xvg:param name="colourHue" type="number" default="0.1" min="0" max="1" clamp="true" label="Colour Hue"/>
+        <xvg:param name="colourSaturation" type="number" default="1" min="0" max="1" clamp="true"
+          label="Colour Saturation"/>
+        <xvg:param name="colourVariation" type="int" default="189" min="1" max="1000" clamp="true"
+          label="Colour Variation"/>
+      </xvg:group>
+
+      <xvg:group label="Water">
+        <xvg:param name="edges" type="number" default="0.6" min="0" max="1" step="0.05" clamp="true" label="Dark Edges"
+          desc="Pigment carried to the rim of each layer as it dries."/>
+        <xvg:param name="edgeWidth" type="number" default="4" min="1" max="20" step="0.5" clamp="true"
+          label="Edge Width"/>
+        <xvg:param name="bleed" type="number" default="0.35" min="0" max="1" step="0.05" clamp="true" label="Bleeding"
+          desc="Share of the surface that was still wet, so that edges feather into their surroundings."/>
+        <xvg:param name="blooms" type="number" default="0.2" min="0" max="1" step="0.05" clamp="true" label="Blooms"
+          desc="Pale marks with a crinkled rim, where a drop of water has pushed the pigment outwards."/>
+        <xvg:param name="bloomSize" type="number" default="260" min="60" max="800" step="10" clamp="true"
+          label="Bloom Size"/>
+        <xvg:param name="coverage" type="number" default="1" min="0" max="1" step="0.05" clamp="true" label="Coverage"
+          desc="Below 1, the palest paint gives way to the bare surface."/>
+      </xvg:group>
+
+      <xvg:group label="Surface">
+        <xvg:param name="surface" type="image" default="patterns:Paper/WatercolourPaper.svg" strict="false"
+          label="Surface"
+          desc="Image of the background surface, as a pattern path or a local file. Empty for no surface.">
+          <xvg:option value="" label="None"/>
+          <xvg:option value="patterns:Paper/WatercolourPaper.svg" label="Watercolour Paper"/>
+          <xvg:option value="patterns:Paper/WatercolourPaper.svg?textureType=fine"
+            label="Watercolour Paper, Fine Grain"/>
+          <xvg:option value="patterns:Paper/WatercolourPaper.svg?textureType=ribbed"
+            label="Watercolour Paper, Ribbed"/>
+          <xvg:option value="patterns:Paper/CreasedPaper.svg?ruling=plain" label="Creased Paper"/>
+          <xvg:option value="patterns:Paper/Washi.svg" label="Washi Paper"/>
+          <xvg:option value="patterns:Paper/Parchment.svg" label="Parchment"/>
+          <xvg:option value="patterns:Paper/Kraft.svg" label="Kraft Paper"/>
+        </xvg:param>
+        <xvg:param name="relief" type="number" default="1" min="0" max="4" step="0.05" clamp="true"
+          label="Surface Relief" desc="Multiplies the depth of the surface’s own grain."/>
+        <xvg:param name="granulation" type="number" default="0.4" min="0" max="1" step="0.05" clamp="true"
+          label="Granulation" desc="Pigment that clumps and settles in the hollows of the surface."/>
+        <xvg:param name="dryBrush" type="number" default="0.2" min="0" max="1" step="0.05" clamp="true"
+          label="Dry Brush"
+          desc="Breaks the crisp edges over the grain of the surface. Most visible where the surface is bare."/>
+      </xvg:group>
+
+      <xvg:group label="Pattern">
+        <xvg:param name="seed" type="int" default="12032" min="1" max="30000" clamp="true" label="Seed"/>
+        <xvg:param name="sizeFactor" type="number" default="1" min="0.1" max="4" clamp="true" label="Size Factor"/>
+      </xvg:group>
+
+      <xvg:group label="Lighting">
+        <xvg:param name="brightness" type="number" default="1" min="0" max="4" clamp="true" label="Brightness"/>
+        <xvg:param name="rotation" type="number" default="0" min="0" max="360" step="1" clamp="true"
+          label="Light Rotation" desc="Turns the light around the surface. Only the surface relief responds."/>
+      </xvg:group>
+    </xvg:params>
+
+    <!-- At these scales one lattice cell can span most of the page. Match the domain origin and range of each
+         preset seed separately for the hue and the pigment. -->
+
+    <xvg:data id="domains">
+      <wash seed="12032" color="189" hueX="-8448" hueY="-8704" hueGain="1.66059" hueBias="-0.26216"
+        x="-1024" y="-6912" gain="1.72726" bias="-0.21419" scale="0.6"/>
+      <wash seed="7" color="876" hueX="-22784" hueY="-22784" hueGain="1.10203" hueBias="-0.1059"
+        x="-768" y="-13312" gain="2.40528" bias="-0.66627" scale="0"/>
+      <wash seed="57" color="11" hueX="-9728" hueY="-6144" hueGain="1.01491" hueBias="-0.05325"
+        x="-11264" y="-14848" gain="4.00031" bias="-1.44467" scale="1"/>
+      <wash seed="237" color="597" hueX="-7680" hueY="-27136" hueGain="1.50017" hueBias="-0.11439"
+        x="-2304" y="-6912" gain="2.91310" bias="-0.98620" scale="1"/>
+      <wash seed="30" color="42" hueX="-4864" hueY="-30720" hueGain="1.40299" hueBias="-0.18845"
+        x="-512" y="-6144" gain="2.79944" bias="-1.18674" scale="1"/>
+      <wash seed="588" color="415" hueX="-3328" hueY="-8704" hueGain="0.8149" hueBias="0.14759"
+        x="-11776" y="-7424" gain="3.10507" bias="-0.96552" scale="1"/>
+      <wash seed="2102" color="501" hueX="-17920" hueY="-768" hueGain="0.78988" hueBias="-0.00579"
+        x="-22016" y="-7424" gain="2.55790" bias="-0.78376" scale="1"/>
+      <wash seed="2104" color="1" hueX="-28928" hueY="-23296" hueGain="1.06723" hueBias="-0.0391"
+        x="-4864" y="-18432" gain="2.97363" bias="-1.03568" scale="1"/>
+      <wash seed="538" color="458" hueX="-17664" hueY="-4096" hueGain="1.30709" hueBias="-0.16699"
+        x="-26880" y="-29440" gain="3.77605" bias="-1.32984" scale="0.05"/>
+      <wash seed="2123" color="210" hueX="-6144" hueY="-29696" hueGain="0.99486" hueBias="0.05921"
+        x="-10752" y="-13824" gain="2.16770" bias="-0.55000" scale="1"/>
+    </xvg:data>
+
+    <!-- The wash extends across the target in user units. Offsets span one surface tile. -->
+    <xvg:let name="tileSize" expr="512 div $sizeFactor"/>
+    <xvg:let name="surfaceResolution" expr="xvg:clamp($sizeFactor, 0.125, 1)"/>
+    <xvg:let name="dx" expr="512 * ($offsetX - 1) div 99"/>
+    <xvg:let name="dy" expr="512 * ($offsetY - 1) div 99"/>
+    <xvg:let name="angle" expr="360 * $paintAngle"/>
+    <xvg:let name="bumpDepth" expr="(xvg:bumpDepth($surface), 0)[1]"/>
+    <xvg:let name="surfaceDepth" expr="$tileSize * $relief * $bumpDepth"/>
+    <xvg:let name="exposure" expr="math:pow($brightness, 0.455)"/>
+    <xvg:let name="light" expr="xvg:rad($rotation)"/>
+    <xvg:let name="x" expr="number(($domains/wash[@seed = $seed]/@x, -137 * $seed mod 8192)[1])"/>
+    <xvg:let name="y" expr="number(($domains/wash[@seed = $seed]/@y, -97 * $seed mod 8192)[1])"/>
+    <xvg:let name="gain" expr="number(($domains/wash[@seed = $seed]/@gain, 1.96)[1])"/>
+    <xvg:let name="bias" expr="number(($domains/wash[@seed = $seed]/@bias, -0.47)[1])"/>
+    <xvg:let name="scale" expr="number(($domains/wash[@seed = $seed]/@scale, 0.5)[1])"/>
+    <xvg:let name="hueX"
+      expr="number(($domains/wash[@seed = $seed and @color = $colourVariation]/@hueX, -257 * $seed mod 8192)[1])"/>
+    <xvg:let name="hueY"
+      expr="number(($domains/wash[@seed = $seed and @color = $colourVariation]/@hueY, -181 * $seed mod 8192)[1])"/>
+    <xvg:let name="hueGain"
+      expr="number(($domains/wash[@seed = $seed and @color = $colourVariation]/@hueGain, 1.15)[1])"/>
+    <xvg:let name="hueBias"
+      expr="number(($domains/wash[@seed = $seed and @color = $colourVariation]/@hueBias, -0.075)[1])"/>
+
+    <xvg:let name="colorSeed" expr="if ($domains/wash[@seed = $seed and @color = $colourVariation])
+      then 491 else $seed + 1001 - $colourVariation"/>
+    <xvg:let name="origin" expr="concat(($x + $dx) div $sizeFactor, ' ', ($y + $dy) div $sizeFactor)"/>
+    <xvg:let name="unit" expr="1 div $sizeFactor"/>
+    <xvg:let name="washScale" expr="1 + 0.12 * ($scale - $paintVariation)"/>
+
+    <!-- Water: edges stay crisp where the surface is drier than the wet threshold. The tooth is the depth of the
+         surface grain relative to cold-pressed paper. The bare surface starts above a level of the narrow strokes. -->
+
+    <xvg:let name="washResolution" expr="if ($sizeFactor > 1.5) then 1 else 0.5"/>
+    <xvg:let name="wet" expr="0.85 - 0.6 * $bleed"/>
+    <xvg:let name="tooth" expr="xvg:clamp(100 * $bumpDepth, 0, 1.5)"/>
+    <xvg:let name="shoreline" expr="0.36 + 0.24 * $coverage + 0.3 * math:pow($coverage, 8)"/>
+    <xvg:let name="rimBlur" expr="0.8 * $edgeWidth * $unit"/>
+    <xvg:let name="bloomCell" expr="$bloomSize * $unit"/>
+    <xvg:let name="bloomShare" expr="0.75 * $blooms"/>
+    <xvg:let name="hasStains" expr="$blooms > 0 or $granulation > 0"/>
+
+    <!-- Both filters use the grain relative to its blurred local level. The surface filter also exports
+         the unmodified height, even when the grain has no effect on the pigment. -->
+    <xvg:prolog><![CDATA[
+      declare function local:grain($needGrit) {
+        (
+          <feImage href="{$surface}" xvg:map="bump none" x="0" y="0" width="{$tileSize}" height="{$tileSize}"
+            preserveAspectRatio="none" xvg:resolutionScale="{$surfaceResolution}" result="toothTile"/>,
+          <feTile in="toothTile" xvg:resolutionScale="{$surfaceResolution}" result="tooth"/>,
+          <xvg:feMath in="tooth" operator="multiply" channel="R" valueB="1" result="toothHeight"/>,
+          if ($needGrit) then (
+            <feGaussianBlur in="toothHeight" stdDeviation="{12 * $unit}" edgeMode="duplicate" xvg:outputMode="height"
+              xvg:resolutionScale="0.25" result="level"/>,
+            <xvg:feMath in="toothHeight" operator="subtract" in2="level" result="grit"/>
+          ) else ()
+        )
+      };
+
+      declare function local:fronds() {
+        (
+          <xvg:feFractalNoise type="fractalNoise" baseFrequency="{17 * $sizeFactor div 512}" origin="{$origin}"
+            seed="311" numOctaves="5" persistence="0.56" normalise="true" outputMode="height" result="fray"/>,
+          <xvg:feMath in="fray" operator="subtract" valueB="0.5" result="fronds"/>
+        )
+      };
+
+      (: Each drying rim multiplies the pigment load on the painted side of its mask. The first two rims
+         share the same variation along their length. Without dark edges the load is just the coverage. :)
+      declare function local:rim($mask, $strength, $prior, $result) {
+        if ($edges = 0) then () else (
+          if ($mask = 'cover') then (
+            <xvg:feMath in="fronds" operator="multiply" valueB="2.2" result="surge"/>,
+            <xvg:feMath in="surge" operator="add" valueB="0.9" result="flow"/>
+          ) else (),
+          <feGaussianBlur in="{$mask}" stdDeviation="{$rimBlur}" edgeMode="duplicate" xvg:outputMode="height"
+            xvg:resolutionScale="0.5" result="{$mask}Blur"/>,
+          <xvg:feMath in="none" operator="subtract" valueA="1" in2="{$mask}Blur" result="{$mask}Near"/>,
+          <xvg:feMath in="{$mask}Near" operator="multiply" in2="{$mask}Near" result="{$mask}Near2"/>,
+          <xvg:feMath in="{$mask}Near2" operator="multiply" in2="{$mask}Near2" result="{$mask}Near4"/>,
+          <xvg:feMath in="{$mask}Near4" operator="multiply" in2="{$mask}" result="{$mask}Rim"/>,
+          if ($mask != 'pool') then
+            <xvg:feMath in="{$mask}Rim" operator="multiply" in2="flow" result="{$mask}Flow"/> else (),
+          <xvg:feMath in="{if ($mask = 'pool') then 'poolRim' else concat($mask, 'Flow')}" operator="multiply"
+            valueB="{$strength * $edges}" result="{$mask}Pigment"/>,
+          <xvg:feMath in="damp" operator="smoothstep" valueB="{$wet + 0.2}" valueC="{$wet}" result="{$mask}Crisp"/>,
+          <xvg:feMath in="{$mask}Pigment" operator="multiply" in2="{$mask}Crisp" result="{$mask}Ring"/>,
+          <xvg:feMath in="{$mask}Ring" operator="add" valueB="1" result="{$mask}Gain"/>,
+          <xvg:feMath in="{$prior}" operator="multiply" in2="{$mask}Gain" result="{$result}"/>
+        )
+      };
+    ]]></xvg:prolog>
+
+    <!-- The paint. This filter gives the light that the pigment lets through, before the surface is added. -->
+
+    <filter id="backdropsWatercolourWash-paint" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+
+      <xvg:query expr="if ($dryBrush * $tooth > 0) then local:grain(true()) else ()"/>
+
+      <!-- Noise supplies the stretched boundaries of the wet edges, shaped by a soft wash and narrow transitions. -->
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{1.12 * $sizeFactor div 512} {3.56 * $sizeFactor div 512}"
+        origin="{$origin}" angle="{$angle}" seed="51" numOctaves="6" persistence="0.42"
+        normalise="true" outputMode="height" result="narrow"/>
+      <xvg:query expr="local:fronds()"/>
+
+      <!-- Wetness decides how far an edge spreads. Fine fronds feather the wet edges and crinkle the crisp ones, which
+           also catch on the raised grain. -->
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{2.1 * $sizeFactor div 512}" origin="{$origin}" seed="77"
+        numOctaves="2" persistence="0.4" normalise="true" outputMode="height" resolutionScale="0.25" result="damp"/>
+      <xvg:feMath in="damp" operator="smoothstep" valueB="{$wet}" valueC="{$wet + 0.2}" result="wet"/>
+      <xvg:feMath in="none" operator="subtract" valueA="1" in2="wet" result="crisp"/>
+      <xvg:feMath in="none" operator="lerp" valueA="{0.036 * $bleed + 0.018 * $edges}"
+        valueB="{0.33 * $bleed + 0.018 * $edges}" in3="wet" result="travel"/>
+      <xvg:feMath in="fronds" operator="multiply" in2="travel" result="feather"/>
+      <xvg:feMath in="{if ($dryBrush * $tooth > 0) then 'grit' else 'none'}" operator="multiply"
+        valueB="{0.14 * $dryBrush * $tooth}" result="drag"/>
+      <xvg:feMath in="drag" operator="multiply" in2="crisp" result="touch"/>
+      <xvg:feMath in="touch" operator="multiply" valueB="0.25" result="catch"/>
+      <xvg:feMath in="feather" operator="subtract" in2="catch" result="stray"/>
+      <xvg:feMath in="narrow" operator="add" in2="stray" result="strokes"/>
+
+      <!-- Wetness is stored at quarter resolution and shaped again wherever it is needed, and each noise is generated
+           just before use. This keeps the filter inside its storage limit at 4K. -->
+
+      <!-- The surface is bare beyond the shoreline. A dry brush reaches only the raised grain. -->
+      <xvg:feMath in="none" operator="lerp" valueA="0.004" valueB="{0.004 + 0.09 * $bleed}" in3="wet" result="reach"/>
+      <xvg:feMath in="none" operator="subtract" valueA="{$shoreline}" in2="strokes" result="bank"/>
+      <xvg:feMath in="bank" operator="add" in2="touch" result="bank2"/>
+      <xvg:feMath in="bank2" operator="divide" in2="reach" result="bank3"/>
+      <xvg:feMath in="bank3" operator="smoothstep" valueB="-1" valueC="1" result="cover"/>
+
+      <xvg:query expr="local:rim('cover', 26, 'cover', 'load1')"/>
+
+      <xvg:feMath in="none" operator="subtract" valueA="0.495" in2="strokes" result="tide0"/>
+      <xvg:feMath in="damp" operator="smoothstep" valueB="{$wet}" valueC="{$wet + 0.2}" result="wetTide"/>
+      <xvg:feMath in="none" operator="lerp" valueA="0.006" valueB="{0.006 + 0.135 * $bleed}" in3="wetTide"
+        result="reachTide"/>
+      <xvg:feMath in="tide0" operator="divide" in2="reachTide" result="tide1"/>
+      <xvg:feMath in="tide1" operator="smoothstep" valueB="-1" valueC="1" result="tide"/>
+      <xvg:query expr="local:rim('tide', 22, 'load1', 'load2')"/>
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{0.34 * $sizeFactor div 512} {1.03 * $sizeFactor div 512}"
+        origin="{$origin}" angle="{$angle}" seed="51" numOctaves="7" persistence="0.48"
+        normalise="true" outputMode="height" resolutionScale="{$washResolution}" result="wide"/>
+      <xvg:feMath in="wide" operator="subtract" in2="strokes" result="span"/>
+      <xvg:feMath in="damp" operator="smoothstep" valueB="{$wet}" valueC="{$wet + 0.2}" result="wetPool"/>
+      <xvg:feMath in="none" operator="lerp" valueA="0.004" valueB="{0.004 + 0.09 * $bleed}" in3="wetPool"
+        result="reachPool"/>
+      <xvg:feMath in="span" operator="divide" in2="reachPool" result="span1"/>
+      <xvg:feMath in="span1" operator="smoothstep" valueB="-1" valueC="1" result="pool"/>
+      <xvg:feMath in="wide" operator="lerp" in2="strokes" valueC="0.38" result="base0"/>
+      <xvg:feMath in="pool" operator="lerp" in2="tide" valueC="0.55" result="film"/>
+      <xvg:feMath in="none" operator="subtract" valueA="1" in2="film" result="film1"/>
+      <xvg:feMath in="base0" operator="multiply" valueB="{0.935 * 0.82}" result="tone0"/>
+      <xvg:feMath in="film1" operator="multiply" valueB="0.065" result="film2"/>
+      <xvg:feMath in="tone0" operator="add" in2="film2" result="tone1"/>
+      <xvg:query expr="local:rim('pool', 16, 'load2', 'load3')"/>
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{0.89 * $washScale * $sizeFactor div 512}"
+        origin="{$origin}" seed="193" numOctaves="7" persistence="0.54"
+        normalise="true" outputMode="height" resolutionScale="{$washResolution}" result="mist"/>
+      <xvg:feMath in="mist" operator="multiply" valueB="{0.935 * 0.18}" result="haze"/>
+      <xvg:feMath in="tone1" operator="add" in2="haze" result="layer"/>
+      <xvg:feMath in="mist" operator="subtract" in2="wide" result="border"/>
+      <xvg:feMath in="damp" operator="smoothstep" valueB="{$wet}" valueC="{$wet + 0.2}" result="wetFront"/>
+      <xvg:feMath in="none" operator="lerp" valueA="0.004" valueB="{0.004 + 0.09 * $bleed}" in3="wetFront"
+        result="reachFront"/>
+      <xvg:feMath in="border" operator="divide" in2="reachFront" result="border1"/>
+      <xvg:feMath in="border1" operator="smoothstep" valueB="-1" valueC="1" result="front"/>
+      <xvg:feMath in="layer" operator="lerp" in2="front" valueC="0.019" result="field"/>
+      <xvg:feMath in="field" operator="multiply" valueB="{$gain}" result="spread"/>
+      <xvg:feMath in="spread" operator="add" valueB="{$bias}" result="pigment"/>
+      <xvg:feMath in="pigment" operator="clamp" valueB="0" valueC="0.702" result="density"/>
+
+      <!-- The wash threshold uses the mean of the three encoded channels. Its high endpoint is the wash itself. -->
+      <xvg:feGradientMap in="density" result="wash">
+        <stop offset="0" stop-color="#800000"/>
+        <stop offset="1" stop-color="#ffffff"/>
+      </xvg:feGradientMap>
+      <xvg:feMath in="density" operator="multiply" valueB="1.18954" result="weight"/>
+      <xvg:feMath in="weight" operator="add" valueB="0.23903" result="amount"/>
+      <xvg:feMath in="amount" operator="min" valueB="1" result="mask"/>
+      <xvg:feMath in="none" operator="lerp" valueA="{0.75 - 0.4 * $paintAmount}" in2="wash" in3="mask"
+        outputMode="image" result="ink"/>
+      <feBlend in="ink" in2="wash" mode="overlay" result="paint"/>
+
+      <!-- Shift both ends of the noise-driven hue range by the base rotation (360 * colourHue - 180).
+           This applies both rotations before rounding the colour to bytes. -->
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{0.69 * $sizeFactor div 512}"
+        origin="{($hueX + $dx) div $sizeFactor} {($hueY + $dy) div $sizeFactor}" seed="{$colorSeed}"
+        numOctaves="7" persistence="0.4" normalise="true" outputMode="height"
+        resolutionScale="{$washResolution}" result="pooling"/>
+      <xvg:feMath in="pooling" operator="multiply" valueB="{$hueGain}" result="range"/>
+      <xvg:feMath in="range" operator="add" valueB="{$hueBias}" result="hue"/>
+      <xvg:feGrade in="paint" saturation="{1.25 * $colourSaturation - 1}" result="dye">
+        <xvg:param target="hue" in="hue" min="{360 * $colourHue - 360}" max="{360 * $colourHue}"/>
+      </xvg:feGrade>
+
+      <!-- Pigment absorbs light in proportion to its load, so the load is an exponent. The floor lets water thin a
+           channel that the dye blocks completely. -->
+      <xvg:feMath in="{if ($edges > 0) then 'load3' else 'cover'}" operator="min" valueB="2.4" result="load"/>
+      <xvg:feMath in="dye" operator="max" valueB="0.012" outputMode="image" result="tint"/>
+      <xvg:feMath in="tint" operator="pow" in2="load" outputMode="image"/>
+    </filter>
+
+    <!-- The water stains, surface and lighting. The source graphic is the paint. -->
+
+    <filter id="backdropsWatercolourWashFX" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <xvg:maps diffuse="albedo" bump="toothHeight" bumpScale="{$surfaceDepth}" normal="normals" ao="ao"
+        roughness="roughness" reflectivity="matte" metallic="matte"/>
+      <feFlood flood-color="black" result="matte"/>
+
+      <xvg:query expr="if ($hasStains) then local:fronds() else ()"/>
+
+      <!-- A drop rinses pigment from its centre and leaves a crinkled rim. The cell radius keeps the
+           drop clear of its neighbours. -->
+      <xvg:query><![CDATA[
+        if ($blooms > 0) then (
+          <xvg:feFractalNoise type="fractalNoise"
+            baseFrequency="{1.12 * $sizeFactor div 512} {3.56 * $sizeFactor div 512}"
+            origin="{$origin}" angle="{$angle}" seed="51" numOctaves="3" persistence="0.42"
+            normalise="true" outputMode="height" resolutionScale="0.25" result="slant"/>,
+          <xvg:feCellular mode="f1" seed="{$seed}" cellSize="{$bloomCell}" jitter="0.65"
+            outputMode="height" resolutionScale="0.5" result="drop"/>,
+          <xvg:feCellular mode="cell-radius" seed="{$seed}" cellSize="{$bloomCell}" jitter="0.65"
+            outputMode="height" resolutionScale="0.5" result="room"/>,
+          <xvg:feCellular mode="cell" seed="{$seed}" cellSize="{$bloomCell}" jitter="0.65"
+            outputMode="height" resolutionScale="0.5" result="lot"/>,
+          <xvg:feMath in="lot" operator="multiply" valueB="{1 div ($bloomShare + 0.001)}" result="draw"/>,
+          <xvg:feMath in="draw" operator="less" valueB="1" result="fallen"/>,
+          <xvg:feMath in="none" operator="lerp" valueA="1" valueB="0.45" in3="draw" result="force"/>,
+          <xvg:feMath in="none" operator="lerp" valueA="0.22" valueB="0.42" in3="draw" result="radius"/>,
+          <xvg:feMath in="drop" operator="divide" in2="radius" result="round"/>,
+          <xvg:feMath in="room" operator="multiply" valueB="1.1" result="fence"/>,
+          <xvg:feMath in="round" operator="max" in2="fence" result="outline"/>,
+          <xvg:feMath in="fronds" operator="multiply" valueB="1.3" result="crinkle"/>,
+          <xvg:feMath in="slant" operator="multiply" valueB="3" result="lean"/>,
+          <xvg:feMath in="crinkle" operator="add" in2="lean" result="warp"/>,
+          <xvg:feMath in="outline" operator="add" in2="warp" result="ragged"/>,
+          <xvg:feMath in="none" operator="subtract" valueA="2.5" in2="ragged" result="inside"/>,
+          <xvg:feMath in="inside" operator="smoothstep" valueB="0" valueC="0.03" result="flood"/>,
+          <xvg:feMath in="inside" operator="smoothstep" valueB="0.3" valueC="0" result="lip"/>,
+          <xvg:feMath in="lip" operator="multiply" in2="lip" result="lip2"/>,
+          <xvg:feMath in="lip2" operator="multiply" valueB="{0.9 * $edges + 0.35}" result="deposit"/>,
+          <xvg:feMath in="inside" operator="smoothstep" valueB="0" valueC="0.55" result="rinse"/>,
+          <xvg:feMath in="rinse" operator="multiply" valueB="0.54" result="rinsed"/>,
+          <xvg:feMath in="deposit" operator="subtract" in2="rinsed" result="shift"/>,
+          <xvg:feMath in="shift" operator="multiply" in2="flood" result="shift1"/>,
+          <xvg:feMath in="shift1" operator="multiply" in2="force" result="shift2"/>,
+          <xvg:feMath in="shift2" operator="multiply" in2="fallen" result="bloom"/>
+        ) else ()
+      ]]></xvg:query>
+
+      <!-- Granulation uses the same tiled height field as the exported bump map. -->
+      <xvg:query expr="local:grain($granulation * $tooth > 0)"/>
+      <xvg:query><![CDATA[
+        if ($granulation > 0) then (
+          <xvg:feFractalNoise type="fractalNoise" baseFrequency="{120 * $sizeFactor div 512}" origin="{$origin}"
+            seed="907" numOctaves="2" persistence="0.6" normalise="true" outputMode="height" result="grains"/>,
+          <xvg:feMath in="grains" operator="subtract" valueB="0.5" result="clumps"/>,
+          <xvg:feMath in="{if ($tooth > 0) then 'grit' else 'none'}" operator="multiply"
+            valueB="{-2 * $tooth}" result="hollow"/>,
+          <xvg:feMath in="hollow" operator="add" in2="clumps" result="settle"/>,
+          <xvg:feMath in="fronds" operator="multiply" valueB="3" result="patch"/>,
+          <xvg:feMath in="patch" operator="add" valueB="0.7" result="patch1"/>,
+          <xvg:feMath in="patch1" operator="max" valueB="0.1" result="patch2"/>,
+          <xvg:feMath in="settle" operator="multiply" in2="patch2" result="settle1"/>,
+          <xvg:feMath in="settle1" operator="multiply" valueB="{1.15 * $granulation}" result="settle2"/>,
+          <xvg:feMath in="settle2" operator="add" valueB="1" result="settle3"/>,
+          <xvg:feMath in="settle3" operator="clamp" valueB="0.3" valueC="2.5" result="settled"/>
+        ) else ()
+      ]]></xvg:query>
+
+      <xvg:query><![CDATA[
+        if ($hasStains) then (
+          <xvg:feMath in="{if ($blooms > 0) then 'bloom' else 'none'}" operator="add" valueB="1" result="bloom1"/>,
+          <xvg:feMath in="bloom1" operator="multiply" in2="{if ($granulation > 0) then 'settled' else 'none'}"
+            valueB="1" result="stain"/>,
+          <xvg:feMath in="SourceGraphic" operator="pow" in2="stain" outputMode="image" result="dye"/>
+        ) else ()
+      ]]></xvg:query>
+
+      <!-- Load the bare surface without its own lighting. An image without surface maps supplies only its colour. Maps
+           that are missing stay transparent, so each one falls back to a flat, matte finish. Limit the
+           sampling resolution when enlarging a tile so its filter need not rasterise a multi-thousand-pixel image. -->
+      <feImage href="{$surface}" xvg:map="diffuse final" x="0" y="0" width="{$tileSize}" height="{$tileSize}"
+        preserveAspectRatio="none" xvg:resolutionScale="{$surfaceResolution}" result="surfaceTile">
+        <xvg:outputMap normal="normalTile" ao="aoTile" roughness="roughnessTile"/>
+      </feImage>
+
+      <!-- Tile at the source resolution so enlargement samples adjacent copies across the joins. -->
+      <feTile in="surfaceTile" xvg:resolutionScale="{$surfaceResolution}" result="backing"/>
+      <feTile in="normalTile" xvg:resolutionScale="{$surfaceResolution}" result="grain"/>
+      <feTile in="aoTile" xvg:resolutionScale="{$surfaceResolution}" result="hollows"/>
+      <feTile in="roughnessTile" xvg:resolutionScale="{$surfaceResolution}" result="finish"/>
+
+      <feFlood flood-color="white" result="open"/>
+      <feBlend in="hollows" in2="open" mode="normal" result="ao"/>
+      <feFlood flood-color="#e6e6e6" result="dry"/>
+      <feBlend in="finish" in2="dry" mode="normal" result="roughness"/>
+
+      <!-- Watercolour is transparent, so the surface tints the paint. -->
+      <feBlend in="{if ($hasStains) then 'dye' else 'SourceGraphic'}" in2="backing"
+        mode="multiply" result="albedo"/>
+
+      <!-- Recover the slope of the grain from its normals. The alpha is zero where the surface has no normal map. -->
+      <xvg:feChannel in="grain" colourModel="normal" channel="x" result="nx"/>
+      <xvg:feChannel in="grain" colourModel="normal" channel="y" result="ny"/>
+      <xvg:feChannel in="grain" colourModel="normal" channel="z" result="nz"/>
+      <xvg:feChannel in="grain" channel="alpha" result="coverage"/>
+      <xvg:feMath in="coverage" operator="multiply" valueB="{-$relief}" result="depth"/>
+      <xvg:feMath in="nz" operator="max" valueB="0.05" result="facing"/>
+      <xvg:feMath in="depth" operator="divide" in2="facing" result="steepness"/>
+      <xvg:feMath in="nx" operator="multiply" in2="steepness" result="slopeX"/>
+      <xvg:feMath in="ny" operator="multiply" in2="steepness" result="slopeY"/>
+      <xvg:feMath in="slopeX" operator="pack" in2="slopeY" outputMode="vector" result="slope"/>
+
+      <!-- The lighting tints a flat surface slightly blue. Only the surface supplies relief. The light is soft enough
+           to give the default paper the same contrast here as in its own document. -->
+      <xvg:feMath in="slope" operator="dot" valueB="{0.108 * math:sin($light)} {0.108 * math:cos($light)}"
+        result="window"/>
+      <xvg:feMath in="slope" operator="dot" in2="slope" result="squared"/>
+      <xvg:feMath in="squared" operator="multiply" valueB="0.0224" result="falloff"/>
+      <xvg:feMath in="window" operator="subtract" in2="falloff" result="shade"/>
+
+      <!-- Export the normals at the adjusted relief. -->
+      <xvg:feMath in="squared" operator="add" valueB="1" result="lengthSquared"/>
+      <xvg:feMath in="lengthSquared" operator="sqrt" result="length"/>
+      <xvg:feMath in="none" operator="divide" valueA="-1" in2="length" result="inverse"/>
+      <xvg:feMath in="slopeX" operator="multiply" in2="inverse" result="normalX"/>
+      <xvg:feMath in="slopeY" operator="multiply" in2="inverse" result="normalY"/>
+      <xvg:feMath in="none" operator="divide" valueA="1" in2="length" result="normalZ"/>
+      <xvg:feChannel operation="assemble" colourModel="normal" first="normalX" second="normalY" third="normalZ"
+        result="normals"/>
+
+      <xvg:feMath in="shade" operator="add" valueB="0.921" result="illumination"/>
+      <xvg:feMath in="albedo" operator="multiply" in2="illumination" outputMode="image" result="lit"/>
+      <xvg:feMath in="lit" operator="multiply" outputMode="image"
+        valueB="{0.998 * $exposure} {$exposure} {1.002 * $exposure}"/>
+    </filter>
+
+    <pattern id="pidBackdropsWatercolourWash" patternUnits="objectBoundingBox" x="0" y="0" width="1" height="1">
+      <g filter="url(#backdropsWatercolourWashFX)">
+        <rect width="100%" height="100%" filter="url(#backdropsWatercolourWash-paint)"/>
+      </g>
+    </pattern>
+  </defs>
+
+  <g filter="url(#backdropsWatercolourWashFX)">
+    <rect width="100%" height="100%" filter="url(#backdropsWatercolourWash-paint)"/>
+  </g>
+</svg>

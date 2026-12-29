@@ -1,0 +1,218 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  Inspired by the work of mugurm.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2026-12-29 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid slice">
+  <title>Taffy Dream</title>
+  <desc>Glossy bands of coloured taffy with adjustable streaks, distortion and surface relief.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Pattern">
+        <xvg:param name="seed" type="int" default="1" min="1" max="99999" label="Seed"/>
+        <xvg:param name="sizeFactor" type="int" default="1" min="1" max="4" step="1"
+          label="Size" expr="max((1, $sizeFactor))"/>
+      </xvg:group>
+
+      <xvg:group label="Streaks">
+        <xvg:param name="streaksDensity" type="int" default="7" min="1" max="20" step="1" clamp="true"
+          label="Streaks Density"/>
+        <xvg:param name="scale" type="number" default="0.75" min="0" max="1" step="0.01" clamp="true"
+          label="Scale" expr="3 * $scale"/>
+        <xvg:param name="distortion" type="number" default="0.13" min="0" max="1" step="0.01" clamp="true"
+          label="Distortion" expr="1.57 * $distortion"/>
+        <xvg:param name="surfaceDetail" type="number" default="0.19" min="0" max="1" step="0.01" clamp="true"
+          label="Surface Detail"/>
+      </xvg:group>
+
+      <xvg:group label="Colour">
+        <xvg:param name="colour1" type="colour" default="#ff0018" label="Colour 1"/>
+        <xvg:param name="colour2" type="colour" default="#ffe800" label="Colour 2"/>
+        <xvg:param name="colour3" type="colour" default="#ffffff" label="Colour 3"/>
+        <xvg:param name="colour4" type="colour" default="#5ff2ff" label="Colour 4"/>
+        <xvg:param name="colour5" type="colour" default="#ffad00" label="Colour 5"/>
+      </xvg:group>
+
+      <xvg:group label="Finish">
+        <xvg:param name="relief" type="number" default="0.2" min="0" max="2" step="0.01" label="Relief"/>
+        <xvg:param name="reflectivity" type="number" default="0.46" min="0" max="1" step="0.01" clamp="true"
+          label="Reflectivity"/>
+        <xvg:param name="reflectionBlur" type="number" default="0" min="0" max="1" step="0.01" clamp="true"
+          label="Reflection Blur"/>
+        <xvg:param name="metallic" type="number" default="0.3" min="0" max="1" step="0.01" clamp="true"
+          label="Metallic"/>
+      </xvg:group>
+
+      <xvg:group label="Lighting">
+        <xvg:param name="axis" type="string" default="0 1 0" label="Rotation Axis"
+          expr="normalize-space(translate($axis, ',', ' '))"/>
+        <xvg:param name="rotation" type="number" default="0" min="-180" max="180" step="1" label="Rotation"
+          expr="xvg:rad($rotation)"/>
+        <xvg:param name="brightness" type="number" default="1" min="0" max="4" step="0.05" label="Brightness"
+          expr="math:pow(max((0, $brightness)), 0.455)"/>
+        <xvg:param name="saturation" type="number" default="1" min="0" max="2" step="0.01" label="Saturation"
+          expr="max((0, $saturation))"/>
+      </xvg:group>
+    </xvg:params>
+
+    <xvg:let name="cells" expr="9.4 * $sizeFactor * math:pow(3.055 - $scale, 1.52)"/>
+    <xvg:let name="radius" expr="51.2 * $surfaceDetail div $sizeFactor"/>
+    <xvg:let name="slope" expr="512 * max((0, $relief)) div $sizeFactor"/>
+    <xvg:let name="yz" expr="substring-after($axis, ' ')"/>
+    <xvg:let name="ax" expr="xs:double(substring-before($axis, ' '))"/>
+    <xvg:let name="ay" expr="xs:double(substring-before($yz, ' '))"/>
+    <xvg:let name="az" expr="-xs:double(substring-after($yz, ' '))"/>
+    <xvg:let name="length" expr="math:sqrt($ax * $ax + $ay * $ay + $az * $az)"/>
+    <xvg:let name="ux" expr="if ($length > 0) then $ax div $length else 0"/>
+    <xvg:let name="uy" expr="if ($length > 0) then $ay div $length else 1"/>
+    <xvg:let name="uz" expr="if ($length > 0) then $az div $length else 0"/>
+    <xvg:let name="c" expr="math:cos($rotation)"/>
+    <xvg:let name="s" expr="math:sin($rotation)"/>
+    <xvg:let name="ky" expr="0.18"/>
+    <xvg:let name="kz" expr="0.36"/>
+    <xvg:let name="projection" expr="($uy * $ky + $uz * $kz) * (1 - $c)"/>
+    <xvg:let name="keyX" expr="($uy * $kz - $uz * $ky) * $s + $ux * $projection - 0.03"/>
+    <xvg:let name="keyY" expr="$ky * $c - $ux * $kz * $s + $uy * $projection"/>
+    <xvg:let name="keyZ" expr="$kz * $c + $ux * $ky * $s + $uz * $projection"/>
+    <xvg:let name="ey" expr="0.276"/>
+    <xvg:let name="ez" expr="math:sqrt(1 - $ey * $ey)"/>
+    <xvg:let name="along" expr="($uy * $ey + $uz * $ez) * (1 - $c)"/>
+    <xvg:let name="wx" expr="($uy * $ez - $uz * $ey) * $s + $ux * $along"/>
+    <xvg:let name="wy" expr="$ey * $c - $ux * $ez * $s + $uy * $along"/>
+    <xvg:let name="wz" expr="1 + $ez * $c + $ux * $ey * $s + $uz * $along"/>
+    <xvg:let name="halfLength" expr="math:sqrt(max((0.00001, 2 * $wz)))"/>
+
+    <xvg:let name="shine" expr="$brightness * math:pow($reflectivity div 0.46, 0.455)"/>
+    <xvg:let name="power" expr="220 div (1 + 2 * $reflectionBlur * $reflectionBlur)"/>
+    <!-- Preserve the clipped cores of bright environment reflections after the subpixel blur. -->
+    <xvg:let name="peak" expr="0.94 * max((1, $brightness * $brightness))
+      div (1 + 0.6 * $reflectionBlur)"/>
+    <xvg:let name="body" expr="$brightness * math:sqrt(1 - 0.48 * $metallic * $reflectivity)"/>
+
+    <filter id="backdropsTaffyDreamFX" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="0" y="0" width="512" height="512" color-interpolation-filters="sRGB">
+      <xvg:maps diffuse="albedo" bump="height" bumpScale="{$slope}" normalScale="{0.5 * $slope}" normalEdge="repeat"
+        reflectivity="finishReflectivity" metallic="finishMetallic" roughness="finishRoughness"/>
+      <!-- Constant surface finish: reflectivity, metallic fraction and reflection blur. -->
+      <feFlood flood-color="rgb({100 * $reflectivity}%, {100 * $reflectivity}%, {100 * $reflectivity}%)"
+        result="finishReflectivity"/>
+      <feFlood flood-color="rgb({100 * $metallic}%, {100 * $metallic}%, {100 * $metallic}%)" result="finishMetallic"/>
+      <feFlood flood-color="rgb({100 * $reflectionBlur}%, {100 * $reflectionBlur}%, {100 * $reflectionBlur}%)"
+        result="finishRoughness"/>
+
+      <!-- Warp the horizontal bands with noise. Only the vertical displacement changes the colour, so evaluate both
+        gradients at the displaced coordinate before resolving the fine stripes. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{$cells div 512}" seed="{$seed}"
+        origin="{512 * (($seed * 17) mod 23)} {512 * (($seed * 11) mod 29)}"
+        period="{$cells}" blend="true" numOctaves="3" persistence="0.05"
+        resolutionScale="2" outputMode="height" result="noise"/>
+      <xvg:feMath in="noise" operator="subtract" valueB="0.5" resolutionScale="2" result="centred"/>
+      <xvg:feMath in="centred" operator="multiply" valueB="{$distortion}" resolutionScale="2" result="shift"/>
+      <xvg:feMath operator="position" outputMode="vector" resolutionScale="2" result="uv"/>
+      <xvg:feMath in="uv" operator="vecY" resolutionScale="2" result="v"/>
+      <xvg:feMath in="v" operator="multiply" valueB="{$sizeFactor}" resolutionScale="2" result="y"/>
+      <xvg:feMath in="y" operator="add" in2="shift" resolutionScale="2" result="warped"/>
+
+      <!-- A triangular wave of the band phase. 18% of this wave is subtracted from Y to slant the stripes. -->
+
+      <xvg:feMath in="warped" operator="multiply" valueB="{$streaksDensity}" resolutionScale="2" result="cycle"/>
+      <xvg:feMath in="cycle" operator="fract" resolutionScale="2" result="phase"/>
+      <xvg:feMath in="phase" operator="subtract" valueB="0.5" resolutionScale="2" result="midpoint"/>
+      <xvg:feMath in="midpoint" operator="abs" resolutionScale="2" result="fold"/>
+      <xvg:feMath in="fold" operator="multiply" valueB="0.36" resolutionScale="2" result="rise"/>
+      <xvg:feMath in="warped" operator="add" in2="rise" resolutionScale="2" result="offset"/>
+
+      <!-- Five repeats of five stops. The first starts at 0.1 of a repeat, so the phase offset in
+           stop intervals is 25 * 0.18 + 5 * 0.1 = 5, exactly one palette cycle. -->
+
+      <xvg:feMath in="offset" operator="multiply" valueB="25" resolutionScale="2" result="stops"/>
+      <xvg:feMath in="stops" operator="floor" resolutionScale="2" result="band"/>
+      <xvg:feMath in="stops" operator="fract" resolutionScale="2" result="within"/>
+
+      <!-- The curve samples only y = 0.47 * 512 = 224 + 0.52 * 32. Keep a strip around this row.
+           The stripes are already supersampled. A single bilinear lookup avoids sampling across phase wraps. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.015625" period="8" seed="{$seed + 31}"
+        numOctaves="5" persistence="0.22" outputMode="height" y="224" height="32" result="curve"/>
+      <xvg:feLookup in="curve" xMap="within" scaleY="0" offsetY="0.52" edgeMode="repeat"
+        resolutionScale="2" antialias="false" result="sample"/>
+      <xvg:feMath in="sample" operator="subtract" valueB="0.5" resolutionScale="2" result="delta"/>
+      <xvg:feMath in="delta" operator="multiply" valueB="0.62" resolutionScale="2" result="swing"/>
+      <xvg:feMath in="swing" operator="add" valueB="0.15" resolutionScale="2" result="tint"/>
+      <xvg:feMath in="tint" operator="clamp" valueB="0" valueC="0.3" resolutionScale="2" result="mix"/>
+      <xvg:feMath in="band" operator="add" in2="mix" resolutionScale="2" result="index"/>
+
+      <xvg:feGradientMap in="index" inputMax="5" spreadMethod="repeat" resolutionScale="2" result="stripes">
+        <stop offset="0" stop-color="param(colour1)"/>
+        <stop offset="0.2" stop-color="param(colour2)"/>
+        <stop offset="0.4" stop-color="param(colour3)"/>
+        <stop offset="0.6" stop-color="param(colour4)"/>
+        <stop offset="0.8" stop-color="param(colour5)"/>
+        <stop offset="1" stop-color="param(colour1)"/>
+      </xvg:feGradientMap>
+
+      <xvg:feMath in="stripes" operator="multiply" valueB="1" outputMode="image" result="albedo"/>
+
+      <!-- The surface height is the mean of the three colour channels. -->
+
+      <xvg:feMath in="albedo" channel="R" operator="multiply" valueB="1" result="red"/>
+      <xvg:feMath in="albedo" channel="G" operator="add" in2="red" result="rg"/>
+      <xvg:feMath in="albedo" channel="B" operator="add" in2="rg" result="rgb"/>
+      <xvg:feMath in="rgb" operator="divide" valueB="3" result="mean"/>
+      <feGaussianBlur in="mean" stdDeviation="{0.35 * $radius + min((0.46, 0.12 * $radius))}"
+        edgeMode="wrap" xvg:outputMode="height" result="height"/>
+
+      <!-- The central differences are shared by the body and the glaze. The gradient points towards
+           increasing height, so light directions here use the same sign convention. -->
+
+      <xvg:feEdge in="height" method="central" strength="{$slope}" edgeMode="repeat"
+        outputMode="gradient" result="gradient"/>
+      <xvg:feMath in="gradient" operator="length" result="steepness"/>
+      <xvg:feMath in="steepness" operator="hypot" valueB="1" result="norm"/>
+      <xvg:feMath in="gradient" operator="dot" valueB="{$keyX} {$keyY}" result="side"/>
+      <xvg:feMath in="side" operator="add" valueB="{$keyZ}" result="direction"/>
+      <xvg:feMath in="direction" operator="divide" in2="norm" result="direct"/>
+      <xvg:feMath in="direct" operator="add" valueB="0.526" result="light"/>
+      <xvg:feMath in="light" operator="max" valueB="0.45" result="irradiance"/>
+      <xvg:feMath in="irradiance" operator="multiply" valueB="{$body}" result="gain"/>
+      <xvg:feMath in="albedo" operator="multiply" in2="gain" outputMode="image" result="paint"/>
+      <xvg:feMath in="paint" operator="multiply" valueB="{1 + 0.035 * $saturation} 1 {1 - 0.03 * $saturation}"
+        outputMode="image" result="diffuse"/>
+
+      <!-- Reflection blur widens the highlight and lowers its peak. Metallic glaze takes the colour
+           of the streak underneath. Combine the two light contributions in linear RGB. -->
+
+      <xvg:feMath in="gradient" operator="dot" valueB="{$wx} {$wy}" result="tilt"/>
+      <xvg:feMath in="tilt" operator="add" valueB="{$wz}" result="halfDot"/>
+      <xvg:feMath in="halfDot" operator="divide" in2="norm" result="facing"/>
+      <xvg:feMath in="facing" operator="divide" valueB="{$halfLength}" result="cosine"/>
+      <xvg:feMath in="cosine" operator="clamp" valueB="0" valueC="1" result="visible"/>
+      <xvg:feMath in="visible" operator="pow" valueB="{$power}" result="focus"/>
+      <xvg:feMath in="focus" operator="multiply" valueB="{$peak}" result="glint"/>
+      <feGaussianBlur in="glint" stdDeviation="0.43" edgeMode="wrap"
+        xvg:outputMode="height" result="highlight"/>
+      <xvg:feMath in="direct" operator="multiply" valueB="0.12" result="sky"/>
+      <xvg:feMath in="sky" operator="add" valueB="0.165" result="ambient"/>
+      <xvg:feMath in="none" valueA="1" operator="divide" in2="norm" result="nz"/>
+      <xvg:feMath in="none" valueA="{0.02 + 0.14 * $metallic}" operator="lerp" valueB="0" in3="nz" result="rim"/>
+      <xvg:feMath in="ambient" operator="add" in2="rim" result="fill"/>
+      <xvg:feMath in="fill" operator="add" in2="highlight" result="radiance"/>
+      <xvg:feMath in="radiance" operator="multiply" valueB="{$shine * (1 + 0.3 * $reflectionBlur)}" result="strength"/>
+      <xvg:feMath in="none" valueA="1" operator="lerp" in2="albedo" valueC="{math:pow($metallic, 1.5)}"
+        outputMode="image" color-interpolation-filters="linearRGB" result="glaze"/>
+      <xvg:feMath in="glaze" operator="multiply" in2="strength" outputMode="image" result="coat"/>
+      <xvg:feMath in="coat" operator="multiply" valueB="{1 + 0.064 * $saturation} 1 {1 - 0.086 * $saturation}"
+        outputMode="image" result="reflection"/>
+      <feComposite in="diffuse" in2="reflection" operator="arithmetic" k2="1" k3="1"
+        color-interpolation-filters="linearRGB"/>
+    </filter>
+
+    <pattern id="pidBackdropsTaffyDream" patternUnits="userSpaceOnUse" width="512" height="512" viewBox="0 0 512 512">
+      <rect width="512" height="512" filter="url(#backdropsTaffyDreamFX)"/>
+    </pattern>
+  </defs>
+
+  <rect width="512" height="512" filter="url(#backdropsTaffyDreamFX)"/>
+</svg>
