@@ -1,5 +1,5 @@
-   include 'display', 'vector'
    module display as mGfx
+   module vector as mVec
 
 function readPixel(Bitmap, X, Y)
    return struct.toTable(mGfx.ReadRGBPixel(Bitmap, X, Y))
@@ -197,6 +197,19 @@ end
    expectRejection('Stops', function() gradient.stops = { { offset=0, rgb={ red=1, green=0, blue=0, alpha=1 } } } end)
 end
 
+@Test function UnsupportedInterpolationLeavesGradientUnchanged()
+   local scene, gradient = newDiffusionScene(verticalCurves(), { interpolation=GCI_OKLAB })
+   for mode in values({ GCI_OKLCH, GCI_PIGMENT }) do
+      try
+         gradient.interpolation = mode
+      except _
+         assert(gradient.interpolation is GCI_OKLAB, 'Failed interpolation change must preserve the previous mode')
+      success
+         raise f"Unsupported diffusion interpolation {mode} was accepted"
+      end
+   end
+end
+
 @Test function EmptyCurvesAssignmentClearsGradient()
    local scene, gradient = newDiffusionScene(verticalCurves())
    gradient.curves = { }
@@ -228,6 +241,15 @@ end
    local right = readPixel(bmp, 90, 50)
    assert(left.red > 200, f"Valid curve should still render with a degenerate sibling (r={left.red})")
    assert(right.blue > 200, f"Valid curve should still render with a degenerate sibling (b={right.blue})")
+end
+
+@Test function UserSpaceIncludesCurvesInViewportGuardBand()
+   -- A vertical curve one unit outside the viewport still supplies its inward-facing blue lane.
+   local scene = newDiffusionScene({ lineCurve(-1, 0, -1, 100, RED, RED, BLUE, BLUE) })
+   local bmp = newBitmap(100, 100)
+   drawScene(scene, bmp)
+   local p = readPixel(bmp, 50, 50)
+   assert(p.blue >= 250 and p.red <= 5, f"Lost inward-facing colour outside viewport (r={p.red} b={p.blue})")
 end
 
 @Test function CurvesOutsideSolveDomainAreIgnored()
@@ -344,6 +366,130 @@ function newSizedDiffusionScene(Width: num, Height: num, Curves: table, Fields: 
    check scene.mtAddDef('diffusion', gradient)
    local rect = viewport.new('VectorRectangle', { x=0, y=0, width='100%', height='100%', fill='url(#diffusion)' })
    return scene, gradient, rect
+end
+
+@Test function UserSpaceSharesFieldAcrossAdjacentPaths()
+   -- Both curves lie outside the middle path.  Splitting the fill must leave the harmonic ramp unchanged.
+   local curves = {
+      lineCurve(16, 0, 16, 64, RED, RED, RED, RED),
+      lineCurve(240, 0, 240, 64, BLUE, BLUE, BLUE, BLUE)
+   }
+   local bmp = newBitmap(256, 64)
+   for density in values({ 0.5, 1.0 }) do
+      local scene, gradient, rect = newSizedDiffusionScene(256, 64, curves, { resolution=density })
+      local whole = drawHash(scene, bmp)
+      rect.width = 105
+      scene.viewport.new('VectorRectangle', { x=105, y=0, width=23, height=64, fill='url(#diffusion)' })
+      scene.viewport.new('VectorRectangle', { x=128, y=0, width=128, height=64, fill='url(#diffusion)' })
+      assert(drawHash(scene, bmp) is whole, f"Split user-space fill changed the field at resolution {density}")
+      for x in values({ 127, 128 }) do
+         local p = readPixel(bmp, x, 32)
+         assert(math.abs(p.red - 128) <= 3 and math.abs(p.blue - 128) <= 3,
+            f"Both curves must reach the shared edge at x={x} (r={p.red} b={p.blue})")
+      end
+   end
+end
+
+@Test function UserSpaceRespectsViewBoxAndGradientTransform()
+   -- A reflected curve outside the original viewBox maps to its centre. The red side must now face right.
+   local curves = { lineCurve(50, 10, 50, 110, RED, RED, BLUE, BLUE) }
+   local scene, gradient, rect = newDiffusionScene(curves, { transform='matrix(-1 0 0 1 300 0)' })
+   scene.viewport.{ viewX=200, viewY=10, viewWidth=100, viewHeight=100 }
+   rect.{ x=200, y=10, width=100, height=100 }
+   local bmp = newBitmap(100, 100)
+   drawScene(scene, bmp)
+   assert(readPixel(bmp, 40, 50).blue >= 250, 'Reflected right lane should appear on the left')
+   assert(readPixel(bmp, 60, 50).red >= 250, 'Reflected left lane should appear on the right')
+end
+
+@Test function UserSpaceIncludesAlignedViewportMargins()
+   -- The centred viewBox leaves 50 visible units on either side. The curve maps to device x=25.
+   local curves = { lineCurve(-25, 0, -25, 100, RED, RED, BLUE, BLUE) }
+   local scene, gradient, rect = newSizedDiffusionScene(200, 100, curves)
+   scene.viewport.{ viewWidth=100, viewHeight=100, aspectRatio=ARF_MEET|ARF_X_MID|ARF_Y_MID }
+   rect.{ x=-50, width=200 }
+   local bmp = newBitmap(200, 100)
+   drawScene(scene, bmp)
+   assert(readPixel(bmp, 12, 50).red >= 250, 'Lost the curve in the left viewport margin')
+   assert(readPixel(bmp, 110, 50).blue >= 250, 'Margin curve should also colour the viewBox interior')
+end
+
+@Test function UserSpaceRotationPreservesSolveDomain()
+   -- A quarter turn maps the 32x512 gradient domain onto the 512x32 viewport without magnification.
+   local curves = { lineCurve(160, 0, 160, 512, RED, RED, BLUE, BLUE) }
+   local scene, gradient = newSizedDiffusionScene(512, 32, curves, { transform='matrix(0 1 -1 0 512 0)' })
+   local bmp = newBitmap(512, 32)
+   drawScene(scene, bmp)
+   local p = readPixel(bmp, 256, 16)
+   assert(p.red is 0 and p.blue is 0, 'Rotation brought an off-domain curve into the solve')
+
+   gradient.curves = { lineCurve(16, 0, 16, 512, RED, RED, BLUE, BLUE) }
+   drawScene(scene, bmp)
+   assert(readPixel(bmp, 256, 4).red >= 250, 'Rotated curve lost its upper lane')
+   assert(readPixel(bmp, 256, 28).blue >= 250, 'Rotated curve lost its lower lane')
+end
+
+@Test function UserSpaceLargeViewBoxRetainsPaint()
+   local size = 1e12
+   local curves = { lineCurve(size / 2, 0, size / 2, size, RED, RED, BLUE, BLUE) }
+   local scene, gradient, rect = newDiffusionScene(curves)
+   scene.viewport.{ viewWidth=size, viewHeight=size }
+   rect.{ width=size, height=size }
+   local bmp = newBitmap(100, 100)
+   drawScene(scene, bmp)
+   assert(readPixel(bmp, 25, 50).red >= 250, 'Small viewBox scale lost the left lane')
+   assert(readPixel(bmp, 75, 50).blue >= 250, 'Small viewBox scale lost the right lane')
+end
+
+@Test function UserSpaceIncludesTranslatedPathCoordinates()
+   local curves = { lineCurve(250, 0, 250, 100, RED, RED, BLUE, BLUE) }
+   local scene, gradient, rect = newDiffusionScene(curves)
+   rect.x = 200
+   local _, matrix = check rect.mtNewMatrix()
+   check mVec.ParseTransform(matrix, 'translate(-200 0)')
+   local bmp = newBitmap(100, 100)
+   drawScene(scene, bmp)
+   assert(readPixel(bmp, 40, 50).red >= 250, 'Translated path lost its left lane')
+   assert(readPixel(bmp, 60, 50).blue >= 250, 'Translated path lost its right lane')
+end
+
+@Test function OKLabMidpointAndCacheInvalidation()
+   -- The complementary red/cyan midpoint matches the OKLab ramp reference in test_gradient_easing_gamma.tiri.
+   local cyan = { 0, 1, 1 }
+   local curves = {
+      lineCurve(16, 0, 16, 64, RED, RED, RED, RED),
+      lineCurve(145, 0, 145, 64, cyan, cyan, cyan, cyan)
+   }
+   local scene, gradient = newSizedDiffusionScene(161, 64, curves, { colourSpace=VCS_SRGB })
+   local bmp = newBitmap(161, 64)
+   local original = drawHash(scene, bmp)
+   local grey = readPixel(bmp, 80, 32)
+   assert(math.abs(grey.red - grey.blue) <= 2, 'The sRGB midpoint should be neutral')
+
+   gradient.interpolation = GCI_OKLAB
+   local perceptual = drawHash(scene, bmp)
+   local p = readPixel(bmp, 80, 32)
+   assert(math.abs(p.red - 210) <= 2 and math.abs(p.green - 169) <= 2 and math.abs(p.blue - 148) <= 2,
+      f"Expected the OKLab red/cyan midpoint, got ({p.red},{p.green},{p.blue})")
+   gradient.interpolation = GCI_DEFAULT
+   assert(drawHash(scene, bmp) is original, 'Returning to DEFAULT should restore the sRGB field')
+
+   local linear = newSizedDiffusionScene(161, 64, curves, { colourSpace=VCS_LINEAR_RGB, interpolation=GCI_OKLAB })
+   assert(drawHash(linear, bmp) is perceptual, 'OKLab must take precedence over ColourSpace')
+end
+
+@Test function OKLabPremultipliesBeforeDiffusion()
+   local clear_red = { 1, 0, 0, 0 }
+   local curves = {
+      lineCurve(10, 0, 10, 100, BLUE, BLUE, BLUE, BLUE),
+      lineCurve(90, 0, 90, 100, clear_red, clear_red, clear_red, clear_red)
+   }
+   local scene = newDiffusionScene(curves, { interpolation=GCI_OKLAB })
+   local bmp = newBitmap(100, 100)
+   drawScene(scene, bmp)
+   local p = readPixel(bmp, 50, 50)
+   assert(p.red <= 2 and p.green <= 2 and p.blue > 100 and p.blue < 210,
+      f"Transparent red should only reduce blue opacity, got ({p.red},{p.green},{p.blue})")
 end
 
 @Test function SharedGradientReusesDifferentGridSizes()

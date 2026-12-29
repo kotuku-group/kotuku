@@ -38,8 +38,7 @@ static void set_gradient_colour_space(XTag *Tag, objGradient *Gradient, ERR &Err
    if (Error != ERR::Okay) return;
 
    const auto type = Gradient->classID();
-   const auto interpolation = ((type IS CLASSID::GRADIENTMESH) or (type IS CLASSID::GRADIENTDIFFUSION)) ?
-      GCI::DEFAULT : Gradient->Interpolation;
+   const auto interpolation = (type IS CLASSID::GRADIENTMESH) ? GCI::DEFAULT : Gradient->Interpolation;
 
    const char *value = nullptr;
    switch (interpolation) {

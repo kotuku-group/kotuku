@@ -477,13 +477,13 @@ private:
    void parse_contourgradient(const XTag &, objGradientContour *, std::string &) noexcept;
    void parse_conicgradient(const XTag &, objGradientConic *, std::string &) noexcept;
    void parse_diamondgradient(const XTag &, objGradientDiamond *, std::string &) noexcept;
-   void parse_diffusiongradient(const XTag &, objGradientDiffusion *, std::string &) noexcept;
+   ERR  parse_diffusiongradient(const XTag &, objGradientDiffusion *, std::string &) noexcept;
    void parse_distalgradient(const XTag &, objGradientDistal *, std::string &) noexcept;
    void parse_lineargradient(const XTag &, objGradientLinear *, std::string &) noexcept;
    void parse_meshgradient(const XTag &, objGradientMesh *, std::string &) noexcept;
    void parse_radialgradient(const XTag &, objGradientRadial *, std::string &) noexcept;
-   bool parse_gradient_href(const std::string &, objGradient *) noexcept;
-   void parse_gradient_hrefs(const XTag &, objGradient *, bool &) noexcept;
+   ERR  parse_gradient_href(const std::string &, objGradient *, bool &) noexcept;
+   ERR  parse_gradient_hrefs(const XTag &, objGradient *, bool &) noexcept;
    void parse_gradient_defaults(kt::Log &, const XTag &, objGradient *, uint32_t, const std::string &,
       const std::string &, std::string &) noexcept;
    void set_gradient_stops(const XTag &, objGradient *, bool) noexcept;

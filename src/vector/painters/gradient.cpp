@@ -219,7 +219,7 @@ linear RGB before interpolation and converts the result back to sRGB.  In both c
 separately from the colour channels (straight alpha).
 
 When #Interpolation is set to a value other than `GCI::DEFAULT`, it takes precedence over this field for gradients
-defined by #Stops.  Gouraud, mesh and diffusion gradients always use this field.
+defined by #Stops and for @GradientDiffusion.  Gouraud and mesh gradients always use this field.
 
 -FIELD-
 Easing: Selects the easing function for interpolation between gradient stops.
@@ -301,8 +301,9 @@ the sRGB gamut are mapped back into it by reducing chroma while preserving light
 over #ColourSpace.  Stop opacity weights each pigment's contribution, and the output alpha is interpolated separately
 at the eased position.  A fully transparent stop contributes no pigment.
 
-#Easing and #Gamma continue to apply in every mode.  Gradients sourced from #ColourMap, and Gouraud, mesh and
-diffusion gradients, ignore this field.
+#Easing and #Gamma apply to stop-based ramps in every mode.  Gradients sourced from #ColourMap, Gouraud gradients
+and mesh gradients ignore this field.  @GradientDiffusion supports only `DEFAULT` and `OKLAB` and uses premultiplied
+alpha in both modes.
 
 *********************************************************************************************************************/
 

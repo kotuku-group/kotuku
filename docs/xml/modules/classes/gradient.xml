@@ -50,7 +50,7 @@
       <type lookup="VCS">VCS</type>
       <description>
 <p>By default, gradient colours are interpolated in sRGB.  Setting <code>LINEAR_RGB</code> converts the sRGB stop colours to linear RGB before interpolation and converts the result back to sRGB.  In both cases, alpha is interpolated separately from the colour channels (straight alpha).</p>
-<p>When <fl>Interpolation</fl> is set to a value other than <code>GCI::DEFAULT</code>, it takes precedence over this field for gradients defined by <fl>Stops</fl>.  Gouraud, mesh and diffusion gradients always use this field.</p>
+<p>When <fl>Interpolation</fl> is set to a value other than <code>GCI::DEFAULT</code>, it takes precedence over this field for gradients defined by <fl>Stops</fl> and for <class name="GradientDiffusion">GradientDiffusion</class>.  Gouraud and mesh gradients always use this field.</p>
 <types lookup="VCS"/>
       </description>
     </field>
@@ -98,7 +98,7 @@
 <p><code>DEFAULT</code> interpolates in the colour space set by <fl>ColourSpace</fl>, with straight alpha.  <code>OKLAB</code> and <code>OKLCH</code> take precedence over <fl>ColourSpace</fl> and interpolate in a perceptually uniform colour space, which avoids the grey midpoint that sRGB produces between colours of distant hue.  <code>OKLAB</code> is the recommended choice for general use. <code>OKLCH</code> retains more chroma in the midpoint, and the hue path between stops is selected by <fl>HueMethod</fl>.</p>
 <p>The OKLab and OKLCH modes follow CSS Color 4.  Colour components are premultiplied by alpha during interpolation, so a fade from a colour to transparent keeps its colour instead of darkening.  Interpolated colours that fall outside the sRGB gamut are mapped back into it by reducing chroma while preserving lightness and hue.</p>
 <p><code>PIGMENT</code> uses the Kubelka-Munk model to mix adjacent sRGB stop colours as pigments.  It takes precedence over <fl>ColourSpace</fl>.  Stop opacity weights each pigment's contribution, and the output alpha is interpolated separately at the eased position.  A fully transparent stop contributes no pigment.</p>
-<p><fl>Easing</fl> and <fl>Gamma</fl> continue to apply in every mode.  Gradients sourced from <fl>ColourMap</fl>, and Gouraud, mesh and diffusion gradients, ignore this field.</p>
+<p><fl>Easing</fl> and <fl>Gamma</fl> apply to stop-based ramps in every mode.  Gradients sourced from <fl>ColourMap</fl>, Gouraud gradients and mesh gradients ignore this field.  <class name="GradientDiffusion">GradientDiffusion</class> supports only <code>DEFAULT</code> and <code>OKLAB</code> and uses premultiplied alpha in both modes.</p>
 <types lookup="GCI"/>
       </description>
     </field>

@@ -21,12 +21,18 @@ The grid is re-solved only when the curve set or solve parameters change, so sta
 after the first frame.  The @Gradient.Resolution field scales the solve grid's density relative to the rendered pixel
 footprint (from 0.25 texels/px at `0.0` to 1.0 texel/px at `1.0`, clamped to 128–2048 texels on the longest axis).
 
+With @Gradient.Interpolation set to `DEFAULT`, the solver uses @Gradient.ColourSpace (sRGB or linear RGB).
+`OKLAB` overrides that setting and diffuses perceptual lightness and the two signed colour components.  Both modes
+premultiply the colour channels by alpha.  The non-Cartesian modes `OKLCH` and `PIGMENT` are unsupported.
+
 The inherited colour-ramp fields `Stops`, `ColourMap`, `SpreadMethod` and `Colour` are not supported by this class.
 All colour information is supplied through #Curves.
 
 -END-
 
 *********************************************************************************************************************/
+
+#include "../gradient_oklab.h"
 
 static void invalidate_diffusion(extGradientDiffusion *Self) noexcept
 {
@@ -131,7 +137,8 @@ side is the side pointed to by the normal `(-dy, dx)` when travelling from the c
 
 The coordinate system for curve positions is determined by @Gradient.Units.  Under `BOUNDING_BOX`, normalised curve
 coordinates in the range `0 - 1.0` are scaled into the target path's bounds.  Under `USERSPACE`, positions are taken
-directly in the viewport's coordinate system and the colour field is solved over the target path's bounds.
+in viewport coordinates.  Paths sharing the same user-space gradient and viewport sample a common padded field.
+Curves outside an individual path can therefore affect its interior.  The path clips the final paint only.
 
 Colour components are clamped to the range `0 - 1.0` at assignment.  Alpha participates in the diffusion, so
 transparent constraints are legal.  Degenerate (zero-length) curve segments are skipped during rendering.
@@ -168,6 +175,14 @@ static ERR GRADIENTDIFFUSION_SET_Curves(extGradientDiffusion *Self, std::span<co
    return ERR::Okay;
 }
 
+//********************************************************************************************************************
+
+static ERR GRADIENTDIFFUSION_SET_Interpolation(extGradientDiffusion *Self, GCI Value)
+{
+   if ((Value != GCI::DEFAULT) and (Value != GCI::OKLAB)) return kt::Log().warning(ERR::InvalidValue);
+   return GRADIENT_SET_Interpolation(Self, Value);
+}
+
 /*********************************************************************************************************************
 -FIELD-
 XMLDef: Returns an SVG compliant XML string that describes the effect.
@@ -184,7 +199,7 @@ static ERR GRADIENTDIFFUSION_GET_XMLDef(extGradientDiffusion *, std::string &Val
 // Convergent Poisson multigrid solver (Orzan et al. SIGGRAPH 2008, section 4, adapted to a cached CPU solve).
 //
 // The colour constraints and centre-line normal gradients are rasterised into the finest grid in premultiplied float
-// RGBA space (linearised when the gradient's colour space is LINEAR_RGB).  The solver then computes the discrete
+// RGB or OKLab with alpha.  The solver then computes the discrete
 // divergence of the normal-gradient field as the Poisson right-hand side and solves:
 //
 //    Laplacian(u) = divergence(gradient)    on unconstrained texels (mask == 0)
@@ -489,16 +504,24 @@ void diffusion_flatten_curves(const std::vector<DiffusionCurve> &Curves, const T
    }
 }
 
-// Convert an FRGB constraint colour to premultiplied float RGBA, linearising first when requested.
+// Convert straight sRGB endpoints before premultiplication.  Keep signed a and b through the entire Poisson solve.
 
-inline void diffusion_prepare_colour(const FRGB &Colour, bool Linear, float (&Out)[4])
+inline void diffusion_prepare_colour(FRGB Colour, VCS Space, GCI Interpolation, float (&Out)[4])
 {
-   FRGB c = Colour;
-   if (Linear) glLinearRGB.convert(c);
-   Out[0] = c.Red * c.Alpha;
-   Out[1] = c.Green * c.Alpha;
-   Out[2] = c.Blue * c.Alpha;
-   Out[3] = c.Alpha;
+   if (Interpolation IS GCI::OKLAB) {
+      const auto lab = oklab::from_linear_rgb(extended_srgb_to_linear(Colour.Red),
+         extended_srgb_to_linear(Colour.Green), extended_srgb_to_linear(Colour.Blue));
+      Out[0] = float(lab.l * Colour.Alpha);
+      Out[1] = float(lab.a * Colour.Alpha);
+      Out[2] = float(lab.b * Colour.Alpha);
+   }
+   else {
+      if (Space IS VCS::LINEAR_RGB) glLinearRGB.convert(Colour);
+      Out[0] = Colour.Red * Colour.Alpha;
+      Out[1] = Colour.Green * Colour.Alpha;
+      Out[2] = Colour.Blue * Colour.Alpha;
+   }
+   Out[3] = Colour.Alpha;
 }
 
 inline bool diffusion_colours_match(const FRGB &A, const FRGB &B) noexcept
@@ -721,7 +744,7 @@ bool diffusion_extend_endpoint(DiffusionVertex &Tip, double Direction, int Width
 // with joined chain tangents and deterministic collision handling.
 
 void diffusion_rasterise_constraints(const std::vector<DiffusionFlattenedCurve> &FlattenedCurves,
-   const std::vector<DiffusionCurve> &Curves, bool Linear,
+   const std::vector<DiffusionCurve> &Curves, VCS Space, GCI Interpolation,
    DiffusionSolverLevel<4> &Level, DiffusionGradientField &Grad)
 {
    const size_t num_curves = FlattenedCurves.size();
@@ -783,10 +806,10 @@ void diffusion_rasterise_constraints(const std::vector<DiffusionFlattenedCurve> 
       const auto &curve = Curves[flat.source_index];
 
       float left_start[4], left_end[4], right_start[4], right_end[4];
-      diffusion_prepare_colour(curve.left_start, Linear, left_start);
-      diffusion_prepare_colour(curve.left_end, Linear, left_end);
-      diffusion_prepare_colour(curve.right_start, Linear, right_start);
-      diffusion_prepare_colour(curve.right_end, Linear, right_end);
+      diffusion_prepare_colour(curve.left_start, Space, Interpolation, left_start);
+      diffusion_prepare_colour(curve.left_end, Space, Interpolation, left_end);
+      diffusion_prepare_colour(curve.right_start, Space, Interpolation, right_start);
+      diffusion_prepare_colour(curve.right_end, Space, Interpolation, right_end);
 
       // Extra segments exist only during rasterisation. Joined ends and interior tips retain their original caps.
       auto start = flat.vertices.front();
@@ -1508,7 +1531,7 @@ uint64_t diffusion_geometry_fingerprint(const std::vector<DiffusionCurve> &Curve
 }
 
 uint64_t diffusion_colour_fingerprint(uint64_t GeometryHash, const std::vector<DiffusionCurve> &Curves,
-   VCS ColourSpace)
+   VCS ColourSpace, GCI Interpolation)
 {
    uint64_t hash = 0xcbf29ce484222325ULL;
    auto mix = [&hash](uint64_t Value) {
@@ -1519,6 +1542,7 @@ uint64_t diffusion_colour_fingerprint(uint64_t GeometryHash, const std::vector<D
    mix(DIFFUSION_RASTER_POLICY_VERSION);
    mix(GeometryHash);
    mix(uint64_t(int(ColourSpace)));
+   mix(uint64_t(int(Interpolation)));
    mix(Curves.size());
 
    for (auto &curve : Curves) {
@@ -1562,7 +1586,7 @@ std::span<agg::rgba16> extGradientDiffusion::get_field(int GridWidth, int GridHe
        (rect_w <= 0.0) or (rect_h <= 0.0)) return {};
 
    const uint64_t geom_hash   = diffusion_geometry_fingerprint(Curves, Units, GridWidth, GridHeight, SolveRect);
-   const uint64_t colour_hash = diffusion_colour_fingerprint(geom_hash, Curves, ColourSpace);
+   const uint64_t colour_hash = diffusion_colour_fingerprint(geom_hash, Curves, ColourSpace, Interpolation);
    const uint64_t output_hash = diffusion_output_fingerprint(colour_hash);
 
    size_t total_texels = texels;
@@ -1587,8 +1611,6 @@ std::span<agg::rgba16> extGradientDiffusion::get_field(int GridWidth, int GridHe
       GeometryHash = geom_hash;
    }
 
-   const bool linear = (ColourSpace IS VCS::LINEAR_RGB);
-
    // Stage 2: rasterise the colour constraints and centre-line normal gradients into the finest level.
 
    std::vector<DiffusionSolverLevel<4>> pyramid;
@@ -1601,7 +1623,7 @@ std::span<agg::rgba16> extGradientDiffusion::get_field(int GridWidth, int GridHe
    if (dump) grad_field.centre_mask.resize(pyramid[0].mask.size());
    #endif
 
-   diffusion_rasterise_constraints(FlattenedCurves, Curves, linear, pyramid[0], grad_field);
+   diffusion_rasterise_constraints(FlattenedCurves, Curves, ColourSpace, Interpolation, pyramid[0], grad_field);
 
    #ifndef NDEBUG
    std::vector<float> debug_constraints;
@@ -1644,14 +1666,45 @@ std::span<agg::rgba16> extGradientDiffusion::get_field(int GridWidth, int GridHe
    const auto &solution = pyramid[0].solution;
    auto &field = Fields.emplace_front(DiffusionField { output_hash, GridWidth, GridHeight, {} });
    field.pixels.resize(texels);
-   for (size_t i = 0; i < texels; i++) {
-      const float alpha = std::clamp(solution[i * 4 + 3], 0.0f, 1.0f);
-      const float red   = std::clamp(solution[i * 4], 0.0f, alpha);
-      const float green = std::clamp(solution[i * 4 + 1], 0.0f, alpha);
-      const float blue  = std::clamp(solution[i * 4 + 2], 0.0f, alpha);
+   auto *pixels = field.pixels.data();
+   const float *sol = solution.data();
 
-      field.pixels[i] = agg::rgba16(agg::uround(red * 65535.0), agg::uround(green * 65535.0),
-         agg::uround(blue * 65535.0), agg::uround(alpha * 65535.0));
+   if (Interpolation IS GCI::OKLAB) {
+      diffusion_parallel_rows(GridHeight, GridWidth, [&](int StartY, int EndY) {
+         const size_t start = size_t(StartY) * size_t(GridWidth);
+         const size_t end   = size_t(EndY) * size_t(GridWidth);
+         for (size_t i = start; i < end; i++) {
+            const float *sample = sol + (i * 4);
+            const float alpha = std::clamp(sample[3], 0.0f, 1.0f);
+            float red = 0.0f, green = 0.0f, blue = 0.0f;
+            if (alpha > 0.0f) {
+               // Gamut mapping operates on straight OKLab.  Cache premultiplied linear RGB for the bilinear span filter.
+               const double scale = (sample[3] IS 1.0f) ? 1.0 : (1.0 / sample[3]);
+               const auto rgb = map_oklab_to_linear_rgb(
+                  { sample[0] * scale, sample[1] * scale, sample[2] * scale }, alpha);
+               red   = std::clamp(float(rgb.r * alpha), 0.0f, alpha);
+               green = std::clamp(float(rgb.g * alpha), 0.0f, alpha);
+               blue  = std::clamp(float(rgb.b * alpha), 0.0f, alpha);
+            }
+            pixels[i] = agg::rgba16(agg::uround(red * 65535.0), agg::uround(green * 65535.0),
+               agg::uround(blue * 65535.0), agg::uround(alpha * 65535.0));
+         }
+      });
+   }
+   else {
+      diffusion_parallel_rows(GridHeight, GridWidth, [&](int StartY, int EndY) {
+         const size_t start = size_t(StartY) * size_t(GridWidth);
+         const size_t end   = size_t(EndY) * size_t(GridWidth);
+         for (size_t i = start; i < end; i++) {
+            const float *sample = sol + (i * 4);
+            const float alpha = std::clamp(sample[3], 0.0f, 1.0f);
+            const float red   = std::clamp(sample[0], 0.0f, alpha);
+            const float green = std::clamp(sample[1], 0.0f, alpha);
+            const float blue  = std::clamp(sample[2], 0.0f, alpha);
+            pixels[i] = agg::rgba16(agg::uround(red * 65535.0), agg::uround(green * 65535.0),
+               agg::uround(blue * 65535.0), agg::uround(alpha * 65535.0));
+         }
+      });
    }
 
    return field.pixels;
@@ -1662,14 +1715,19 @@ std::span<agg::rgba16> extGradientDiffusion::get_field(int GridWidth, int GridHe
 #include "gradient_diffusion_def.cpp"
 
 static const FieldArray clGradientDiffusionFields[] = {
-   // Mark these fields as unsupported
-   { "Colour",       FDF_SYSTEM|FDF_VIRTUAL|FD_FLOAT|FDF_ARRAY|FD_RW|FDF_PURE, nullptr, GRADIENTDIFFUSION_SET_Colour },
-   { "ColourMap",    FDF_SYSTEM|FDF_VIRTUAL|FDF_CPPSTRING|FDF_W|FDF_PURE, nullptr, GRADIENTDIFFUSION_SET_ColourMap },
-   { "SpreadMethod", FDF_SYSTEM|FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, GRADIENTDIFFUSION_SET_SpreadMethod, &clGradientSpreadMethod },
-   { "Stops",        FDF_SYSTEM|FDF_VIRTUAL|FDF_ARRAY|FDF_STRUCT|FDF_RW|FDF_PURE, nullptr, GRADIENTDIFFUSION_SET_Stops, "GradientStop" },
+   // Inherited fields
+   { "Colour",        FDF_SYSTEM|FDF_VIRTUAL|FD_FLOAT|FDF_ARRAY|FD_RW|FDF_PURE, nullptr, GRADIENTDIFFUSION_SET_Colour },
+   { "ColourMap",     FDF_SYSTEM|FDF_VIRTUAL|FDF_CPPSTRING|FDF_W|FDF_PURE, nullptr, GRADIENTDIFFUSION_SET_ColourMap },
+   { "SpreadMethod",  FDF_SYSTEM|FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW, nullptr,
+      GRADIENTDIFFUSION_SET_SpreadMethod, &clGradientSpreadMethod },
+   { "Stops",         FDF_SYSTEM|FDF_VIRTUAL|FDF_ARRAY|FDF_STRUCT|FDF_RW|FDF_PURE, nullptr,
+      GRADIENTDIFFUSION_SET_Stops, "GradientStop" },
+   { "Interpolation", FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, GRADIENTDIFFUSION_SET_Interpolation,
+      &clGradientInterpolation },
    // Diffusion fields
-   { "Curves",       FDF_VIRTUAL|FDF_VECTOR|FDF_STRUCT|FDF_RW|FDF_PURE, GRADIENTDIFFUSION_GET_Curves, GRADIENTDIFFUSION_SET_Curves, "DiffusionCurveRecord" },
-   { "XMLDef",       FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, GRADIENTDIFFUSION_GET_XMLDef },
+   { "Curves",        FDF_VIRTUAL|FDF_VECTOR|FDF_STRUCT|FDF_RW|FDF_PURE, GRADIENTDIFFUSION_GET_Curves,
+      GRADIENTDIFFUSION_SET_Curves, "DiffusionCurveRecord" },
+   { "XMLDef",        FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, GRADIENTDIFFUSION_GET_XMLDef },
    END_FIELD
 };
 

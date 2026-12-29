@@ -210,7 +210,7 @@ end
         <stop path="z" stop-color="blue"/>
       </meshpatch></meshrow>
     </meshgradient>
-    <diffusionGradient id="diffusion" color-interpolation="linearRGB" style="color-interpolation: oklch longer hue">
+    <diffusionGradient id="diffusion" color-interpolation="oklab" style="color-interpolation: linearRGB">
       <curve d="M 0.5,0 L 0.5,1" left-start="red" right-start="blue"/>
     </diffusionGradient>
   </defs>
@@ -228,6 +228,9 @@ end
       assert(original.colourSpace is VCS_LINEAR_RGB, f'Expected linear RGB on the original {id} gradient')
       local _, gradient = check loaded.mtFindDef(id)
       assert(gradient.colourSpace is original.colourSpace, f'Export changed the rendering colour space of {id}')
+      if id is 'diffusion' then
+         assert(#gradient.curves is 1, 'Linear RGB diffusion must retain its curve')
+      end
    end
 end
 
