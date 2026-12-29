@@ -802,8 +802,20 @@ XPathVal XPathEvaluator::evaluate_path_expression_value(const XPathNode *PathNod
    AxisMatch initial { context.context_node, context.attribute_node };
    if (has_root) {
       auto *node = context.context_node;
-      bool document = node and not node->Attribs.empty() and (node->Attribs[0].Name IS "#document");
-      initial = { document ? node : nullptr, nullptr };
+      // A constructed tree can have its own document, or no document at all.
+      if (node and (node->ID < 0)) {
+         if (node->ParentID) {
+            NODES ancestors;
+            axis_evaluator.evaluate_axis(AxisType::ANCESTOR, node, ancestors);
+            if (not ancestors.empty()) node = ancestors.back();
+         }
+         if (node->Attribs.empty() or (node->Attribs[0].Name != "#document")) {
+            record_error("XPDY0050: An absolute path requires a document root.", PathNode, true);
+            return XPathVal();
+         }
+         initial = { node, nullptr };
+      }
+      else initial = { nullptr, nullptr };
    }
 
    // Predicates see axis order before the next slash restores document order.

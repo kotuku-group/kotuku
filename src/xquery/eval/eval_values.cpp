@@ -670,13 +670,6 @@ XPathVal XPathEvaluator::path_node_value(const std::vector<AxisMatch> &Matches) 
 XPathVal XPathEvaluator::evaluate_set_value(std::span<const XPathNode *const> Branches, BinaryOperationKind Operation,
    uint32_t CurrentPrefix)
 {
-   using NodeIdentity = AxisMatch;
-
-   struct SetEntry {
-      NodeIdentity identity;
-      std::string text;
-   };
-
    // Union accepts an arbitrary branch list.  The other set operations have exactly two operands.
    if ((Operation != BinaryOperationKind::UNION) and (Branches.size() != 2)) {
       expression_unsupported = true;
@@ -689,18 +682,24 @@ XPathVal XPathEvaluator::evaluate_set_value(std::span<const XPathNode *const> Br
       auto value = evaluate_expression(Branch, CurrentPrefix);
       context = saved_context;
       context_stack = saved_stack;
-      if (value.Type != XPVT::NodeSet) expression_unsupported = true;
+      if (expression_unsupported) return value;
+      auto size = for_sequence_length(value);
+      for (size_t i = 0; i < size; ++i) {
+         if (not is_node_item(value, i)) {
+            record_error("XPTY0004: Set operands must contain only nodes.", Branch, true);
+            break;
+         }
+      }
       return value;
    };
 
    auto identity_at = [](const XPathVal &Value, size_t Index) {
       const auto &attributes = Value.node_set_attributes;
-      return NodeIdentity{ Value.node_set[Index], Index < attributes.size() ? attributes[Index] : nullptr };
+      return AxisMatch{ Value.node_set[Index], Index < attributes.size() ? attributes[Index] : nullptr };
    };
 
-   std::unordered_set<NodeIdentity, NodeIdentityHash> seen;
-   std::unordered_set<NodeIdentity, NodeIdentityHash> right_entries;
-   std::vector<SetEntry> entries;
+   std::unordered_set<AxisMatch, NodeIdentityHash> right_entries;
+   std::vector<AxisMatch> entries;
 
    auto append = [&](const XPathVal &Value) {
       for (size_t index = 0; index < Value.node_set.size(); ++index) {
@@ -708,9 +707,7 @@ XPathVal XPathEvaluator::evaluate_set_value(std::span<const XPathNode *const> Br
          if (Operation != BinaryOperationKind::UNION) {
             if (right_entries.contains(identity) != (Operation IS BinaryOperationKind::INTERSECT)) continue;
          }
-         if (not seen.insert(identity).second) continue;
-
-         entries.push_back({ identity, nodeset_item_string(Value, index) });
+         entries.push_back(identity);
       }
    };
 
@@ -729,31 +726,14 @@ XPathVal XPathEvaluator::evaluate_set_value(std::span<const XPathNode *const> Br
 
       right_entries.reserve(right.node_set.size());
       for (size_t i = 0; i < right.node_set.size(); ++i) right_entries.insert(identity_at(right, i));
-      seen.reserve(left.node_set.size());
       entries.reserve(left.node_set.size());
       append(left);
    }
 
-   if (entries.empty()) return XPathVal(NODES{});
-   bool ordered = prolog_ordering_is_ordered();
-   if (ordered) {
-      std::stable_sort(entries.begin(), entries.end(), [this](const SetEntry &Left, const SetEntry &Right) {
-         if (Left.identity.node IS Right.identity.node) return false;
-         return axis_evaluator.is_before_in_document_order(Left.identity.node, Right.identity.node);
-      });
-   }
-
-   XPathVal result(NODES{});
-   result.preserve_node_order = not ordered;
-   result.node_set_string_override = entries.front().text;
-   result.node_set.reserve(entries.size());
-   result.node_set_attributes.reserve(entries.size());
-   result.node_set_string_values.reserve(entries.size());
-   for (auto &entry : entries) {
-      result.node_set.push_back(entry.identity.node);
-      result.node_set_attributes.push_back(entry.identity.attribute);
-      result.node_set_string_values.push_back(std::move(entry.text));
-   }
+   // Use the path representation so the implicit document retains its node type across a set operation.
+   normalise_path_nodes(entries);
+   auto result = path_node_value(entries);
+   result.preserve_node_order = not prolog_ordering_is_ordered();
    return result;
 }
 

@@ -2949,10 +2949,12 @@ XPathVal XPathEvaluator::handle_path(const XPathNode *Node, uint32_t CurrentPref
       auto size = for_sequence_length(input);
       if (not size) return input;
       if (not charge_sandbox_steps(size)) return XPathVal();
-      for (size_t i = 0; i < size; ++i) {
-         if (not is_node_item(input, i)) {
-            record_error("XPTY0019: Path operand must contain only nodes.", right, true);
-            return XPathVal();
+      if (step IS 1) {
+         for (size_t i = 0; i < size; ++i) {
+            if (not is_node_item(input, i)) {
+               record_error("XPTY0019: Path operand must contain only nodes.", right, true);
+               return XPathVal();
+            }
          }
       }
 
@@ -2967,6 +2969,11 @@ XPathVal XPathEvaluator::handle_path(const XPathNode *Node, uint32_t CurrentPref
          if (not count) continue;
          for (size_t j = 0; j < count; ++j) {
             bool is_node = is_node_item(result, j);
+            // An intermediate result is the next slash's input. Only a final step can return atomic items.
+            if (not is_node and (step + 1 < Node->child_count())) {
+               record_error("XPTY0019: Path operand must contain only nodes.", Node->get_child(step + 1), true);
+               return XPathVal();
+            }
             if (not node_result) node_result = is_node;
             if (is_node != *node_result) {
                record_error("XPTY0018: Path step mixes nodes and non-nodes.", right, true);
