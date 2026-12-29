@@ -198,6 +198,9 @@ if (WIN32)
    target_sources (${MOD} PRIVATE windows_support.cpp)
 endif ()
 target_link_libraries (${MOD} PRIVATE webrtc_peer)
+if (WEBRTC_DTLS_BACKEND STREQUAL "OPENSSL" AND KOTUKU_OPENSSL_STATIC_LINK_OPTIONS)
+   target_link_options (${MOD} PRIVATE ${KOTUKU_OPENSSL_STATIC_LINK_OPTIONS})
+endif ()
 add_generated_header_dependencies (${MOD} core_defs network_defs)
 
 # --------------------------------------------------------------------------------------------------------------------

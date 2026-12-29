@@ -220,20 +220,20 @@ end
 @Test function MathSignedZeroAndSpecialCases()
    local sin_zero_query, err = executeMath('1 div math:sin(-0.0)')
    assert(err is ERR_Okay, '1 div math:sin(-0e0) should evaluate successfully: ' .. describeError(sin_zero_query, err))
-   assert(sin_zero_query.resultString is '-Infinity',
-      '1 div math:sin(-0e0) should return -Infinity, got ' .. tostring(sin_zero_query.resultString))
+   assert(sin_zero_query.resultString is '-INF',
+      '1 div math:sin(-0e0) should return -INF, got ' .. tostring(sin_zero_query.resultString))
 
    local tan_zero_query
    tan_zero_query, err = executeMath('1 div math:tan(-0.0)')
    assert(err is ERR_Okay, '1 div math:tan(-0e0) should evaluate successfully: ' .. describeError(tan_zero_query, err))
-   assert(tan_zero_query.resultString is '-Infinity',
-      '1 div math:tan(-0e0) should return -Infinity, got ' .. tostring(tan_zero_query.resultString))
+   assert(tan_zero_query.resultString is '-INF',
+      '1 div math:tan(-0e0) should return -INF, got ' .. tostring(tan_zero_query.resultString))
 
    local sqrt_zero_query
    sqrt_zero_query, err = executeMath('1 div math:sqrt(-0.0)')
    assert(err is ERR_Okay, '1 div math:sqrt(-0e0) should evaluate successfully: ' .. describeError(sqrt_zero_query, err))
-   assert(sqrt_zero_query.resultString is '-Infinity',
-      '1 div math:sqrt(-0e0) should return -Infinity, got ' .. tostring(sqrt_zero_query.resultString))
+   assert(sqrt_zero_query.resultString is '-INF',
+      '1 div math:sqrt(-0e0) should return -INF, got ' .. tostring(sqrt_zero_query.resultString))
 
    local atan_zero_query
    atan_zero_query, err = executeMath('math:atan2(-0.0, -1)')

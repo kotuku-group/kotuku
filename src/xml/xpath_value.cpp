@@ -70,7 +70,7 @@ namespace
 std::string format_xpath_number(double Value)
 {
    if (std::isnan(Value)) return std::string("NaN");
-   if (std::isinf(Value)) return (Value > 0) ? std::string("Infinity") : std::string("-Infinity");
+   if (std::isinf(Value)) return (Value > 0) ? std::string("INF") : std::string("-INF");
    if (Value IS 0.0) return std::string("0");
 
    std::ostringstream stream;
