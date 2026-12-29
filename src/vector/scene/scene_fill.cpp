@@ -1525,40 +1525,59 @@ private:
    bool linear;
 };
 
-static void fill_diffusion(const TClipRectangle<double> &Bounds, extGradientDiffusion &Gradient, double Opacity,
+static void fill_diffusion(const TClipRectangle<double> &Bounds, const TClipRectangle<double> &View,
+   extGradientDiffusion &Gradient, double Opacity,
    agg::renderer_base<agg::pixfmt_psl> &RenderBase, agg::rasterizer_scanline_aa<> &Raster,
    const agg::trans_affine &Transform, SceneRenderer *Render)
 {
    if (Gradient.Curves.empty()) return;
 
-   // The base solve rectangle is the region the colour field covers in the gradient's coordinate space.  BOUNDING_BOX
-   // solves over the normalised unit square (so a pure translation of the path never re-solves); USERSPACE solves
-   // over the target path's bounds in viewport coordinates.
-
    if ((not std::isfinite(Bounds.left)) or (not std::isfinite(Bounds.top)) or
-       (not std::isfinite(Bounds.right)) or (not std::isfinite(Bounds.bottom))) return;
+       (not std::isfinite(Bounds.right)) or (not std::isfinite(Bounds.bottom)) or (not Bounds.valid())) return;
 
-   TClipRectangle<double> base_rect;
-   if (Gradient.Units IS VUNIT::USERSPACE) base_rect = Bounds;
-   else base_rect = { 0.0, 0.0, 1.0, 1.0 };
+   TClipRectangle<double> base_rect { 0.0, 0.0, 1.0, 1.0 };
+   agg::trans_affine grad_to_device;
+   if (Gradient.Units IS VUNIT::BOUNDING_BOX) {
+      grad_to_device.scale(Bounds.width(), Bounds.height());
+      grad_to_device.translate(Bounds.left, Bounds.top);
+   }
+   apply_gradient_transforms(Gradient, grad_to_device, Bounds);
+   grad_to_device *= Transform;
+
+   // Compare the determinant with the product of the axis lengths.  A large viewBox can make both axes tiny
+   // without making them nearly parallel.  AGG also needs a finite reciprocal for inversion.
+   auto invertible = [](const agg::trans_affine &Matrix) {
+      const double det = std::abs(Matrix.determinant());
+      const double area = std::hypot(Matrix.sx, Matrix.shy) * std::hypot(Matrix.shx, Matrix.sy);
+      return std::isfinite(det) and (det >= DBL_MIN) and (det > agg::affine_epsilon * area);
+   };
+
+   if (Gradient.Units IS VUNIT::USERSPACE) {
+      // Map the entire viewport into the gradient's local space, independent of path bounds, draw order and damage
+      // clips.  Composing the two transforms before taking bounds avoids inflating rotated viewports.  DrawPath
+      // uses the bitmap as its viewport with an identity transform.
+      agg::trans_affine view_to_device;
+      const auto viewport = Render ? Render->viewport_bounds(view_to_device) : View;
+      if (not invertible(grad_to_device)) return;
+      auto inverse = grad_to_device;
+      inverse.invert();
+      const auto view_to_gradient = view_to_device * inverse;
+      const auto visible = transform_bounds(viewport, view_to_gradient);
+
+      // Keep nearby constraints under magnification.  The inverse row lengths measure scale along each gradient
+      // axis independently of rotation, which can swap the viewport dimensions without changing scale.
+      const double scale_x = std::hypot(view_to_gradient.sx, view_to_gradient.shx);
+      const double scale_y = std::hypot(view_to_gradient.shy, view_to_gradient.sy);
+      if ((scale_x <= 0.0) or (scale_y <= 0.0)) return;
+      const double dx = visible.width() * std::max(0.0, 1.0 / scale_x - 1.0) * 0.5;
+      const double dy = visible.height() * std::max(0.0, 1.0 / scale_y - 1.0) * 0.5;
+      base_rect = { visible.left - dx, visible.top - dy, visible.right + dx, visible.bottom + dy };
+   }
 
    const double rect_width  = base_rect.width();
    const double rect_height = base_rect.height();
    if ((not std::isfinite(rect_width)) or (not std::isfinite(rect_height)) or
        (rect_width <= 0.0) or (rect_height <= 0.0)) return;
-
-   // Build the gradient-to-device transform first so solve grid density can scale with the rendered pixel footprint.
-
-   agg::trans_affine grad_to_device;
-   if (Gradient.Units IS VUNIT::BOUNDING_BOX) {
-      const double bounds_w = Bounds.width();
-      const double bounds_h = Bounds.height();
-      if ((bounds_w <= 0.0) or (bounds_h <= 0.0)) return;
-      grad_to_device.scale(bounds_w, bounds_h);
-      grad_to_device.translate(Bounds.left, Bounds.top);
-   }
-   apply_gradient_transforms(Gradient, grad_to_device, Bounds);
-   grad_to_device *= Transform;
 
    const double footprint_x = rect_width  * std::hypot(grad_to_device.sx,  grad_to_device.shy);
    const double footprint_y = rect_height * std::hypot(grad_to_device.shx, grad_to_device.sy);
@@ -1586,8 +1605,7 @@ static void fill_diffusion(const TClipRectangle<double> &Bounds, extGradientDiff
       inner_width  = std::max(DIFFUSION_MIN_MINOR, int(std::round(major * (footprint_x / footprint_y))));
    }
 
-   // Expand the solve rectangle by the rasterisation guard band so curves on or adjacent to 0.0/1.0 (or the target
-   // bounds) retain both colour lanes inside the grid without clipping.
+   // The guard band retains both colour lanes for curves on the edge of the shared viewport or unit square.
 
    const double texel_w = rect_width  / double(inner_width);
    const double texel_h = rect_height / double(inner_height);
@@ -1610,7 +1628,7 @@ static void fill_diffusion(const TClipRectangle<double> &Bounds, extGradientDiff
    transform.scale(solve_rect.width() / double(grid_width), solve_rect.height() / double(grid_height));
    transform.translate(solve_rect.left, solve_rect.top);
    transform *= grad_to_device;
-   if (std::abs(transform.determinant()) < 1e-18) return;
+   if (not invertible(transform)) return;
    transform.invert();
 
    // Wrap the solved field in a pixel format and sample it bilinearly.  The clone accessor clamps reads at the
@@ -1621,7 +1639,8 @@ static void fill_diffusion(const TClipRectangle<double> &Bounds, extGradientDiff
    agg::pixfmt_rgba64 field_pixels(field_buffer);
    DiffusionSource source(field_pixels);
    agg::span_interpolator_linear<> interpolator(transform);
-   DiffusionSpan span_gen(source, interpolator, Gradient.ColourSpace IS VCS::LINEAR_RGB);
+   const bool linear = (Gradient.ColourSpace IS VCS::LINEAR_RGB) or (Gradient.Interpolation IS GCI::OKLAB);
+   DiffusionSpan span_gen(source, interpolator, linear);
 
    with_scanline(Render, [&](auto &Line) {
       drawBitmapRender(Line, RenderBase, Raster, span_gen, Opacity);
@@ -2552,7 +2571,8 @@ static void fill_gradient_dispatch(const TClipRectangle<double> &Bounds, agg::pa
       render_gouraud_triangles(*cache, Gradient.Resolution, Gradient.ColourSpace, RenderBase, buffer);
    }
    else if (id IS CLASSID::GRADIENTDIFFUSION) {
-      fill_diffusion(Bounds, (extGradientDiffusion &)Gradient, Opacity, RenderBase, Raster, Transform, Render);
+      fill_diffusion(Bounds, { 0, 0, ViewWidth, ViewHeight }, (extGradientDiffusion &)Gradient, Opacity,
+         RenderBase, Raster, Transform, Render);
    }
    else {
       auto table = Painter ? get_gradient_table(*Painter, Opacity) :

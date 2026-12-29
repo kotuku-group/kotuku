@@ -251,17 +251,17 @@ const kt::vector<GradientStop> svgState::process_gradient_stops(const XTag &Tag)
 
 //********************************************************************************************************************
 
-bool svgState::parse_gradient_href(const std::string &Value, objGradient *Gradient) noexcept
+ERR svgState::parse_gradient_href(const std::string &Value, objGradient *Gradient, bool &ProcessStops) noexcept
 {
    if (Value.starts_with("url(#cmap:")) {
       auto end = Value.find(')');
       if (end != std::string::npos) {
          auto cmap = Value.substr(5, end - 5);
-         if (Gradient->setColourMap(cmap) IS ERR::Okay) return false;
+         if (Gradient->setColourMap(cmap) IS ERR::Okay) ProcessStops = false;
       }
    }
    else if (auto other = find_href_tag(Self, Value)) {
-      if (std::ranges::find(m_gradient_refs, other) != m_gradient_refs.end()) return true;
+      if (std::ranges::find(m_gradient_refs, other) != m_gradient_refs.end()) return ERR::Okay;
       m_gradient_refs.push_back(other);
       auto restore_refs = deferred_call([this] { m_gradient_refs.pop_back(); });
       std::optional<ParamScope> paint_scope;
@@ -295,32 +295,40 @@ bool svgState::parse_gradient_href(const std::string &Value, objGradient *Gradie
          parse_meshgradient(*other, (objGradientMesh *)Gradient, dummy);
       }
       else if ((tag IS SVF_diffusionGradient) and (type IS CLASSID::GRADIENTDIFFUSION)) {
-         parse_diffusiongradient(*other, (objGradientDiffusion *)Gradient, dummy);
+         return parse_diffusiongradient(*other, (objGradientDiffusion *)Gradient, dummy);
       }
       else if ((tag IS SVF_radialGradient) or (tag IS SVF_linearGradient) or (tag IS SVF_diamondGradient) or
                (tag IS SVF_contourGradient) or (tag IS SVF_distalGradient) or (tag IS SVF_conicGradient)) {
          // Different shapes share ramp settings and stops.  Geometry setters use shape-specific field dictionaries.
          bool process_stops = true;
-         parse_gradient_hrefs(*other, Gradient, process_stops);
+         if (auto error = parse_gradient_hrefs(*other, Gradient, process_stops); error != ERR::Okay) return error;
          set_gradient_units(*other, Gradient);
+         std::optional<std::string_view> interpolation;
          for (size_t a=1; a < other->Attribs.size(); a++) {
             const auto &attr = other->Attribs[a];
-            if (attr.Value.empty()) continue;
             const auto hash = strhash(attr.Name);
-            if (hash IS SVF_gradientTransform) Gradient->setTransform(attr.Value);
+            if ((type IS CLASSID::GRADIENTDIFFUSION) and
+                ((hash IS SVF_color_interpolation) or (hash IS SVF_colour_interpolation))) {
+               interpolation = attr.Value;
+            }
+            else if (attr.Value.empty()) continue;
+            else if (hash IS SVF_gradientTransform) Gradient->setTransform(attr.Value);
             else if (hash IS SVF_spreadMethod) set_gradient_spread_method(Gradient, attr.Value);
             else gradient_defaults(Self, Gradient, hash, attr.Value);
+         }
+         if (interpolation) {
+            if (auto error = parse_gradient_interpolation(Gradient, *interpolation); error != ERR::Okay) return error;
          }
          set_gradient_stops(*other, Gradient, process_stops);
       }
    }
 
-   return true;
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
 
-void svgState::parse_gradient_hrefs(const XTag &Tag, objGradient *Gradient, bool &ProcessStops) noexcept
+ERR svgState::parse_gradient_hrefs(const XTag &Tag, objGradient *Gradient, bool &ProcessStops) noexcept
 {
    for (int a=1; a < std::ssize(Tag.Attribs); a++) {
       auto &val = Tag.Attribs[a].Value;
@@ -328,9 +336,10 @@ void svgState::parse_gradient_hrefs(const XTag &Tag, objGradient *Gradient, bool
 
       auto attrib = strhash(Tag.Attribs[a].Name);
       if ((attrib IS SVF_href) or (attrib IS SVF_xlink_href)) {
-         if (not parse_gradient_href(val, Gradient)) ProcessStops = false;
+         if (auto error = parse_gradient_href(val, Gradient, ProcessStops); error != ERR::Okay) return error;
       }
    }
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
@@ -891,20 +900,30 @@ static const char * parse_diffusion_curve_path(const std::string &Path, MeshCont
    return nullptr;
 }
 
-void svgState::parse_diffusiongradient(const XTag &Tag, objGradientDiffusion *Gradient, std::string &ID) noexcept
+ERR svgState::parse_diffusiongradient(const XTag &Tag, objGradientDiffusion *Gradient, std::string &ID) noexcept
 {
    kt::Log log(__FUNCTION__);
 
    bool process_stops = false;
-   parse_gradient_hrefs(Tag, Gradient, process_stops);
+   auto error = parse_gradient_hrefs(Tag, Gradient, process_stops);
    set_gradient_units(Tag, Gradient);
 
+   // Inline styles follow presentation attributes.  Validate only the winning declaration on this element,
+   // preserving any failure from a referenced gradient.
+   std::optional<std::string_view> interpolation;
    for (int a=1; a < std::ssize(Tag.Attribs); a++) {
       auto &val = Tag.Attribs[a].Value;
-      if (val.empty()) continue;
+      const auto attrib = strhash(Tag.Attribs[a].Name);
+      if ((attrib IS SVF_color_interpolation) or (attrib IS SVF_colour_interpolation)) {
+         interpolation = val;
+      }
+      else if (not val.empty()) parse_gradient_defaults(log, Tag, Gradient, attrib, Tag.Attribs[a].Name, val, ID);
+   }
 
-      auto attrib = strhash(Tag.Attribs[a].Name);
-      parse_gradient_defaults(log, Tag, Gradient, attrib, Tag.Attribs[a].Name, val, ID);
+   if ((error IS ERR::Okay) and interpolation) error = parse_gradient_interpolation(Gradient, *interpolation);
+   if (error != ERR::Okay) {
+      log.warning("Discarding <diffusionGradient> @ line %d: invalid or unsupported color-interpolation", Tag.LineNo);
+      return error;
    }
 
    auto read_colour = [&](const XTag &Curve, CSTRING Name, FRGB &Colour) noexcept -> bool {
@@ -956,13 +975,11 @@ void svgState::parse_diffusiongradient(const XTag &Tag, objGradientDiffusion *Gr
    if (fault) {
       // A malformed curve invalidates the whole gradient, matching SVG's in-error paint server behaviour.
       Gradient->setCurves(std::span<const DiffusionCurveRecord>());
-      return;
+      return ERR::Okay;
    }
 
-   if (not records.empty()) {
-      std::span<DiffusionCurveRecord> span(records.data(), records.size());
-      Gradient->setCurves(span);
-   }
+   if (not records.empty()) return Gradient->setCurves(records);
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
@@ -980,7 +997,10 @@ ERR svgState::proc_diffusiongradient(XTag &Tag) noexcept
       gradient->setName("SVGDiffusionGrad");
       gradient->setUnits(VUNIT::BOUNDING_BOX);
 
-      state.parse_diffusiongradient(Tag, gradient, id);
+      if (state.parse_diffusiongradient(Tag, gradient, id) != ERR::Okay) {
+         // As for a malformed path, keep an empty definition so inherited curves cannot paint in a fallback space.
+         gradient->setCurves(std::span<const DiffusionCurveRecord>());
+      }
 
       if (!InitObject(gradient)) {
          if (!id.empty()) {

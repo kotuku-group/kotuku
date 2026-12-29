@@ -294,6 +294,17 @@ private:
 public:
    extVectorScene *Scene; // The top-level VectorScene performing the draw.
 
+   TClipRectangle<double> viewport_bounds(agg::trans_affine &ViewToDevice) const {
+      // Use the physical viewport in user units.  Its own transform places the outer rectangle, while the
+      // inverse paint transform accounts for the viewBox origin and any meet or slice alignment.
+      if ((mView->vpXScale <= 0) or (mView->vpYScale <= 0)) return { 0, 0, 0, 0 };
+      ViewToDevice.reset();
+      ViewToDevice.scale(mView->vpXScale, mView->vpYScale);
+      ViewToDevice *= mView->Transform;
+      if (scaled_capture()) ViewToDevice *= mSceneToDevice;
+      return { 0, 0, mView->vpFixedWidth / mView->vpXScale, mView->vpFixedHeight / mView->vpYScale };
+   }
+
    bool clip_stack_empty() const { return mClipStack.size() IS mClipStackBase; }
    ClipBuffer &clip_stack_top() { return mClipStack.top(); }
 

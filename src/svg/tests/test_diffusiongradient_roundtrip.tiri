@@ -198,3 +198,87 @@ end
    assertChannel(colour.blue, 0, 'Invalid left-start blue should default to black')
    assertChannel(colour.alpha, 1, 'Invalid left-start alpha should default to opaque')
 end
+
+@Test function OKLabSurvivesInheritanceAndRoundTrip()
+   local path = 'temp:diffusiongradient_oklab.svg'
+   io.writeAll(path, [[
+<svg width="120" height="120" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <diffusionGradient id="base" color-interpolation="oklab">
+      <curve d="M 0.5,0 L 0.5,1" left-start="red" right-start="cyan"/>
+    </diffusionGradient>
+    <diffusionGradient id="dg" href="#base"/>
+  </defs>
+  <rect width="120" height="120" fill="url(#dg)"/>
+</svg>]])
+   glFiles.push(path)
+   local scene, gradient = loadDiffusion(path)
+   assert(gradient.interpolation is GCI_OKLAB and #gradient.curves is 1, 'Expected inherited OKLab and curve')
+
+   local output = 'temp:diffusiongradient_oklab_saved.svg'
+   saveScene(scene, output)
+   local reparsed_scene, reparsed = loadDiffusion(output)
+   assert(reparsed.interpolation is GCI_OKLAB, 'OKLab should survive SVG export')
+   assertCurvesMatch(reparsed, gradient, 'OKLab round-trip')
+end
+
+@Test function InlineStyleOverridesUnsupportedInterpolation()
+   local path = 'temp:diffusiongradient_style_override.svg'
+   io.writeAll(path, [[
+<svg width="120" height="120" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="base" color-interpolation="pigment" style="color-interpolation: oklab"/>
+    <diffusionGradient id="inherited" href="#base">
+      <curve d="M 0,0 L 1,1" left-start="red" right-start="blue"/>
+    </diffusionGradient>
+    <diffusionGradient id="dg" color-interpolation="oklch" style="color-interpolation: linearRGB">
+      <curve d="M 0,0 L 1,1" left-start="red" right-start="blue"/>
+    </diffusionGradient>
+    <diffusionGradient id="invalid" href="#dg" color-interpolation="oklab" style="color-interpolation: pigment"/>
+  </defs>
+  <rect width="60" height="120" fill="url(#dg)"/>
+  <rect x="60" width="60" height="120" fill="url(#inherited)"/>
+</svg>]])
+   glFiles.push(path)
+   local scene, gradient = loadDiffusion(path)
+   assert(#gradient.curves is 1 and gradient.colourSpace is VCS_LINEAR_RGB, 'Expected the inline linearRGB style')
+   local _, inherited = check scene.mtFindDef('inherited')
+   assert(#inherited.curves is 1 and inherited.interpolation is GCI_OKLAB, 'Expected the inherited inline OKLab style')
+   local _, invalid = check scene.mtFindDef('invalid')
+   assert(#invalid.curves is 0, 'An unsupported inline style must discard inherited curves')
+end
+
+@Test function InvalidInterpolationDiscardsDiffusionPaint()
+   for i, mode in array<str> { 'oklch', 'oklch longer hue', 'pigment', 'unknown', 'oklab hue' } do
+      local path = f"temp:diffusiongradient_bad_space_{i}.svg"
+      local source = malformedDocument('M 50,0 L 50,100')
+      io.writeAll(path, source.replace('id="dg"', 'color-interpolation="' .. mode .. '" id="dg"'))
+      glFiles.push(path)
+      local scene, gradient = loadDiffusion(path)
+      assert(#gradient.curves is 0, f"Invalid interpolation '{mode}' must not paint in a fallback space")
+   end
+end
+
+@Test function InvalidInterpolationCannotReviveInheritedPaint()
+   local cases = {
+      { base='', child='colour-interpolation="oklch"', curve='' },
+      { base='color-interpolation="pigment"', child='', curve='<curve d="M 0,1 L 1,0" left-start="cyan"/>' }
+   }
+   for i in {0 to #cases} do
+      local path = f"temp:diffusiongradient_bad_inheritance_{i}.svg"
+      local sample = cases[i]
+      io.writeAll(path, [[
+<svg width="120" height="120" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <diffusionGradient id="base" ]] .. sample.base .. [[>
+      <curve d="M 0,0 L 1,1" left-start="red" right-start="blue"/>
+    </diffusionGradient>
+    <diffusionGradient id="dg" href="#base" ]] .. sample.child .. [[>]] .. sample.curve .. [[</diffusionGradient>
+  </defs>
+  <rect width="120" height="120" fill="url(#dg)"/>
+</svg>]])
+      glFiles.push(path)
+      local scene, gradient = loadDiffusion(path)
+      assert(#gradient.curves is 0, 'Invalid interpolation must discard both local and inherited curves')
+   end
+end
