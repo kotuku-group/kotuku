@@ -15,6 +15,10 @@ end
 
 @Test function StringConcatenation()
    for expr, expected in pairs({
+      ['concat(1e6, "|", 1e6 cast as xs:string) || "|" || string(1e6)'] = '1.0E6|1.0E6|1.0E6',
+      ['string(<n>{(1e6, 1000000, 0.0000001)}</n>)'] = '1.0E6 1000000 0.0000001',
+      ['string-join((1000000 to 1000001) ! string(.), "|")'] = '1000000|1000001',
+      ['string-join((1e6, xs:float("0.1"), 2.300) ! string(data(.)), "|")'] = '1.0E6|0.1|2.3',
       ['12 || 34 - 50'] = '12-16',
       ['"1234" eq 12 || 34'] = 'true',
       ['(() || ()) instance of xs:string and (() || ()) eq ""'] = 'true',

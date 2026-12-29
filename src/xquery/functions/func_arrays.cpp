@@ -65,8 +65,8 @@ namespace
 XPathVal XPathFunctionLibrary::function_array_size(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
    const XPathArrayStorage *storage = view_array_storage(Args[0]);
-   if (!storage) return XPathVal(0.0);
-   return XPathVal(double(storage->size()));
+   if (!storage) return integer_result(0);
+   return integer_result(double(storage->size()));
 }
 
 XPathVal XPathFunctionLibrary::function_array_get(const std::vector<XPathVal> &Args, const XPathContext &Context)

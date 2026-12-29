@@ -8,31 +8,33 @@
 
 XPathVal XPathFunctionLibrary::function_number(const std::vector<XPathVal> &Args, const XPathContext &Context) {
    if (Args.empty()) return XPathVal(XPathVal::string_to_number(context_string(Context)));
+   if (xml::schema::is_date_or_time(Args[0].get_schema_type())) {
+      return XPathVal(std::numeric_limits<double>::quiet_NaN());
+   }
    return XPathVal(Args[0].to_number());
 }
 
-XPathVal XPathFunctionLibrary::function_floor(const std::vector<XPathVal> &Args, const XPathContext &Context)
-{
-   if (not for_sequence_length(Args[0])) return XPathVal(NODES{});
-   double value = Args[0].to_number();
-   if (std::isnan(value) or std::isinf(value)) return XPathVal(value);
-   return XPathVal(std::floor(value));
-}
+//********************************************************************************************************************
+// Rounding retains the primitive numeric family, including binary32 precision.
 
-XPathVal XPathFunctionLibrary::function_ceiling(const std::vector<XPathVal> &Args, const XPathContext &Context)
+static XPathVal rounded_result(const XPathVal &Input, double Number)
 {
-   if (not for_sequence_length(Args[0])) return XPathVal(NODES{});
-   double value = Args[0].to_number();
-   if (std::isnan(value) or std::isinf(value)) return XPathVal(value);
-   return XPathVal(std::ceil(value));
+   XPathVal result(Number);
+   auto type = promoted_numeric_type(Input.get_schema_type(), xml::schema::SchemaType::XSInteger);
+   result.set_schema_type(xml::schema::registry().find_descriptor(type));
+   if ((type IS xml::schema::SchemaType::XSInteger) and (std::abs(Input.NumberValue) IS std::abs(Number))) {
+      result.StringValue = Input.StringValue;
+   }
+   return result;
 }
 
 //********************************************************************************************************************
 // Decimal literals and casts retain their exact magnitude. For arithmetic results, use the shortest
 // significant digits so the binary approximation of a large integer cannot move a decimal tie.
 
-static XPathVal round_decimal(const XPathVal &Input, double Precision, bool HalfToEven)
+static XPathVal round_decimal(const XPathVal &Input, double Precision, bool HalfToEven, int Direction = 0)
 {
+   if (not std::isfinite(Input.NumberValue)) return Input;
    std::string digits = Input.StringValue;
    int exponent = 0;
    if (digits.empty()) {
@@ -62,6 +64,11 @@ static XPathVal round_decimal(const XPathVal &Input, double Precision, bool Half
       bool up = (digits[discard] > '5') or ((digits[discard] IS '5') and
          (tie_up or (digits.find_first_not_of('0', discard + 1) != digits.npos)));
 
+      if (Direction) {
+         up = ((Direction < 0) IS std::signbit(Input.NumberValue)) and
+            (digits.find_first_not_of('0', discard) != digits.npos);
+      }
+
       digits.resize(discard);
       if (up) {
          auto last = digits.find_last_not_of('9');
@@ -85,7 +92,7 @@ static XPathVal round_decimal(const XPathVal &Input, double Precision, bool Half
 //********************************************************************************************************************
 // XPath round breaks ties towards positive infinity. Both rounding functions preserve the sign of zero.
 
-static XPathVal round_number(const std::vector<XPathVal> &Args, bool HalfToEven)
+static XPathVal round_number(const std::vector<XPathVal> &Args, bool HalfToEven, const XPathContext &Context)
 {
    if (not for_sequence_length(Args[0])) return XPathVal(NODES{});
    double value = Args[0].to_number();
@@ -96,9 +103,27 @@ static XPathVal round_number(const std::vector<XPathVal> &Args, bool HalfToEven)
       return round_decimal(Args[0], precision, HalfToEven);
    }
 
+   if (is_single_integer(Args[0])) {
+      if (precision >= 0) return rounded_result(Args[0], value);
+      if (precision <= -20) return integer_result(0);
+      auto integer = exact_integer(Args[0]);
+      if (integer) {
+         uint64_t scale = 1;
+         for (int i = 0; i < -precision; ++i) scale *= 10;
+         auto units = integer->magnitude / scale;
+         auto tail = integer->magnitude % scale;
+         bool tie_up = HalfToEven ? bool(units % 2) : not integer->negative;
+         if ((tail > scale / 2) or ((tail IS scale / 2) and tie_up)) ++units;
+         auto rounded = XPathInteger(units, integer->negative).multiply(XPathInteger(scale));
+         if (rounded) return integer_result(*rounded);
+      }
+      record_function_error(Context, "FOAR0002: Rounded integer exceeds the supported magnitude.");
+      return XPathVal();
+   }
+
    double factor = std::pow(10.0, std::abs(precision));
    if (not std::isfinite(factor)) {
-      return precision > 0 ? Args[0] : XPathVal(std::copysign(0.0, value));
+      return precision > 0 ? Args[0] : rounded_result(Args[0], std::copysign(0.0, value));
    }
 
    double scaled = precision < 0 ? value / factor : value * factor;
@@ -110,29 +135,46 @@ static XPathVal round_number(const std::vector<XPathVal> &Args, bool HalfToEven)
       double lower = std::floor(scaled);
       rounded = scaled - lower < 0.5 ? lower : lower + 1;
    }
-   if (rounded IS 0) return XPathVal(std::copysign(0.0, value));
-   return XPathVal(precision < 0 ? rounded * factor : rounded / factor);
+   if (rounded IS 0) return rounded_result(Args[0], std::copysign(0.0, value));
+   return rounded_result(Args[0], precision < 0 ? rounded * factor : rounded / factor);
+}
+
+XPathVal XPathFunctionLibrary::function_floor(const std::vector<XPathVal> &Args, const XPathContext &Context)
+{
+   if (not for_sequence_length(Args[0])) return XPathVal(NODES{});
+   if (Args[0].get_schema_type() IS xml::schema::SchemaType::XSDecimal) {
+      return round_decimal(Args[0], 0, false, -1);
+   }
+   return rounded_result(Args[0], std::floor(Args[0].to_number()));
+}
+
+XPathVal XPathFunctionLibrary::function_ceiling(const std::vector<XPathVal> &Args, const XPathContext &Context)
+{
+   if (not for_sequence_length(Args[0])) return XPathVal(NODES{});
+   if (Args[0].get_schema_type() IS xml::schema::SchemaType::XSDecimal) {
+      return round_decimal(Args[0], 0, false, 1);
+   }
+   return rounded_result(Args[0], std::ceil(Args[0].to_number()));
 }
 
 XPathVal XPathFunctionLibrary::function_round(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   return round_number(Args, false);
+   return round_number(Args, false, Context);
 }
 
 XPathVal XPathFunctionLibrary::function_round_half_to_even(const std::vector<XPathVal> &Args,
    const XPathContext &Context)
 {
-   return round_number(Args, true);
+   return round_number(Args, true, Context);
 }
 
 XPathVal XPathFunctionLibrary::function_abs(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
    if (not for_sequence_length(Args[0])) return XPathVal(kt::vector<XTag *>{});
 
-   double value = Args[0].to_number();
-   if (std::isnan(value)) return XPathVal(value);
-
-   return XPathVal(std::fabs(value));
+   auto result = rounded_result(Args[0], std::fabs(Args[0].to_number()));
+   result.StringValue = Args[0].StringValue;
+   return result;
 }
 
 //********************************************************************************************************************
@@ -154,13 +196,40 @@ static XPathVal aggregate_values(const std::vector<XPathVal> &Args, const XPathC
       return false;
    };
 
+   // Inspect the annotations before accumulating. A double at the end of the sequence can
+   // prevent overflow or change which value wins a comparison earlier in the sequence.
+   Type numeric_type = Type::XSInteger;
+   auto inspect = [&](const XPathVal &Sequence, size_t Index) {
+      if (numeric_type IS Type::XSDouble) return true;
+      const auto &items = Sequence.node_set_composite_values;
+      const XPathValue *item = &Sequence;
+      if (Sequence.Type IS XPVT::NodeSet) {
+         if ((Index >= items.size()) or not items[Index]) {
+            numeric_type = Type::XSDouble; // XML nodes atomise to untyped text.
+            return true;
+         }
+         item = items[Index].get();
+      }
+      auto descriptor = Sequence.item_type(Index);
+      auto type = descriptor ? descriptor->schema_type : xml::schema::schema_type_for_xpath(item->Type);
+      if ((type IS Type::XSUntypedAtomic) or
+          ((type IS Type::XSDecimal) and not std::isfinite(item->NumberValue) and item->StringValue.empty())) {
+         numeric_type = Type::XSDouble;
+      }
+      else if (xml::schema::is_numeric(type)) numeric_type = promoted_numeric_type(numeric_type, type);
+      return true;
+   };
+   if (not visit_expanded_items(Args[0], Context, inspect)) return XPathVal();
+
+   auto promotion = ordered and ((numeric_type IS Type::XSFloat) or (numeric_type IS Type::XSDouble)) ?
+      xml::schema::registry().find_descriptor(numeric_type) : nullptr;
    size_t count = 0;
    Type family = Type::XSAnyAtomicType;
-   Type numeric_type = Type::XSInteger;
    bool has_uri = false, has_string = false;
    int offset = 0;
    XPathVal result;
    double total = 0;
+   XPathInteger integer_total;
 
    auto visit = [&](const XPathVal &Sequence, size_t Index) {
       auto item = atomise_sequence_item(Sequence, Index);
@@ -181,15 +250,13 @@ static XPathVal aggregate_values(const std::vector<XPathVal> &Args, const XPathC
       }
       else if (type != family) return incompatible();
 
-      if (type IS Type::XSDouble) {
-         numeric_type = promoted_numeric_type(numeric_type, item.get_schema_type());
-      }
-      else if (type IS Type::XSString) {
+      if (type IS Type::XSString) {
          if (item.get_schema_type() IS Type::XSAnyURI) has_uri = true;
          else has_string = true;
       }
 
       if (ordered) {
+         if (promotion and (type IS Type::XSDouble)) item.set_schema_type(promotion);
          auto order = compare_atomic_values(item, count ? result : item, false, offset);
          if (not order) return incompatible();
          if (not count or ((type IS Type::XSDouble) and std::isnan(item.NumberValue)) or
@@ -197,7 +264,20 @@ static XPathVal aggregate_values(const std::vector<XPathVal> &Args, const XPathC
       }
       else if (type IS Type::XSDouble) {
          if (not count) result = item;
-         total += item.NumberValue;
+         if (numeric_type IS Type::XSInteger) {
+            auto number = exact_integer(item);
+            auto sum = number ? integer_total.add(*number) : std::nullopt;
+            if (not sum) {
+               record_function_error(Context, "FOAR0002: Integer sum exceeds the supported magnitude.");
+               return false;
+            }
+            integer_total = *sum;
+         }
+         else if (numeric_type IS Type::XSDecimal) {
+            if (count) result = decimal_sum(result, item, false);
+         }
+         else if (numeric_type IS Type::XSFloat) total = float(total) + float(item.NumberValue);
+         else total += item.NumberValue;
       }
       else if ((type IS Type::XSYearMonthDuration) or (type IS Type::XSDayTimeDuration)) {
          auto [months, seconds] = duration_magnitude(item.StringValue);
@@ -221,10 +301,15 @@ static XPathVal aggregate_values(const std::vector<XPathVal> &Args, const XPathC
        result.has_schema_info()) return result;
 
    if (not ordered) {
-      if (Operation IS Aggregate::Average) {
-         total /= double(count);
-         if (numeric_type IS Type::XSInteger) numeric_type = Type::XSDecimal;
+      if ((family IS Type::XSDouble) and (numeric_type IS Type::XSInteger)) {
+         if (Operation IS Aggregate::Sum) return integer_result(integer_total);
+         return decimal_quotient(integer_total, XPathInteger(count));
       }
+      if ((family IS Type::XSDouble) and (numeric_type IS Type::XSDecimal)) {
+         if (Operation IS Aggregate::Sum) return result;
+         return decimal_average(result, count);
+      }
+      if (Operation IS Aggregate::Average) total /= double(count);
       if (family != Type::XSDouble) return duration_result(total, family IS Type::XSYearMonthDuration, Context);
       result = XPathVal(total);
    }

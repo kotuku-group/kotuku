@@ -1,6 +1,7 @@
 // XPath Sequence Functions
 
 #include "func_common.h"
+#include "../eval/date_time_utils.h"
 
 //********************************************************************************************************************
 // Compares two XPathVal values for equality according to XPath type coercion rules. Boolean values trigger
@@ -84,12 +85,20 @@ XPathVal XPathFunctionLibrary::function_index_of(const std::vector<XPathVal> &Ar
    size_t length = for_sequence_length(sequence);
    if (length IS 0) return XPathVal(kt::vector<XTag *>());
 
-   XPathVal target = extract_sequence_item(lookup, 0);
+   // Untyped nodes compare as strings. Incomparable atomic types cannot match.
+   auto as_atomic = [](const XPathVal &Value, size_t Index) {
+      auto item = atomise_sequence_item(Value, Index);
+      if (item.get_schema_type() IS xml::schema::SchemaType::XSUntypedAtomic) item.set_schema_type(nullptr);
+      return item;
+   };
+   auto target = as_atomic(lookup, 0);
+   int offset = Context.eval and xml::schema::is_date_or_time(target.get_schema_type()) ?
+      Context.eval->current_date_time().timezone_offset_minutes : 0;
    SequenceBuilder builder;
 
    for (size_t index = 0; index < length; ++index) {
-      XPathVal item = extract_sequence_item(sequence, index);
-      if (xpath_values_equal(item, target)) {
+      auto item = as_atomic(sequence, index);
+      if (compare_atomic_values(item, target, true, offset) IS std::partial_ordering::equivalent) {
          append_value_to_sequence(integer_result(double(index + 1)), builder);
       }
    }
@@ -111,16 +120,63 @@ XPathVal XPathFunctionLibrary::function_distinct_values(const std::vector<XPathV
    size_t length = for_sequence_length(sequence);
    if (length IS 0) return XPathVal(kt::vector<XTag *>());
 
+   using Type = xml::schema::SchemaType;
    std::unordered_set<std::string> seen;
+   std::unordered_set<float> floats, as_float;
+   std::unordered_set<double> doubles, as_double;
    SequenceBuilder builder;
 
-   for (size_t index = 0; index < length; ++index) {
-      std::string key = sequence_item_string(sequence, index);
-      auto insert_result = seen.insert(key);
-      if (insert_result.second) {
-         XPathVal item = extract_sequence_item(sequence, index);
-         append_value_to_sequence(item, builder);
+   // Numeric promotion is pairwise. Decimals compare as floats against xs:float, but two
+   // different decimals rounding to the same float must stay distinct.
+   auto unique_number = [&](const XPathVal &Item) {
+      auto type = Item.get_schema_type();
+      double value = Item.NumberValue;
+      if (std::isnan(value)) return seen.insert("NaN").second;
+
+      if (type IS Type::XSFloat) {
+         if (as_float.contains(float(value)) or doubles.contains(value)) return false;
+         floats.insert(float(value));
       }
+      else if ((type IS Type::XSDouble) or (type IS Type::XPathNumber)) {
+         if (as_double.contains(value)) return false;
+         doubles.insert(value);
+      }
+      else {
+         if (floats.contains(float(value)) or doubles.contains(value)) return false;
+         if (not seen.insert(Item.to_string()).second) return false;
+      }
+      if ((type != Type::XSDouble) and (type != Type::XPathNumber)) as_float.insert(float(value));
+      as_double.insert(value);
+      return true;
+   };
+
+   for (size_t index = 0; index < length; ++index) {
+      auto item = atomise_sequence_item(sequence, index);
+      auto family = atomic_type(item);
+      if (family IS Type::XSDouble) {
+         if (unique_number(item)) append_value_to_sequence(item, builder);
+         continue;
+      }
+
+      // Incomparable values such as the string "INF" and positive infinity are distinct.
+      if (family IS Type::XSUntypedAtomic) family = Type::XSString;
+      if (xml::schema::is_duration(family)) family = Type::XSDuration;
+      auto key = std::to_string(int(family)) + ':';
+      if (family IS Type::XSDuration) {
+         DurationComponents parts;
+         if (parse_xs_duration(item.StringValue, parts)) {
+            key += format_duration(parts.negative, parts.total_months(), parts.total_seconds(), parts.fraction, false);
+         }
+         else key += item.StringValue;
+      }
+      else if (family IS Type::XSQName) {
+         auto name = split_expanded_name(item.StringValue).value_or(ExpandedName { {}, item.StringValue });
+         auto colon = name.lexical.find(':');
+         if (colon != name.lexical.npos) name.lexical.remove_prefix(colon + 1);
+         key.append(name.uri).append("}").append(name.lexical);
+      }
+      else key += item.to_string();
+      if (seen.insert(key).second) append_value_to_sequence(item, builder);
    }
 
    return make_sequence_value(std::move(builder));
@@ -304,13 +360,17 @@ static XPathVal deep_equal_item(const XPathVal &Value, size_t Index)
 }
 
 //********************************************************************************************************************
-// The evaluator stores all numbers as doubles. Apply xs:float precision before comparing promoted values exactly.
+// Apply numeric promotion before comparison. Two NaNs are deep-equal.
 
 static bool deep_equal_numbers(const XPathVal &Left, const XPathVal &Right)
 {
    using Type = xml::schema::SchemaType;
    auto left_type = Left.get_schema_type();
    auto right_type = Right.get_schema_type();
+   if (promoted_numeric_type(left_type, right_type) IS Type::XSInteger) {
+      auto order = compare_atomic_values(Left, Right, true, 0);
+      return order and (*order IS 0);
+   }
    bool compare_as_float = promoted_numeric_type(left_type, right_type) IS Type::XSFloat;
    double left = (compare_as_float or (left_type IS Type::XSFloat)) ? float(Left.NumberValue) : Left.NumberValue;
    double right = (compare_as_float or (right_type IS Type::XSFloat)) ? float(Right.NumberValue) : Right.NumberValue;

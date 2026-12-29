@@ -405,30 +405,15 @@ XPathVal duration_result(double Amount, bool YearMonth, const XPathContext &Cont
       return XPathVal();
    }
 
-   std::string text = Amount < 0 ? "-P" : "P";
-   Amount = std::abs(Amount);
-   if (YearMonth) {
-      auto months = int64_t(Amount);
-      if (months >= 12) text += std::format("{}Y", months / 12);
-      if ((months % 12) or not months) text += std::format("{}M", months % 12);
+   auto magnitude = std::abs(Amount);
+   auto whole = int64_t(magnitude);
+   std::string fraction;
+   if (not YearMonth and (magnitude != whole)) {
+      auto rounded = std::format("{:.9f}", magnitude - whole);
+      if (rounded.front() IS '1') ++whole;
+      else fraction = rounded.substr(2);
    }
-   else {
-      auto days = int64_t(Amount / 86400);
-      auto hours = int64_t(Amount / 3600) % 24;
-      auto minutes = int64_t(Amount / 60) % 60;
-      double seconds = std::fmod(Amount, 60);
-      if (days) text += std::format("{}D", days);
-      if (hours or minutes or seconds or not days) text += 'T';
-      if (hours) text += std::format("{}H", hours);
-      if (minutes) text += std::format("{}M", minutes);
-      if (seconds or not Amount) {
-         auto fraction = std::format("{:.9f}", seconds);
-         while (fraction.back() IS '0') fraction.pop_back();
-         if (fraction.back() IS '.') fraction.pop_back();
-         text += fraction + 'S';
-      }
-   }
-
+   auto text = format_duration(Amount < 0, YearMonth ? whole : 0, YearMonth ? 0 : whole, fraction, YearMonth);
    XPathVal result(std::move(text));
    auto type = YearMonth ? Type::XSYearMonthDuration : Type::XSDayTimeDuration;
    result.set_schema_type(xml::schema::registry().find_descriptor(type));
@@ -532,6 +517,10 @@ XPathVal temporal_arithmetic(const XPathVal &Left, const XPathVal &Right, Binary
          if (OpKind IS Op::SUB) return duration_result(a - b, year_month, Context);
          if (OpKind IS Op::DIV) {
             if (b != 0) {
+               // Divide whole seconds or months before rounding the decimal quotient.
+               auto dividend = exact_integer(XPathVal(a));
+               auto divisor = exact_integer(XPathVal(b));
+               if (dividend and divisor) return decimal_quotient(*dividend, *divisor);
                XPathVal result(a / b);
                result.set_schema_type(xml::schema::registry().find_descriptor(Type::XSDecimal));
                return result;

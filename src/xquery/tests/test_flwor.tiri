@@ -379,3 +379,32 @@ end
    local err, name = xml.mtEvaluate(query)
    assert(err is ERR_Okay and name is 'c', f'Expected the last outer node, got {name} ({xml.errorMsg})')
 end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function MixedNumericOrder()
+   local query <close> = obj.new('xquery', { statement=[[
+      string-join((for $x at $i in (16777217, xs:float(16777216), 1e0)
+         stable order by $x return string($i)), "|")
+   ]] })
+   check query.acActivate()
+   assert(query.resultString is '3|2|1', query.resultString)
+   query.statement = [[
+      string-join((for $x at $i in (16777217, xs:float(16777216), 16777216)
+         stable order by $x return string($i)), "|")
+   ]]
+   check query.acActivate()
+   assert(query.resultString is '1|2|3', query.resultString)
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function DescendingNumericOrder()
+   local query <close> = obj.new('xquery', { statement=[[
+      declare default order empty greatest;
+      string-join((for $v at $i in (2, xs:double("NaN"), 10)
+         order by $v descending return concat($v, "=", $i instance of xs:integer)), "|")
+   ]] })
+   check query.acActivate()
+   assert(query.resultString is 'NaN=true|10=true|2=true', query.resultString)
+end

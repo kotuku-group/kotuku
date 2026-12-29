@@ -3,6 +3,7 @@
 #pragma once
 
 #include "../../xml/xpath_value.h"
+#include "checked_arith.h"
 
 #include <compare>
 #include <memory>
@@ -20,6 +21,13 @@ std::shared_ptr<xml::schema::SchemaTypeDescriptor> schema_descriptor_for_value(c
 bool should_compare_as_boolean(const XPathVal &Left, const XPathVal &Right);
 bool should_compare_as_numeric(const XPathVal &Left, const XPathVal &Right);
 
+XPathVal decimal_product(XPathEvaluator &Evaluator, const XPathVal &Left, const XPathVal &Right);
+XPathVal decimal_sum(const XPathVal &Left, const XPathVal &Right, bool Subtract);
+XPathVal decimal_quotient(XPathInteger Dividend, XPathInteger Divisor);
+XPathVal decimal_average(const XPathVal &Sum, size_t Count);
+XPathVal integer_result(double Number);
+XPathVal integer_result(XPathInteger Number);
+std::optional<XPathInteger> exact_integer(const XPathVal &Value);
 bool numeric_equal(double Left, double Right);
 std::strong_ordering compare_base64_binary(std::string_view Left, std::string_view Right);
 
@@ -33,8 +41,11 @@ inline int base64_digit(char Ch)
    return -1;
 }
 
-void store_value_in_sequence(const XPathVal &Value, XPathValueSequence &Sequence);
+void store_value_in_sequence(const XPathVal &Value, XPathValueSequence &Sequence, const XPathVal *NumericKey = nullptr);
 XPathVal restore_sequence_item(const XPathValueSequence &Sequence);
+XPathVal map_entry_key(const XPathMapEntry &Entry);
+XPathMapEntry * find_map_entry(XPathMapStorage &Storage, const XPathVal &Key);
+void put_map_entry(XPathMapStorage &Storage, const XPathVal &Key, const XPathVal &Value);
 
 struct XPathOrderComparatorOptions {
    bool descending = false;

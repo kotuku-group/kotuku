@@ -20,6 +20,7 @@
 //   - Return expressions: evaluate results for each tuple and combine into final node-set
 
 #include "eval_detail.h"
+#include "../../xml/schema/schema_types.h"
 
 namespace {
 
@@ -218,7 +219,7 @@ bool apply_binding(XPathEvaluator &Evaluator, TupleSchema &Schema, std::vector<F
       for (size_t index = 0; index < count; ++index) {
          auto &next = expanded.emplace_back(tuple);
          next.set_binding(variable, for_sequence_item(value, index));
-         if (position) next.set_binding(*position, XPathVal(double(index + 1)));
+         if (position) next.set_binding(*position, integer_result(double(index + 1)));
       }
    }
    if (is_for) Tuples = std::move(expanded);
@@ -557,7 +558,9 @@ XPathVal XPathEvaluator::evaluate_flwor_pipeline(const XPathNode *Node, uint32_t
          return XPathVal();
       }
 
+      using Type = xml::schema::SchemaType;
       struct OrderSpecMetadata {
+         Type numeric_type = Type::XSInteger;
          const XPathNode *node = nullptr;
          XPathOrderSpecOptions options{};
          bool has_options = false;
@@ -647,7 +650,7 @@ XPathVal XPathEvaluator::evaluate_flwor_pipeline(const XPathNode *Node, uint32_t
 
          TupleScope scope(*this, schema, tuple);
          for (size_t spec_index = 0; spec_index < order_specs.size(); ++spec_index) {
-            const auto &spec = order_specs[spec_index];
+            auto &spec = order_specs[spec_index];
             const XPathNode *spec_expr = spec.node ? spec.node->get_child(0) : nullptr;
             if (!spec_expr) {
                record_error("Order by clause requires an expression.", spec.node ? spec.node : order_clause, true);
@@ -660,6 +663,13 @@ XPathVal XPathEvaluator::evaluate_flwor_pipeline(const XPathNode *Node, uint32_t
                return XPathVal();
             }
 
+            if ((key_value.Type IS XPVT::NodeSet) and (for_sequence_length(key_value) IS 1) and
+                not key_value.node_set_composite_values.empty() and key_value.node_set_composite_values.front()) {
+               key_value = atomise_sequence_item(key_value, 0);
+            }
+            if (key_value.Type IS XPVT::Number) {
+               spec.numeric_type = promoted_numeric_type(spec.numeric_type, key_value.get_schema_type());
+            }
             bool is_empty_key = xpath_order_key_is_empty(key_value);
 
             tuple.order_keys.push_back(std::move(key_value));
@@ -677,6 +687,18 @@ XPathVal XPathEvaluator::evaluate_flwor_pipeline(const XPathNode *Node, uint32_t
             std::string key_summary = describe_value_sequence(tuple.order_keys);
             trace_detail("FLWOR order tuple[%zu] generated %zu key(s): %s", tuple_index, tuple.order_keys.size(),
                key_summary.c_str());
+         }
+      }
+
+      // Pairwise promotion can make two distinct integers compare equal to the same float.
+      // Promote the whole column before sorting so that the comparator remains transitive.
+      for (size_t i = 0; i < order_specs.size(); ++i) {
+         auto type = order_specs[i].numeric_type;
+         if ((type != Type::XSFloat) and (type != Type::XSDouble)) continue;
+         auto descriptor = xml::schema::registry().find_descriptor(type);
+         for (auto &tuple : tuples) {
+            auto &key = tuple.order_keys[i];
+            if (key.Type IS XPVT::Number) key.set_schema_type(descriptor);
          }
       }
 
@@ -735,7 +757,7 @@ XPathVal XPathEvaluator::evaluate_flwor_pipeline(const XPathNode *Node, uint32_t
       }
 
       for (size_t tuple_index = 0; tuple_index < tuples.size(); ++tuple_index) {
-         XPathVal counter(double(tuple_index + 1));
+         auto counter = integer_result(double(tuple_index + 1));
          size_t var_id = schema.register_variable(count_clause->value);
          tuples[tuple_index].set_binding(var_id, std::move(counter));
 

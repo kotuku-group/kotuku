@@ -89,3 +89,18 @@ end
    assert(xq.mtEvaluate(xml) is ERR_Okay, "Failed to find item using multiple variables")
    assert(xq.resultString is 'Hello', "Expected 'Hello', got '" .. tostring(xq.resultString) .. "'")
 end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function TypedNumberAndAttributeText()
+   local xml <close> = obj.new('xml', { statement='<root><item value="001.20"/></root>' })
+   local query <close> = obj.new('xquery', { statement=
+      'concat(/root/item/@value, "|", xs:decimal(/root/item/@value), "|", string(xs:double($amount)))' })
+   check query.acSetKey('amount', '1000000')
+   check query.mtEvaluate(xml)
+   assert(query.resultString is '001.20|1.2|1.0E6', query.resultString)
+   local _, id = check xml.mtSearch('/root/item[@value="001.20" and string(xs:decimal(@value))="1.2"]')
+   assert(id != nil and id != 0, 'Predicate should preserve the attribute lexical value')
+   local _, value = check xml.mtEvaluate('/root/item/@value')
+   assert(value is '001.20', value)
+end

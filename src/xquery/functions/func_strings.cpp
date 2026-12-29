@@ -390,7 +390,7 @@ XPathVal XPathFunctionLibrary::function_compare(const std::vector<XPathVal> &Arg
    else if (left IS right) result = 0;
    else result = 1;
 
-   return XPathVal((double)result);
+   return integer_result(result);
 }
 
 //********************************************************************************************************************

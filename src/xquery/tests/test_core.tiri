@@ -618,3 +618,35 @@ end
    err, productId = xml.mtSearch('/root/product[not(@category="books")]')
    assert(err is ERR_Okay, "'not()' should exclude the books category and return the electronics product")
 end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function SingletonBooleanResults()
+   local xml <close> = obj.new('xml', { statement='<root flag="false">false</root>' })
+   local query <close> = obj.new('xquery', { statement='()' })
+   local function verify(Expected:bool)
+      assert(query.resultType is XPVT_Boolean and query.result.type is XPVT_Boolean, query.statement)
+      assert(query.result.numberValue is (Expected ? 1 : 0), query.statement)
+      assert(query.resultString is tostring(Expected), query.statement)
+   end
+
+   for _, expected in array<any> { true, false } do
+      query.statement = 'for $x in 1 return ' .. tostring(expected) .. '()'
+      check query.acActivate()
+      verify(expected)
+      check query.mtEvaluate(xml)
+      verify(expected)
+   end
+   query.statement = '/root/false()'
+   check query.mtEvaluate(xml)
+   verify(false)
+   query.statement = '1 ! true()'
+   check query.acActivate()
+   verify(true)
+
+   for _, expression in array<str> { '()', '"true"', '/root', '/root/@flag', '1 ! 1', '(true(), false())' } do
+      query.statement = expression
+      check query.mtEvaluate(xml)
+      assert(query.resultType != XPVT_Boolean, expression)
+   end
+end

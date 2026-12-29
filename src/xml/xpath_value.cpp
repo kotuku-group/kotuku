@@ -25,7 +25,7 @@
 #include <cstdlib>
 #include <limits>
 #include <optional>
-#include <sstream>
+#include <charconv>
 #include <string>
 #include <string_view>
 
@@ -67,29 +67,77 @@ namespace
    }
 }
 
-std::string format_xpath_number(double Value)
+// The public double is also the fallback for host integers. Only use retained digits that
+// describe that double, including UINT64_MAX which rounds up to 2^64.
+
+std::optional<uint64_t> xpath_integer_magnitude(double Value, std::string_view Magnitude)
 {
-   if (std::isnan(Value)) return std::string("NaN");
-   if (std::isinf(Value)) return (Value > 0) ? std::string("INF") : std::string("-INF");
-   if (Value IS 0.0) return std::string("0");
+   auto number = std::abs(Value);
+   if ((number >= 0x1p53) and not Magnitude.empty()) {
+      uint64_t digits;
+      auto end = Magnitude.data() + Magnitude.size();
+      auto parsed = std::from_chars(Magnitude.data(), end, digits);
+      if ((parsed.ec IS std::errc()) and (parsed.ptr IS end) and (double(digits) IS number)) return digits;
+   }
+   if ((number < 0x1p64) and (std::trunc(number) IS number)) return uint64_t(number);
+   return std::nullopt;
+}
 
-   std::ostringstream stream;
-   stream.setf(std::ios::fmtflags(0), std::ios::floatfield);
-   stream.precision(15);
-   stream << Value;
+// Decimal literals retain their unsigned digits. Arithmetic clears these when it replaces the value.
 
-   std::string result = stream.str();
-
-   if (not result.empty() and (result[0] IS '+')) result.erase(result.begin());
-
-   auto decimal = result.find('.');
-   if (decimal != std::string::npos)
-   {
-      while ((!result.empty()) and (result.back() IS '0')) result.pop_back();
-      if ((!result.empty()) and (result.back() IS '.')) result.pop_back();
+std::string format_xpath_number(double Value, xml::schema::SchemaType Family, std::string_view Magnitude)
+{
+   using Type = xml::schema::SchemaType;
+   bool decimal = Family IS Type::XSDecimal;
+   bool integer = Family IS Type::XSInteger;
+   if (integer) {
+      if (auto digits = xpath_integer_magnitude(Value, Magnitude)) {
+         return (Value < 0 ? "-" : "") + std::to_string(*digits);
+      }
+   }
+   if (Family IS Type::XSFloat) Value = float(Value);
+   if (decimal and not Magnitude.empty()) {
+      while (Magnitude.starts_with('0')) Magnitude.remove_prefix(1);
+      if (Magnitude.find('.') != Magnitude.npos) {
+         while (Magnitude.ends_with('0')) Magnitude.remove_suffix(1);
+         if (Magnitude.ends_with('.')) Magnitude.remove_suffix(1);
+      }
+      if (Magnitude.empty()) return "0";
+      std::string result = std::signbit(Value) ? "-" : "";
+      if (Magnitude.starts_with('.')) result += '0';
+      return result.append(Magnitude);
    }
 
-   return result;
+   if (std::isnan(Value)) return "NaN";
+   if (std::isinf(Value)) return Value > 0 ? "INF" : "-INF";
+   if (Value IS 0) return not (integer or decimal) and std::signbit(Value) ? "-0" : "0";
+
+   // Select the shortest round-tripping significand at the original precision. Keep the exponent
+   // separate so that neither its sign nor its trailing zeroes can be mistaken for fractional digits.
+   char buffer[32];
+   auto write = [&](auto Number) {
+      return std::to_chars(buffer, buffer + sizeof(buffer), Number, std::chars_format::scientific).ptr;
+   };
+   auto end = Family IS Type::XSFloat ? write(float(std::abs(Value))) : write(std::abs(Value));
+   auto marker = std::find(buffer, end, 'e');
+   int exponent = 0;
+   std::from_chars(marker + 2, end, exponent);
+   if (marker[1] IS '-') exponent = -exponent;
+
+   std::string result = Value < 0 ? "-" : "";
+   if (not (decimal or integer) and ((exponent < -6) or (exponent >= 6))) {
+      result.append(buffer, marker);
+      if (marker IS buffer + 1) result += ".0";
+      return result + 'E' + std::to_string(exponent);
+   }
+
+   std::string digits(buffer, marker);
+   if (digits.size() > 1) digits.erase(1, 1);
+   if (exponent < 0) return result + "0." + std::string(-exponent - 1, '0') + digits;
+   size_t point = size_t(exponent) + 1;
+   if (point < digits.size()) digits.insert(point, 1, '.');
+   else digits.resize(point, '0');
+   return result + digits;
 }
 
 std::optional<bool> parse_schema_boolean(std::string_view Value, bool Trim)
@@ -213,10 +261,14 @@ double XPathVal::to_number() const
 std::string XPathVal::to_string() const
 {
    auto schema_type = get_schema_type();
-   if (xml::schema::is_numeric(schema_type) and (Type != XPVT::NodeSet)
+   using Family = xml::schema::SchemaType;
+   if (((schema_type IS Family::XPathNumber) and is_integer) or
+       (schema_type_info and schema_type_info->is_derived_from(Family::XSInteger))) schema_type = Family::XSInteger;
+
+   if (xml::schema::is_numeric(schema_type) and (Type != XPVT::Number) and (Type != XPVT::NodeSet)
       and (Type != XPVT::Map) and (Type != XPVT::Array)) {
       double numeric_value = to_number();
-      if (!std::isnan(numeric_value)) return format_xpath_number(numeric_value);
+      if (!std::isnan(numeric_value)) return format_xpath_number(numeric_value, schema_type);
    }
 
    if ((schema_type IS xml::schema::SchemaType::XPathBoolean) or (schema_type IS xml::schema::SchemaType::XSBoolean)) {
@@ -228,7 +280,7 @@ std::string XPathVal::to_string() const
 
    switch (Type) {
       case XPVT::Boolean: return (NumberValue != 0.0 and !std::isnan(NumberValue)) ? "true" : "false";
-      case XPVT::Number: return format_xpath_number(NumberValue);
+      case XPVT::Number: return format_xpath_number(NumberValue, schema_type, StringValue);
 
       case XPVT::String:
       case XPVT::Date:
@@ -323,6 +375,9 @@ bool XPathVal::has_schema_info() const
 void XPathVal::set_schema_type(std::shared_ptr<xml::schema::SchemaTypeDescriptor> TypeInfo)
 {
    schema_type_info = std::move(TypeInfo);
+   if ((Type IS XPVT::Number) and (get_schema_type() IS xml::schema::SchemaType::XSFloat)) {
+      NumberValue = float(NumberValue);
+   }
 }
 
 xml::schema::SchemaType XPathVal::get_schema_type() const

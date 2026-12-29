@@ -188,9 +188,25 @@ std::optional<std::partial_ordering> compare_atomic_values(const XPathVal &Left,
    if (left != right) return std::nullopt;
 
    switch (left) {
-      case Type::XSDouble:
+      case Type::XSDouble: {
+         auto family = promoted_numeric_type(Left.get_schema_type(), Right.get_schema_type());
+         if (family IS Type::XSInteger) {
+            auto a = exact_integer(Left);
+            auto b = exact_integer(Right);
+            if (a and b) return *a <=> *b;
+         }
+         if (family IS Type::XSFloat) {
+            return float(Left.NumberValue) <=> float(Right.NumberValue);
+         }
+         if ((family IS Type::XSDecimal) and std::isfinite(Left.NumberValue) and std::isfinite(Right.NumberValue) and
+             ((Left.get_schema_type() != Type::XSDecimal) or not Left.StringValue.empty()) and
+             ((Right.get_schema_type() != Type::XSDecimal) or not Right.StringValue.empty())) {
+            if (Left.NumberValue != Right.NumberValue) return Left.NumberValue <=> Right.NumberValue;
+            return decimal_sum(Left, Right, true).NumberValue <=> 0.0;
+         }
          if (Equality and numeric_equal(Left.NumberValue, Right.NumberValue)) return std::partial_ordering::equivalent;
          return Left.NumberValue <=> Right.NumberValue;
+      }
       case Type::XSBoolean:
          return Left.to_boolean() <=> Right.to_boolean();
       case Type::XSDateTime:
@@ -198,6 +214,31 @@ std::optional<std::partial_ordering> compare_atomic_values(const XPathVal &Left,
       case Type::XSTime: {
          auto type = left IS Type::XSDate ? XPVT::Date : left IS Type::XSTime ? XPVT::Time : XPVT::DateTime;
          auto order = compare_xs_datetimes(Left.StringValue, Right.StringValue, type, ImplicitOffset);
+         if (order) return *order <=> 0;
+         break;
+      }
+      case Type::XSGYear:
+      case Type::XSGYearMonth:
+      case Type::XSGMonth:
+      case Type::XSGMonthDay:
+      case Type::XSGDay: {
+         if (not Equality) return std::nullopt;
+         // Fill missing fields with a common leap year and a 31-day month before applying the timezone.
+         auto date = [left](std::string_view Value) {
+            size_t end = Value.size();
+            if (Value.ends_with('Z')) --end;
+            else if ((end >= 6) and (Value[end - 3] IS ':')) end -= 6;
+            auto fields = Value.substr(0, end);
+            auto zone = Value.substr(end);
+            switch (left) {
+               case Type::XSGYear:      return std::format("{}-01-01{}", fields, zone);
+               case Type::XSGYearMonth: return std::format("{}-01{}", fields, zone);
+               case Type::XSGMonth:     return std::format("2000{}-01{}", fields.substr(1), zone);
+               case Type::XSGMonthDay:  return std::format("2000{}{}", fields.substr(1), zone);
+               default:                 return std::format("2000-01{}{}", fields.substr(2), zone);
+            }
+         };
+         auto order = compare_xs_datetimes(date(Left.StringValue), date(Right.StringValue), XPVT::Date, ImplicitOffset);
          if (order) return *order <=> 0;
          break;
       }

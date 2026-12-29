@@ -1060,6 +1060,10 @@ std::optional<std::string> XPathEvaluator::evaluate_constructor_name_string(cons
       return std::nullopt;
    }
 
+   // A sequence caches the lexical prefix and local name. The typed QName also carries its namespace.
+   if (IsQName and (value.Type IS XPVT::NodeSet) and (for_sequence_length(value) IS 1)) {
+      value = atomise_sequence_item(value, 0);
+   }
    if (IsQName) *IsQName = value.get_schema_type() IS xml::schema::SchemaType::XSQName;
    std::string raw = value.to_string();
    if (release_constructed_nodes(previous_constructed)) next_constructed_node_id = saved_id;

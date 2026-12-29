@@ -584,3 +584,14 @@ end
    assertPixel(bmp, 101, 5, 255, 0, 0)
    assertPixel(bmp, 111, 5, 255, 255, 255)
 end
+
+@Test function ExplicitNumericStringAndGeometry()
+   local scene <close>, svg <close> = openSVG([[
+      <text id="exponent" y="60" content-value="{string(1e6)}"/>
+      <rect width="{1e6 div 40000}" height="10" fill="red"/>
+   ]])
+   assert(obj.find('exponent').string is '1.0E6', 'Explicit conversion should use XQuery notation')
+   local bmp <close> = draw(scene)
+   assertPixel(bmp, 24, 5, 255, 0, 0)
+   assertPixel(bmp, 25, 5, 255, 255, 255)
+end

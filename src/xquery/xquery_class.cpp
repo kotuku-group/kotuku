@@ -302,6 +302,15 @@ static ERR run_query(extXQuery *Self, extXML *XML, int Index, XEF Flags, QueryMo
    else {
       error = eval.evaluate_xpath_expression(*expression, &Self->Result);
       Self->ConstructedNodes = std::move(eval.constructed_nodes);
+
+      // A FLWOR or path may wrap a single atomic boolean in a sequence. Expose the stored item,
+      // including false, without applying effective boolean value rules to other results.
+      auto &result = Self->Result;
+      if ((error IS ERR::Okay) and (result.Type IS XPVT::NodeSet) and (for_sequence_length(result) IS 1) and
+          not result.node_set_composite_values.empty() and result.node_set_composite_values[0] and
+          (result.node_set_composite_values[0]->Type IS XPVT::Boolean)) {
+         result = atomise_sequence_item(result, 0);
+      }
    }
    Self->ErrorMsg = Self->ParseResult.error_msg;
    return error;

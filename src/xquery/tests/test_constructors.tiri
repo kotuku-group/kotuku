@@ -680,3 +680,11 @@ end
    check query.acActivate()
    assert(query.resultString is 'true', 'Only an attached attribute should have a parent')
 end
+
+@Test function TypedConstructorName()
+   local query <close> = obj.new('xquery', { statement=[[
+      namespace-uri(element {data(QName("urn:example", "ex:name"))} {"text"})
+   ]] })
+   check query.acActivate()
+   assert(query.resultString is 'urn:example', query.resultString)
+end

@@ -254,3 +254,57 @@ end
    assert(pow_one_nan_query.resultString is '1',
       'math:pow(1, NaN) should return 1, got ' .. tostring(pow_one_nan_query.resultString))
 end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function AggregateNumericPromotion()
+   for expression, expected in pairs({
+      ['sum((0.1, 0.2))'] = '0.3',
+      ['avg((0.1, 0.2))'] = '0.15',
+      ['avg((-0.1, -0.2))'] = '-0.15',
+      ['sum((9007199254740993, -9007199254740992.0))'] = '1',
+      ['avg((9007199254740993, 9007199254740992.0))'] = '9007199254740992.5',
+      ['sum((18446744073709551615, 1, 0.0))'] = '18446744073709551616',
+      ['sum((18446744073709551615, 1, 0e0)) eq sum((0e0, 18446744073709551615, 1))'] = 'true',
+      ['let $f := xs:float("3.4E38") return sum(($f, $f, 0e0)) eq sum((0e0, $f, $f))'] = 'true',
+      ['let $f := xs:float("3.4E38") return avg([$f, [$f, 0e0]]) lt xs:double("INF")'] = 'true',
+      ['max((xs:float(16777216), 16777217, 1e0)) eq 16777217'] = 'true',
+      ['min((16777217, xs:float(16777216), 2e7)) eq 16777216'] = 'true'
+   }) do
+      local query <close>, err = executeMath(expression)
+      assert(err is ERR_Okay, describeError(query, err))
+      assert(query.resultString is expected, f'{expression} expected {expected}, got {query.resultString}')
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function NumericStringForms()
+   local cases = {
+      ['100000000000000000'] = '100000000000000000', ['1e18'] = '1.0E18',
+      ['xs:decimal("-0012.3400")'] = '-12.34', ['xs:decimal("-0")'] = '0',
+      ['0.0000001'] = '0.0000001', ['2.0'] = '2', ['0.0000002 div 2'] = '0.0000001',
+      ['-xs:decimal("-0012.3400")'] = '12.34', ['1.1 + 2.5'] = '3.6',
+      ['2.20371 * xs:decimal("248.12")'] = '546.7845252', ['-0.012 * 0.25'] = '-0.003',
+      ['9007199254740993 * 1.1'] = '9907919180215092.3',
+      ['0.1 + 0.2'] = '0.3', ['1.0 - 1.001'] = '-0.001', ['-1.1 - 1.01'] = '-2.11',
+      ['-79228162514264337593543950335.0 - 1.0'] = '-79228162514264337593543950336',
+      ['avg((1, 2, 4))'] = '2.333333333333333333', ['-2 div 3'] = '-0.666666666666666667',
+      ['1 div 18446744073709551615'] = '0.0000000000000000000542101086242752217',
+      ['1e-7'] = '1.0E-7', ['1e-6'] = '0.000001', ['9.99999e5'] = '999999', ['1e6'] = '1.0E6',
+      ['-1e-7'] = '-1.0E-7', ['-1e-6'] = '-0.000001', ['-9.99999e5'] = '-999999', ['-1e6'] = '-1.0E6',
+      ['1.2e10'] = '1.2E10', ['xs:double("1.7976931348623157E308")'] = '1.7976931348623157E308',
+      ['round(xs:float("-0.05"))'] = '-0', ['floor(xs:double("-0"))'] = '-0',
+      ['ceiling(xs:float("-0.1"))'] = '-0', ['abs(xs:float("-0"))'] = '0',
+      ['xs:float("16777216") + 1'] = '1.6777216E7',
+      ['sum((xs:float("3.4E38"), xs:float("3.4E38")))'] = 'INF',
+      ['count(distinct-values((xs:double("INF"), "INF", xs:float("INF"))))'] = '2',
+      ['round(xs:float("3.4")) instance of xs:float'] = 'true',
+      ['floor(xs:decimal("1.4")) instance of xs:decimal'] = 'true'
+   }
+   for expression, expected in pairs(cases) do
+      local query <close>, err = executeMath(expression)
+      assert(err is ERR_Okay, describeError(query, err))
+      assert(query.resultString is expected, f'{expression} expected {expected}, got {query.resultString}')
+   end
+end
