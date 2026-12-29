@@ -5741,7 +5741,7 @@ end
    end
 end
 
-@Test global function GradientMixedRadiusUsesAverageViewportSize()
+@Test global function GradientMixedRadiusUsesViewportDiagonal()
    local function document(RadiusAttribute:str!, Animation:str!):obj
       local body = [[<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 80 40"
          preserveAspectRatio="none"><defs>
@@ -5755,10 +5755,12 @@ end
       return svg
    end
    local base <close> = document('', '')
-   local sampled <close> = document(' r="25"', '')
+   local half_diagonal = 0.5 * math.sqrt((80 * 80 + 40 * 40) / 2)
+   local sampled <close> = document(f' r="{(half_diagonal + 20) / 2}"', '')
    local animated <close> = document('', '<animate attributeName="r" from="50%" to="20" dur="2s"/>')
    assert(renderDifference(base, sampled) > 0, 'The static radius controls must render differently')
-   for time in values(array<double> { 1, 2, 1 }) do
+   -- The start of the animation resolves 50% to a fixed length, which must agree with the renderer's own percentage.
+   for time in values(array<double> { 1, 2, 1, 0 }) do
       check animated.acSeek(time, SEEK_START)
       nearValue(renderDifference(animated, time is 1 ? sampled : base), 0, f'Mixed gradient radius at {time}')
    end
@@ -5778,9 +5780,7 @@ end
    check percent.acSeek(1, SEEK_START)
    check mixed.acSeek(1, SEEK_START)
    assert(renderDifference(percent, fixed) > 32, 'The radius controls must render differently')
-   -- Equivalent spans can differ slightly after the renderer quantises the two coordinate scales.
-   local diff = renderDifference(mixed, percent)
-   assert(diff <= 3, f'The shared 50% endpoint must preserve the rendered span, got a channel difference of {diff}')
+   nearValue(renderDifference(mixed, percent), 0, 'Mixed diamond radius at the shared 50% endpoint')
 
    check mixed.acSeek(3, SEEK_START)
    nearValue(renderDifference(mixed, fixed), 0, 'Mixed diamond radius at the fixed endpoint')

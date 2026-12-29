@@ -25,12 +25,12 @@ static void apply_gradient_transforms(const extGradient &Gradient, agg::trans_af
 // Keep alpha at floating-point precision when the gradient supports direct height rendering.
 
 bool SceneRenderer::try_render_height_gradient(const TClipRectangle<double> &Bounds, const agg::trans_affine &Transform,
-   double ViewWidth, double ViewHeight, extGradient &Gradient, double Opacity, agg::rasterizer_scanline_aa<> &Raster)
+   const gradient_view &View, extGradient &Gradient, double Opacity, agg::rasterizer_scanline_aa<> &Raster)
 {
    const auto id = Gradient.classID();
    if ((id IS CLASSID::GRADIENTLINEAR) or (id IS CLASSID::GRADIENTRADIAL) or
        (id IS CLASSID::GRADIENTDIAMOND) or (id IS CLASSID::GRADIENTCONIC)) {
-      render_height_gradient(Bounds, Transform, ViewWidth, ViewHeight, Gradient, Opacity, Raster);
+      render_height_gradient(Bounds, Transform, View, Gradient, Opacity, Raster);
    }
    else if ((id IS CLASSID::GRADIENTGOURAUD) or (id IS CLASSID::GRADIENTMESH)) {
       render_height_mesh(Bounds, Gradient, Opacity, Raster, Transform);
@@ -66,11 +66,11 @@ void SceneRenderer::render_height_fill(VectorState &State, extVector &Vector, ag
       auto &gradient = *((extGradient *)Painter.Gradient);
       const auto transform = build_fill_transform(Vector, gradient.Units IS VUNIT::USERSPACE);
       const double opacity = State.mOpacity * Vector.FillOpacity;
-      if (not try_render_height_gradient(Vector.Bounds, transform, mView->vpFixedWidth, mView->vpFixedHeight,
-          gradient, opacity, Raster)) {
+      const gradient_view view(mView);
+      if (not try_render_height_gradient(Vector.Bounds, transform, view, gradient, opacity, Raster)) {
          render_bitmap_fallback("gradient fill", Vector, [&]() {
-            fill_gradient_dispatch(Vector.Bounds, Vector.BasePath, transform, mView->vpFixedWidth,
-               mView->vpFixedHeight, gradient, opacity, mRenderBase, Raster, &Painter, this);
+            fill_gradient_dispatch(Vector.Bounds, Vector.BasePath, transform, view, gradient, opacity,
+               mRenderBase, Raster, &Painter, this);
          });
       }
    }
@@ -134,7 +134,7 @@ void SceneRenderer::render_fill(VectorState &State, extVector &Vector, agg::rast
       auto &gradient = *((extGradient *)Painter.Gradient);
       fill_gradient_dispatch(Vector.Bounds, Vector.BasePath,
          build_fill_transform(Vector, gradient.Units IS VUNIT::USERSPACE),
-         mView->vpFixedWidth, mView->vpFixedHeight, gradient, State.mOpacity * Vector.FillOpacity,
+         gradient_view(mView), gradient, State.mOpacity * Vector.FillOpacity,
          mRenderBase, Raster, &Painter, this);
    }
 
@@ -1721,12 +1721,13 @@ struct analytic_gradient_setup {
 };
 
 static bool prepare_analytic_gradient(const TClipRectangle<double> &Bounds, const agg::trans_affine &Transform,
-   double ViewWidth, double ViewHeight, extGradient &Gradient, analytic_gradient_setup &Out)
+   const gradient_view &View, extGradient &Gradient, analytic_gradient_setup &Out)
 {
-   const double c_width  = Gradient.Units IS VUNIT::USERSPACE ? ViewWidth  : Bounds.width();
-   const double c_height = Gradient.Units IS VUNIT::USERSPACE ? ViewHeight : Bounds.height();
-   const double x_offset = Gradient.Units IS VUNIT::USERSPACE ? 0 : Bounds.left;
-   const double y_offset = Gradient.Units IS VUNIT::USERSPACE ? 0 : Bounds.top;
+   const bool user_space = Gradient.Units IS VUNIT::USERSPACE;
+   const double c_width  = user_space ? View.coordinate_width() : Bounds.width();
+   const double c_height = user_space ? View.coordinate_height() : Bounds.height();
+   const double x_offset = user_space ? 0 : Bounds.left;
+   const double y_offset = user_space ? 0 : Bounds.top;
 
    auto resolve_unit = [](Unit &Value, double Offset, double Span) {
       return Value.scaled() ? Offset + (Span * Value) : Offset + Value;
@@ -1776,17 +1777,10 @@ static bool prepare_analytic_gradient(const TClipRectangle<double> &Bounds, cons
          area.top    = resolve_unit(linear.Y1, y_offset, c_height);
          area.bottom = resolve_unit(linear.Y2, y_offset, c_height);
 
-         if (linear.CalcAngle) {
-            const double dx = area.width();
-            const double dy = area.height();
-            linear.Angle     = atan2(dy, dx);
-            linear.Length    = sqrt((dx * dx) + (dy * dy));
-            linear.CalcAngle = false;
-         }
-
-         transform.scale(linear.Length / span);
-         transform.rotate(linear.Angle);
-         transform.translate(area.left, area.top);
+         // The ramp direction and its perpendicular give the scaled rotation directly.
+         const double dx = area.width() / span;
+         const double dy = area.height() / span;
+         transform = agg::trans_affine(dx, dy, -dy, dx, area.left, area.top);
       }
 
       apply_gradient_transforms(Gradient, transform, Bounds);
@@ -1841,9 +1835,9 @@ static bool prepare_analytic_gradient(const TClipRectangle<double> &Bounds, cons
          f.x = radial.FX.defined() ? resolve_unit(radial.FX, x_offset, c_width) : c.x;
          f.y = radial.FY.defined() ? resolve_unit(radial.FY, y_offset, c_height) : c.y;
 
-         const double average_view_size = (ViewWidth + ViewHeight) * 0.5;
-         radial_col_span = resolve_span(radial.Radius, average_view_size);
-         if (radial.FocalRadius > 0) focal_radius = resolve_span(radial.FocalRadius, average_view_size);
+         const double diagonal = View.coordinate_diagonal();
+         radial_col_span = resolve_span(radial.Radius, diagonal);
+         if (radial.FocalRadius > 0) focal_radius = resolve_span(radial.FocalRadius, diagonal);
          else focal_radius = radial_col_span;
 
          transform.translate(c);
@@ -1889,8 +1883,7 @@ static bool prepare_analytic_gradient(const TClipRectangle<double> &Bounds, cons
 
       double radial_col_span = Paint.Radius;
       if (Gradient.Units IS VUNIT::USERSPACE) {
-         if (Paint.Radius.scaled()) radial_col_span = (ViewWidth + ViewHeight) * Paint.Radius * 0.5;
-         else transform *= agg::trans_affine_scaling(Paint.Radius * 0.01);
+         radial_col_span = resolve_span(Paint.Radius, View.coordinate_diagonal());
       }
       else { // Align to vector's bounding box; set radial_col_span to the wider of the width/height.
          if (c_height > c_width) {
@@ -2154,13 +2147,13 @@ struct height_gradient_renderer {
 //********************************************************************************************************************
 
 void SceneRenderer::render_height_gradient(const TClipRectangle<double> &Bounds, const agg::trans_affine &Transform,
-   double ViewWidth, double ViewHeight, extGradient &Gradient, double Opacity, agg::rasterizer_scanline_aa<> &Raster)
+   const gradient_view &View, extGradient &Gradient, double Opacity, agg::rasterizer_scanline_aa<> &Raster)
 {
    height_gradient_ramp ramp;
    if (not ramp.init(Gradient, Opacity)) return;
 
    analytic_gradient_setup setup;
-   if (not prepare_analytic_gradient(Bounds, Transform, ViewWidth, ViewHeight, Gradient, setup)) return;
+   if (not prepare_analytic_gradient(Bounds, Transform, View, Gradient, setup)) return;
 
    auto render_eval = [&]<class EvalFn>(EvalFn &&Eval) {
       height_gradient_renderer<std::decay_t<EvalFn>> renderer {
@@ -2281,7 +2274,7 @@ void SceneRenderer::render_height_gradient(const TClipRectangle<double> &Bounds,
 // Gradient fills.
 
 static void fill_gradient(const TClipRectangle<double> &Bounds, agg::path_storage *Path,
-   const agg::trans_affine &Transform, double ViewWidth, double ViewHeight, extGradient &Gradient,
+   const agg::trans_affine &Transform, const gradient_view &View, extGradient &Gradient,
    GRADIENT_TABLE *Table, agg::renderer_base<agg::pixfmt_psl> &RenderBase,
    agg::rasterizer_scanline_aa<> &Raster, SceneRenderer *Render)
 {
@@ -2323,7 +2316,7 @@ static void fill_gradient(const TClipRectangle<double> &Bounds, agg::path_storag
    if ((id IS CLASSID::GRADIENTLINEAR) or (id IS CLASSID::GRADIENTRADIAL) or
        (id IS CLASSID::GRADIENTDIAMOND) or (id IS CLASSID::GRADIENTCONIC)) {
       analytic_gradient_setup setup;
-      if (not prepare_analytic_gradient(Bounds, Transform, ViewWidth, ViewHeight, Gradient, setup)) return;
+      if (not prepare_analytic_gradient(Bounds, Transform, View, Gradient, setup)) return;
 
       transform = setup.Transform;
 
@@ -2485,7 +2478,7 @@ static void fill_gradient(const TClipRectangle<double> &Bounds, agg::path_storag
       // Radius; the fill extent is the furthest the field has to reach from the path bounds to cover the view, so a
       // tiled fade always paints out to (and a little past) the parent edges regardless of where the shape sits.
 
-      const double fill_extent = distal_fill_extent(radius, Gradient.SpreadMethod, Bounds, ViewWidth, ViewHeight);
+      const double fill_extent = distal_fill_extent(radius, Gradient.SpreadMethod, Bounds, View.Width, View.Height);
       gradient_func.fill_extent(fill_extent);
 
       // Resolution stepping is baked into the SDF alpha buffer too.  The base Resolution setter does not touch the
@@ -2564,7 +2557,7 @@ static void fill_gradient(const TClipRectangle<double> &Bounds, agg::path_storag
 // Direct DrawPath calls have no painter and use the gradient's own colour table at full opacity.
 
 static void fill_gradient_dispatch(const TClipRectangle<double> &Bounds, agg::path_storage &Path,
-   const agg::trans_affine &Transform, double ViewWidth, double ViewHeight, extGradient &Gradient, double Opacity,
+   const agg::trans_affine &Transform, const gradient_view &View, extGradient &Gradient, double Opacity,
    agg::renderer_base<agg::pixfmt_psl> &RenderBase, agg::rasterizer_scanline_aa<> &Raster,
    extPainter *Painter, SceneRenderer *Render)
 {
@@ -2579,14 +2572,14 @@ static void fill_gradient_dispatch(const TClipRectangle<double> &Bounds, agg::pa
       render_gouraud_triangles(*cache, Gradient.Resolution, Gradient.ColourSpace, RenderBase, buffer);
    }
    else if (id IS CLASSID::GRADIENTDIFFUSION) {
-      fill_diffusion(Bounds, { 0, 0, ViewWidth, ViewHeight }, (extGradientDiffusion &)Gradient, Opacity,
+      fill_diffusion(Bounds, { 0, 0, View.Width, View.Height }, (extGradientDiffusion &)Gradient, Opacity,
          RenderBase, Raster, Transform, Render);
    }
    else {
       auto table = Painter ? get_gradient_table(*Painter, Opacity) :
          (Gradient.Colours ? &Gradient.Colours->table : nullptr);
       if (table) {
-         fill_gradient(Bounds, &Path, Transform, ViewWidth, ViewHeight, Gradient, table, RenderBase, Raster, Render);
+         fill_gradient(Bounds, &Path, Transform, View, Gradient, table, RenderBase, Raster, Render);
       }
    }
 }

@@ -1,4 +1,4 @@
-   include 'display', 'vector'
+   include 'display', 'vector', 'filter'
    module display as mGfx
 
 function readPixel(Bitmap, X, Y)
@@ -70,6 +70,44 @@ end
    assert((right.blue > right.red) and (right.blue > 180),
       'The untransformed gradient should be blue-dominant on the right (got ' ..
       right.red .. ',' .. right.green .. ',' .. right.blue .. ')')
+end
+
+@Test function ReversedDiagonalUsesBothEndpoints()
+   local scene <close>, gradient = newLinearScene(nil)
+   local bmp <close> = newBitmap(100, 100)
+   drawScene(scene, bmp)
+   gradient.{ x1=75, y1=25, x2=25, y2=75 }
+   drawScene(scene, bmp)
+
+   assert(readPixel(bmp, 75, 25).red > 250, 'Expected red at the new start point')
+   assert(readPixel(bmp, 25, 75).blue > 250, 'Expected blue at the new end point')
+   local middle = readPixel(bmp, 20, 20)
+   assert(math.abs(middle.red - middle.blue) <= 2, 'The perpendicular through the midpoint should have equal channels')
+end
+
+@Test function ViewportFillUsesLocalDimensions()
+   local scene <close> = obj.new('VectorScene', { pageWidth=200, pageHeight=100 })
+   local page = scene.new('VectorViewport', { width=200, height=100, colourSpace=VCS_SRGB })
+   local stops = array<struct<GradientStop>> { stop(0, 1, 1, 1), stop(1, 1, 1, 1) }
+   stops[0].rgb.alpha = 0
+   local gradient = scene.new('GradientLinear', {
+      units=VUNIT_USERSPACE, x1=0, y1=0, x2='100%', y2=0, stops=stops
+   })
+   check scene.mtAddDef('ramp', gradient)
+   local vp = page.new('VectorViewport', {
+      width=200, height=100, viewWidth=100, viewHeight=50, fill='url(#ramp)'
+   })
+   local bmp <close> = newBitmap(200, 100)
+   drawScene(scene, bmp)
+   local middle = readPixel(bmp, 99, 50)
+   assert(math.abs(middle.blue - 127) <= 2, f'Expected the viewport ramp midpoint at 100 pixels, got {middle.blue}')
+
+   local filter = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+      x=0, y=0, width=200, height=100 })
+   filter.new('SourceFX', { source=vp, outputMode=FOM_HEIGHT })
+   local samples = array<float, 20000>
+   check filter.mtEvaluate(200, 100, nil, samples)
+   assert(math.abs(samples[50 * 200 + 99] - 99.5 / 200) < 1e-6, 'Height should use the same viewport ramp')
 end
 
 @Test function TransformAltersRendering()

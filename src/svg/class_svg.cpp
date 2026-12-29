@@ -792,6 +792,11 @@ static ERR SVG_SaveToObject(extSVG *Self, struct acSaveToObject *Args)
                   if ((!error) and (!Self->Viewport->getY(unit))) set_dimension(tag, "y", unit);
                   if ((!error) and (!Self->Viewport->getWidth(unit))) set_dimension(tag, "width", unit);
                   if ((!error) and (!Self->Viewport->getHeight(unit))) set_dimension(tag, "height", unit);
+
+                  // The parser clips each axis of the root that has a dimension.
+
+                  set_viewport_overflow(tag, Self->Viewport, tag->attrib("width") ? VOF::HIDDEN : VOF::VISIBLE,
+                     tag->attrib("height") ? VOF::HIDDEN : VOF::VISIBLE);
                }
 
                if (!error) {

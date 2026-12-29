@@ -2,6 +2,7 @@
 //   It is possible to reference in-built colourmaps via 'href'
 //   The fx,fy values can be placed outside of the radial gradient if 'focal="unbound"' is used
 //   The resolution value can be defined to lower the rate of colour sampling.
+//   The gamma value biases the colour ramp towards its first colour (above 1) or last colour (below 1).
 //   Stop-based gradients accept oklab, oklch and pigment for color-interpolation, with an optional hue arc after oklch.
 
 static ERR parse_gradient_interpolation(objGradient *Gradient, std::string_view Value)
@@ -79,6 +80,14 @@ static ERR gradient_defaults(extSVG *Self, objGradient *Gradient, uint32_t Attri
          }
          return ERR::Okay;
 
+      case SVF_gamma: {
+         const auto gamma = kt::font_traits::parse_number(Value);
+         if ((not gamma) or (Gradient->setGamma(*gamma) != ERR::Okay)) {
+            kt::Log().warning("Invalid gradient gamma '%s'", Value.c_str());
+         }
+         return ERR::Okay;
+      }
+
       // Ignored attributes (sometimes defined to propagate to child tags)
       case SVF_colour:
       case SVF_stop_colour:
@@ -101,6 +110,27 @@ static void set_gradient_units(const XTag &Tag, objGradient *Gradient) noexcept
          else if (iequals("objectBoundingBox", Tag.Attribs[a].Value)) Gradient->Units = VUNIT::BOUNDING_BOX;
          break;
       }
+   }
+}
+
+//********************************************************************************************************************
+
+// Percentages remain relative to the referencing viewport in user space.  In bounding-box units even bare
+// numbers are fractions of the box.
+
+static void set_gradient_unit(auto *Gradient, std::string_view Value, auto Setter)
+{
+   Value = trim_ws(Value);
+   if (Value.starts_with('+')) {
+      Value.remove_prefix(1);
+      if (Value.empty() or Value.starts_with('-') or is_ws(Value.front())) return;
+   }
+
+   // Leave the default or inherited coordinate intact on a malformed length.
+   const bool scaled = (Gradient->Units IS VUNIT::BOUNDING_BOX) or Value.ends_with('%');
+   const auto number = try_read_unit(Value);
+   if (number and Value.empty() and std::isfinite(*number)) {
+      (Gradient->*Setter)(Unit(*number, scaled ? FD_SCALED : 0));
    }
 }
 
@@ -1049,10 +1079,10 @@ void svgState::parse_lineargradient(const XTag &Tag, objGradientLinear *Gradient
 
       auto attrib = strhash(Tag.Attribs[a].Name);
       switch(attrib) {
-         case SVF_x1: Gradient->setX1(parse_units(val, Gradient->Units)); break;
-         case SVF_y1: Gradient->setY1(parse_units(val, Gradient->Units)); break;
-         case SVF_x2: Gradient->setX2(parse_units(val, Gradient->Units)); break;
-         case SVF_y2: Gradient->setY2(parse_units(val, Gradient->Units)); break;
+         case SVF_x1: set_gradient_unit(Gradient, val, &objGradientLinear::setX1); break;
+         case SVF_y1: set_gradient_unit(Gradient, val, &objGradientLinear::setY1); break;
+         case SVF_x2: set_gradient_unit(Gradient, val, &objGradientLinear::setX2); break;
+         case SVF_y2: set_gradient_unit(Gradient, val, &objGradientLinear::setY2); break;
 
          default:
             parse_gradient_defaults(log, Tag, Gradient, attrib, Tag.Attribs[a].Name, val, ID);
@@ -1080,17 +1110,11 @@ void svgState::parse_radialgradient(const XTag &Tag, objGradientRadial *Gradient
 
       auto attrib = strhash(Tag.Attribs[a].Name);
       switch(attrib) {
-         case SVF_cx: Gradient->setCX(parse_units(val, Gradient->Units)); break;
-         case SVF_cy: Gradient->setCY(parse_units(val, Gradient->Units)); break;
-         case SVF_fx: Gradient->setFX(parse_units(val, Gradient->Units)); break;
-         case SVF_fy: Gradient->setFY(parse_units(val, Gradient->Units)); break;
-         case SVF_r: {
-            // A percentage radius remains relative to the viewport in user space.
-            Unit radius(val);
-            if (Gradient->Units IS VUNIT::BOUNDING_BOX) radius.Type |= FD_SCALED;
-            Gradient->setRadius(radius);
-            break;
-         }
+         case SVF_cx: set_gradient_unit(Gradient, val, &objGradientRadial::setCX); break;
+         case SVF_cy: set_gradient_unit(Gradient, val, &objGradientRadial::setCY); break;
+         case SVF_fx: set_gradient_unit(Gradient, val, &objGradientRadial::setFX); break;
+         case SVF_fy: set_gradient_unit(Gradient, val, &objGradientRadial::setFY); break;
+         case SVF_r:  set_gradient_unit(Gradient, val, &objGradientRadial::setRadius); break;
 
          case SVF_focalPoint: {
             if (iequals("unbound", val)) Gradient->setContainFocal(0);
@@ -1124,9 +1148,9 @@ void svgState::parse_diamondgradient(const XTag &Tag, objGradientDiamond *Gradie
 
       auto attrib = strhash(Tag.Attribs[a].Name);
       switch(attrib) {
-         case SVF_cx: Gradient->setCX(parse_units(val, Gradient->Units)); break;
-         case SVF_cy: Gradient->setCY(parse_units(val, Gradient->Units)); break;
-         case SVF_r:  Gradient->setRadius(parse_units(val, Gradient->Units)); break;
+         case SVF_cx: set_gradient_unit(Gradient, val, &objGradientDiamond::setCX); break;
+         case SVF_cy: set_gradient_unit(Gradient, val, &objGradientDiamond::setCY); break;
+         case SVF_r:  set_gradient_unit(Gradient, val, &objGradientDiamond::setRadius); break;
 
          default:
             parse_gradient_defaults(log, Tag, Gradient, attrib, Tag.Attribs[a].Name, val, ID);
@@ -1394,9 +1418,9 @@ void svgState::parse_conicgradient(const XTag &Tag, objGradientConic *Gradient, 
 
       auto attrib = strhash(Tag.Attribs[a].Name);
       switch(attrib) {
-         case SVF_cx: Gradient->setCX(parse_units(val, Gradient->Units)); break;
-         case SVF_cy: Gradient->setCY(parse_units(val, Gradient->Units)); break;
-         case SVF_r:  Gradient->setRadius(parse_units(val, Gradient->Units)); break;
+         case SVF_cx: set_gradient_unit(Gradient, val, &objGradientConic::setCX); break;
+         case SVF_cy: set_gradient_unit(Gradient, val, &objGradientConic::setCY); break;
+         case SVF_r:  set_gradient_unit(Gradient, val, &objGradientConic::setRadius); break;
          case SVF_span: Gradient->setSpan(svtonum<double>(val)); break;
 
          default:

@@ -275,6 +275,25 @@ static void set_viewport_aspect_ratio(XTag *Tag, objVectorViewport *Viewport)
 }
 
 //*********************************************************************************************************************
+// The SVG overflow attribute sets both axes.  A host viewport may instead have independent clipping settings.
+// DefaultX and DefaultY are the modes that the parser applies in the absence of the attribute, which is omitted if it
+// would have no effect.
+
+static void set_viewport_overflow(XTag *Tag, objVectorViewport *Viewport, VOF DefaultX, VOF DefaultY)
+{
+   VOF x, y;
+   if ((Viewport->getOverflowX(x) != ERR::Okay) or (Viewport->getOverflowY(y) != ERR::Okay) or (x != y)) return;
+   if ((x IS DefaultX) and (y IS DefaultY)) return;
+
+   switch (x) {
+      case VOF::VISIBLE: xml::NewAttrib(Tag, "overflow", "visible"); break;
+      case VOF::HIDDEN:  xml::NewAttrib(Tag, "overflow", "hidden"); break;
+      case VOF::SCROLL:  xml::NewAttrib(Tag, "overflow", "scroll"); break;
+      case VOF::INHERIT: xml::NewAttrib(Tag, "overflow", "inherit"); break;
+   }
+}
+
+//*********************************************************************************************************************
 
 static void set_unit_attrib(XTag *Tag, std::string_view Name, VUNIT Units)
 {
@@ -316,6 +335,7 @@ static ERR save_svg_pattern(extSVG *Self, objXML *XML, objVectorPattern *Pattern
 
    objVectorViewport *viewport = nullptr;
    if ((!error) and (!Pattern->getViewport(viewport)) and (viewport)) {
+      set_viewport_overflow(tag, viewport, VOF::VISIBLE, VOF::VISIBLE);
       double x, y, width, height;
       if ((!viewport->getViewX(x)) and (!viewport->getViewY(y)) and
           (!viewport->getViewWidth(width)) and (!viewport->getViewHeight(height)) and (width > 0) and (height > 0)) {
@@ -746,6 +766,11 @@ static ERR save_svg_defs(extSVG *Self, objXML *XML, objVectorScene *Scene, int P
                   case GEZ::CIRCLE_OUT:    xml::NewAttrib(tag, "easing", "circleOut"); break;
                   case GEZ::CIRCLE_IN_OUT: xml::NewAttrib(tag, "easing", "circleInOut"); break;
                }
+            }
+
+            double gamma;
+            if ((!error) and (!gradient->getGamma(gamma)) and (gamma != 1.0)) {
+               xml::NewAttrib(tag, "gamma", gamma);
             }
 
             if (def->classID() IS CLASSID::GRADIENTMESH) {
@@ -2085,6 +2110,7 @@ static ERR save_svg_scan_viewport(extSVG *Self, objXML *XML, objVector *Vector, 
    if (!error) {
       xml::NewAttrib(tag, "viewBox", std::format("{} {} {} {}", x, y, width, height));
       set_viewport_aspect_ratio(tag, viewport);
+      set_viewport_overflow(tag, viewport, VOF::HIDDEN, VOF::HIDDEN); // Nested viewports clip by default
    }
 
    // Output viewport dimensions, if defined

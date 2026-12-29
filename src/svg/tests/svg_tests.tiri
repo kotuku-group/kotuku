@@ -417,9 +417,9 @@ glFiles.push(
    { name='W3ParamButton', path='params/w3-param-button.svg', hash=0xfbd68bda },
    { name='W3ParamButtonStop', path='params/w3-param-button.svg?color=red&label=stop', hash=0x8cbadd65 },
    { name='W3ParamButtonFnord', path='params/w3-param-button.svg?color=cornflowerblue&label=fnord', hash=0x03020f9b },
-   { name='W3ParamMapA', path='params/w3-param-map.svg?x=255&y=172', hash=0x02e2757b },
-   { name='W3ParamMapB', path='params/w3-param-map.svg?y=167&x=655', hash=0x4c22d63f },
-   { name='W3ParamFlowers', path='params/w3-param-flowers.svg', hash=0x083247aa },
+   { name='W3ParamMapA', path='params/w3-param-map.svg?x=255&y=172', hash=0xd9fa867f },
+   { name='W3ParamMapB', path='params/w3-param-map.svg?y=167&x=655', hash=0xfbad5678 },
+   { name='W3ParamFlowers', path='params/w3-param-flowers.svg', hash=0x607e24cc },
 
    -- The parameterised <a> href has no visual effect, and the text is misrendered because <tspan> is unsupported
    -- and the textPath is mispositioned.

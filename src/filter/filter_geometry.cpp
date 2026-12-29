@@ -280,10 +280,13 @@ ERR prepare_filter_geometry(extVectorFilter *Self, filter_chain_bounds *Chain)
          bound_x + render.BoundWidth, bound_y + render.BoundHeight });
    }
    else {
-      const double x = std::round(filter_length(Self->X, render.ContainerWidth, 0));
-      const double y = std::round(filter_length(Self->Y, render.ContainerHeight, 0));
-      const double width = filter_length(Self->Width, render.ContainerWidth, render.ContainerWidth);
-      const double height = filter_length(Self->Height, render.ContainerHeight, render.ContainerHeight);
+      // Resolve percentages in the same user space as primitive subregions.  The fixed size of a pattern tile
+      // already includes its display scale, which ToScene applies when mapping the region to pixels.
+
+      const double x = std::round(filter_length(Self->X, render.ViewportWidth, 0));
+      const double y = std::round(filter_length(Self->Y, render.ViewportHeight, 0));
+      const double width = filter_length(Self->Width, render.ViewportWidth, render.ViewportWidth);
+      const double height = filter_length(Self->Height, render.ViewportHeight, render.ViewportHeight);
 
       // Reject empty device extents before padding or a preceding pass can enlarge the region.  Keep fractional
       // absolute lengths for primitive geometry.

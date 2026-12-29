@@ -269,10 +269,10 @@ private:
    void render_fills(VectorState &, extVector &, agg::rasterizer_scanline_aa<> &);
    void render_stroke(VectorState &, extVector &, agg::rasterizer_scanline_aa<> &);
    void render_height_solid(agg::rasterizer_scanline_aa<> &, double, bool);
-   bool try_render_height_gradient(const TClipRectangle<double> &, const agg::trans_affine &, double, double,
-      extGradient &, double, agg::rasterizer_scanline_aa<> &);
-   void render_height_gradient(const TClipRectangle<double> &, const agg::trans_affine &, double, double,
-      extGradient &, double, agg::rasterizer_scanline_aa<> &);
+   bool try_render_height_gradient(const TClipRectangle<double> &, const agg::trans_affine &,
+      const gradient_view &, extGradient &, double, agg::rasterizer_scanline_aa<> &);
+   void render_height_gradient(const TClipRectangle<double> &, const agg::trans_affine &,
+      const gradient_view &, extGradient &, double, agg::rasterizer_scanline_aa<> &);
    void render_height_mesh(const TClipRectangle<double> &, extGradient &, double,
       agg::rasterizer_scanline_aa<> &, const agg::trans_affine &);
    void render_height_fill(VectorState &, extVector &, agg::rasterizer_scanline_aa<> &, extPainter &);
@@ -1419,7 +1419,7 @@ void SceneRenderer::render_height_stroke(VectorState &State, extVector &Vector,
       if (Vector.Stroke.Gradient) {
          auto gradient = (extGradient *)Vector.Stroke.Gradient;
          const auto transform = build_fill_transform(Vector, gradient->Units IS VUNIT::USERSPACE);
-         if (try_render_height_gradient(Vector.Bounds, transform, view_width(), view_height(), *gradient,
+         if (try_render_height_gradient(Vector.Bounds, transform, { view_width(), view_height() }, *gradient,
              State.mOpacity * Vector.StrokeOpacity, Raster)) return;
 
          render_bitmap_fallback("stroke gradient", Vector, [&]() {
@@ -1476,7 +1476,7 @@ void SceneRenderer::render_stroke(VectorState &State, extVector &Vector,
             bounds.expanding(outline);
          }
          fill_gradient_dispatch(bounds, Vector.BasePath,
-            build_fill_transform(Vector, gradient->Units IS VUNIT::USERSPACE), view_width(), view_height(),
+            build_fill_transform(Vector, gradient->Units IS VUNIT::USERSPACE), { view_width(), view_height() },
             *gradient, State.mOpacity * Vector.StrokeOpacity, mRenderBase, Raster, &Vector.Stroke, this);
          return;
       }
@@ -2550,8 +2550,8 @@ void SceneRenderer::render_viewport_fills(extVectorViewport *View, VectorState &
       auto active_raster = get_raster();
       if (not active_raster) return;
 
-      if (mHeightTarget and Fill.Gradient and try_render_height_gradient(bounds, transform, bounds.width(),
-          bounds.height(), *(extGradient *)Fill.Gradient, opacity, *active_raster)) return;
+      if (mHeightTarget and Fill.Gradient and try_render_height_gradient(bounds, transform,
+          { bounds.width(), bounds.height() }, *(extGradient *)Fill.Gradient, opacity, *active_raster)) return;
 
       auto render_paint = [&]() {
          if (Fill.Gradient) {
@@ -2562,7 +2562,7 @@ void SceneRenderer::render_viewport_fills(extVectorViewport *View, VectorState &
                local_path = bounds.as_path();
                local_path_ready = true;
             }
-            fill_gradient_dispatch(bounds, local_path, transform, bounds.width(), bounds.height(),
+            fill_gradient_dispatch(bounds, local_path, transform, { bounds.width(), bounds.height() },
                gradient, opacity, mRenderBase, *active_raster, &Fill, this);
          }
          else {
@@ -3182,7 +3182,7 @@ void SimpleVector::DrawPath(objBitmap *Bitmap, double StrokeWidth, OBJECTPTR Str
          fill_image(bounds, mPath, VSM::AUTO, transform, Bitmap->Width, Bitmap->Height, image, mRenderer, mRaster);
       }
       else if (FillStyle->baseClassID() IS CLASSID::GRADIENT) {
-         fill_gradient_dispatch(bounds, mPath, transform, Bitmap->Width, Bitmap->Height,
+         fill_gradient_dispatch(bounds, mPath, transform, { double(Bitmap->Width), double(Bitmap->Height) },
             (extGradient &)*FillStyle, 1.0, mRenderer, mRaster);
       }
       else if (FillStyle->classID() IS CLASSID::VECTORPATTERN) {
@@ -3208,7 +3208,7 @@ void SimpleVector::DrawPath(objBitmap *Bitmap, double StrokeWidth, OBJECTPTR Str
              (not can_paint_stroke(bounds, &gradient))) return;
          const bool needs_outline = (id IS CLASSID::GRADIENTDIFFUSION) and (not bounds.valid());
          rasterise_stroke(needs_outline ? &bounds : nullptr);
-         fill_gradient_dispatch(bounds, mPath, transform, Bitmap->Width, Bitmap->Height,
+         fill_gradient_dispatch(bounds, mPath, transform, { double(Bitmap->Width), double(Bitmap->Height) },
             gradient, 1.0, mRenderer, mRaster);
       }
       else if (StrokeStyle->classID() IS CLASSID::VECTORPATTERN) {

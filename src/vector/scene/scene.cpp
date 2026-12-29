@@ -40,6 +40,25 @@ Vector definitions can be saved and loaded from permanent storage by using the @
 class SceneRenderer;
 class VectorState;
 
+// Shape fills resolve gradient positions in their parent viewBox.  A viewport's own fill paints its
+// outer rectangle, so it uses the supplied dimensions directly, as do bitmap paths.
+
+struct gradient_view {
+   double Width, Height;
+   const extVectorViewport *Parent = nullptr;
+
+   gradient_view(double Width, double Height) : Width(Width), Height(Height) { }
+   explicit gradient_view(const extVectorViewport *View) :
+      Width(View->vpFixedWidth), Height(View->vpFixedHeight), Parent(View) { }
+
+   double coordinate_width() const { return Parent ? viewport_coordinate_width(Parent) : Width; }
+   double coordinate_height() const { return Parent ? viewport_coordinate_height(Parent) : Height; }
+
+   // The normalised diagonal is the SVG reference length for percentages that belong to neither axis.
+
+   double coordinate_diagonal() const { return svg_diag(coordinate_width(), coordinate_height()); }
+};
+
 static void apply_gradient_transforms(const extGradient &, agg::trans_affine &, const TClipRectangle<double> &);
 static double field_scale(const agg::trans_affine &, double Width, double Height, double MaxPixels = 4096.0 * 4096.0);
 
@@ -48,7 +67,7 @@ static void fill_image(const TClipRectangle<double> &, agg::path_storage &, VSM,
    agg::rasterizer_scanline_aa<> &, double Alpha = 1.0, SceneRenderer *Render = nullptr);
 
 static void fill_gradient_dispatch(const TClipRectangle<double> &, agg::path_storage &, const agg::trans_affine &,
-   double, double, extGradient &, double, agg::renderer_base<agg::pixfmt_psl> &, agg::rasterizer_scanline_aa<> &,
+   const gradient_view &, extGradient &, double, agg::renderer_base<agg::pixfmt_psl> &, agg::rasterizer_scanline_aa<> &,
    extPainter *Painter = nullptr, SceneRenderer *Render = nullptr);
 
 static void fill_pattern(VectorState &, const TClipRectangle<double> &, agg::path_storage *,
