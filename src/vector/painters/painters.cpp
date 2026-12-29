@@ -1,6 +1,7 @@
 
 //#include "../vector.h"
 
+#include <bs_thread_pool.h>
 #include "agg_span_gradient_contour.h" // Complete type required for the gradient's ContourCache
 #include "agg_span_gradient_sdf.h" // Complete type required for the gradient's SDFCache
 #include "agg_span_gradient_worley.h" // Complete type required for the gradient's WorleyCache
