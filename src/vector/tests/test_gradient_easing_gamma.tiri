@@ -210,6 +210,16 @@ end
    assert(drawHash(scene, bmp) is default_hash, 'Restoring default interpolation should restore the original ramp')
 end
 
+-- Direct field reads use offsets that are derived from the class field table, so its order must match the structure.
+
+@Test function RampFieldsReadBackAsWritten()
+   local gradient <close> = obj.new('GradientLinear', { resolution=0.75, gamma=2.5, colour='#ff8000' })
+   assert(gradient.resolution is 0.75, f'Resolution read back as {gradient.resolution}')
+   assert(gradient.gamma is 2.5, f'Gamma read back as {gradient.gamma}')
+   local colour = gradient.colour
+   assert(colour.red is 1 and colour.blue is 0 and colour.alpha is 1, 'Colour did not read back as written')
+end
+
 @Test function LinearEasingMatchesDefault()
    local default_scene = newLinearScene({ })
    local linear_scene = newLinearScene({ easing=GEZ_LINEAR })

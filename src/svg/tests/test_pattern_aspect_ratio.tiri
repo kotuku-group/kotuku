@@ -159,6 +159,37 @@ end
    end
 end
 
+-- A pattern tile is rasterised at the display scale.  Its filter region must scale just once with the tile.
+
+@Test function UserSpaceFilterRegionFollowsPatternZoom()
+   local svg <close> = obj<SVG> { statement=[[
+      <svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 96 48">
+         <defs>
+            <filter id="f" filterUnits="userSpaceOnUse" x="25%" y="25%" width="50%" height="50%">
+               <feFlood flood-color="red"/>
+            </filter>
+            <pattern id="tile" patternUnits="objectBoundingBox" width="1" height="1">
+               <rect width="100%" height="100%" filter="url(#f)"/>
+            </pattern>
+         </defs>
+         <rect width="96" height="48" fill="url(#tile)"/>
+      </svg>
+   ]] }
+
+   for width in values(array<int> { 96, 64, 48, 192 }) do
+      local height = width / 2
+      svg.scene.{ pageWidth=width, pageHeight=height }
+      local bmp <close> = newBitmap(width, height)
+      drawScene(svg.scene, bmp)
+      for y in {0 to height} do
+         for x in {0 to width} do
+            local inside = (x >= width / 4) and (x < 3 * width / 4) and (y >= height / 4) and (y < 3 * height / 4)
+            assert(isRed(bmp, x, y) is inside, f'Unexpected filter coverage at {x},{y} in a {width}x{height} tile')
+         end
+      end
+   end
+end
+
 ----------------------------------------------------------------------------------------------------------------------
 -- Inheritance through href.  The base pattern aligns its content to the left of each tile.
 

@@ -168,6 +168,38 @@ end
    assert(scene.compliance is VSC_SVG2, f'A Kotuku namespace must not alter a target scene, got {scene.compliance}')
 end
 
+@Test function NestedSVGOverflowControlsBothAxes()
+   for _, sample in array<table> {
+      { attrs='width="50" height="50" overflow="visible"', visible=true },
+      { attrs='overflow="visible" width="50" height="50"', visible=true },
+      { attrs='width="50" height="50" overflow="hidden" style="overflow:visible"', visible=true },
+      { attrs='width="50" height="50" overflow="auto"', visible=true },
+      { attrs='width="50" height="50" overflow="hidden"', visible=false },
+      { attrs='width="50" height="50" overflow="scroll"', visible=false },
+      { attrs='width="50" height="50"', visible=false },
+      { attrs='', visible=false }
+   } do
+      local bmp <close> = drawScene(f'<svg x="300" y="100" {sample.attrs}>' ..
+         '<rect x="-50" y="-50" width="50" height="50" fill="#0a0"/>' ..
+         '<rect width="10" height="10" fill="red"/></svg>')
+      local pixel = mGfx.ReadRGBPixel(bmp, 275, 75)
+      assert((pixel.red is 0 and pixel.green is 170 and pixel.blue is 0) is sample.visible,
+         f'Unexpected paint outside nested SVG with {sample.attrs}')
+      assert(mGfx.ReadRGBPixel(bmp, 305, 105).green is 0, f'Expected paint inside nested SVG with {sample.attrs}')
+   end
+end
+
+@Test function VisibleOverflowRespectsAncestorClip()
+   local bmp <close> = drawScene([[
+      <svg x="50" width="100" height="100" overflow="hidden">
+         <svg x="50" width="50" height="50" overflow="visible">
+            <rect x="-80" width="100" height="50" fill="black"/>
+         </svg>
+      </svg>]])
+   assert(mGfx.ReadRGBPixel(bmp, 75, 25).red is 0, 'The inner viewport should allow overflow')
+   assert(mGfx.ReadRGBPixel(bmp, 25, 25).red is 255, 'The outer viewport should still clip its descendants')
+end
+
 @Test function UserSpaceClippingFollowsNestedSVGPosition()
    for _, effect in array<table> {
       { tag='clipPath', attr='clip-path', units='clipPathUnits="userSpaceOnUse"' },
@@ -500,6 +532,134 @@ end
    local dashes = 'stroke-dasharray="10 10"'
    assert(count_painted(dashes, '') is 50, 'A dash array on the group should leave gaps in the line')
    assert(count_painted(dashes, 'stroke-dasharray="none"') is 100, 'A value of none should restore a solid line')
+end
+
+-- Use a non-square viewport so a percentage resolved against the wrong axis is visible.
+
+function drawUserGradient(Tag:str, Coords:str):obj
+   local svg <close> = obj.new('svg', { statement=
+      '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200">' ..
+      f'<defs><{Tag} id="ink" gradientUnits="userSpaceOnUse" {Coords}>' ..
+      '<stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/>' ..
+      f'</{Tag}></defs><rect width="400" height="200" fill="url(#ink)"/></svg>'
+   })
+   local bmp = obj.new('bitmap', { width=400, height=200, bitsPerPixel=32 })
+   check svg.mtRender(bmp, 0, 0, 400, 200)
+   return bmp
+end
+
+@Test function InvalidGradientCoordinatesKeepDefaultsAndInheritedValues()
+   local bmp <close> = drawScene([[
+      <defs>
+         <linearGradient id="base" gradientUnits="userSpaceOnUse" x1="abc" x2="+50%">
+            <stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/>
+         </linearGradient>
+         <linearGradient id="child" href="#base" x2="1e999"/>
+         <radialGradient id="radial" cx="NaN" cy="inf" r="12bad" href="#base"/>
+      </defs>
+      <rect width="400" height="100" fill="url(#base)"/>
+      <rect y="100" width="400" height="100" fill="url(#child)"/>
+      <rect y="200" width="400" height="200" fill="url(#radial)"/>]])
+   for y in values(array<int> { 50, 150 }) do
+      local blue = mGfx.ReadRGBPixel(bmp, 100, y).blue
+      assert(blue > 120 and blue < 135, f'Expected the midpoint of the inherited ramp at 100,{y}, got {blue}')
+   end
+   assert(mGfx.ReadRGBPixel(bmp, 200, 200).blue < 5, 'Expected the default radial centre')
+   local blue = mGfx.ReadRGBPixel(bmp, 300, 200).blue
+   assert(blue > 120 and blue < 135, 'Expected the default 50% radius')
+end
+
+@Test function UserSpaceRadialCentreUsesViewport()
+   local bmp <close> = drawUserGradient('radialGradient', 'cx="25%" cy="50%" r="50"')
+   assert(mGfx.ReadRGBPixel(bmp, 100, 100).red > 240, 'Expected the first stop at the centre (100,100)')
+   assert(mGfx.ReadRGBPixel(bmp, 0, 0).blue is 255, 'The origin should lie outside the radius')
+end
+
+@Test function UserSpaceGradientUsesViewBoxDimensions()
+   local bmp <close> = drawScene([[
+      <svg width="400" height="200" viewBox="0 0 200 100">
+         <defs><radialGradient id="ink" gradientUnits="userSpaceOnUse" cx="25%" cy="50%" r="25">
+            <stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/>
+         </radialGradient></defs>
+         <rect width="200" height="100" fill="url(#ink)"/>
+      </svg>]])
+   assert(mGfx.ReadRGBPixel(bmp, 100, 100).red > 240, 'The centre (50,50) in user units should map to (100,100)')
+end
+
+@Test function UserSpaceGradientPercentagesMatchFixedCoordinates()
+   for _, sample in array<table> {
+      { tag='radialGradient', relative='cx="100" cy="100" fx="20%" fy="60%" r="80"',
+         fixed='cx="100" cy="100" fx="80" fy="120" r="80"' },
+      { tag='linearGradient', relative='x1="25%" y1="10%" x2="75%" y2="90%"',
+         fixed='x1="100" y1="20" x2="300" y2="180"' },
+      { tag='diamondGradient', relative='cx="25%" cy="50%" r="100"', fixed='cx="100" cy="100" r="100"' },
+      { tag='conicGradient', relative='cx="25%" cy="50%" r="100"', fixed='cx="100" cy="100" r="100"' }
+   } do
+      local relative <close> = drawUserGradient(sample.tag, sample.relative)
+      local fixed <close> = drawUserGradient(sample.tag, sample.fixed)
+      assert(mSys.GenCRC32(0, relative.data, relative.size) is mSys.GenCRC32(0, fixed.data, fixed.size),
+         f'{sample.tag} with {sample.relative} should render like {sample.fixed}')
+   end
+end
+
+-- A percentage radius is relative to the normalised diagonal of the viewport's user space, whatever the viewBox scale.
+
+@Test function UserSpaceGradientRadiusFollowsViewBox()
+   function draw(Tag:str, Radius:str, Scale:num, Stroked:bool):obj
+      local width, height = 400 / Scale, 200 / Scale
+      local shape = Stroked ?
+         f'<path d="M0,{height / 2} H{width}" stroke-width="{height}" stroke="url(#ink)"/>' :
+         f'<rect width="{width}" height="{height}" fill="url(#ink)"/>'
+      return drawScene(f'<svg width="400" height="200" viewBox="0 0 {width} {height}"><defs>' ..
+         f'<{Tag} id="ink" gradientUnits="userSpaceOnUse" cx="50%" cy="50%" r="{Radius}">' ..
+         '<stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/>' ..
+         f'</{Tag}></defs>{shape}</svg>')
+   end
+
+   local radius = 0.5 * math.sqrt((400 * 400 + 200 * 200) / 2)
+   for tag in values(array<str> { 'radialGradient', 'diamondGradient' }) do
+      for scale in values(array<double> { 1, 2, 10 }) do
+         for _, stroked in { false, true } do
+            local bmp <close> = draw(tag, '50%', scale, stroked)
+            for x in values(array<int> { 240, 275, 320 }) do
+               local expected = 255 * (x + 0.5 - 200) / radius
+               local blue = mGfx.ReadRGBPixel(bmp, x, 100).blue
+               assert(math.abs(blue - expected) <= 3,
+                  f'{tag} at scale {scale}, stroked {stroked}: expected {expected} at {x}, got {blue}')
+            end
+         end
+      end
+
+      local default <close> = draw(tag, '50%', 2, false)
+      local malformed <close> = draw(tag, '12bad', 2, false)
+      assert(mSys.GenCRC32(0, default.data, default.size) is mSys.GenCRC32(0, malformed.data, malformed.size),
+         f'A malformed {tag} radius should leave the default of 50%')
+   end
+end
+
+@Test function UserSpaceFixedRadiusSetsRampLength()
+   for tag in values(array<str> { 'radialGradient', 'diamondGradient' }) do
+      for radius in values(array<int> { 25, 75, 100, 150 }) do
+         local bmp <close> = drawUserGradient(tag, f'cx="200" cy="100" r="{radius}"')
+         for x in values(array<int> { 210, 240, 280, 340 }) do
+            local expected = math.min(255, 255 * (x + 0.5 - 200) / radius)
+            local blue = mGfx.ReadRGBPixel(bmp, x, 100).blue
+            assert(math.abs(blue - expected) <= 5, f'{tag} r={radius}: expected {expected} at {x}, got {blue}')
+         end
+      end
+   end
+end
+
+@Test function SharedLinearGradientUsesEachViewport()
+   local bmp <close> = drawScene([[
+      <defs><linearGradient id="ink" gradientUnits="userSpaceOnUse" x2="100%">
+         <stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/>
+      </linearGradient></defs>
+      <rect width="400" height="100" fill="url(#ink)"/>
+      <svg y="100" width="200" height="100"><rect width="200" height="100" fill="url(#ink)"/></svg>]])
+   local middle = mGfx.ReadRGBPixel(bmp, 199, 50).blue
+   assert(middle > 120 and middle < 135, 'Expected the midpoint of the 400-unit gradient')
+   assert(mGfx.ReadRGBPixel(bmp, 199, 150).blue > 250, 'Expected the end of the 200-unit gradient')
 end
 
 -- Each path has a zero-width or zero-height bounding box even though its stroke covers six pixels.

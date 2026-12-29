@@ -1176,6 +1176,21 @@ void svgState::proc_mask(XTag &Tag) noexcept
 }
 
 //********************************************************************************************************************
+// Without a scrolling mechanism SVG treats auto as visible.
+
+static std::optional<VOF> parse_overflow(std::string_view Value)
+{
+   switch(strhash(trim_ws(Value))) {
+      case SVF_auto:
+      case SVF_visible: return VOF::VISIBLE;
+      case SVF_hidden:  return VOF::HIDDEN;
+      case SVF_scroll:  return VOF::SCROLL;
+      case SVF_inherit: return VOF::INHERIT;
+      default: return std::nullopt;
+   }
+}
+
+//********************************************************************************************************************
 // Pattern attributes are resolved through the href chain before they are applied.  The nearest explicit definition of
 // each attribute wins, regardless of its position relative to the href attribute, and defaults apply once the chain
 // has been exhausted.  Content is taken from the nearest pattern in the chain that has child elements.
@@ -1251,13 +1266,8 @@ void svgState::proc_pattern(XTag &Tag) noexcept
 
             case SVF_overflow:
                if (overflow) break;
-               switch(strhash(val)) {
-                  case SVF_visible: overflow = VOF::VISIBLE; break;
-                  case SVF_hidden:  overflow = VOF::HIDDEN; break;
-                  case SVF_scroll:  overflow = VOF::SCROLL; break;
-                  case SVF_inherit: overflow = VOF::INHERIT; break;
-                  default: invalid_value(name);
-               }
+               overflow = parse_overflow(val);
+               if (not overflow) invalid_value(name);
                break;
 
             case SVF_opacity: if (not opacity) opacity = svtonum<double>(val); break;
@@ -2873,6 +2883,7 @@ void svgState::proc_svg(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexce
    state.m_style_parent = viewport->UID;
    state.applyTag(Tag, viewport->UID); // Apply all attribute values to the current state.
 
+   std::optional<VOF> overflow;
    for (a=1; a < std::ssize(Tag.Attribs); a++) {
       auto &val = Tag.Attribs[a].Value;
       if (val.empty()) continue;
@@ -2909,12 +2920,17 @@ void svgState::proc_svg(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexce
 
          case SVF_width:
             viewport->setWidth(SVGUnit(val));
-            viewport->setOverflowX(VOF::HIDDEN);
+            if (document_root) viewport->setOverflowX(VOF::HIDDEN);
             break;
 
          case SVF_height:
             viewport->setHeight(SVGUnit(val));
-            viewport->setOverflowY(VOF::HIDDEN);
+            if (document_root) viewport->setOverflowY(VOF::HIDDEN);
+            break;
+
+         case SVF_overflow:
+            if (auto mode = parse_overflow(val)) overflow = mode;
+            else log.warning("Invalid overflow value '%s' at line %d", val.c_str(), Tag.LineNo);
             break;
 
          case SVF_preserveAspectRatio: viewport->setAspectRatio(parse_aspect_ratio(val)); break;
@@ -2987,6 +3003,10 @@ void svgState::proc_svg(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexce
          }
       }
    }
+
+   // Nested SVGs clip by default.  Explicit overflow overrides both axes regardless of attribute order.
+
+   if (overflow or not document_root) viewport->setOverflow(overflow.value_or(VOF::HIDDEN));
 
    // Percentages use the nearest viewport's user coordinate width, including a nested viewBox.
 
@@ -3473,6 +3493,10 @@ ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const st
       case CLASSID::VECTORVIEWPORT: {
          auto vp = (objVectorViewport *)Vector;
          switch (Hash) {
+            case SVF_overflow:
+               if (auto mode = parse_overflow(StrValue)) return vp->setOverflow(*mode);
+               return ERR::InvalidValue;
+
             // The following 'view-*' fields are for defining the SVG view box
             case SVF_viewBox: {
                auto box = read_array(StrValue);
@@ -3843,9 +3867,7 @@ ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const st
          set_svg_display(*Vector, StrValue);
          break;
 
-      case SVF_overflow: // visible | hidden | scroll | auto | inherit
-         log.trace("overflow is not supported.");
-         break;
+      case SVF_overflow: break; // Only viewport elements establish an overflow clip.
 
       case SVF_marker:       log.warning("marker is not supported."); break;
       case SVF_marker_end:   log.warning("marker-end is not supported."); break;

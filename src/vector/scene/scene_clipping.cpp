@@ -145,7 +145,7 @@ void SceneRenderer::ClipBuffer::draw_clips(SceneRenderer &Render, extVector *Sha
 
                            if (Fill.Gradient) {
                               fill_gradient_dispatch(node->Bounds, node->BasePath, t,
-                                 Render.view_width(), Render.view_height(), *(extGradient *)Fill.Gradient,
+                                 { Render.view_width(), Render.view_height() }, *(extGradient *)Fill.Gradient,
                                  opacity * node->FillOpacity, rb, Raster, &Fill);
                            }
 

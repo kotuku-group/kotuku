@@ -165,11 +165,38 @@ end
    viewport.new('VectorRectangle', { y=VP_Y, width=TILE, height=VP_SIZE, fill='url(#ramp)', fillOpacity=0.5 })
    drawScene(scene, bmp)
    local right = readPixel(bmp, VP_X + TILE - 2, VP_Y + 5)
+   local red, blue = right.red, right.blue -- ReadRGBPixel reuses its result buffer.
    local reference = readPixel(bmp, TILE - 2, VP_Y + 5)
-   assert(right.blue is reference.blue and right.red is reference.red and right.blue > right.red,
+   assert(blue is reference.blue and red is reference.red and blue > red,
       'The resized gradient should match a rectangle with the same fill opacity')
    assert(isGreen(bmp, VP_X + 5, VP_Y + 5), 'Children should draw over the gradient')
    assert(isBlack(bmp, VP_X + TILE + 2, VP_Y + 5), 'The gradient must stay inside the resized viewport')
+end
+
+@Test function ViewportGradientRetainsHeightPrecision()
+   local scene <close>, viewport = newScene(PAGE)
+   local svg <close> = obj.new('svg', { target=scene, statement=[[
+      <svg xmlns="http://www.w3.org/2000/svg" width="80" height="80">
+         <defs>
+            <linearGradient id="height">
+               <stop offset="0" stop-color="white" stop-opacity="0"/>
+               <stop offset="1" stop-color="white"/>
+            </linearGradient>
+         </defs>
+      </svg>
+   ]] })
+   local vp = viewport.new('VectorViewport', { x=VP_X, y=VP_Y, width=VP_SIZE, height=VP_SIZE,
+      fill='none;url(#height)', fillOpacity=0.5 })
+   local filter = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+      x=0, y=0, width=PAGE, height=PAGE })
+   filter.new('SourceFX', { source=vp, outputMode=FOM_HEIGHT })
+   local samples = array<float, (PAGE * PAGE)>
+   check filter.mtEvaluate(PAGE, PAGE, nil, samples)
+   for x in {0 to VP_SIZE} do
+      local actual = samples[(VP_Y + 5) * PAGE + VP_X + x]
+      local expected = 0.5 * (x + 0.5) / VP_SIZE
+      assert(math.abs(actual - expected) < 1e-6, f'Height at {x} should be {expected}, got {actual}')
+   end
 end
 
 function checkForegroundPattern(Live:bool)

@@ -202,13 +202,15 @@ static double anim_reference_length(Object &Target, AnimUnitCtx Context, uint32_
       break;
    }
 
-   // Match the renderer's reference for user-space radial, conic and diamond gradient radii.
-   if (gradient_viewport and ((FieldHash IS kt::fieldhash("Radius")) or
-       (FieldHash IS kt::fieldhash("FocalRadius")))) return (width + height) * 0.5;
-   if ((Context IS AnimUnitCtx::VIEWPORT_X) or (Context IS AnimUnitCtx::PRIMITIVE_X) or
-       (Context IS AnimUnitCtx::OBJECT_BBOX_X)) return width;
-   if ((Context IS AnimUnitCtx::VIEWPORT_Y) or (Context IS AnimUnitCtx::PRIMITIVE_Y) or
-       (Context IS AnimUnitCtx::OBJECT_BBOX_Y)) return height;
+   // The radii of user-space gradients are relative to the normalised diagonal in the renderer, whatever their context.
+   const bool gradient_radius = gradient_viewport and ((FieldHash IS kt::fieldhash("Radius")) or
+      (FieldHash IS kt::fieldhash("FocalRadius")));
+   if (not gradient_radius) {
+      if ((Context IS AnimUnitCtx::VIEWPORT_X) or (Context IS AnimUnitCtx::PRIMITIVE_X) or
+          (Context IS AnimUnitCtx::OBJECT_BBOX_X)) return width;
+      if ((Context IS AnimUnitCtx::VIEWPORT_Y) or (Context IS AnimUnitCtx::PRIMITIVE_Y) or
+          (Context IS AnimUnitCtx::OBJECT_BBOX_Y)) return height;
+   }
    return std::sqrt(((width * width) + (height * height)) * 0.5);
 }
 
@@ -242,19 +244,13 @@ static bool sample_anim_length(anim_value &Anim, Object &Target, const AnimAttrD
    if ((not Anim.non_interpolating) and (Anim.additive IS ADD::SUM)) inspect(Anim.target_attrib_orig);
 
    const bool scaled = percent and not absolute;
-   const bool diamond_radius = (Attr.field_hash IS kt::fieldhash("Radius")) and
-      (Target.classID() IS CLASSID::GRADIENTDIAMOND) and (((objGradient &)Target).Units IS VUNIT::USERSPACE);
    double reference = -1;
    auto parse = [&](std::string_view Value) -> std::optional<double> {
       auto length = parse_anim_length(Value, font_size, Anim.root_font_size, keywords);
       if (not length) return std::nullopt;
       if (scaled or not length->percent) return length->value;
       if (reference < 0) reference = anim_reference_length(Target, Attr.unit_ctx, Attr.field_hash);
-      const double span = length->value * reference;
-
-      // The renderer scales a fixed diamond radius by radius / 100, so the rendered span is radius squared / 100.
-      if (diamond_radius and (span > 0)) return std::sqrt(span) * 10.0;
-      return span;
+      return length->value * reference;
    };
 
    double value = Anim.sample_scalar(parse);
