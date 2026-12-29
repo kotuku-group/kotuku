@@ -1,0 +1,708 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2026-12-29 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2"
+  width="{$repeatX * round($tileWidth * $size div $baseSize)}"
+  height="{$repeatY * round($tileHeight * $size div $baseSize)}"
+  viewBox="0 0 {$repeatX * $tileWidth} {$repeatY * $tileHeight}" preserveAspectRatio="none">
+  <title>Celtic Knot</title>
+  <desc>Celtic knotwork that interlaces without end.  Most layouts start from a plait, whose strands cross at the middle
+    of every edge of a hidden square grid.  A break at an edge turns both strands aside instead, and the breaks shape
+    the knot.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Knot">
+        <xvg:param name="layout" default="basket" label="Layout">
+          <xvg:option value="plait" label="Plait"/>
+          <xvg:option value="panels" label="Panels"/>
+          <xvg:option value="basket" label="Basket"/>
+          <xvg:option value="crosses" label="Crosses"/>
+          <xvg:option value="meander" label="Meander"/>
+          <xvg:option value="bands" label="Bands"/>
+          <xvg:option value="quatrefoil" label="Quatrefoils"/>
+          <xvg:option value="triquetra" label="Triquetras"/>
+          <xvg:option value="roundels" label="Roundels"/>
+          <xvg:option value="generated" label="Generated"/>
+        </xvg:param>
+        <xvg:param name="size" type="int" default="144" min="32" max="800" step="4" clamp="true" label="Size"
+          desc="Width of one knot, or of four grid squares in the generated layout.  Scales the whole image."/>
+        <xvg:param name="corners" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Corners"
+          desc="Roundness of the pointed turns."/>
+        <xvg:param name="direction" type="number" default="0" min="-180" max="180" step="1" label="Direction"/>
+      </xvg:group>
+
+      <xvg:group label="Generated Layout">
+        <xvg:param name="repeat" type="int" default="6" min="2" max="8" step="1" clamp="true" label="Repeat"
+          desc="Number of grid squares across the tile."/>
+        <xvg:param name="breaks" type="number" default="0.35" min="0" max="0.8" step="0.05" clamp="true" label="Breaks"
+          desc="Share of the crossings that turn aside.  0 leaves a plain plait."/>
+        <xvg:param name="symmetry" default="both" label="Symmetry">
+          <xvg:option value="none" label="None"/>
+          <xvg:option value="mirror" label="Mirrored"/>
+          <xvg:option value="turn" label="Quarter Turns"/>
+          <xvg:option value="both" label="Mirrored and Turned"/>
+        </xvg:param>
+        <xvg:param name="seed" type="int" default="1" min="0" max="9999" step="1" label="Seed"/>
+      </xvg:group>
+
+      <xvg:group label="Strands">
+        <xvg:param name="strapWidth" type="number" default="9.5" min="0" max="80" step="0.25" clamp="true"
+          label="Strap Width" desc="Limited to what fits between the crossings."/>
+        <xvg:param name="outlineWidth" type="number" default="1.25" min="0" max="20" step="0.25" clamp="true"
+          label="Outline Width"/>
+        <xvg:param name="gap" type="number" default="0" min="0" max="20" step="0.25" clamp="true" label="Gap"
+          desc="Opening to either side of a strand that passes over another."/>
+        <xvg:param name="inlay" type="number" default="0" min="0" max="0.9" step="0.05" clamp="true" label="Inlay"
+          desc="Width of a stripe along the middle of each strand, relative to the strand."/>
+        <xvg:param name="interlace" type="bool" default="true" label="Interlace"
+          desc="Weaves the strands over and under each other."/>
+        <xvg:param name="strands" type="int" default="1" min="1" max="3" step="1" clamp="true" label="Strand Colours"
+          desc="Number of colours that are shared out between separate strands."/>
+      </xvg:group>
+
+      <xvg:group label="Colours">
+        <xvg:param name="accent" type="colour" default="#e3b04b" alpha="true" label="Strands"/>
+        <xvg:param name="secondary" type="colour" default="#c4553a" alpha="true" label="Second Strands"/>
+        <xvg:param name="tertiary" type="colour" default="#efe3c4" alpha="true" label="Third Strands"/>
+        <xvg:param name="ground" type="colour" default="#12332f" alpha="true" label="Ground"/>
+        <xvg:param name="baseColour" type="colour" default="#1f6355" alpha="true" label="Alternate Spaces"/>
+        <xvg:param name="outline" type="colour" default="#0a1d1a" alpha="true" label="Outlines"/>
+        <xvg:param name="inlayColour" type="colour" default="#7c4a1c" alpha="true" label="Inlay"/>
+        <xvg:param name="linesOnly" type="bool" default="false" label="Lines Only"
+          desc="Draws the strands in one colour on a transparent ground."/>
+      </xvg:group>
+
+      <xvg:group label="Depth">
+        <xvg:param name="bevel" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Bevel"
+          desc="Rounds the strands with light from the upper left."/>
+        <xvg:param name="depth" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Depth"
+          desc="Raises the strands above a shadow."/>
+        <xvg:param name="shadow" type="colour" default="#04100e" label="Shadow"/>
+      </xvg:group>
+    </xvg:params>
+
+    <xvg:prolog><![CDATA[
+      declare namespace math = "http://www.w3.org/2005/xpath-functions/math";
+
+      (: Limits a coordinate to a thousandth of a unit, which also clears rounding errors :)
+
+      declare function local:tidy($n) { round($n * 1000) div 1000 };
+
+      declare function local:numbers($text) { for $n in tokenize($text, ' ') return number($n) };
+
+      declare function local:random($n) {
+        let $value := math:sin($n * 12.9898) * 43758.5453
+        return $value - floor($value)
+      };
+
+      (: A curve is a list of coordinates: the first point, then two handles and an end point for each part.  This draws
+         one as a relative path. :)
+
+      declare function local:path($points) {
+        let $p := for $v in $points return local:tidy($v)
+        return concat('m', $p[1], ',', $p[2], 'c', string-join(
+          for $i in 0 to xs:integer((count($p) - 2) div 6 - 1)
+          let $w := subsequence($p, $i * 6 + 1, 8), $x := $w[1], $y := $w[2]
+          return concat(local:tidy($w[3] - $x), ',', local:tidy($w[4] - $y), ' ', local:tidy($w[5] - $x), ',',
+            local:tidy($w[6] - $y), ' ', local:tidy($w[7] - $x), ',', local:tidy($w[8] - $y)), ' '))
+      };
+
+      declare function local:reversed($points) {
+        let $n := xs:integer(count($points) div 2)
+        for $i in 1 to $n return subsequence($points, ($n - $i) * 2 + 1, 2)
+      };
+
+      (: Turns a curve by a number of quarters and scales it from grid squares to the size of the tile :)
+
+      declare function local:turned($points, $quarters) {
+        let $cos := (1, 0, -1, 0)[$quarters + 1], $sin := (0, 1, 0, -1)[$quarters + 1]
+        for $i in 1 to xs:integer(count($points) div 2)
+        let $w := subsequence($points, $i * 2 - 1, 2)
+        return (($w[1] * $cos - $w[2] * $sin) * $xUnit, ($w[1] * $sin + $w[2] * $cos) * $yUnit)
+      };
+
+      (: The rest of a straight part, after its first point :)
+
+      declare function local:line($x, $y, $x2, $y2) {
+        ($x + ($x2 - $x) div 3, $y + ($y2 - $y) div 3, $x2 - ($x2 - $x) div 3, $y2 - ($y2 - $y) div 3, $x2, $y2)
+      };
+
+      (: The curve between two points that leaves each of them in a given direction.  It runs straight and then turns in
+         an arc, or in a point if the turn is $sharp and not rounded.  Parallel directions give a line or an S. :)
+
+      declare function local:bend($x, $y, $ux, $uy, $x2, $y2, $wx, $wy, $sharp) {
+        let $dx := $x2 - $x, $dy := $y2 - $y, $cross := $ux * $wy - $uy * $wx
+        return if (abs($cross) < 0.01) then
+            if (abs($dx * $uy - $dy * $ux) < 0.001) then ($x, $y, local:line($x, $y, $x2, $y2))
+            else
+              let $l := 0.55 * abs($dx * $ux + $dy * $uy)
+              return ($x, $y, $x + $ux * $l, $y + $uy * $l, $x2 + $wx * $l, $y2 + $wy * $l, $x2, $y2)
+          else
+            let $a := ($dx * $wy - $dy * $wx) div $cross, $b := ($dx * $uy - $dy * $ux) div $cross,
+              $px := $x + $a * $ux, $py := $y + $a * $uy,
+              $m := min(($a, $b)) * (if ($sharp) then $corners * 0.95 else 1),
+              $half := math:acos(xvg:clamp(-($ux * $wx + $uy * $wy), -1, 1)) * 0.5,
+              $h := $m * (1 - 1.333333 * math:tan($half * 0.5) div math:tan($half)),
+              $ax := $px - $ux * $m, $ay := $py - $uy * $m, $bx := $px - $wx * $m, $by2 := $py - $wy * $m
+            return ($x, $y,
+              if ($a - $m > 0.001) then local:line($x, $y, $ax, $ay) else (),
+              if ($m > 0.001) then ($px - $ux * $h, $py - $uy * $h, $px - $wx * $h, $py - $wy * $h, $bx, $by2) else (),
+              if ($b - $m > 0.001) then local:line($bx, $by2, $x2, $y2) else ())
+      };
+
+      (: The strand that turns around a grid corner at 0,0, from the edge on its right to the edge below it.  An edge is
+         crossed (0), or its strands turn aside to run along it (1) or across it (2).  A strand always leaves the first
+         edge from above the crossing and enters the second one below. :)
+
+      declare function local:turn($from, $to) {
+        let $d := 0.70710678,
+          $a := if ($from = 0) then (0.5, 0, -$d, $d) else if ($from = 1) then (0.5, $clear, -1, 0)
+            else (0.5 - $clear, 0, 0, 1),
+          $b := if ($to = 0) then (0, 0.5, $d, -$d) else if ($to = 1) then ($clear, 0.5, 0, -1)
+            else (0, 0.5 - $clear, 1, 0)
+        return local:bend($a[1], $a[2], $a[3], $a[4], $b[1], $b[2], $b[3], $b[4], $from > 0 and $to > 0)
+      };
+
+      (: A share of the same strand from its start, to about the middle of the turn when $share is 1.  The last part of
+         the curve is divided at $t. :)
+
+      declare function local:start($to, $share) {
+        let $p := local:turn(0, $to), $n := count($p), $w := subsequence($p, $n - 7, 8),
+          $t := $share * (if ($to = 0) then 0.5 else 0.65), $s := 1 - $t,
+          $ax := $w[1] * $s + $w[3] * $t, $ay := $w[2] * $s + $w[4] * $t,
+          $bx := $w[3] * $s + $w[5] * $t, $by2 := $w[4] * $s + $w[6] * $t,
+          $cx := $w[5] * $s + $w[7] * $t, $cy := $w[6] * $s + $w[8] * $t,
+          $dx := $ax * $s + $bx * $t, $dy := $ay * $s + $by2 * $t,
+          $ex := $bx * $s + $cx * $t, $ey := $by2 * $s + $cy * $t
+        return (subsequence($p, 1, $n - 6), $ax, $ay, $dx, $dy, $dx * $s + $ex * $t, $dy * $s + $ey * $t)
+      };
+
+      (: The parts of a circular arc after its first point, between two angles in degrees :)
+
+      declare function local:arc($cx, $cy, $r, $from, $to) {
+        let $n := xs:integer(ceiling(abs($to - $from) div 90 - 0.001)), $step := xvg:rad(($to - $from) div $n),
+          $h := 1.333333 * math:tan($step * 0.25) * $r
+        for $i in 1 to $n
+        let $a := xvg:rad($from) + $step * ($i - 1), $b := $a + $step,
+          $c1 := math:cos($a), $s1 := math:sin($a), $c2 := math:cos($b), $s2 := math:sin($b)
+        return ($cx + $r * $c1 - $h * $s1, $cy + $r * $s1 + $h * $c1, $cx + $r * $c2 + $h * $s2,
+          $cy + $r * $s2 - $h * $c2, $cx + $r * $c2, $cy + $r * $s2)
+      };
+
+      declare function local:onArc($cx, $cy, $r, $angle) {
+        ($cx + $r * math:cos(xvg:rad($angle)), $cy + $r * math:sin(xvg:rad($angle)))
+      };
+
+      (: The state of the edge that leaves a grid corner to the right (0), down (1), left (2) or up (3) :)
+
+      declare function local:state($list, $i, $j, $way) {
+        let $x := if ($way = 2) then $i - 1 else $i, $y := if ($way = 3) then $j - 1 else $j
+        return number(substring($list,
+          ((($y + $across) mod $across) * $across + ($x + $across) mod $across) * 2 + 2 + $way mod 2, 1))
+      };
+
+      declare function local:edge($i, $j, $way) { local:state($breakList, $i, $j, $way) };
+
+      (: The number of the strand that turns around a grid corner, starting from the edge in a given direction :)
+
+      declare function local:index($i, $j, $way) {
+        ((($j + $across) mod $across) * $across + ($i + $across) mod $across) * 4 + $way mod 4 + 1
+      };
+
+      (: Follows every strand for three times twice as far, and keeps the lowest number that it meets.  An entry holds
+         the turn that has been reached and the lowest number, as reached * 1000 + lowest. :)
+
+      declare function local:doubled($list) {
+        for $entry in $list
+        let $next := subsequence($list, $entry idiv 1000, 1)
+        return $next - $next mod 1000 + min(($entry mod 1000, $next mod 1000))
+      };
+
+      declare function local:followed($text) {
+        if ($text = '') then '' else
+        let $a := local:doubled(for $n in tokenize($text, ' ') return xs:integer($n)), $b := local:doubled($a)
+        return string-join(for $n in local:doubled($b) return string($n), ' ')
+      };
+
+      (: Joins the paths that are marked with the same colour, for each colour in turn :)
+
+      declare function local:sorted($list) {
+        string-join(
+          for $n in 1 to $strands
+          let $mark := string($n)
+          return string-join(for $path in $list where starts-with($path, $mark) return substring($path, 2), ''), '|')
+      };
+
+      declare function local:joined($text) { translate($text, '|', ' ') };
+
+      declare function local:colour($n) {
+        if ($linesOnly) then 'white' else if ($n = 1) then $accent else if ($n = 2) then $secondary else $tertiary
+      };
+
+      (: The strokes of a set of strands, with a path for each of the three colours, from the outline up to the inlay.
+         A bevel is a dark strand, a light one that is moved towards the light, and the flat top. :)
+
+      declare function local:strokes($paths) {
+        if ($full > $strap) then
+          <path d="{local:joined($paths)}" stroke="{if ($linesOnly) then 'black' else $outline}"
+            stroke-width="{$full}"/>
+        else (),
+        for $path at $n in tokenize($paths, '\|')
+        let $fill := local:colour($n), $move := concat('translate(', $lightX, ' ', $lightY, ')')
+        where $path != '' and $strap > 0
+        return (
+          <path d="{$path}" stroke="{$fill}" stroke-width="{$strap}"/>,
+          if ($lit) then (
+            <path d="{$path}" stroke="{$shadow}" stroke-opacity="{$bevel * 0.55}" stroke-width="{$strap}"/>,
+            <path d="{$path}" stroke="{$fill}" stroke-width="{$strap * 0.74}" transform="{$move}"/>,
+            <path d="{$path}" stroke="white" stroke-opacity="{$bevel * 0.6}" stroke-width="{$strap * 0.74}"
+              transform="{$move}"/>,
+            <path d="{$path}" stroke="{$fill}" stroke-width="{$strap * 0.6}"/>)
+          else (),
+          if ($inlay > 0) then
+            <path d="{$path}" stroke="{if ($linesOnly) then 'black' else $inlayColour}"
+              stroke-width="{$strap * $inlay * (if ($lit) then 0.6 else 1)}"/>
+          else ())
+      };
+    ]]></xvg:prolog>
+
+    <!-- The knots that are drawn from rings and pointed loops.  First are the width and height of a cell as a share of
+         the size, and the greatest width of a strand.  Next are the places in a cell where the shapes are repeated.
+         Last are the shapes, each in the colour of its position in the list: the number of loops (1 for a ring), the
+         middle, 1 or -1 if the first crossing passes over or under, and then the arc of the first loop as its middle,
+         its radius, and the angles of its start, its crossings and its end. -->
+
+    <xvg:let name="table" expr="
+      if ($layout = 'quatrefoil') then concat('1 1 0.07|0 0|4 0 0 1 0 .2671 .4186 18.18 -12.76 -39.65 -71.82',
+        ' -108.18 -140.35 -167.24 -198.18;1 .5 .5 1 0 0 .338 15.74 74.26 105.74 164.26 195.74 254.26 285.74 344.26',
+        ' 375.74')
+      else if ($layout = 'triquetra') then concat('1 1.7320508 0.078|0 0;.5 .8660254|1 0 0 1 0 0 .648 20.5 39.5 60',
+        ' 80.5 99.5 120 140.5 159.5 180 200.5 219.5 240 260.5 279.5 300 320.5 339.5 360 380.5;3 0 0 1 -.1497 .0865',
+        ' .2749 57 -3 -57 -117;1 .5 .288675 1 0 0 .324 57.18 122.82 177.18 242.82 297.18 362.82 417.18')
+      else if ($layout = 'roundels') then concat('1.25 1.25 0.05|0 0|1 0 0 1 0 0 .639 9.28 25.2 38.51 51.49 64.8',
+        ' 80.72 99.28 115.2 128.51 141.49 154.8 170.72 189.28 205.2 218.51 231.49 244.8 260.72 279.28 295.2 308.51',
+        ' 321.49 334.8 350.72 369.28;4 0 0 -1 .1409 .1409 .3343 -24.93 -46.88 -81.59 -114.93 -155.07 -188.41 -223.12',
+        ' -245.07;1 .5 .5 1 0 0 .241 18.93 71.07 108.93 161.07 198.93 251.07 288.93 341.07 378.93')
+      else ''"/>
+    <xvg:let name="looped" expr="$table != ''"/>
+
+    <!-- The state of every edge of the square grid, as two digits for each corner: the edge to its right and the edge
+         below it.  0 is a crossing, and the strands of 1 and 2 turn aside to run along the edge or across it.  The
+         letter in front keeps the digits from being read as a number. -->
+
+    <xvg:let name="across" expr="if ($layout = 'generated') then $repeat else 4"/>
+    <xvg:let name="chosen" expr="
+      if ($layout = 'panels') then 'x00000000001110010001000100101000'
+      else if ($layout = 'crosses') then 'x00000200002220022002002200202200'
+      else if ($layout = 'meander') then 'x00121001110000200100000020010012'
+      else if ($layout = 'bands') then 'x00010001000100012011102100010001'
+      else if ($layout = 'basket') then 'x00020000002000220002000020002002'
+      else if ($layout != 'generated') then 'x00000000000000000000000000000000'
+      else
+        let $n := $across * 2
+        return concat('x', string-join(
+          for $j in 0 to xs:integer($across - 1), $i in 0 to xs:integer($across - 1), $way in (0, 1)
+          let $x := $i * 2 + 1 - $way, $y := $j * 2 + $way, $u := ($n - $x) mod $n, $v := ($n - $y) mod $n,
+            $first := if ($symmetry = 'none') then $y * $n + $x
+              else if ($symmetry = 'mirror') then min(($y, $v)) * $n + min(($x, $u))
+              else if ($symmetry = 'turn') then min(($y * $n + $x, $x * $n + $v, $v * $n + $u, $u * $n + $y))
+              else min((min(($y, $v)) * $n + min(($x, $u)), min(($x, $u)) * $n + min(($y, $v)))),
+            $chance := local:random($first * 1.731 + $seed * 7.193 + 3.1)
+          return if ($chance >= $breaks) then '0' else if ($chance * 2 &lt; $breaks) then '1' else '2', ''))"/>
+
+    <!-- Four breaks around one corner or one square would cut off a small ring, so they are turned into crossings -->
+
+    <xvg:let name="breakList" expr="if ($layout != 'generated') then $chosen else
+      let $last := xs:integer($across - 1),
+        $corner := string-join(for $j in 0 to $last, $i in 0 to $last
+          return if (min(for $way in 0 to 3 return local:state($chosen, $i, $j, $way)) = 2) then 'c'
+            else '-', ''),
+        $square := string-join(for $j in 0 to $last, $i in 0 to $last
+          return if (min((local:state($chosen, $i, $j, 0), local:state($chosen, $i, $j, 1))) = 1
+            and max((local:state($chosen, $i, $j, 0), local:state($chosen, $i, $j, 1),
+              local:state($chosen, $i, $j + 1, 0), local:state($chosen, $i + 1, $j, 1))) = 1
+            and min((local:state($chosen, $i, $j + 1, 0), local:state($chosen, $i + 1, $j, 1))) = 1) then 's'
+            else '-', '')
+      return concat('x', string-join(
+        for $j in 0 to $last, $i in 0 to $last, $way in (0, 1)
+        let $here := $j * $across + $i + 1,
+          $next := if ($way = 0) then $j * $across + ($i + 1) mod $across + 1
+            else (($j + 1) mod $across) * $across + $i + 1,
+          $back := if ($way = 0) then (($j + $last) mod $across) * $across + $i + 1
+            else $j * $across + ($i + $last) mod $across + 1
+        return if (substring($corner, $here, 1) = 'c' or substring($corner, $next, 1) = 'c'
+          or substring($square, $here, 1) = 's' or substring($square, $back, 1) = 's') then '0'
+          else local:state($chosen, $i, $j, $way), ''))"/>
+
+    <!-- A tile measures a whole number of units so that the pattern stays sharp -->
+
+    <xvg:let name="cell" expr="if ($looped) then substring-before($table, '|') else concat($across, ' ', $across)"/>
+    <xvg:let name="baseSize" expr="144"/>
+    <xvg:let name="unit" expr="if ($looped) then $baseSize else $baseSize div 4"/>
+    <xvg:let name="tileWidth" expr="round(local:numbers($cell)[1] * $unit)"/>
+    <xvg:let name="tileHeight" expr="round(local:numbers($cell)[2] * $unit)"/>
+
+    <!-- Keep whole repeats in the view box and round each scaled repeat to whole pixels. -->
+
+    <xvg:let name="repeatX" expr="max((1, round(576 div $tileWidth)))"/>
+    <xvg:let name="repeatY" expr="max((1, round(576 div $tileHeight)))"/>
+    <xvg:let name="zoom" expr="if ($layout = 'roundels') then 1.25 else 1"/>
+    <xvg:let name="xUnit" expr="$tileWidth div local:numbers($cell)[1] * $zoom"/>
+    <xvg:let name="yUnit" expr="$tileHeight div local:numbers($cell)[2] * $zoom"/>
+
+    <!-- The width of a strand without and with its outlines, the width that it clears where it passes over another, the
+         distance from a break to the strands beside it, the reach and layers of the shadow, and the offset of the lit
+         side -->
+
+    <xvg:let name="strap" expr="
+      min(($strapWidth, $unit * (if ($looped) then local:numbers($cell)[3] * $zoom else 0.38)))"/>
+    <xvg:let name="full" expr="$strap + 2 * min(($outlineWidth, $unit * (if ($looped) then 0.012 else 0.05)))"/>
+    <xvg:let name="opening" expr="$full + 2 * min(($gap, $unit * (if ($looped) then 0.013 else 0.07)))"/>
+    <xvg:let name="clear" expr="xvg:clamp($opening * 0.5 div $unit, 0.22, 0.285)"/>
+    <xvg:let name="reach" expr="$unit * (if ($looped) then 0.05 else 0.2)"/>
+    <xvg:let name="steps" expr="xs:integer(xvg:clamp(ceiling($reach * 0.8), 4, 12))"/>
+    <xvg:let name="veil" expr="1 - math:pow(1 - $depth * 0.65, 1 div $steps)"/>
+    <xvg:let name="lightX" expr="local:tidy(math:cos(xvg:rad(-125 - $direction)) * $strap * 0.11)"/>
+    <xvg:let name="lightY" expr="local:tidy(math:sin(xvg:rad(-125 - $direction)) * $strap * 0.11)"/>
+    <xvg:let name="woven" expr="$interlace and $strap > 0"/>
+    <xvg:let name="lit" expr="$bevel > 0 and not($linesOnly)"/>
+    <xvg:let name="shaded" expr="$depth > 0 and not($linesOnly)"/>
+
+    <!-- Separate strands of a plait are found by following each turn both ways, forwards as its number and backwards as
+         its number plus the total.  A few rounds of doubling the distance take every strand all the way round, and its
+         turns then share the lowest number that was met. -->
+
+    <xvg:let name="trail" expr="if ($looped or $strands = 1) then '' else
+      let $last := xs:integer($across - 1), $total := xs:integer($across * $across * 4)
+      return string-join(
+        for $ahead in (true(), false()), $j in 0 to $last, $i in 0 to $last, $way in 0 to 3
+        let $exit := if ($ahead) then ($way + 1) mod 4 else $way, $state := local:edge($i, $j, $exit),
+          $x := if ($state = 2) then $i else $i + (1, 0, -1, 0)[$exit + 1],
+          $y := if ($state = 2) then $j else $j + (0, 1, 0, -1)[$exit + 1],
+          $next := if ($state = 2) then local:index($x, $y, if ($ahead) then $exit else $exit + 3)
+            else if ($state = 1) then local:index($x, $y, if ($ahead) then $exit + 2 else $exit + 1)
+            else local:index($x, $y, if ($ahead) then $exit + 1 else $exit + 2),
+          $forward := if ($state = 0) then not($ahead) else $ahead
+        return string(xs:integer(($next + (if ($forward) then 0 else $total)) * 1000 + local:index($i, $j, $way))),
+        ' ')"/>
+    <xvg:let name="trail2" expr="local:followed($trail)"/>
+    <xvg:let name="trail3" expr="local:followed($trail2)"/>
+    <xvg:let name="trail4" expr="local:followed($trail3)"/>
+    <xvg:let name="threads" expr="if ($trail = '') then '' else
+      let $lowest := for $n in subsequence(tokenize($trail4, ' '), 1, $across * $across * 4)
+          return string(xs:integer($n) mod 1000),
+        $names := concat(' ', string-join(distinct-values($lowest), ' '), ' ')
+      return concat('x', string-join(
+        for $n in $lowest
+        let $before := concat('x', substring-before($names, concat(' ', $n, ' ')))
+        return string((count(tokenize($before, ' ')) - 1) mod $strands + 1), ''))"/>
+
+    <!-- Look up the edges once for both the strands and the spaces.  Each turn records its path number, colour
+         and starting position.  Only construct the curves that occur in this grid. -->
+
+    <xvg:let name="turns" expr="if ($looped) then '' else
+      let $last := xs:integer($across)
+      return string-join(
+        for $j in 0 to $last, $i in 0 to $last
+        let $move := concat('M', local:tidy($i * $xUnit), ',', local:tidy($j * $yUnit)),
+          $ways := for $way in 0 to 3 return local:edge($i, $j, $way)
+        for $way in 0 to 3
+        let $kind := $way * 9 + $ways[$way + 1] * 3 + $ways[($way + 1) mod 4 + 1] + 1,
+          $colour := if ($threads = '') then '1' else substring($threads, local:index($i, $j, $way) + 1, 1)
+        return concat($kind, ' ', $colour, $move), ';')"/>
+    <xvg:let name="used" expr="string-join(distinct-values(
+      for $turn in tokenize($turns, ';') return substring-before($turn, ' ')), ' ')"/>
+    <xvg:let name="turnPaths" expr="if ($looped) then '' else
+      let $kinds := local:numbers($used)
+      return string-join(
+        for $way in 0 to 3, $from in 0 to 2, $to in 0 to 2
+        return if ($way * 9 + $from * 3 + $to + 1 = $kinds) then
+          local:path(local:turned(local:turn($from, $to), $way)) else '', ';')"/>
+
+    <!-- The space between each strand and the corner -->
+
+    <xvg:let name="cornerPaths" expr="if ($looped or $linesOnly) then '' else
+      let $kinds := local:numbers($used)
+      return string-join(
+        for $way in 0 to 3, $from in 0 to 2, $to in 0 to 2
+        return if (not($way * 9 + $from * 3 + $to + 1 = $kinds)) then '' else
+        let $p := local:turn($from, $to), $n := count($p), $x := $p[1], $y := $p[2], $x2 := $p[$n - 1], $y2 := $p[$n]
+        return concat(local:path(local:turned((0, 0,
+          if ($from = 1) then (local:line(0, 0, 0.5, 0), local:line(0.5, 0, $x, $y)) else local:line(0, 0, $x, $y),
+          subsequence($p, 3),
+          if ($to = 1) then (local:line($x2, $y2, 0, 0.5), local:line(0, 0.5, 0, 0)) else local:line($x2, $y2, 0, 0)),
+          $way)), 'z'), ';')"/>
+
+    <!-- The strand that passes over the middle of an edge, for each direction of the edge and each state of the edges
+         that it runs towards.  There are three lengths: the opening in the strand below, the part that is shown,
+         and the part that is drawn. -->
+
+    <xvg:let name="overShapes" expr="if ($looped or not($woven)) then '' else
+      string-join(
+        for $share in (0.72, 0.85, 1)
+        let $halves := for $way in 0 to 1, $to in 0 to 2
+            let $p := for $n at $i in local:start($to, $share) return if ($i mod 2 = 1) then $n - 0.5 else $n
+            return (local:path(local:turned($p, $way)), local:path(local:turned(local:reversed($p), $way + 2)))
+        return string-join(
+          for $way in 0 to 1, $to in 1 to 3, $back in 1 to 3
+          return concat(subsequence($halves, ($way * 3 + $back) * 2, 1), ' ',
+            substring-after(subsequence($halves, ($way * 3 + $to) * 2 - 1, 1), 'c')), ';'), '|')"/>
+
+    <!-- The rings and loops, as one path for each shape.  A path starts and ends in the middle of an arc, where round
+         caps hide the join.  Rounded tips are cut short and joined by a curve. -->
+
+    <xvg:let name="ringShapes" expr="if (not($looped)) then '' else
+      string-join(
+        for $shape in tokenize(tokenize($table, '\|')[3], ';')
+        let $v := local:numbers($shape), $n := $v[1], $r := $v[7], $a := $v[8], $b := $v[count($v)],
+          $middle := ($a + $b) * 0.5, $trim := ($v[9] - $a) * $corners * 0.3
+        return local:path(local:turned(
+          if ($n = 1) then (local:onArc(0, 0, $r, $a), local:arc(0, 0, $r, $a, $b))
+          else (local:onArc($v[5], $v[6], $r, $middle), local:arc($v[5], $v[6], $r, $middle, $b - $trim),
+            for $k in 1 to xs:integer($n)
+            let $spin := 360 div $n * $k, $c := math:cos(xvg:rad($spin)), $s := math:sin(xvg:rad($spin)),
+              $x := $v[5] * $c - $v[6] * $s, $y := $v[5] * $s + $v[6] * $c, $tip := local:onArc($x, $y, $r, $a + $spin),
+              $back := $spin - 360 div $n, $c2 := math:cos(xvg:rad($back)), $s2 := math:sin(xvg:rad($back)),
+              $end := local:onArc($v[5] * $c2 - $v[6] * $s2, $v[5] * $s2 + $v[6] * $c2, $r, $b + $back - $trim),
+              $next := local:onArc($x, $y, $r, $a + $spin + $trim)
+            return (
+              if ($trim = 0) then ()
+              else ($end[1] + ($tip[1] - $end[1]) * 0.6667, $end[2] + ($tip[2] - $end[2]) * 0.6667,
+                $next[1] + ($tip[1] - $next[1]) * 0.6667, $next[2] + ($tip[2] - $next[2]) * 0.6667, $next),
+              local:arc($x, $y, $r, $a + $spin + $trim, $spin + (if ($k = $n) then $middle else $b - $trim)))), 0)),
+        ';')"/>
+
+    <!-- The parts of each shape that pass over another strand, in the same three lengths -->
+
+    <xvg:let name="overRings" expr="if (not($looped and $woven)) then '' else
+      string-join(
+        for $share in (0.72, 0.85, 1)
+        return string-join(
+          for $shape in tokenize(tokenize($table, '\|')[3], ';')
+          let $v := local:numbers($shape), $n := $v[1], $r := $v[7], $total := count($v),
+            $angles := if ($n = 1) then ($v[$total - 1] - 360, subsequence($v, 8)) else subsequence($v, 8),
+            $m := xs:integer(count($angles) - 2)
+          return string-join(
+            for $k in 0 to xs:integer($n - 1)
+            let $spin := 360 div $n * $k, $c := math:cos(xvg:rad($spin)), $s := math:sin(xvg:rad($spin)),
+              $x := $v[5] * $c - $v[6] * $s, $y := $v[5] * $s + $v[6] * $c
+            for $i in 1 to $m
+            where ($i mod 2 = 1) = ($v[4] = 1)
+            return
+              let $w := subsequence($angles, $i, 3),
+                $from := $w[2] - ($w[2] - $w[1]) * $share * (if ($i = 1 and $n > 1) then 0.6 else 0.5) + $spin,
+                $to := $w[2] + ($w[3] - $w[2]) * $share * (if ($i = $m and $n > 1) then 0.6 else 0.5) + $spin
+              return local:path(local:turned((local:onArc($x, $y, $r, $from), local:arc($x, $y, $r, $from, $to)), 0)),
+            '@'), ';'), '|')"/>
+
+    <!-- Every place where a shape touches the tile, as the number of the shape, its colour and a move -->
+
+    <xvg:let name="ringPlaces" expr="if (not($looped)) then '' else
+      string-join(
+        for $shape at $kind in tokenize(tokenize($table, '\|')[3], ';')
+        let $v := local:numbers($shape), $far := $v[7] + abs($v[5]) + abs($v[6]) + 0.08
+        for $place in tokenize(tokenize($table, '\|')[2], ';')
+        let $p := local:numbers($place)
+        for $i in -1 to 1, $j in -1 to 1
+        let $x := ($p[1] + $v[2]) * $xUnit + $i * $tileWidth,
+          $y := ($p[2] + $v[3]) * $yUnit + $j * $tileHeight
+        where $x > -$far * $xUnit and $x &lt; $tileWidth + $far * $xUnit
+          and $y > -$far * $yUnit and $y &lt; $tileHeight + $far * $yUnit
+        return concat($kind, ' ', ($kind - 1) mod $strands + 1, ' M', local:tidy($x), ',', local:tidy($y)), ';')"/>
+
+    <!-- The strands of the whole tile, as a path for each of the three colours -->
+
+    <xvg:let name="strandPaths" expr="
+      if ($looped) then
+        let $paths := tokenize($ringShapes, ';')
+        return local:sorted(
+          for $place in tokenize($ringPlaces, ';')
+          let $v := tokenize($place, ' ')
+          return concat($v[2], $v[3], subsequence($paths, number($v[1]), 1)))
+      else
+        let $paths := tokenize($turnPaths, ';')
+        return local:sorted(
+          for $turn in tokenize($turns, ';')
+          return concat(substring-after($turn, ' '), subsequence($paths, number(substring-before($turn, ' ')), 1)))"/>
+
+    <!-- The alternate spaces of the square grid.  Those of the rings are found by the even-odd rule instead. -->
+
+    <xvg:let name="spacePath" expr="if ($cornerPaths = '') then '' else
+      let $paths := tokenize($cornerPaths, ';')
+      return string-join(
+        for $turn in tokenize($turns, ';')
+        return concat(substring(substring-after($turn, ' '), 2),
+          subsequence($paths, number(substring-before($turn, ' ')), 1)), '')"/>
+
+    <!-- The pieces that pass over a crossing, as a set of three paths for each length -->
+
+    <xvg:let name="crossings" expr="if ($looped or not($woven)) then '' else
+      string-join(
+        for $j in -1 to xs:integer($across), $i in -1 to xs:integer($across), $way in (0, 1)
+        where local:edge($i, $j, $way) = 0
+        return concat($way * 9 + local:edge($i, $j, $way + 1) * 3
+          + local:edge($i + 1 - $way, $j + $way, ($way + 3) mod 4) + 1, ' ',
+          if ($threads = '') then '1' else substring($threads, local:index($i, $j, $way) + 1, 1), 'M',
+          local:tidy(($i + 0.5 * (1 - $way)) * $xUnit), ',', local:tidy(($j + 0.5 * $way) * $yUnit)), ';')"/>
+    <xvg:let name="overPaths" expr="if (not($woven)) then '' else
+      string-join(
+        if ($looped) then
+          for $set in tokenize($overRings, '\|')
+          let $paths := tokenize($set, ';')
+          return local:sorted(
+            for $place in tokenize($ringPlaces, ';')
+            let $v := tokenize($place, ' ')
+            return concat($v[2], string-join(
+              for $path in tokenize(subsequence($paths, number($v[1]), 1), '@') return concat($v[3], $path), '')))
+        else
+          for $set in tokenize($overShapes, '\|')
+          let $paths := tokenize($set, ';')
+          return local:sorted(
+            for $place in tokenize($crossings, ';')
+            return concat(substring-after($place, ' '),
+              subsequence($paths, number(substring-before($place, ' ')), 1))), '#')"/>
+
+    <!-- The fills of the spaces -->
+
+    <xvg:query><![CDATA[
+      <g id="culturalCelticKnot-spaces">
+        {
+          if ($linesOnly) then ()
+          else if ($looped) then <path d="{local:joined($strandPaths)}" fill="{$baseColour}" fill-rule="evenodd"/>
+          else <path d="{$spacePath}" fill="{$baseColour}" stroke="{$baseColour}" stroke-width="0.5"/>
+        }</g>
+    ]]></xvg:query>
+
+    <!-- The shadow beneath the strands -->
+
+    <xvg:query><![CDATA[
+      <g id="culturalCelticKnot-shade" fill="none" stroke="{$shadow}" stroke-linejoin="round"
+        stroke-linecap="round">
+        {
+          if ($shaded) then
+            let $path := local:joined($strandPaths)
+            for $i in 1 to $steps
+            return <path d="{$path}" stroke-width="{$full + 2 * $reach * $i div $steps}"
+              stroke-opacity="{$veil}"/>
+          else ()
+        }</g>
+    ]]></xvg:query>
+
+    <!-- The strands without their crossings.  linesOnly draws them in black and white, and a filter turns the white
+         into the accent colour and the black into clear ground. -->
+
+    <xvg:query><![CDATA[
+      <g id="culturalCelticKnot-strands" fill="none" stroke-linejoin="miter" stroke-miterlimit="8"
+        stroke-linecap="round">
+        { local:strokes($strandPaths) }
+      </g>
+    ]]></xvg:query>
+
+    <!-- The pieces that pass over a crossing, the shadow that they cast on the strands, and the opening that they leave
+         in the strand below -->
+
+    <xvg:query><![CDATA[
+      <g id="culturalCelticKnot-crossings" fill="none" isolation-mode="isolated">
+        {
+          if ($woven) then local:strokes(tokenize($overPaths, '#')[3]) else ()
+        }</g>
+    ]]></xvg:query>
+
+    <xvg:query><![CDATA[
+      <g id="culturalCelticKnot-casts" fill="none" stroke="{$shadow}">
+        {
+          if ($woven and $shaded) then
+            let $path := local:joined(tokenize($overPaths, '#')[1])
+            for $i in 1 to $steps
+            return <path d="{$path}" stroke-width="{$full + 2 * $reach * $i div $steps}" stroke-opacity="{$veil}"/>
+          else ()
+        }</g>
+    ]]></xvg:query>
+
+    <xvg:query><![CDATA[
+      <g id="culturalCelticKnot-whole" fill="none" stroke="white" stroke-width="{$full}" stroke-miterlimit="8"
+        stroke-linecap="round">
+        {
+          if ($woven and $shaded) then <path d="{local:joined($strandPaths)}"/> else ()
+        }</g>
+    ]]></xvg:query>
+
+    <xvg:query><![CDATA[
+      <g id="culturalCelticKnot-openings" fill="none" stroke="black" stroke-width="{$opening}">
+        {
+          if ($woven) then <path d="{local:joined(tokenize($overPaths, '#')[1])}"/> else ()
+        }</g>
+    ]]></xvg:query>
+
+    <xvg:query><![CDATA[
+      <g id="culturalCelticKnot-shown" fill="none" stroke="white" stroke-width="{$opening + 2}">
+        {
+          if ($woven) then <path d="{local:joined(tokenize($overPaths, '#')[2])}"/> else ()
+        }</g>
+    ]]></xvg:query>
+
+    <!-- The pieces end inside a mask, where they match the strands below exactly.  A mask applies to each shape of a
+         group in turn, so its contents are isolated to keep the layers of a strand from showing through at its ends.
+         -->
+
+    <mask id="culturalCelticKnotOver" maskUnits="userSpaceOnUse" x="0" y="0" width="{$tileWidth}"
+      height="{$tileHeight}">
+      <use href="#culturalCelticKnot-shown"/>
+    </mask>
+
+    <mask id="culturalCelticKnotAll" maskUnits="userSpaceOnUse" x="0" y="0" width="{$tileWidth}"
+      height="{$tileHeight}">
+      <use href="#culturalCelticKnot-whole"/>
+    </mask>
+
+    <mask id="culturalCelticKnotUnder" maskUnits="userSpaceOnUse" x="0" y="0" width="{$tileWidth}"
+      height="{$tileHeight}">
+      <rect width="{$tileWidth}" height="{$tileHeight}" fill="white"/>
+      <use href="#culturalCelticKnot-openings"/>
+    </mask>
+
+    <filter id="culturalCelticKnotLines" filterUnits="userSpaceOnUse" x="0" y="0" width="{$tileWidth}"
+      height="{$tileHeight}" color-interpolation-filters="sRGB">
+      <feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  1 0 0 0 0" result="lines"/>
+      <feFlood flood-color="{$accent}"/>
+      <feComposite in2="lines" operator="in"/>
+    </filter>
+
+    <pattern id="pidGeometryCelticKnot" patternUnits="userSpaceOnUse" width="{$tileWidth}" height="{$tileHeight}"
+      patternTransform="rotate({$direction})">
+      <switch>
+        <g xvg:requiredParams="linesOnly=true" filter="url(#culturalCelticKnotLines)">
+          <rect width="{$tileWidth}" height="{$tileHeight}" fill="black"/>
+          <g mask="url(#culturalCelticKnotUnder)">
+            <g isolation-mode="isolated">
+              <use href="#culturalCelticKnot-strands"/>
+            </g>
+          </g>
+          <g mask="url(#culturalCelticKnotOver)">
+            <use href="#culturalCelticKnot-crossings"/>
+          </g>
+        </g>
+        <g>
+          <rect width="{$tileWidth}" height="{$tileHeight}" fill="{$ground}"/>
+          <use href="#culturalCelticKnot-spaces"/>
+          <use href="#culturalCelticKnot-shade"/>
+          <g mask="url(#culturalCelticKnotUnder)">
+            <g isolation-mode="isolated">
+              <use href="#culturalCelticKnot-strands"/>
+            </g>
+          </g>
+          <g mask="url(#culturalCelticKnotAll)">
+            <use href="#culturalCelticKnot-casts"/>
+          </g>
+          <g mask="url(#culturalCelticKnotOver)">
+            <use href="#culturalCelticKnot-crossings"/>
+          </g>
+        </g>
+      </switch>
+    </pattern>
+  </defs>
+
+  <rect width="100%" height="100%" fill="url(#pidGeometryCelticKnot)"/>
+</svg>

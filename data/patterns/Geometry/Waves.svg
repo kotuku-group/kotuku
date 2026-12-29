@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
-<!-- Last optimised: 2026-12-27 -->
+<!-- Last optimised: 2026-12-29 -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
-  width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid slice">
+  width="{round($canvasWidth * $previewScale)}" height="{round($canvasHeight * $previewScale)}"
+  viewBox="0 0 {$canvasWidth} {$canvasHeight}" preserveAspectRatio="none">
   <title>Wave</title>
   <desc>Rows of waves, drawn as ribbons, lines or overlapping layers.</desc>
 
@@ -146,10 +147,11 @@
       declare function local:across($height) {
         let $waves := xs:integer($tileWidth div $width),
           $steps := xs:integer(ceiling(360 div xvg:clamp($from, 3, 12))),
-          $rises := if ($type != 'sine') then () else
-            for $i in 1 to $steps
-            return (math:sin($i div $steps * 6.283185307) - math:sin(($i - 1) div $steps * 6.283185307))
-              * $height * 0.5
+          $rises := if ($type != 'sine') then ()
+            else if ($height = 0) then (for $i in 1 to $steps return 0)
+            else for $i in 1 to $steps
+              return (math:sin($i div $steps * 6.283185307) - math:sin(($i - 1) div $steps * 6.283185307))
+                * $height * 0.5
         return sum(
           for $x in 0 to $waves - 1
           return if ($type = 'triangle') then (local:leg($x - 0.25, $x + 0.25, $height),
@@ -198,7 +200,7 @@
             if ($decay != 1) then attribute decay { $decay } else (),
             if ($closed) then attribute close { 'bottom' }
             else (attribute stroke-linecap { 'round' }, local:stitch($height, $w)),
-            if ($tilt != 0 or $swell > 0) then attribute transition { 'url(#geometricWave-carry)' } else ())
+            if ($tilt != 0 or $swell > 0) then attribute transition { 'url(#geometryWave-carry)' } else ())
         for $i in (if (not($mirrored)) then 0 else if ($segments = 4) then (0, 1, -1, 2)
           else (-2 * $sides) to (2 * $sides + 1))
         let $back := $i mod 2 != 0,
@@ -219,11 +221,12 @@
          that covers the shape. :)
 
       declare function local:colour($i) {
-        let $c := ($i + 480 * $colours) mod $colours,
-          $t := if ($cover) then xvg:clamp($i div $rows, 0, 1) else 1 - abs($c div 4 - 1)
+        let $c := ($i + 480 * $colours) mod $colours
         return if ($scheme != 'fade') then ($baseColour, $secondary, $tertiary)[$c + 1]
-          else if ($t <= 0.5) then (xvg:mix-colour($baseColour, $secondary, $t * 2), $baseColour)[1]
-          else (xvg:mix-colour($secondary, $tertiary, $t * 2 - 1), $tertiary)[1]
+          else
+            let $t := if ($cover) then xvg:clamp($i div $rows, 0, 1) else 1 - abs($c div 4 - 1)
+            return if ($t <= 0.5) then (xvg:mix-colour($baseColour, $secondary, $t * 2), $baseColour)[1]
+              else (xvg:mix-colour($secondary, $tertiary, $t * 2 - 1), $tertiary)[1]
       };
 
       (: The phase, alternating heights, random variation and colours all repeat within 24 rows. :)
@@ -272,7 +275,8 @@
       else if ($scheme = 'fade') then 8 else 1"/>
     <xvg:let name="run" expr="$width * $frequency"/>
     <xvg:let name="pitch" expr="if ($cover) then max(($spacing, $run div 96)) else $spacing"/>
-    <xvg:let name="period" expr="xs:integer(if ($cover) then 96 else local:period($colours))"/>
+    <xvg:let name="period" expr="if ($cover) then 96 else if ($shapes mod $colours = 0) then $shapes
+      else xs:integer(local:period($colours))"/>
 
     <xvg:let name="tileWidth" expr="if ($cover) then $run else if ($mirrored) then 2 * $run
       else if ($swell > 0) then $swellWaves * $width else $width"/>
@@ -331,7 +335,7 @@
 
     <xvg:query><![CDATA[
       if ($tilt = 0 and $swell = 0) then () else
-      <xvg:transition id="geometricWave-carry">
+      <xvg:transition id="geometryWave-carry">
         {
           for $i in 0 to $stops
           let $offset := $i div $stops,
@@ -359,6 +363,13 @@
     <xvg:let name="rows" expr="xs:integer(if ($cover) then max((1, round($run div $step))) else $period)"/>
     <xvg:let name="tileHeight" expr="$rows * $step"/>
 
+    <!-- Keep whole wave and row cycles in the viewBox.  Limit the preview to 2048 pixels on its longer
+         side without changing the size of the pattern tile.  Cover keeps its square frame. -->
+
+    <xvg:let name="canvasWidth" expr="if ($cover) then 512 else $tileWidth * max((1, round(512 div $tileWidth)))"/>
+    <xvg:let name="canvasHeight" expr="if ($cover) then 512 else $tileHeight * max((1, round(512 div $tileHeight)))"/>
+    <xvg:let name="previewScale" expr="min((1, 2048 div max(($canvasWidth, $canvasHeight))))"/>
+
     <!-- Start one row above the highest wave that can reach the tile.  Its opaque layer covers all earlier layers,
          and its echoes can reach almost a full step below it.  A ribbon without echoes needs no extra row. -->
 
@@ -371,7 +382,7 @@
       if ($close = 'none' or $shade = 0) then () else
       for $k in 0 to $paints - 1
       let $colour := local:colour($first + $k)
-      return <linearGradient id="geometricWave-paint{$k}" gradientUnits="userSpaceOnUse" x1="0" x2="0"
+      return <linearGradient id="geometryWave-paint{$k}" gradientUnits="userSpaceOnUse" x1="0" x2="0"
         y1="{-0.5 * $amplitude - 0.5 * $swell}" y2="{$step + 0.5 * $amplitude + 0.5 * $swell}">
         <stop offset="0" stop-color="{$colour}"/>
         <stop offset="1" stop-color="{(xvg:mix-colour($colour, $shadow, $shade), $colour)[1]}"/>
@@ -380,7 +391,7 @@
 
     <xvg:query><![CDATA[
       if ($depth = 0) then () else
-      <filter id="geometricWave-blur" filterUnits="userSpaceOnUse"
+      <filter id="geometryWave-blur" filterUnits="userSpaceOnUse"
         x="{-3 * $blur}" y="{-$high}" width="{$tileWidth + 6 * $blur}" height="{2 * $high + 4 * $blur}">
         <feGaussianBlur stdDeviation="{$blur}"/>
       </filter>
@@ -393,7 +404,7 @@
       if ($close = 'none') then () else
       let $seam := if ($mirrored) then 0.75 else 0
       for $row in local:visible()
-      return <g id="geometricWave-layer{$row}">
+      return <g id="geometryWave-layer{$row}">
         <svg x="{$start}" y="{-$high}" width="{$end - $start}" height="{$step + 3 * $high}">
           <g transform="translate({-$start},{$high})">
             <g stroke-width="{$seam}" stroke-linejoin="round">{ local:row($row, local:height($row), 0, true()) }</g>
@@ -410,13 +421,13 @@
       let $line := local:row($row, local:height($row), $thickness, false())
       return (
         if ($depth > 0) then
-          <g id="geometricWave-shadow{$row}" opacity="{0.35 + 0.4 * $depth}">
-            <g filter="url(#geometricWave-blur)" fill="none" stroke="{$shadow}" stroke-width="{2 * $edge + $blur}"
+          <g id="geometryWave-shadow{$row}" opacity="{0.35 + 0.4 * $depth}">
+            <g filter="url(#geometryWave-blur)" fill="none" stroke="{$shadow}" stroke-width="{2 * $edge + $blur}"
               transform="translate(0,{if ($close = 'none') then $blur else 0})">{ $line }</g>
           </g>
         else (),
         if ($edge > 0) then
-          <g id="geometricWave-ribbon{$row}" fill="none">
+          <g id="geometryWave-ribbon{$row}" fill="none">
             {
               if ($strokeWidth > 0) then
                 <g stroke="{$outline}" stroke-width="{2 * $edge}">{ $line }</g>
@@ -429,14 +440,14 @@
     <!-- The echoes are made in two parts to stay within the number of steps that one query may take. -->
 
     <xvg:query><![CDATA[
-      if ($echoes > 0) then local:echoes(1, min((4, $echoes)), 'geometricWave-echoes') else ()
+      if ($echoes > 0) then local:echoes(1, min((4, $echoes)), 'geometryWave-echoes') else ()
     ]]></xvg:query>
 
     <xvg:query><![CDATA[
-      if ($echoes > 4) then local:echoes(5, $echoes, 'geometricWave-moreEchoes') else ()
+      if ($echoes > 4) then local:echoes(5, $echoes, 'geometryWave-moreEchoes') else ()
     ]]></xvg:query>
 
-    <pattern id="pidGeometricWaves" patternUnits="{if ($cover) then 'objectBoundingBox' else 'userSpaceOnUse'}"
+    <pattern id="pidGeometryWaves" patternUnits="{if ($cover) then 'objectBoundingBox' else 'userSpaceOnUse'}"
       width="{if ($cover) then 1 else $tileWidth}" height="{if ($cover) then 1 else $tileHeight}"
       viewBox="0 0 {$tileWidth} {$tileHeight}" preserveAspectRatio="xMidYMid slice">
       <rect xvg:if="not($clearGround)" width="{$tileWidth}" height="{$tileHeight}" fill="{$ground}"/>
@@ -450,18 +461,18 @@
           for $i in $first to $last
           let $shape := ($i + 480 * $shapes) mod $shapes,
             $paint := if ($close = 'none') then ()
-              else if ($shade > 0) then concat('url(#geometricWave-paint', ($i - $first) mod $paints, ')')
+              else if ($shade > 0) then concat('url(#geometryWave-paint', ($i - $first) mod $paints, ')')
               else local:colour($i)
           return <g transform="translate(0,{$i * $step})">
             {
-              if ($depth > 0) then <use href="#geometricWave-shadow{$shape}"/> else (),
+              if ($depth > 0) then <use href="#geometryWave-shadow{$shape}"/> else (),
               if ($close != 'none') then
-                <use href="#geometricWave-layer{$shape}" fill="{$paint}" stroke="{$paint}"/>
+                <use href="#geometryWave-layer{$shape}" fill="{$paint}" stroke="{$paint}"/>
               else (),
-              if ($echoes > 0) then <use href="#geometricWave-echoes{$shape}"/> else (),
-              if ($echoes > 4) then <use href="#geometricWave-moreEchoes{$shape}"/> else (),
+              if ($echoes > 0) then <use href="#geometryWave-echoes{$shape}"/> else (),
+              if ($echoes > 4) then <use href="#geometryWave-moreEchoes{$shape}"/> else (),
               if ($edge > 0) then
-                <use href="#geometricWave-ribbon{$shape}"
+                <use href="#geometryWave-ribbon{$shape}"
                   stroke="{if ($close = 'none') then local:colour($i) else $accent}"/>
               else ()
             }</g>
@@ -470,5 +481,5 @@
     </pattern>
   </defs>
 
-  <rect width="100%" height="100%" fill="url(#pidGeometricWaves)"/>
+  <rect width="100%" height="100%" fill="url(#pidGeometryWaves)"/>
 </svg>

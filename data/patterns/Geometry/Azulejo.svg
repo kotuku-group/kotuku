@@ -1,0 +1,775 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2026-12-29 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2"
+  width="{2 * $size}" height="{2 * $size}"
+  viewBox="0 0 {2 * $tile} {2 * $tile}" preserveAspectRatio="none">
+  <title>Azulejo</title>
+  <desc>A square of painted Portuguese tile, in cobalt and yellow on a white glaze.  One eighth of the square is
+    drawn and then folded over its mirror lines, so the design matches its neighbours on every side.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Design">
+        <xvg:param name="design" default="garland" label="Design"
+          desc="A ready-made choice of parts and colours.  Generated chooses them from the seed.">
+          <xvg:option value="garland" label="Garland"/>
+          <xvg:option value="medallion" label="Medallion"/>
+          <xvg:option value="diamond" label="Diamond"/>
+          <xvg:option value="star" label="Star"/>
+          <xvg:option value="lantern" label="Lantern"/>
+          <xvg:option value="compass" label="Compass"/>
+          <xvg:option value="lace" label="Lace"/>
+          <xvg:option value="night" label="Night"/>
+          <xvg:option value="petals" label="Petals"/>
+          <xvg:option value="acanthus" label="Acanthus"/>
+          <xvg:option value="hearts" label="Hearts"/>
+          <xvg:option value="flourish" label="Flourish"/>
+          <xvg:option value="generated" label="Generated"/>
+        </xvg:param>
+        <xvg:param name="seed" type="int" default="1" min="0" max="9999" step="1" label="Seed"
+          desc="Chooses the parts of the generated design, and rearranges the brushwork and cracks of any design."/>
+        <xvg:param name="size" type="int" default="240" min="32" max="800" step="4" clamp="true" label="Size"
+          desc="Width of the tile, with its joint.  Scales the whole image."/>
+      </xvg:group>
+
+      <xvg:group label="Parts">
+        <xvg:param name="centre" default="design" label="Centre">
+          <xvg:option value="design" label="As Designed"/>
+          <xvg:option value="none" label="None"/>
+          <xvg:option value="rosette" label="Rosette"/>
+          <xvg:option value="cross" label="Cross"/>
+          <xvg:option value="daisy" label="Daisy"/>
+          <xvg:option value="compass" label="Compass"/>
+          <xvg:option value="snowflake" label="Snowflake"/>
+          <xvg:option value="tulips" label="Tulips"/>
+          <xvg:option value="acanthus" label="Acanthus"/>
+          <xvg:option value="hearts" label="Hearts"/>
+          <xvg:option value="lattice" label="Lattice"/>
+        </xvg:param>
+        <xvg:param name="frame" default="design" label="Frame">
+          <xvg:option value="design" label="As Designed"/>
+          <xvg:option value="none" label="None"/>
+          <xvg:option value="circle" label="Circle"/>
+          <xvg:option value="quatrefoil" label="Quatrefoil"/>
+          <xvg:option value="barbed" label="Barbed Quatrefoil"/>
+          <xvg:option value="scallop" label="Scallop"/>
+          <xvg:option value="ogee" label="Ogee"/>
+          <xvg:option value="square" label="Square"/>
+          <xvg:option value="diamond" label="Diamond"/>
+          <xvg:option value="star" label="Star"/>
+        </xvg:param>
+
+        <xvg:param name="scrolls" default="design" label="Scrolls"
+          desc="Scrolls between the centre and the frame, that curl inwards or outwards.">
+          <xvg:option value="design" label="As Designed"/>
+          <xvg:option value="none" label="None"/>
+          <xvg:option value="garland" label="Garland"/>
+          <xvg:option value="flourish" label="Flourish"/>
+        </xvg:param>
+
+        <xvg:param name="corners" default="design" label="Corners">
+          <xvg:option value="design" label="As Designed"/>
+          <xvg:option value="none" label="None"/>
+          <xvg:option value="arcs" label="Arcs"/>
+          <xvg:option value="lilies" label="Lilies"/>
+          <xvg:option value="fans" label="Fans"/>
+          <xvg:option value="leaves" label="Leaves"/>
+          <xvg:option value="curls" label="Curls"/>
+          <xvg:option value="rosettes" label="Rosettes"/>
+        </xvg:param>
+
+        <xvg:param name="sides" default="design" label="Sides"
+          desc="Ornaments at the middle of each side, where the frame leaves room for them.">
+          <xvg:option value="design" label="As Designed"/>
+          <xvg:option value="none" label="None"/>
+          <xvg:option value="drops" label="Drops"/>
+          <xvg:option value="lilies" label="Lilies"/>
+          <xvg:option value="dots" label="Dots"/>
+          <xvg:option value="arcs" label="Arcs"/>
+        </xvg:param>
+
+        <xvg:param name="border" default="design" label="Border">
+          <xvg:option value="design" label="As Designed"/>
+          <xvg:option value="none" label="None"/>
+          <xvg:option value="line" label="Line"/>
+          <xvg:option value="band" label="Band"/>
+          <xvg:option value="double" label="Double"/>
+        </xvg:param>
+
+        <xvg:param name="frameSize" type="number" default="1" min="0.5" max="1.25" step="0.05" clamp="true"
+          label="Frame Size"/>
+        <xvg:param name="lineWeight" type="number" default="1" min="0.25" max="2.5" step="0.05" clamp="true"
+          label="Line Weight" desc="Weight of the frame, border and scrolls."/>
+      </xvg:group>
+
+      <xvg:group label="Colours">
+        <xvg:param name="accent" type="colour" default="#1f4bb8" alpha="true" label="Cobalt"/>
+        <xvg:param name="secondary" type="colour" default="#7fb0e6" alpha="true" label="Second Colour"/>
+        <xvg:param name="tertiary" type="colour" default="#f2b632" alpha="true" label="Third Colour"/>
+        <xvg:param name="ground" type="colour" default="#f7f5ee" alpha="true" label="Glaze"/>
+        <xvg:param name="inside" default="design" label="Inside"
+          desc="Colour within the frame.">
+          <xvg:option value="design" label="As Designed"/>
+          <xvg:option value="ground" label="Glaze"/>
+          <xvg:option value="accent" label="Cobalt"/>
+          <xvg:option value="secondary" label="Second Colour"/>
+          <xvg:option value="tertiary" label="Third Colour"/>
+        </xvg:param>
+        <xvg:param name="outside" default="design" label="Outside"
+          desc="Colour around the frame.">
+          <xvg:option value="design" label="As Designed"/>
+          <xvg:option value="ground" label="Glaze"/>
+          <xvg:option value="accent" label="Cobalt"/>
+          <xvg:option value="secondary" label="Second Colour"/>
+          <xvg:option value="tertiary" label="Third Colour"/>
+        </xvg:param>
+        <xvg:param name="trim" default="design" label="Trim"
+          desc="Colour of the inner lines and small ornaments.">
+          <xvg:option value="design" label="As Designed"/>
+          <xvg:option value="none" label="None"/>
+          <xvg:option value="secondary" label="Second Colour"/>
+          <xvg:option value="tertiary" label="Third Colour"/>
+        </xvg:param>
+        <xvg:param name="linesOnly" type="bool" default="false" label="Lines Only"
+          desc="Paints every shape in cobalt on a transparent ground, without a finish."/>
+      </xvg:group>
+
+      <xvg:group label="Finish">
+        <xvg:param name="brushwork" type="number" default="0.5" min="0" max="1" step="0.05" clamp="true"
+          label="Brushwork"
+          desc="Unevenness of the paint, which thins to a wash and pools along the edges of shapes."/>
+        <xvg:param name="wobble" type="number" default="0.35" min="0" max="1" step="0.05" clamp="true" label="Wobble"
+          desc="Unsteadiness of the painter's hand."/>
+        <xvg:param name="glaze" type="number" default="0.5" min="0" max="1" step="0.05" clamp="true" label="Glaze"
+          desc="Shine and relief of the glaze, with light from the upper left."/>
+        <xvg:param name="crazing" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Crazing"
+          desc="Fine cracks that are stained with age."/>
+        <xvg:param name="jointWidth" type="number" default="2" min="0" max="40" step="0.25" clamp="true"
+          label="Joint Width"/>
+        <xvg:param name="jointColour" type="colour" default="#ffffff00" alpha="true" label="Joints"/>
+      </xvg:group>
+    </xvg:params>
+
+    <xvg:prolog><![CDATA[
+      declare namespace math = "http://www.w3.org/2005/xpath-functions/math";
+
+      (: Limits a coordinate to a thousandth of a unit, which also clears rounding errors :)
+
+      declare function local:tidy($n) { round($n * 1000) div 1000 };
+
+      declare function local:random($n) {
+        let $value := math:sin($n * 12.9898) * 43758.5453
+        return $value - floor($value)
+      };
+
+      (: The option that a part uses: the client's choice, a random one from $list, or that of the ready-made design :)
+
+      declare function local:pick($own, $slot, $list) {
+        if ($own != 'design') then $own
+        else if ($design = 'generated') then
+          subsequence($list, 1 + floor(local:random($seed * 3.17 + $slot * 7.77 + 1.3) * count($list)), 1)
+        else subsequence(tokenize($parts, ' '), $slot, 1)
+      };
+
+      (: The shapes are painted in codes that a filter exchanges for the real colours: red for the accent, green for the
+         secondary colour, blue for the tertiary colour, and black for bare glaze :)
+
+      declare function local:paint($colour) {
+        if ($colour = 'accent') then '#f00' else if ($colour = 'secondary') then '#0f0'
+        else if ($colour = 'tertiary') then '#00f' else '#000'
+      };
+
+      (: The colours of the main shapes and of the trimmings that show up on a given background :)
+
+      declare function local:ink($on) { if ($on = 'accent') then 'ground' else 'accent' };
+
+      declare function local:trim($on) {
+        if ($trimming = 'none') then local:ink($on) else if ($trimming != $on) then $trimming else 'ground'
+      };
+
+      (: Repeats a curve that runs from the axis to the diagonal all the way around the centre :)
+
+      declare function local:around($points) {
+        let $n := xs:integer(count($points) div 2),
+          $quarter := ($points,
+            for $i in 2 to $n
+            let $w := subsequence($points, ($n - $i) * 2 + 1, 2)
+            return ($w[2], $w[1]))
+        return concat('M', $points[1], ',', $points[2], string-join(
+          for $q in 1 to 4
+          let $cos := (1, 0, -1, 0)[$q], $sin := (0, 1, 0, -1)[$q]
+          return concat('C', string-join(
+            for $i in 2 to $n * 2 - 1
+            let $w := subsequence($quarter, $i * 2 - 1, 2)
+            return concat(local:tidy($w[1] * $cos - $w[2] * $sin), ',', local:tidy($w[1] * $sin + $w[2] * $cos)),
+            ' ')), ''), 'z')
+      };
+
+      declare function local:ring($x, $y, $r) {
+        let $d := local:tidy($r)
+        return concat('M', local:tidy($x - $r), ',', local:tidy($y), 'a', $d, ',', $d, ' 0 1,0 ', $d * 2, ',0a',
+          $d, ',', $d, ' 0 1,0 ', -$d * 2, ',0z')
+      };
+
+      (: A smooth curve through a list of points, after the first one :)
+
+      declare function local:smooth($p) {
+        let $n := xs:integer(count($p) div 2)
+        return string-join(
+          for $i in 1 to $n - 1
+          let $w := subsequence($p, max((1, $i - 1)) * 2 - 1, 8), $o := if ($i = 1) then 0 else 2,
+            $ax := $w[$o + 1], $ay := $w[$o + 2], $bx := $w[$o + 3], $by2 := $w[$o + 4],
+            $cx := if ($i = $n - 1) then $bx else $w[$o + 5], $cy := if ($i = $n - 1) then $by2 else $w[$o + 6]
+          return concat('C', local:tidy($ax + ($bx - $w[1]) div 6), ',', local:tidy($ay + ($by2 - $w[2]) div 6), ' ',
+            local:tidy($bx - ($cx - $ax) div 6), ',', local:tidy($by2 - ($cy - $ay) div 6), ' ',
+            local:tidy($bx), ',', local:tidy($by2)), '')
+      };
+
+      (: A scroll that starts at $sx,$sy in the direction $hx,$hy.  It joins a spiral at 60,0 that turns by $turn
+         degrees around 60,30, while its radius shrinks from 30 to 9, and it ends in a ball.  The three widths are those
+         at the start, the middle and the end. :)
+
+      declare function local:curl($sx, $sy, $hx, $hy, $turn, $w0, $w1, $w2) {
+        let $a := 6, $b := xs:integer(round($turn div 24)), $n := $a + $b, $pi := 3.14159265,
+          $sides :=
+            for $i in 0 to $n
+            let $t := if ($i lt $a) then $i div $a else ($i - $a) div $b, $s := 1 - $t,
+              $g := xvg:rad($turn * $t - 90), $cos := math:cos($g), $sin := math:sin($g),
+              $r := 30 * math:pow(0.3, $t),
+              $x := if ($i lt $a) then
+                  $s * $s * ($sx * $s + 3 * ($sx + $hx) * $t) + $t * $t * (105 * $s + 60 * $t)
+                else 60 + $r * $cos,
+              $y := if ($i lt $a) then $s * $s * ($sy * $s + 3 * ($sy + $hy) * $t) else 30 + $r * $sin,
+              $dx := if ($i lt $a) then $s * $s * $hx + 2 * $s * $t * (35 - $sx - $hx) + $t * $t * 25 else -$sin,
+              $dy := if ($i lt $a) then $s * $s * $hy - 2 * $s * $t * ($sy + $hy) else $cos,
+              $f := $i div $n, $blend := (1 - math:cos($f * 2 * $pi)) * 0.5,
+              $w := (if ($f lt 0.5) then xvg:lerp($w0, $w1, $blend) else xvg:lerp($w2, $w1, $blend))
+                * 0.5 div math:sqrt($dx * $dx + $dy * $dy)
+            return ($x - $dy * $w, $y + $dx * $w, $x + $dy * $w, $y - $dx * $w),
+          $out := for $i in 0 to $n return subsequence($sides, $i * 4 + 1, 2),
+          $back := for $i in 0 to $n return subsequence($sides, ($n - $i) * 4 + 3, 2),
+          $end := xvg:rad($turn - 90)
+        return concat('M', local:tidy($out[1]), ',', local:tidy($out[2]), local:smooth($out),
+          'L', local:tidy($back[1]), ',', local:tidy($back[2]), local:smooth($back), 'z',
+          local:ring(60 + 9 * math:cos($end), 30 + 9 * math:sin($end), $w2 * 1.15))
+      };
+
+      (: Fixed outlines, each 100 units long and symmetric about the horizontal axis. :)
+
+      declare function local:motifPath($name) {
+        if ($name = 'leaf') then 'M0,0C22,19 62,24 100,0C62,-24 22,-19 0,0z'
+        else if ($name = 'slim') then 'M0,0C25,11 65,13 100,0C65,-13 25,-11 0,0z'
+        else if ($name = 'drop') then
+          concat('M0,0C26,3 48,21 74,21 90,21 100,12 100,0',
+            'C100,-12 90,-21 74,-21 48,-21 26,-3 0,0z')
+        else if ($name = 'petal') then
+          concat('M0,0C14,14 36,31 66,31 88,31 100,17 100,0',
+            'C100,-17 88,-31 66,-31 36,-31 14,-14 0,0z')
+        else if ($name = 'arm') then
+          concat('M0,0C28,5 52,16 60,40 61,32 65,26 72,22 82,17 92,9 100,0',
+            'C92,-9 82,-17 72,-22 65,-26 61,-32 60,-40 52,-16 28,-5 0,0z')
+        else if ($name = 'lily') then
+          concat('M0,0C4,12 14,18 24,16 34,14 38,8 43,8 50,20 52,34 42,46 62,47 73,34 70,18 82,18 92,8 100,0',
+            'C92,-8 82,-18 70,-18 73,-34 62,-47 42,-46 52,-34 50,-20 43,-8 38,-8 34,-14 24,-16 14,-18 4,-12 0,0z')
+        else if ($name = 'acanthus') then
+          concat('M0,0C10,8 16,18 12,30 26,31 32,25 34,18 42,26 43,37 37,47 ',
+            '53,45 61,35 60,22 66,26 69,31 68,38 82,29 92,14 100,0',
+            'C92,-14 82,-29 68,-38 69,-31 66,-26 60,-22 61,-35 53,-45 37,-47 ',
+            '43,-37 42,-26 34,-18 32,-25 26,-31 12,-30 16,-18 10,-8 0,0z')
+        else if ($name = 'ray') then 'M0,0C7,6 14,12 22,18 48,12 74,6 100,0C74,-6 48,-12 22,-18 14,-12 7,-6 0,0z'
+        else 'M0,0C28,27.6 72,27.6 100,0C72,-27.6 28,-27.6 0,0z'
+      };
+
+      (: Places a motif that points away from $x,$y at an angle.  $start is the distance to its base, and $width is the
+         length that would give its width in proportion. :)
+
+      declare function local:motif($name, $x, $y, $angle, $start, $length, $width, $colour) {
+        if ($length > 1) then
+          <path d="{local:motifPath($name)}" fill="{local:paint($colour)}"
+            transform="translate({local:tidy($x)} {local:tidy($y)}) rotate({$angle}) translate({local:tidy($start)
+            } 0) scale({local:tidy($length * 0.01)} {local:tidy($width * 0.01)})"/>
+        else ()
+      };
+
+      (: Places the start of a scroll on the diagonal, at a distance from the centre.  A negative $flip turns the scroll
+         inwards. :)
+
+      declare function local:scroll($n, $distance, $scale, $flip, $colour) {
+        let $p := local:tidy($distance * 0.70711), $from := ('translate(-1.5 0) rotate(35) translate(0 -18)',
+          'translate(-24 -95)', 'translate(-1.5 0)')[$n],
+          $bold := xvg:clamp($lineWeight, 0.5, 1.6),
+          $path := if ($n = 1) then local:curl(0, 18, 18, -12.6, 400, 5 * $bold, 12 * $bold, 7 * $bold)
+            else if ($n = 2) then local:curl(24, 95, 0, -50, 390, 4 * $bold, 13 * $bold, 8 * $bold)
+            else local:curl(0, 26, 22, 0, 380, 5 * $bold, 14 * $bold, 8 * $bold)
+        return <path d="{$path}" fill="{local:paint($colour)}"
+          transform="translate({$p} {$p}) rotate(-45) scale({local:tidy($scale)} {
+          local:tidy($scale * $flip)}) {$from}"/>
+      };
+
+      declare function local:dot($distance, $angle, $r, $colour) {
+        <circle cx="{local:tidy($distance * math:cos(xvg:rad($angle)))}"
+          cy="{local:tidy($distance * math:sin(xvg:rad($angle)))}" r="{local:tidy($r)}" fill="{local:paint($colour)}"/>
+      };
+    ]]></xvg:prolog>
+
+    <!-- The size of a hundredth of half the tile, the joint, the part of the neighbouring tiles that the filter needs,
+         and the radius of the rounded edges.  The tile measures a whole number of units so that it stays sharp. -->
+
+    <xvg:let name="tile" expr="240"/>
+    <xvg:let name="unit" expr="$tile div 200"/>
+    <xvg:let name="joint" expr="min(($jointWidth, $tile * 0.1))"/>
+    <xvg:let name="margin" expr="max((16, ceiling($tile * 0.06)))"/>
+    <xvg:let name="whole" expr="$tile + 2 * $margin"/>
+    <xvg:let name="round" expr="$tile * 0.02"/>
+    <xvg:let name="plain" expr="max(($brushwork, $wobble, $glaze, $crazing)) = 0"/>
+
+    <!-- The parts of each design: the centre, frame, scrolls, corners, sides and border, the colours inside and outside
+         the frame, and that of the trimmings -->
+
+    <xvg:let name="parts" expr="
+      if ($design = 'medallion') then 'daisy quatrefoil none lilies none line ground ground secondary'
+      else if ($design = 'diamond') then 'cross diamond none curls none none ground ground tertiary'
+      else if ($design = 'star') then 'rosette star none fans none line ground tertiary tertiary'
+      else if ($design = 'lantern') then 'tulips ogee none leaves none none accent ground tertiary'
+      else if ($design = 'compass') then 'compass circle none arcs drops band ground secondary tertiary'
+      else if ($design = 'lace') then 'snowflake barbed none curls dots line ground ground secondary'
+      else if ($design = 'night') then 'cross scallop garland fans none none ground accent secondary'
+      else if ($design = 'petals') then 'lattice none none none none none ground accent tertiary'
+      else if ($design = 'acanthus') then 'acanthus none none rosettes lilies none ground ground tertiary'
+      else if ($design = 'hearts') then 'hearts quatrefoil none leaves drops double secondary ground tertiary'
+      else if ($design = 'flourish') then 'rosette circle flourish curls none double accent ground secondary'
+      else 'rosette none garland arcs none band ground ground tertiary'"/>
+    <xvg:let name="middle" expr="
+      local:pick($centre, 1, ('rosette', 'cross', 'daisy', 'compass', 'snowflake', 'tulips', 'acanthus', 'hearts'))"/>
+    <xvg:let name="outline" expr="
+      local:pick($frame, 2,
+        ('circle', 'quatrefoil', 'barbed', 'scallop', 'ogee', 'square', 'diamond', 'star', 'none'))"/>
+    <xvg:let name="scrolled" expr="local:pick($scrolls, 3, ('none', 'none', 'garland', 'flourish'))"/>
+    <xvg:let name="corner" expr="
+      local:pick($corners, 4, ('arcs', 'lilies', 'fans', 'leaves', 'curls', 'rosettes'))"/>
+    <xvg:let name="side" expr="local:pick($sides, 5, ('none', 'drops', 'lilies', 'dots', 'arcs'))"/>
+    <xvg:let name="rim" expr="local:pick($border, 6, ('none', 'line', 'band', 'double'))"/>
+    <xvg:let name="field" expr="
+      local:pick($inside, 7, ('ground', 'ground', 'ground', 'accent', 'secondary', 'tertiary'))"/>
+    <xvg:let name="surround" expr="local:pick($outside, 8, ('ground', 'ground', 'accent', 'secondary', 'tertiary'))"/>
+    <xvg:let name="trimming" expr="local:pick($trim, 9, ('secondary', 'tertiary', 'none'))"/>
+
+    <!-- The design is drawn around 0,0 with the sides of the tile at a distance of 100.  First are the inner edge of
+         the border and the lines of the frame. -->
+
+    <xvg:let name="edge" expr="if ($rim = 'none') then 98.5 else if ($rim = 'line') then 92 - $lineWeight * 2.2
+      else if ($rim = 'band') then 97 - $lineWeight * 6 else 92 - $lineWeight * 7"/>
+    <xvg:let name="framed" expr="$outline != 'none'"/>
+    <xvg:let name="trimLine" expr="if ($trimming = 'none') then 0 else $lineWeight * 3.4"/>
+    <xvg:let name="lines" expr="$lineWeight * 3.2 + $trimLine"/>
+
+    <!-- For each frame, its size, the length of its diagonals relative to its axes, how far its points stick out, and
+         the share of it that is clear for scrolls -->
+
+    <xvg:let name="measures" expr="
+      if ($outline = 'circle') then '0.8 1 1 0.94' else if ($outline = 'quatrefoil') then '0.84 0.767 1 0.94'
+      else if ($outline = 'barbed') then '0.86 0.99 1 0.94' else if ($outline = 'scallop') then '0.84 1 1 0.88'
+      else if ($outline = 'ogee') then '0.94 0.86 1 0.94' else if ($outline = 'square') then '0.74 1.4142 1 0.94'
+      else if ($outline = 'diamond') then '0.97 0.7071 1.4142 0.94'
+      else if ($outline = 'star') then '0.94 0.9 1.4142 0.8' else '1 1 1 0.98'"/>
+    <xvg:let name="mitre" expr="number(tokenize($measures, ' ')[3])"/>
+    <xvg:let name="reach" expr="if (not($framed)) then $edge - 2 else
+      xvg:clamp(number(tokenize($measures, ' ')[1]) * $frameSize * $edge, 20, $edge) - $lines * $mitre"/>
+    <xvg:let name="deep" expr="
+      if (not($framed) and $corner = 'none') then $edge * 1.4142 else $reach * number(tokenize($measures, ' ')[2])"/>
+
+    <!-- The room for scrolls, the length of the centre along the axes and the diagonals, and the room that is left at
+         the corners and the sides -->
+
+    <xvg:let name="room" expr="min(($reach, $deep)) * number(tokenize($measures, ' ')[4])"/>
+    <xvg:let name="a" expr="if ($scrolled = 'garland') then $room * 0.54 else if ($scrolled = 'flourish') then
+      $room * 0.5 else $reach * 0.9"/>
+    <xvg:let name="d" expr="if ($scrolled = 'garland') then $room * 0.8 else if ($scrolled = 'flourish') then
+      $room * 0.44 else if ($middle = 'lattice' and not($framed)) then 141.4214 else $deep * 0.9"/>
+    <xvg:let name="outerDeep" expr="if ($framed) then $deep + $lines else $deep"/>
+    <xvg:let name="cornerGap" expr="$edge * 1.4142 - $outerDeep"/>
+    <xvg:let name="sideGap" expr="$edge - $reach - (if ($framed) then $lines * $mitre else 0)"/>
+
+    <!-- The outline of the frame.  Overlapping shapes all run the same way round, so that they fill as one. -->
+
+    <xvg:let name="framePath" expr="
+      let $r := $reach
+      return if ($outline = 'circle') then local:ring(0, 0, $r)
+        else if ($outline = 'square') then concat('M', $r, ',', $r, 'V', -$r, 'H', -$r, 'V', $r, 'z')
+        else if ($outline = 'diamond') then concat('M', $r, ',0L0,', -$r, 'L', -$r, ',0L0,', $r, 'z')
+        else if ($outline = 'star') then
+          let $h := $r * 0.70711
+          return concat('M', $r, ',0L0,', -$r, 'L', -$r, ',0L0,', $r, 'zM', $h, ',', $h, 'V', -$h,
+            'H', -$h, 'V', $h, 'z')
+        else if ($outline = 'quatrefoil') then string-join(
+          for $q in 1 to 4
+          return local:ring((1, 0, -1, 0)[$q] * $r * 0.45, (0, 1, 0, -1)[$q] * $r * 0.45, $r * 0.55), '')
+        else if ($outline = 'barbed') then
+          let $h := $r * 0.7
+          return concat('M', $h, ',', $h, 'V', -$h, 'H', -$h, 'V', $h, 'z', string-join(
+            for $q in 1 to 4
+            return local:ring((1, 0, -1, 0)[$q] * $r * 0.55, (0, 1, 0, -1)[$q] * $r * 0.55, $r * 0.45), ''))
+        else if ($outline = 'scallop') then concat(local:ring(0, 0, $r * 0.8), string-join(
+          for $q in 0 to 7
+          let $angle := xvg:rad($q * 45)
+          return local:ring(math:cos($angle) * $r * 0.69, math:sin($angle) * $r * 0.69, $r * 0.31), ''))
+        else if ($outline = 'ogee') then local:around((
+          for $n in (1, 0, 0.93, 0.03, 0.86, 0.08, 0.84, 0.2, 0.88, 0.36, 0.76, 0.46, 0.608, 0.608) return $n * $r))
+        else ''"/>
+
+    <!-- The face of a tile without a finish, and its joint, which reaches a little way beneath the face.  The filter
+         shapes the others. -->
+
+    <xvg:let name="facePath" expr="
+      let $a := $joint * 0.5, $r := if ($joint = 0) then 0 else local:tidy($round),
+        $l := local:tidy($tile - $joint - 2 * $r), $arc := concat('a', $r, ',', $r, ' 0 0,1 ')
+      return if ($joint = 0) then concat('M0,0H', $tile, 'V', $tile, 'H0z') else
+        concat('M', $a + $r, ',', $a, 'h', $l, $arc, $r, ',', $r, 'v', $l, $arc, -$r, ',', $r, 'h', -$l, $arc, -$r, ',',
+          -$r, 'v', -$l, $arc, $r, ',', -$r, 'z')"/>
+    <xvg:let name="jointPath" expr="if ($joint = 0) then '' else
+      let $a := $joint * 0.5 + 0.5, $r := local:tidy($round), $l := local:tidy($tile - $joint - 1 - 2 * $round),
+        $arc := concat('a', $r, ',', $r, ' 0 0,1 ')
+      return concat('M0,0H', $tile, 'V', $tile, 'H0zM', $a + $r, ',', $a, 'h', $l, $arc, $r, ',', $r, 'v', $l, $arc,
+        -$r, ',', $r, 'h', -$l, $arc, -$r, ',', -$r, 'v', -$l, $arc, $r, ',', -$r, 'z')"/>
+
+    <!-- Only one eighth of the tile has to be complete, from the axis on the right to the diagonal below it, because
+         feSymmetry repeats it everywhere else.  Motifs that lie on one of those two lines are drawn whole.  These are
+         the shapes outside the frame. -->
+
+    <xvg:query><![CDATA[
+      <g id="culturalAzulejo-outside">
+        {
+          let $ink := local:ink($surround), $trim := local:trim($surround), $e := $edge, $g := $cornerGap,
+            $c := $e - (if ($rim = 'line' or $rim = 'double') then 4 else 1)
+          return (
+            <rect x="-150" y="-150" width="300" height="300" fill="{local:paint($surround)}"/>,
+
+            if ($corner = 'arcs') then
+              let $r := min(($g * 0.85, 46))
+              return (
+                <circle cx="{$e}" cy="{$e}" r="{$r}" fill="none" stroke="{local:paint($ink)}"
+                  stroke-width="{$lineWeight * 3.2}"/>,
+                <circle cx="{$e}" cy="{$e}" r="{$r * 0.55}" fill="{local:paint($trim)}"/>)
+            else if ($corner = 'lilies') then (
+              local:motif('lily', 0, 0, 45, $outerDeep + $g * 0.06, $g * 0.86, $g * 0.72, $ink),
+              local:motif('slim', 0, 0, 45, $outerDeep + $g * 0.66, $g * 0.2, $g * 0.3, $trim))
+            else if ($corner = 'leaves') then (
+              local:motif('acanthus', 0, 0, 45, $outerDeep + $g * 0.07, $g * 0.82, $g * 0.76, $ink),
+              local:motif('slim', 0, 0, 45, $outerDeep + $g * 0.18, $g * 0.52, $g * 0.4, $trim))
+            else if ($corner = 'fans') then (
+              local:motif('drop', $c, $c, 225, $g * 0.14, $g * 0.68, $g * 0.55, $ink),
+              local:motif('drop', $c, $c, 257, $g * 0.14, $g * 0.56, $g * 0.45, $ink))
+            else if ($corner = 'curls') then (
+              local:scroll(3, $outerDeep + $g * 0.12, $g * 0.0052, 1, $ink),
+              local:motif('drop', $c, $c, 225, $g * 0.12, $g * 0.5, $g * 0.42, $trim))
+            else if ($corner = 'rosettes') then
+              let $r := min(($g * 0.95, 48))
+              return (
+                local:motif('drop', 100, 100, 225, $r * 0.18, $r * 0.8, $r * 0.75, $ink),
+                local:motif('drop', 100, 100, 270, $r * 0.18, $r * 0.8, $r * 0.75, $ink),
+                <circle cx="100" cy="100" r="{$r * 0.2}" fill="{local:paint($trim)}"/>)
+            else (),
+
+            if ($sideGap lt 7) then ()
+            else if ($side = 'drops') then
+              local:motif('drop', $e, 0, 180, $sideGap * 0.1, $sideGap * 0.8, max(($sideGap * 0.75, 14)), $trim)
+            else if ($side = 'lilies') then
+              local:motif('lily', $e, 0, 180, $sideGap * 0.05, $sideGap * 0.85, $sideGap * 0.8, $ink)
+            else if ($side = 'dots') then local:dot($e - $sideGap * 0.5, 0, min(($sideGap * 0.2, 4)), $ink)
+            else if ($side = 'arcs') then
+              <circle cx="{$e}" cy="0" r="{$sideGap * 0.75}" fill="{local:paint($trim)}" stroke="{local:paint($ink)}"
+                stroke-width="{$lineWeight * 2}"/>
+            else (),
+
+            if ($rim = 'band' or $rim = 'double') then
+              let $b := if ($rim = 'band') then $e else $e + 5
+              return <path d="M-150,-150H150V150H-150zM{$b},{$b}V{-$b}H{-$b}V{$b}z" fill="{local:paint($ink)}"/>
+            else (),
+            if ($rim = 'line' or $rim = 'double') then
+              <rect x="{-$e}" y="{-$e}" width="{$e * 2}" height="{$e * 2}" fill="none" stroke="{local:paint($trim)}"
+                stroke-width="{$lineWeight * (if ($rim = 'line') then 2.2 else 2)}"/>
+            else ())
+        }</g>
+    ]]></xvg:query>
+
+    <!-- The lines of the frame are strokes that lie beneath its fill, so only their outer halves show -->
+
+    <xvg:query><![CDATA[
+      <g id="culturalAzulejo-frame" stroke-linejoin="miter" stroke-miterlimit="8">
+        {
+          if ($framed) then (
+            <path d="{$framePath}" fill="none" stroke="{local:paint(local:ink($surround))}"
+              stroke-width="{2 * $lines}"/>,
+            if ($trimLine > 0) then
+              <path d="{$framePath}" fill="none" stroke="{local:paint(local:trim($field))}"
+                stroke-width="{2 * $trimLine}"/>
+            else (),
+            <path d="{$framePath}" fill="{local:paint($field)}"/>)
+          else ()
+        }</g>
+    ]]></xvg:query>
+
+    <!-- The scrolls and the centre -->
+
+    <xvg:query><![CDATA[
+      <g id="culturalAzulejo-inside">
+        {
+          let $on := if ($framed) then $field else $surround, $ink := local:ink($on), $trim := local:trim($on),
+            $m := min(($a, $d))
+          return (
+            if ($scrolled = 'garland') then (
+              local:scroll(1, $room, $room * 0.0069, -1, $ink),
+              local:dot($room * 0.97, 0, $room * 0.035, $trim))
+            else if ($scrolled = 'flourish') then (
+              local:scroll(2, $room * 0.28284, $room * 0.0069, -1, $ink),
+              local:motif('drop', 0, 0, 0, $room * 0.52, $room * 0.4, $room * 0.26, $trim))
+            else (),
+
+            if ($middle = 'rosette') then (
+              local:motif('leaf', 0, 0, 45, $d * 0.12, $d * 0.84, $d * 0.9, $ink),
+              local:motif('slim', 0, 0, 45, $d * 0.24, $d * 0.5, $d * 0.3, $trim),
+              local:motif('arm', 0, 0, 0, $a * 0.3, $a * 0.7, $a * 0.62, $ink),
+              local:dot($a * 0.2, 0, $a * 0.045, $ink),
+              local:dot(0, 0, $a * 0.06, $trim))
+            else if ($middle = 'cross') then (
+              local:motif('drop', 0, 0, 45, $d * 0.3, $d * 0.6, $d * 0.55, $trim),
+              local:motif('arm', 0, 0, 0, $a * 0.05, $a * 0.95, $a * 0.95, $ink),
+              local:dot(0, 0, $a * 0.12, $trim),
+              local:dot(0, 0, $a * 0.06, $on))
+            else if ($middle = 'daisy') then (
+              local:motif('drop', 0, 0, 0, $m * 0.2, $m * 0.76, $m * 0.9, $ink),
+              local:motif('drop', 0, 0, 45, $m * 0.2, $m * 0.76, $m * 0.9, $ink),
+              local:motif('slim', 0, 0, 22.5, $m * 0.4, $m * 0.45, $m * 0.4, $trim),
+              local:dot(0, 0, $m * 0.16, if ($on = 'tertiary') then 'ground' else 'tertiary'))
+            else if ($middle = 'compass') then (
+              local:motif('ray', 0, 0, 45, 0, $d * 0.82, $d * 0.95, $trim),
+              local:motif('ray', 0, 0, 0, 0, $a, $a * 1.1, $on),
+              local:motif('ray', 0, 0, 0, 0, $a * 0.94, $a * 0.9, $ink),
+              local:dot($m * 0.8, 22.5, $m * 0.045, $ink),
+              local:dot(0, 0, $m * 0.2, $on),
+              local:dot(0, 0, $m * 0.13, $trim))
+            else if ($middle = 'snowflake') then (
+              local:motif('slim', 0, 0, 0, 0, $a * 0.8, $a * 0.32, $ink),
+              local:motif('slim', 0, 0, 45, 0, $d * 0.75, $d * 0.32, $ink),
+              local:motif('leaf', $a * 0.28, 0, 42, 0, $a * 0.3, $a * 0.3, $ink),
+              local:motif('leaf', $a * 0.46, 0, 40, 0, $a * 0.25, $a * 0.26, $ink),
+              local:motif('leaf', $d * 0.34, $d * 0.34, 8, 0, $d * 0.26, $d * 0.28, $ink),
+              local:motif('lily', 0, 0, 0, $a * 0.66, $a * 0.34, $a * 0.3, $ink),
+              local:motif('drop', 0, 0, 45, $d * 0.68, $d * 0.28, $d * 0.4, $trim),
+              local:dot(0, 0, $a * 0.08, $trim))
+            else if ($middle = 'tulips') then (
+              local:motif('leaf', 0, 0, 0, $a * 0.1, $a * 0.72, $a * 0.62, $trim),
+              local:motif('lily', 0, 0, 45, $d * 0.1, $d * 0.88, $d * 0.7, $ink),
+              local:motif('drop', 0, 0, 45, $d * 0.13, $d * 0.22, $d * 0.3, $trim),
+              local:dot($a * 0.9, 0, $a * 0.04, $ink),
+              local:dot(0, 0, $a * 0.07, $ink))
+            else if ($middle = 'acanthus') then (
+              local:motif('leaf', 0, 0, 45, $d * 0.2, $d * 0.7, $d * 0.7, $trim),
+              local:motif('acanthus', 0, 0, 0, $a * 0.04, $a * 0.96, $a * 0.9, $ink),
+              local:motif('slim', 0, 0, 0, $a * 0.18, $a * 0.62, $a * 0.36, $on),
+              local:dot(0, 0, $a * 0.1, $trim))
+            else if ($middle = 'hearts') then (
+              local:motif('petal', 0, 0, 45, 0, $d * 0.96, $d, $ink),
+              local:motif('petal', 0, 0, 45, $d * 0.16, $d * 0.7, $d * 0.7, $on),
+              local:motif('drop', 0, 0, 45, $d * 0.3, $d * 0.46, $d * 0.6, $trim),
+              local:motif('drop', 0, 0, 0, $a * 0.3, $a * 0.62, $a * 0.6, $ink),
+              local:dot(0, 0, $a * 0.08, $on))
+            else if ($middle = 'lattice') then (
+              local:motif('lens', 0, 0, 45, 0, $d, $d, $ink),
+              local:motif('lens', 0, 0, 45, $d * 0.09, $d * 0.82, $d * 0.7, $trim))
+            else ())
+        }</g>
+    ]]></xvg:query>
+
+    <g id="culturalAzulejo-art" transform="translate({$tile div 2} {$tile div 2}) scale({$tile div 200})">
+      <use href="#culturalAzulejo-outside"/><use href="#culturalAzulejo-frame"/><use href="#culturalAzulejo-inside"/>
+    </g>
+
+    <clipPath id="culturalAzulejoFace">
+      <path d="{$facePath}"/>
+    </clipPath>
+
+    <filter id="culturalAzulejoFlat" filterUnits="userSpaceOnUse" x="0" y="0" width="{$tile}" height="{$tile}"
+      color-interpolation-filters="sRGB">
+      <xvg:feSymmetry in="SourceGraphic" shape="square" cellWidth="{$tile}" originX="{$tile div 2}"
+        originY="{$tile div 2}" sourceCX="{$tile * 0.5 + $tile div 3}" sourceCY="{$tile * 0.5 + $tile div 6}"
+        result="folded"/>
+      <feColorMatrix in="folded" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  1 0 0 0 0" result="aA"/>
+      <feColorMatrix in="folded" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 1 0 0 0" result="sA"/>
+      <feColorMatrix in="folded" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 1 0 0" result="tA"/>
+      <feColorMatrix in="folded" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  -1 -1 -1 0 1" result="gA"/>
+      <feFlood flood-color="{$accent}"/>
+      <feComposite operator="in" in2="aA" result="a"/>
+      <feFlood flood-color="{$secondary}"/>
+      <feComposite operator="in" in2="sA" result="s"/>
+      <feFlood flood-color="{$tertiary}"/>
+      <feComposite operator="in" in2="tA" result="t"/>
+      <feFlood flood-color="{$ground}"/>
+      <feComposite operator="in" in2="gA" result="g"/>
+      <feComposite in="a" in2="s" operator="arithmetic" k2="1" k3="1" result="as"/>
+      <feComposite in="t" in2="g" operator="arithmetic" k2="1" k3="1" result="tg"/>
+      <feComposite in="as" in2="tg" operator="arithmetic" k2="1" k3="1"/>
+    </filter>
+
+    <!-- For linesOnly, everything that isn't bare ground is painted in the accent colour -->
+
+    <filter id="culturalAzulejoLines" filterUnits="userSpaceOnUse" x="0" y="0" width="{$tile}" height="{$tile}"
+      color-interpolation-filters="sRGB">
+      <xvg:feSymmetry in="SourceGraphic" shape="square" cellWidth="{$tile}" originX="{$tile div 2}"
+        originY="{$tile div 2}" sourceCX="{$tile * 0.5 + $tile div 3}" sourceCY="{$tile * 0.5 + $tile div 6}"/>
+      <feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  1 1 1 0 0" result="shapes"/>
+      <feFlood flood-color="{$accent}"/>
+      <feComposite operator="in" in2="shapes"/>
+    </filter>
+
+    <filter id="culturalAzulejoGlazed" filterUnits="userSpaceOnUse" x="{-$margin}" y="{-$margin}"
+      width="{$whole}" height="{$whole}"
+      color-interpolation-filters="sRGB">
+      <xvg:feSymmetry in="SourceGraphic" shape="square" cellWidth="{$tile}" originX="{$margin + $tile div 2}"
+        originY="{$margin + $tile div 2}" sourceCX="{$tile * 0.5 + $tile div 3}"
+        sourceCY="{$tile * 0.5 + $tile div 6}" result="folded"/>
+
+      <!-- An unsteady hand.  All of the noise repeats with the tile, but it isn't mirrored with the design. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{9 div $tile}" period="9" numOctaves="2"
+        seed="{$seed + 5}" result="shake"/>
+      <feDisplacementMap in="folded" in2="shake" scale="{$wobble * 9 * $unit}" xChannelSelector="R" yChannelSelector="G"
+        result="shaken"/>
+      <feGaussianBlur in="shaken" stdDeviation="{$brushwork * 0.45 * $unit}" result="brushed"/>
+
+      <!-- The four paints, in the shares that the drawing gives them -->
+
+      <feColorMatrix in="brushed" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  1 0 0 0 0" result="aA"/>
+      <feColorMatrix in="brushed" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 1 0 0 0" result="sA"/>
+      <feColorMatrix in="brushed" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 1 0 0" result="tA"/>
+      <feColorMatrix in="brushed" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  -1 -1 -1 0 1" result="gA"/>
+      <feFlood flood-color="{$accent}"/>
+      <feComposite operator="in" in2="aA" result="a"/>
+      <feFlood flood-color="{$secondary}"/>
+      <feComposite operator="in" in2="sA" result="s"/>
+      <feFlood flood-color="{$tertiary}"/>
+      <feComposite operator="in" in2="tA" result="t"/>
+      <feFlood flood-color="{$ground}"/>
+      <feComposite operator="in" in2="gA" result="g"/>
+      <feComposite in="a" in2="s" operator="arithmetic" k2="1" k3="1" result="as"/>
+      <feComposite in="t" in2="g" operator="arithmetic" k2="1" k3="1" result="tg"/>
+      <feComposite in="as" in2="tg" operator="arithmetic" k2="1" k3="1" result="flat"/>
+
+      <!-- Paint pools along the edges of a shape and thins towards its middle -->
+
+      <xvg:feMath in="gA" channel="A" operator="multiply" valueB="-1" result="bare"/>
+      <xvg:feMath in="bare" operator="add" valueB="1" result="cover"/>
+      <feGaussianBlur in="cover" stdDeviation="{3.2 * $unit}" xvg:outputMode="height" result="near"/>
+      <xvg:feMath in="cover" operator="subtract" in2="near" result="pool0"/>
+      <xvg:feMath in="pool0" operator="max" valueB="0" result="pool"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{7 div $tile} {11 div $tile}" period="7 11"
+        numOctaves="4" persistence="0.6" seed="{$seed + 11}" outputMode="height" result="wash0"/>
+      <xvg:feMath in="wash0" operator="subtract" valueB="0.5" result="wash1"/>
+      <xvg:feMath in="wash1" operator="multiply" valueB="{$brushwork * 1.7}" result="wash"/>
+      <xvg:feMath in="pool" operator="multiply" valueB="{$brushwork * 1.5}" result="pool1"/>
+      <xvg:feMath in="pool1" operator="add" in2="wash" result="thick0"/>
+      <xvg:feMath in="thick0" operator="subtract" valueB="{$brushwork * 0.16}" result="thick1"/>
+      <xvg:feMath in="thick1" operator="multiply" in2="cover" result="thick"/>
+      <xvg:feMath in="thick" operator="clamp" valueB="0" valueC="1" result="dark"/>
+      <xvg:feMath in="thick" operator="multiply" valueB="-1" result="thin0"/>
+      <xvg:feMath in="thin0" operator="clamp" valueB="0" valueC="0.6" result="thin"/>
+      <feBlend in="flat" in2="flat" mode="multiply" result="deep"/>
+      <xvg:feMath in="flat" operator="lerp" in2="deep" in3="dark" outputMode="image" result="deeper"/>
+      <feFlood flood-color="{$ground}" result="bareGround"/>
+      <xvg:feGradientMap in="thin" result="thinMask">
+        <stop offset="0" stop-color="#fff" stop-opacity="0"/>
+        <stop offset="1" stop-color="#fff"/>
+      </xvg:feGradientMap>
+      <feComposite in="deeper" in2="thinMask" operator="out" result="kept"/>
+      <feComposite in="bareGround" in2="thinMask" operator="in" result="shown"/>
+      <feComposite in="kept" in2="shown" operator="arithmetic" k2="1" k3="1" result="washed"/>
+
+      <!-- Fine cracks in the glaze, stained with age -->
+
+      <xvg:query><![CDATA[
+        if ($crazing = 0) then () else (
+          <xvg:feCellular mode="edge" cellSize="{$tile div 13}" period="13" seed="{$seed + 23}" outputMode="height"
+            result="cells"/>,
+          <xvg:feMath in="cells" operator="smoothstep" valueB="0" valueC="0.05" result="whole0"/>,
+          <xvg:feMath in="whole0" operator="multiply" valueB="-1" result="whole1"/>,
+          <xvg:feMath in="whole1" operator="add" valueB="1" outputMode="image" result="straight"/>,
+          <feDisplacementMap in="straight" in2="shake" scale="{16 * $unit}" xChannelSelector="R" yChannelSelector="G"
+            result="bent"/>,
+          <xvg:feMath in="wash0" operator="smoothstep" valueB="0.35" valueC="0.6" result="crack1"/>,
+          <xvg:feMath in="bent" channel="R" operator="multiply" in2="crack1" result="crack2"/>,
+          <xvg:feMath in="crack2" operator="multiply" valueB="{$crazing * 0.7}" result="crack"/>,
+          <feFlood flood-color="#6b5236" result="stain"/>,
+          <xvg:feMath in="washed" operator="lerp" in2="stain" in3="crack" outputMode="image" result="painted"/>)
+      ]]></xvg:query>
+
+      <!-- Distance from the edge of the tile, up to the width of its rounded edge -->
+
+      <xvg:feMath operator="position" outputMode="vector" result="p0"/>
+      <xvg:feMath in="p0" operator="subtract" valueB="0.5" outputMode="vector" result="p1"/>
+      <xvg:feMath in="p1" operator="multiply" valueB="{$whole}" outputMode="vector" result="p2"/>
+      <xvg:feMath in="p2" operator="abs" outputMode="vector" result="p3"/>
+      <xvg:feMath in="p3" operator="subtract" valueB="{$tile * 0.5}" outputMode="vector" result="p4"/>
+      <xvg:feMath in="p4" operator="abs" outputMode="vector" result="p5"/>
+      <xvg:feMath in="p5" operator="multiply" valueB="-1" outputMode="vector" result="p6"/>
+      <xvg:feMath in="p6" operator="add" valueB="{$joint * 0.5 + $round}" outputMode="vector" result="p7"/>
+      <xvg:feMath in="p7" operator="max" valueB="0" outputMode="vector" result="p8"/>
+      <xvg:feMath in="p8" operator="length" result="out"/>
+      <xvg:feMath in="out" operator="divide" valueB="{$round}" result="fall0"/>
+      <xvg:feMath in="fall0" operator="min" valueB="1" result="fall1"/>
+      <xvg:feMath in="fall1" operator="multiply" in2="fall1" result="fall2"/>
+      <xvg:feMath in="fall2" operator="multiply" in2="fall1" result="fall"/>
+
+      <!-- The relief of the rounded edges, a gentle ripple and the body of the paint -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{5 div $tile}" period="5" numOctaves="2" persistence="0.35"
+        seed="{$seed + 17}" outputMode="height" result="ripple"/>
+      <feGaussianBlur in="cover" stdDeviation="{0.9 * $unit}" xvg:outputMode="height" result="body"/>
+      <xvg:feMath in="fall" operator="multiply" valueB="{-1.4 * $unit}" result="h0"/>
+      <xvg:feMath in="ripple" operator="multiply" valueB="{2.6 * $unit}" result="h1"/>
+      <xvg:feMath in="body" operator="multiply" valueB="{0.1 * $unit}" result="h2"/>
+      <xvg:feMath in="h0" operator="add" in2="h1" result="h3"/>
+      <xvg:feMath in="h3" operator="add" in2="h2" result="height"/>
+      <xvg:feLighting in="height" in2="{if ($crazing > 0) then 'painted' else 'washed'}"
+        surfaceScale="{$glaze * 2}" diffuseConstant="0.95" ambient="#454545"
+        specularConstant="{$glaze * 0.9}" specularExponent="70" result="lit">
+        <feDistantLight azimuth="235" elevation="50"/>
+      </xvg:feLighting>
+
+      <!-- The joint around the tile -->
+
+      <xvg:feMath in="out" operator="smoothstep" valueB="{$round - 0.5}" valueC="{$round + 0.5}" result="open0"/>
+      <xvg:feMath in="open0" operator="multiply" valueB="{if ($joint > 0) then 1 else 0}" result="open"/>
+      <feFlood flood-color="{$jointColour}" result="mortar"/>
+      <xvg:feGradientMap in="open" result="openMask">
+        <stop offset="0" stop-color="#fff" stop-opacity="0"/>
+        <stop offset="1" stop-color="#fff"/>
+      </xvg:feGradientMap>
+      <feComposite in="lit" in2="openMask" operator="out" result="face"/>
+      <feComposite in="mortar" in2="openMask" operator="in" result="gap"/>
+      <feComposite in="face" in2="gap" operator="arithmetic" k2="1" k3="1"/>
+    </filter>
+
+    <pattern id="pidGeometryAzulejo" patternUnits="userSpaceOnUse" width="{$tile}" height="{$tile}">
+      <switch>
+        <g xvg:if="$linesOnly" filter="url(#culturalAzulejoLines)">
+          <use href="#culturalAzulejo-art"/>
+        </g>
+        <g xvg:if="$plain">
+          <path d="{$jointPath}" fill="{$jointColour}" fill-rule="evenodd"/>
+          <g clip-path="url(#culturalAzulejoFace)">
+            <g filter="url(#culturalAzulejoFlat)">
+              <use href="#culturalAzulejo-art"/>
+            </g>
+          </g>
+        </g>
+        <g filter="url(#culturalAzulejoGlazed)">
+          <use href="#culturalAzulejo-art"/>
+        </g>
+      </switch>
+    </pattern>
+  </defs>
+
+  <rect width="100%" height="100%" fill="url(#pidGeometryAzulejo)"/>
+</svg>

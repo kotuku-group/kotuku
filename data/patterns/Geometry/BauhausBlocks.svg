@@ -1,0 +1,379 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2026-12-29 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2"
+  width="{$span * $size}" height="{$span * $size}"
+  viewBox="0 0 {$span * $unit} {$span * $unit}" preserveAspectRatio="none">
+  <title>Bauhaus blocks</title>
+  <desc>Square tiles that each hold a half disc, quarter disc, target, triangle or set of bars, with the shapes, turns
+    and colours arranged at random.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Tiles">
+        <xvg:param name="size" type="int" default="60" min="8" max="400" step="1" clamp="true" label="Size"
+          desc="Width of one tile.  Scales the whole image."/>
+        <xvg:param name="gap" type="number" default="0" min="0" max="80" step="0.25" clamp="true" label="Gap"
+          desc="Width of the joints between the tiles."/>
+        <xvg:param name="rounding" type="number" default="0" min="0" max="1" step="0.05" clamp="true"
+          label="Corner Rounding" desc="Rounds the corners of the tiles.  1 makes them round."/>
+      </xvg:group>
+
+      <xvg:group label="Arrangement">
+        <xvg:param name="seed" type="int" default="1" min="0" max="9999" step="1" clamp="true" label="Seed"
+          desc="Each value gives another arrangement."/>
+        <xvg:param name="repeat" type="int" default="8" min="2" max="12" step="2" clamp="true" label="Repeat"
+          desc="Number of tiles before the arrangement repeats, in even steps."/>
+        <xvg:param name="turned" type="number" default="1" min="0" max="1" step="0.05" clamp="true" label="Turned"
+          desc="Share of tiles that are turned at random.  The rest all face the same way."/>
+        <xvg:param name="blank" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Blank"
+          desc="Share of tiles left without a shape."/>
+      </xvg:group>
+
+      <xvg:group label="Mix">
+        <xvg:param name="halves" type="number" default="9" min="0" max="10" step="0.5" clamp="true"
+          label="Half Discs" desc="How common a shape is, relative to the others.  0 leaves it out."/>
+        <xvg:param name="pairs" type="number" default="1.5" min="0" max="10" step="0.5" clamp="true"
+          label="Paired Halves" desc="Two half discs that meet in the middle of the tile."/>
+        <xvg:param name="quarters" type="number" default="8" min="0" max="10" step="0.5" clamp="true"
+          label="Quarter Discs"/>
+        <xvg:param name="corners" type="number" default="1" min="0" max="10" step="0.5" clamp="true"
+          label="Opposite Corners" desc="Two small quarter discs in opposite corners."/>
+        <xvg:param name="targets" type="number" default="4" min="0" max="10" step="0.5" clamp="true"
+          label="Targets"/>
+        <xvg:param name="triangles" type="number" default="4" min="0" max="10" step="0.5" clamp="true"
+          label="Triangles"/>
+        <xvg:param name="bars" type="number" default="4.5" min="0" max="10" step="0.5" clamp="true" label="Bars"/>
+      </xvg:group>
+
+      <xvg:group label="Shapes">
+        <xvg:param name="shapeSize" type="number" default="1" min="0.2" max="1" step="0.05" clamp="true"
+          label="Shape Size" desc="Size of the half discs, quarter discs and triangles.  1 fills the tile."/>
+        <xvg:param name="targetSize" type="number" default="0.69" min="0.1" max="1" step="0.01" clamp="true"
+          label="Target Size" desc="Width of a target, relative to the tile."/>
+        <xvg:param name="barSize" type="number" default="0.75" min="0.1" max="1" step="0.05" clamp="true"
+          label="Bar Length" desc="Length of the bars, relative to the tile."/>
+        <xvg:param name="barCount" type="int" default="3" min="1" max="12" step="1" clamp="true" label="Bar Count"/>
+        <xvg:param name="barWidth" type="number" default="0.5" min="0.05" max="1" step="0.05" clamp="true"
+          label="Bar Width" desc="Share of the space between one bar and the next that is filled."/>
+      </xvg:group>
+
+      <xvg:group label="Rings">
+        <xvg:param name="quarterRings" type="number" default="0.55" min="0" max="1" step="0.05" clamp="true"
+          label="Ringed Quarters" desc="Share of quarter discs with a smaller one inside.  Targets always have one."/>
+        <xvg:param name="halfRings" type="number" default="0" min="0" max="1" step="0.05" clamp="true"
+          label="Ringed Halves" desc="Share of half discs with a smaller one inside."/>
+        <xvg:param name="rings" type="int" default="2" min="1" max="8" step="1" clamp="true" label="Rings"
+          desc="Number of bands in a ringed disc.  1 leaves every disc plain."/>
+        <xvg:param name="innerSize" type="number" default="0.4" min="0.05" max="0.95" step="0.01" clamp="true"
+          label="Inner Size" desc="Size of the smallest band in targets and half discs, relative to the disc."/>
+        <xvg:param name="quarterInnerSize" type="number" default="0.5" min="0.05" max="0.95" step="0.01" clamp="true"
+          label="Quarter Inner Size"
+          desc="Size of the smallest band in quarter discs.  0.5 joins up with opposite corners in the next tile."/>
+      </xvg:group>
+
+      <xvg:group label="Lines">
+        <xvg:param name="strokeWidth" type="number" default="0" min="0" max="20" step="0.25" clamp="true"
+          label="Outline Width" desc="Weight of the line around each shape and ring."/>
+        <xvg:param name="outline" type="colour" default="#2f2e2c" label="Outline"/>
+      </xvg:group>
+
+      <xvg:group label="Colours">
+        <xvg:param name="scheme" default="mixed" label="Scheme">
+          <xvg:option value="mixed" label="Mixed (tiles of every colour)"/>
+          <xvg:option value="plain" label="Plain (tiles of colour 1)"/>
+          <xvg:option value="alternate" label="Alternate (tiles of colours 1 and 6)"/>
+        </xvg:param>
+        <xvg:param name="colours" type="int" default="6" min="2" max="6" step="1" clamp="true" label="Colours"
+          desc="How many of the colours below are used, from the first."/>
+        <xvg:param name="ground" type="colour" default="#e8dfcb" label="Colour 1"/>
+        <xvg:param name="baseColour" type="colour" default="#2f2e2c" label="Colour 2"/>
+        <xvg:param name="secondary" type="colour" default="#b25841" label="Colour 3"/>
+        <xvg:param name="tertiary" type="colour" default="#cfa24c" label="Colour 4"/>
+        <xvg:param name="accent" type="colour" default="#45607e" label="Colour 5"/>
+        <xvg:param name="alternateGround" type="colour" default="#d9cdb3" label="Colour 6"/>
+        <xvg:param name="grout" type="colour" default="#d9d6cc" label="Grout"/>
+        <xvg:param name="seeThrough" default="none" label="See Through">
+          <xvg:option value="none" label="None"/>
+          <xvg:option value="grout" label="Grout"/>
+          <xvg:option value="tiles" label="Tiles and Grout"/>
+        </xvg:param>
+      </xvg:group>
+
+      <xvg:group label="Depth">
+        <xvg:param name="depth" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Depth"
+          desc="Raises the shapes above a soft shadow."/>
+        <xvg:param name="shadow" type="colour" default="#14110d" label="Shadow"/>
+      </xvg:group>
+    </xvg:params>
+
+    <xvg:prolog><![CDATA[
+      declare namespace math = "http://www.w3.org/2005/xpath-functions/math";
+      declare namespace map = "http://www.w3.org/2005/xpath-functions/map";
+
+      (: Clears the rounding errors that leave a coordinate slightly off zero :)
+
+      declare function local:tidy($n) { round($n * 1000000) div 1000000 };
+
+      declare function local:random($n) {
+        let $value := math:sin($n * 12.9898) * 43758.5453
+        return $value - floor($value)
+      };
+
+      (: A random number for one cell.  Each use has its own $salt. :)
+
+      declare function local:chance($cell, $salt) {
+        local:random($seed * 1.37 + $salt * 53.7 + $cell * 7.31)
+      };
+
+      declare function local:pick($from, $cell, $salt) {
+        $from[1 + floor(local:chance($cell, $salt) * count($from))]
+      };
+
+      (: Shapes are drawn in the space of one tile, from 0 to $face.  They are numbered 1 half disc, 2 paired halves,
+         3 quarter disc, 4 opposite corners, 5 target, 6 triangle and 7 bars.  Those that start from an edge do so at
+         the left or the top left corner, and are then turned with the tile. :)
+
+      declare function local:disc($x, $y, $r) {
+        let $bend := concat('a', $r, ',', $r, ' 0 1 1 ')
+        return concat('M', $x - $r, ',', $y, $bend, 2 * $r, ',0', $bend, -2 * $r, ',0z')
+      };
+
+      (: The outline of a disc at a scale of $s.  Straight sides are left open for lines, as they lie on the edge of the
+         tile, or closed for fills. :)
+
+      declare function local:arc($shape, $s, $closed) {
+        let $r := local:tidy($middle * $shapeSize * $s), $q := local:tidy($face * $shapeSize * $s),
+          $bend := concat('A', $r, ',', $r, ' 0 0 1 '), $end := if ($closed) then 'z' else ''
+        return if ($shape = 1) then concat('M0,', $middle - $r, $bend, '0,', $middle + $r, $end)
+          else if ($shape = 2) then
+            concat('M0,', $middle - $r, $bend, '0,', $middle + $r, $end,
+              'M', $face, ',', $middle + $r, $bend, $face, ',', $middle - $r, $end)
+          else if ($shape = 3) then
+            concat('M', $q, ',0A', $q, ',', $q, ' 0 0 1 0,', $q, if ($closed) then 'L0,0z' else '')
+          else if ($shape = 4) then
+            concat('M', $r, ',0', $bend, '0,', $r, if ($closed) then 'L0,0z' else '',
+              'M', $face - $r, ',', $face, $bend, $face, ',', $face - $r,
+              if ($closed) then concat('L', $face, ',', $face, 'z') else '')
+          else if ($shape = 5) then local:disc($middle, $middle, local:tidy($middle * $targetSize * $s))
+          else concat('M', $q, ',0L0,', $q, if ($closed) then 'L0,0z' else '')
+      };
+
+      declare function local:bars() {
+        let $length := $barSize * $face, $pitch := $length div $barCount, $margin := ($face - $length) div 2
+        return string-join(
+          for $i in 0 to $barCount - 1
+          return concat('M', local:tidy($margin), ',', local:tidy($margin + $pitch * ($i + (1 - $barWidth) div 2)),
+            'h', local:tidy($length), 'v', local:tidy($pitch * $barWidth), 'h', local:tidy(-$length), 'z'), '')
+      };
+
+      (: The outline that casts a shadow.  A shape cut off by the edge of its tile is made whole, as its shadow would
+         otherwise fade towards the edge. :)
+
+      declare function local:solid($shape) {
+        let $r := local:tidy($middle * $shapeSize), $q := local:tidy($face * $shapeSize)
+        return if ($shape = 1) then local:disc(0, $middle, $r)
+          else if ($shape = 2) then concat(local:disc(0, $middle, $r), local:disc($face, $middle, $r))
+          else if ($shape = 3) then local:disc(0, 0, $q)
+          else if ($shape = 4) then concat(local:disc(0, 0, $r), local:disc($face, $face, $r))
+          else if ($shape = 5) then local:arc(5, 1, true())
+          else if ($shape = 6) then concat('M', $q, ',0L0,', $q, 'L', -$q, ',0L0,', -$q, 'z')
+          else local:bars()
+      };
+
+      (: Size of the ring numbered $n from the outside, relative to the disc.  The smallest in a quarter disc ends half
+         way along the edge of the tile by default, where the small discs in opposite corners also end. :)
+
+      declare function local:ring($shape, $n) {
+        if ($n = 0) then 1
+        else xvg:lerp(1, if ($shape = 3) then $quarterInnerSize else $innerSize, $n div ($rings - 1))
+      };
+
+      (: Every cell in a random order :)
+
+      declare function local:shuffle($cells, $salt) {
+        for $cell in $cells
+        order by local:chance($cell, $salt)
+        return $cell
+      };
+    ]]></xvg:prolog>
+
+    <xvg:let name="unit" expr="60"/>
+    <xvg:let name="joint" expr="min(($gap, $unit * 0.9))"/>
+    <xvg:let name="face" expr="$unit - $joint"/>
+    <xvg:let name="middle" expr="$face * 0.5"/>
+    <xvg:let name="blur" expr="$depth * $unit * 0.07"/>
+    <xvg:let name="clipped" expr="$rounding > 0 or $strokeWidth > 0"/>
+
+    <!-- An even number of tiles before the pattern repeats. -->
+
+    <xvg:let name="columns" expr="xs:integer(2 * ceiling($repeat div 2))"/>
+    <xvg:let name="cells" expr="$columns * $columns"/>
+    <xvg:let name="tileWidth" expr="$columns * $unit"/>
+    <xvg:let name="span" expr="max((1, round(8 div $columns))) * $columns"/>
+
+    <!-- The shape in each cell, or 0 for none.  The mix is shared out over the cells in a random order, so that even a
+         small block has the right number of each. -->
+
+    <xvg:let name="shapes" expr="
+      let $mix := ($halves, $pairs, $quarters, $corners, $targets, $triangles, $bars), $total := sum($mix),
+        $filled := if ($total = 0) then 0 else $cells - round($blank * $cells),
+        $limits := for $i in 1 to 7 return sum(subsequence($mix, 1, $i)),
+        $shift := local:random($seed * 3.19 + 0.7),
+        $chosen := if ($filled = 0) then map {} else map:merge(
+          for $cell at $place in local:shuffle(0 to $cells - 1, 1)
+          where $place &lt;= $filled
+          return map:entry($cell, 1 + count($limits[. &lt;= ($place - 1 + $shift) div $filled * $total])))
+      return string-join(for $cell in 0 to $cells - 1 return string((map:get($chosen, $cell), 0)[1]), ' ')"/>
+
+    <!-- The colour of each tile.  Mixed colours are dealt to every other cell, then each cell between them takes one
+         that none of its four neighbours have.  Four neighbours can use up a palette of four colours or fewer, so the
+         first of those is held back. -->
+
+    <xvg:let name="grounds" expr="
+      if ($scheme = 'mixed') then
+        let $first := if ($colours > 4) then 1 else 2, $dealt := $colours - $first + 1,
+          $even := map:merge(
+            for $cell at $place in local:shuffle(
+              for $cell in 0 to $cells - 1
+              where ($cell mod $columns + $cell idiv $columns) mod 2 = 0
+              return $cell, 2)
+            return map:entry($cell, $first + ($place + $seed) mod $dealt))
+        return string-join(
+          for $r in 0 to $columns - 1, $c in 0 to $columns - 1
+          let $cell := $r * $columns + $c
+          return string(if (($r + $c) mod 2 = 0) then map:get($even, $cell)
+            else
+              let $near := (map:get($even, $r * $columns + ($c + 1) mod $columns),
+                map:get($even, $r * $columns + ($c + $columns - 1) mod $columns),
+                map:get($even, (($r + 1) mod $columns) * $columns + $c),
+                map:get($even, (($r + $columns - 1) mod $columns) * $columns + $c))
+              return local:pick((1 to $colours)[not(. = $near)], $cell, 3)), ' ')
+      else string-join(
+        for $r in 0 to $columns - 1, $c in 0 to $columns - 1
+        return if ($scheme = 'alternate' and ($r + $c) mod 2 = 1) then '6' else '1', ' ')"/>
+
+    <xvg:query><![CDATA[
+      if ($clipped) then
+        <clipPath id="geometryBauhausBlocks-tile">
+          <rect width="{$face}" height="{$face}" rx="{$rounding * $middle}"/>
+        </clipPath>
+      else (),
+
+      (: Shadows stop at a whole unit inside the tile, as they would otherwise darken the edge of the joint. :)
+
+      if ($depth > 0) then
+        let $lip := ceiling($joint * 0.5) - $joint * 0.5
+        return (
+          <clipPath id="geometryBauhausBlocks-cast">
+            <rect x="{$lip}" y="{$lip}" width="{max((0, $face - 2 * $lip))}" height="{max((0, $face - 2 * $lip))}"
+              rx="{$rounding * max((0, $middle - $lip))}"/>
+          </clipPath>,
+          <filter id="geometryBauhausBlocks-blur" filterUnits="userSpaceOnUse" x="{-3 * $blur}" y="{-3 * $blur}"
+            width="{$face + 6 * $blur}" height="{$face + 6 * $blur}">
+            <feGaussianBlur stdDeviation="{$blur}"/>
+          </filter>)
+      else ()
+    ]]></xvg:query>
+
+    <!-- Each shape is defined once, and coloured where it is used. -->
+
+    <xvg:query><![CDATA[
+      for $name in distinct-values(tokenize($shapes, ' '))[. != '0']
+      let $shape := number($name),
+        $ringed := $rings > 1 and ($shape = 5 or ($shape = 3 and $quarterRings > 0)
+          or ($shape = (1, 2) and $halfRings > 0))
+      return (
+        <path id="geometryBauhausBlocks-shape{$shape}" d="{
+          if ($shape = 7) then local:bars() else local:arc($shape, 1, true())}"/>,
+
+        (: Every other band, as one path with holes :)
+
+        if ($ringed) then
+          <path id="geometryBauhausBlocks-bands{$shape}" fill-rule="evenodd" d="{
+            string-join(for $n in 1 to $rings - 1 return local:arc($shape, local:ring($shape, $n), true()), '')}"/>
+        else (),
+
+        if ($depth > 0) then
+          <path id="geometryBauhausBlocks-shadow{$shape}" d="{local:solid($shape)}" fill="{$shadow}"
+            fill-opacity="{0.35 + 0.4 * $depth}" filter="url(#geometryBauhausBlocks-blur)"/>
+        else (),
+
+        if ($strokeWidth > 0) then (
+          <path id="geometryBauhausBlocks-line{$shape}" fill="none" stroke="{$outline}" stroke-width="{$strokeWidth}"
+            d="{if ($shape = 7) then local:bars() else local:arc($shape, 1, false())}"/>,
+          if ($ringed) then
+            <path id="geometryBauhausBlocks-lines{$shape}" fill="none" stroke="{$outline}"
+              stroke-width="{$strokeWidth}" d="{
+                string-join(for $n in 0 to $rings - 1 return local:arc($shape, local:ring($shape, $n), false()), '')}"/>
+          else ())
+        else ())
+    ]]></xvg:query>
+
+    <pattern id="pidGeometryBauhausBlocks" patternUnits="userSpaceOnUse" width="{$tileWidth}" height="{$tileWidth}">
+      <rect xvg:if="$seeThrough = 'none'" width="{$tileWidth}" height="{$tileWidth}" fill="{$grout}"/>
+
+      <!-- Tiles that touch run under the next ones, so that the grout can't show between them when they are scaled. -->
+
+      <xvg:query><![CDATA[
+        if ($seeThrough = 'tiles') then () else
+          let $palette := ($ground, $baseColour, $secondary, $tertiary, $accent, $alternateGround),
+            $touching := $joint = 0 and $rounding = 0, $width := if ($touching) then $unit * 1.5 else $face,
+            $last := $columns - 1, $colours := tokenize($grounds, ' ')
+          return (
+            (: The last column and row again, to run under the first :)
+
+            for $colour at $i in (if ($touching) then $colours else ())
+            let $c := ($i - 1) mod $columns, $r := ($i - 1) idiv $columns
+            where $c = $last or $r = $last
+            return (
+              if ($c = $last) then <rect x="{-$unit}" y="{$r * $unit}" width="{$width}" height="{$width}"
+                fill="{$palette[number($colour)]}"/> else (),
+              if ($r = $last) then <rect x="{$c * $unit}" y="{-$unit}" width="{$width}" height="{$width}"
+                fill="{$palette[number($colour)]}"/> else ()),
+
+            for $colour at $i in $colours
+            return <rect x="{(($i - 1) mod $columns) * $unit + $joint * 0.5}"
+              y="{(($i - 1) idiv $columns) * $unit + $joint * 0.5}" width="{$width}" height="{$width}"
+              rx="{$rounding * $middle}" fill="{$palette[number($colour)]}"/>)
+      ]]></xvg:query>
+
+      <xvg:query><![CDATA[
+        let $palette := ($ground, $baseColour, $secondary, $tertiary, $accent, $alternateGround),
+          $under := tokenize($grounds, ' '),
+          $inks := (1 to $colours)[$scheme = 'mixed' or not(. = (1, if ($scheme = 'alternate') then 6 else ()))]
+        for $name at $i in tokenize($shapes, ' ')
+        where $name != '0'
+        return
+          let $cell := $i - 1, $shape := number($name), $on := number(subsequence($under, $i, 1)),
+            $free := $inks[. != $on], $ink := local:pick($free, $cell, 4),
+            $share := if ($shape = 5) then 1 else if ($shape = 3) then $quarterRings
+              else if ($shape = (1, 2)) then $halfRings else 0,
+            $ringed := $rings > 1 and ($share = 1 or ($share > 0 and local:chance($cell, 6) < $share)),
+            $turn := if ($turned = 1 or ($turned > 0 and local:chance($cell, 7) < $turned)) then
+              floor(4 * local:chance($cell, 8)) else 0,
+            $x := ($cell mod $columns) * $unit + $joint * 0.5, $y := ($cell idiv $columns) * $unit + $joint * 0.5
+          return <g transform="translate({$x},{$y}) rotate({90 * $turn},{$middle},{$middle})">{
+            let $art := (
+              <use href="#geometryBauhausBlocks-shape{$shape}" fill="{$palette[$ink]}"/>,
+              if ($ringed) then
+                let $others := $free[. != $ink],
+                  $inner := if (empty($others)) then $on else local:pick($others, $cell, 5)
+                return <use href="#geometryBauhausBlocks-bands{$shape}" fill="{$palette[$inner]}"/>
+              else (),
+              if ($strokeWidth > 0) then
+                <use href="#geometryBauhausBlocks-line{if ($ringed) then 's' else ''}{$shape}"/>
+              else ())
+            return (
+              if ($depth > 0) then
+                <g clip-path="url(#geometryBauhausBlocks-cast)"><use href="#geometryBauhausBlocks-shadow{$shape}"/></g>
+              else (),
+              if ($clipped) then <g clip-path="url(#geometryBauhausBlocks-tile)">{$art}</g> else $art)
+          }</g>
+      ]]></xvg:query>
+    </pattern>
+  </defs>
+
+  <rect width="100%" height="100%" fill="url(#pidGeometryBauhausBlocks)"/>
+</svg>

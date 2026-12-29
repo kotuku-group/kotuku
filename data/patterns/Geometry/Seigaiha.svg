@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2026-12-29 -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2"
-  width="480" height="480" viewBox="0 0 480 480" preserveAspectRatio="xMidYMid slice">
+  width="{$repeatX * round($tileWidth * $size div $unit)}"
+  height="{$repeatY * round($tileHeight * $size div $unit)}"
+  viewBox="0 0 {$repeatX * $tileWidth} {$repeatY * $tileHeight}" preserveAspectRatio="none">
   <title>Seigaiha</title>
   <desc>Seigaiha, the Japanese pattern of blue sea waves: staggered rows of overlapping scales, each filled with
     concentric arcs.</desc>
@@ -11,13 +14,11 @@
     <xvg:params>
       <xvg:group label="Scales">
         <xvg:param name="size" type="int" default="80" min="8" max="400" step="2" clamp="true" label="Size"
-          desc="Width of one scale."/>
+          desc="Width of one scale.  Scales the whole image."/>
         <xvg:param name="points" type="int" default="0" min="0" max="10" step="1" clamp="true" label="Points"
           desc="Corners above the flat base: 0 for circles, 1 for triangles, 2 for squares, 3 for pentagons."/>
         <xvg:param name="rounding" type="number" default="0" min="0" max="1" step="0.05" clamp="true"
           label="Corner Rounding" desc="No effect on circles."/>
-        <xvg:param name="stretch" type="number" default="1" min="0.4" max="2.5" step="0.05" clamp="true"
-          label="Stretch" desc="Height of each scale and row, relative to the regular shape."/>
         <xvg:param name="xSpacing" type="number" default="1" min="1" max="2" step="0.05" clamp="true"
           label="Column Spacing"/>
         <xvg:param name="ySpacing" type="number" default="1" min="0.3" max="2" step="0.05" clamp="true"
@@ -102,36 +103,36 @@
       (: Size of the arc numbered $i from the outside, relative to a whole scale.  The arcs of a triangle share its base
          line, because the rows in front would otherwise leave the ends of the inner bases in view. :)
 
-      declare function local:size($i) {
+      declare function local:arcScale($i) {
         let $r := xvg:lerp(1, $innerSize, if ($arcs > 1) then $i div ($arcs - 1) else $i)
         return $outer * (if ($points = 1) then ($r * $top + $base) div ($top + $base) else $r) div $radius
       };
 
-      declare function local:place($size) {
-        let $dy := if ($points = 1) then $base * ($outer - $size * $radius) * $stretch else 0
-        return if ($dy = 0 and $size = 1) then ()
-          else if ($dy = 0) then concat('scale(', $size, ')')
-          else concat('translate(0,', $dy, ') scale(', $size, ')')
+      declare function local:place($factor) {
+        let $dy := if ($points = 1) then $base * ($outer - $factor * $radius) else 0
+        return if ($dy = 0 and $factor = 1) then ()
+          else if ($dy = 0) then concat('scale(', $factor, ')')
+          else concat('translate(0,', $dy, ') scale(', $factor, ')')
       };
 
-      (: Direct scaled path for a scale or arc at relative size $size, avoiding per-element scale transforms :)
+      (: Direct scaled path for a scale or arc at relative size $factor, avoiding per-element scale transforms :)
 
-      declare function local:shapePath($c, $size) {
-        let $sx := local:tidy($radius * $size), $sy := local:tidy($tall * $size)
+      declare function local:shapePath($c, $factor) {
+        let $r := local:tidy($radius * $factor)
         return if ($points = 0) then
-          concat('M0,', -$sy, 'a', $sx, ',', $sy, ' 0 0 1 0,', 2 * $sy, 'a', $sx, ',', $sy, ' 0 0 1 0,', -2 * $sy, 'z')
+          concat('M0,', -$r, 'a', $r, ',', $r, ' 0 0 1 0,', 2 * $r, 'a', $r, ',', $r, ' 0 0 1 0,', -2 * $r, 'z')
         else
-          let $dy := if ($points = 1) then $base * ($outer - $radius * $size) * $stretch else 0
-          return concat('M0,', local:tidy($base * $sy + $dy), string-join(
+          let $dy := if ($points = 1) then $base * ($outer - $radius * $factor) else 0
+          return concat('M0,', local:tidy($base * $r + $dy), string-join(
             for $i in 0 to xs:integer($points + 1)
             let $n := subsequence($c, $i * 6 + 1, 6),
               $from := if ($i = 0) then (0, $base) else subsequence($c, $i * 6 - 1, 2)
             return if ($rounding = 0) then
-              concat('l', local:tidy(($n[3] - $from[1]) * $sx), ',', local:tidy(($n[4] - $from[2]) * $sy))
+              concat('l', local:tidy(($n[3] - $from[1]) * $r), ',', local:tidy(($n[4] - $from[2]) * $r))
             else
-              concat('l', local:tidy(($n[1] - $from[1]) * $sx), ',', local:tidy(($n[2] - $from[2]) * $sy),
-                'q', local:tidy(($n[3] - $n[1]) * $sx), ',', local:tidy(($n[4] - $n[2]) * $sy),
-                ' ', local:tidy(($n[5] - $n[1]) * $sx), ',', local:tidy(($n[6] - $n[2]) * $sy)), ''), 'z')
+              concat('l', local:tidy(($n[1] - $from[1]) * $r), ',', local:tidy(($n[2] - $from[2]) * $r),
+                'q', local:tidy(($n[3] - $n[1]) * $r), ',', local:tidy(($n[4] - $n[2]) * $r),
+                ' ', local:tidy(($n[5] - $n[1]) * $r), ',', local:tidy(($n[6] - $n[2]) * $r)), ''), 'z')
       };
 
       (: The scales of a tile in a shuffled order that takes one from every row in turn, and favours different columns
@@ -187,31 +188,31 @@
 
     <!-- Length around a scale with a radius of 1, for fitting whole stitches.  Only needed when dashes > 0. -->
 
-    <xvg:let name="around" expr="if ($dashes &lt;= 0) then 0 else if ($points = 0) then
-      3.141592654 * (3 * (1 + $stretch) - math:sqrt((3 + $stretch) * (1 + 3 * $stretch)))
+    <xvg:let name="around" expr="if ($strokeWidth = 0 or $dashes &lt;= 0) then 0 else if ($points = 0) then 6.283185308
       else
         let $c := local:numbers($corners)
         return sum(
           for $i in 0 to xs:integer($points + 1)
           let $n := subsequence($c, $i * 6 + 1, 6),
             $next := subsequence($c, (($i + 1) mod ($points + 2)) * 6 + 1, 2),
-            $ax := $n[3] - $n[1], $ay := ($n[4] - $n[2]) * $stretch,
-            $bx := $n[5] - $n[3], $by := ($n[6] - $n[4]) * $stretch
-          return (local:length($next[1] - $n[5], ($next[2] - $n[6]) * $stretch),
+            $ax := $n[3] - $n[1], $ay := $n[4] - $n[2],
+            $bx := $n[5] - $n[3], $by := $n[6] - $n[4]
+          return (local:length($next[1] - $n[5], $next[2] - $n[6]),
             for $t in (0.1, 0.3, 0.5, 0.7, 0.9)
             return 0.4 * local:length($ax + $t * ($bx - $ax), $ay + $t * ($by - $ay))))"/>
 
     <!-- The rows are spaced so that the arcs of a scale are visible down to its centre.  A tile holds two rows, or a
          larger block when the scales differ, and measures a whole number of units so that it stays sharp. -->
 
-    <xvg:let name="radius" expr="$size * 0.5"/>
-    <xvg:let name="tall" expr="$radius * $stretch"/>
+    <xvg:let name="unit" expr="80"/>
+    <xvg:let name="radius" expr="$unit * 0.5"/>
 
     <!-- The outline of a whole scale, as a starting point and a relative path. -->
 
-    <xvg:let name="start" expr="if ($points = 0) then -$tall else $base * $tall"/>
+    <xvg:let name="start" expr="if ($points = 0) then -$radius else $base * $radius"/>
     <xvg:let name="path" expr="if ($points = 0) then
-      concat('a', $radius, ',', $tall, ' 0 0 1 0,', 2 * $tall, 'a', $radius, ',', $tall, ' 0 0 1 0,', -2 * $tall, 'z')
+      concat('a', $radius, ',', $radius, ' 0 0 1 0,', $unit,
+        'a', $radius, ',', $radius, ' 0 0 1 0,', -$unit, 'z')
       else
         let $c := local:numbers($corners)
         return concat(string-join(
@@ -219,19 +220,24 @@
           let $n := subsequence($c, $i * 6 + 1, 6),
             $from := if ($i = 0) then (0, $base) else subsequence($c, $i * 6 - 1, 2)
           return if ($rounding = 0) then
-            concat('l', local:tidy(($n[3] - $from[1]) * $radius), ',', local:tidy(($n[4] - $from[2]) * $tall))
+            concat('l', local:tidy(($n[3] - $from[1]) * $radius), ',', local:tidy(($n[4] - $from[2]) * $radius))
           else
-            concat('l', local:tidy(($n[1] - $from[1]) * $radius), ',', local:tidy(($n[2] - $from[2]) * $tall),
-              'q', local:tidy(($n[3] - $n[1]) * $radius), ',', local:tidy(($n[4] - $n[2]) * $tall),
-              ' ', local:tidy(($n[5] - $n[1]) * $radius), ',', local:tidy(($n[6] - $n[2]) * $tall)), ''), 'z')"/>
+            concat('l', local:tidy(($n[1] - $from[1]) * $radius), ',', local:tidy(($n[2] - $from[2]) * $radius),
+              'q', local:tidy(($n[3] - $n[1]) * $radius), ',', local:tidy(($n[4] - $n[2]) * $radius),
+              ' ', local:tidy(($n[5] - $n[1]) * $radius), ',', local:tidy(($n[6] - $n[2]) * $radius)), ''), 'z')"/>
     <xvg:let name="outline" expr="concat('M0,', $start, $path)"/>
     <xvg:let name="varied" expr="$mixed > 0 or $blank > 0"/>
     <xvg:let name="columns" expr="if ($varied) then 8 else 1"/>
     <xvg:let name="rows" expr="if ($varied) then 16 else 2"/>
-    <xvg:let name="columnStep" expr="round($size * $xSpacing)"/>
-    <xvg:let name="rowStep" expr="max((1, round(2 * $tall * max(($top * 0.5, $upright)) * $ySpacing))) * 0.5"/>
+    <xvg:let name="columnStep" expr="round($unit * $xSpacing)"/>
+    <xvg:let name="rowStep" expr="max((1, round($unit * max(($top * 0.5, $upright)) * $ySpacing))) * 0.5"/>
     <xvg:let name="tileWidth" expr="$columns * $columnStep"/>
     <xvg:let name="tileHeight" expr="$rows * $rowStep"/>
+
+    <!-- Keep whole repeats in the view box and round each scaled repeat to whole pixels. -->
+
+    <xvg:let name="repeatX" expr="max((1, round(480 div $tileWidth)))"/>
+    <xvg:let name="repeatY" expr="max((1, round(480 div $tileHeight)))"/>
 
     <xvg:let name="outer" expr="max((0.5, $radius - $gap))"/>
     <xvg:let name="reach" expr="$radius * 0.35"/>
@@ -243,8 +249,8 @@
     <!-- Tight row bounds: skip rows that lie outside the tile or are fully occluded by rows 0 and 1. -->
 
     <xvg:let name="firstRow" expr="if ($points = 0 and $gap = 0 and $xSpacing &lt;= 1 and $ySpacing &lt;= 1) then 0
-      else floor(-($base * $tall + $strokePad + $shadowPad) div $rowStep) + 1"/>
-    <xvg:let name="lastRow" expr="ceiling(($tileHeight + $top * $tall + $strokePad + $shadowPad) div $rowStep) - 1"/>
+      else floor(-($base * $radius + $strokePad + $shadowPad) div $rowStep) + 1"/>
+    <xvg:let name="lastRow" expr="ceiling(($tileHeight + $top * $radius + $strokePad + $shadowPad) div $rowStep) - 1"/>
     <xvg:let name="scales" expr="$columns * $rows"/>
 
     <!-- The scales.  Each is opaque and covers the rows drawn before it.  linesOnly draws them in black and white,
@@ -259,7 +265,15 @@
         $strokeColour := if ($linesOnly) then 'white' else $accent,
         $hasHighlight := $highlight != 'none' and not($linesOnly),
         $outerScale := $outer div $radius,
-        $outerPath := if ($gap = 0) then $outline else local:shapePath($c, $outerScale)
+        $outerPath := if ($gap = 0) then $outline else local:shapePath($c, $outerScale),
+        (: Fills and solid strokes share the same arcs, even when several colours are in use. :)
+        $needArcs := ($blankCount < $scales and $bands != 'plain' and not($linesOnly))
+          or ($strokeWidth > 0 and $dashes = 0 and ($blankCount < $scales or not($mergeStrokes))),
+        $paths := if ($needArcs) then
+          (for $i in 0 to $arcs - 1 return local:shapePath($c, local:arcScale($i))) else (),
+        $centre := if (not($hasHighlight) or $blankCount = $scales) then ()
+          else if ($needArcs and $arcs > 1) then $paths[last()]
+          else local:shapePath($c, local:arcScale(max((1, $arcs - 1))))
       for $kind in ('arcs', 'blank')
       for $scheme at $s in ($baseColour, $mixedColour, $mixedColour2)
       where (($kind = 'arcs' and $blankCount < $scales) or ($kind = 'blank' and $blankCount > 0))
@@ -273,46 +287,44 @@
           else if ($bands = 'alternate' and $points != 1) then (
             <path d="{$outerPath}" fill="{$scheme}"/>,
             if ($arcs > 1) then
-              <path d="{string-join(
-                for $i in 1 to xs:integer($arcs - 1) return local:shapePath($c, local:size($i)), '')}"
+              <path d="{string-join(subsequence($paths, 2), '')}"
                 fill="{$secondary}" fill-rule="evenodd"/>
             else ()
           )
           else
             let $lastBand := if ($hasHighlight and $arcs > 1) then xs:integer($arcs - 2) else xs:integer($arcs - 1)
             for $i in 0 to $lastBand
-            return <path d="{local:shapePath($c, local:size($i))}"
+            return <path d="{subsequence($paths, $i + 1, 1)}"
               fill="{if ($bands = 'fade') then (xvg:mix-colour($scheme, $secondary, $i * $f), $scheme)[1]
                 else if ($i mod 2 = 1) then $secondary else $scheme}"/>,
           if ($kind = 'arcs' and $hasHighlight) then
-            <path d="{local:shapePath($c, local:size(max((1, $arcs - 1))))}" fill="{$highlight}"/> else (),
+            <path d="{$centre}" fill="{$highlight}"/> else (),
           if ($strokeWidth > 0) then
             if ($mergeStrokes and $kind = 'arcs') then
-              <path d="{string-join(
-                for $i in 0 to xs:integer($arcs - 1) return local:shapePath($c, local:size($i)), '')}"
+              <path d="{string-join($paths, '')}"
                 fill="none" stroke="{$strokeColour}" stroke-width="{$strokeWidth}"/>
             else if ($mergeStrokes) then
               <path d="{$outerPath}" fill="none" stroke="{$strokeColour}" stroke-width="{$strokeWidth}"/>
             else
               for $i in 0 to (if ($kind = 'arcs') then xs:integer($arcs - 1) else 0)
-              let $size := local:size($i),
+              let $factor := local:arcScale($i),
                 $w := $strokeWidth * (1 - $taper * $i * $f),
                 $length := $around * $radius,
                 $pitch := if ($dashes > 0) then
-                  $length div max((2, 2 * round($length * $size div (2 * $dashes)))) else 0,
-                $dash := max((0.001, $pitch * $dashFill - $w div $size)),
+                  $length div max((2, 2 * round($length * $factor div (2 * $dashes)))) else 0,
+                $dash := max((0.001, $pitch * $dashFill - $w div $factor)),
                 $op := 1 - $arcFade * $i * $f
               where $w > 0
               return if ($dashes > 0) then
-                let $tr := local:place($size)
-                return <path d="{$outline}" fill="none" stroke="{$strokeColour}" stroke-width="{$w div $size}"
+                let $tr := local:place($factor)
+                return <path d="{$outline}" fill="none" stroke="{$strokeColour}" stroke-width="{$w div $factor}"
                   stroke-dasharray="{concat($dash, ' ', $pitch - $dash)}" stroke-dashoffset="{$dash * 0.5}"
                   stroke-linecap="round">{
                   if (exists($tr)) then attribute transform { $tr } else (),
                   if ($op < 1) then attribute stroke-opacity { $op } else ()
                 }</path>
               else
-                <path d="{local:shapePath($c, $size)}" fill="none" stroke="{$strokeColour}" stroke-width="{$w}">{
+                <path d="{subsequence($paths, $i + 1, 1)}" fill="none" stroke="{$strokeColour}" stroke-width="{$w}">{
                   if ($op < 1) then attribute stroke-opacity { $op } else ()
                 }</path>
           else ()
@@ -329,24 +341,20 @@
           $cMin := xs:integer(floor((-$hx - $columnStep * 0.5) div $columnStep) + 1),
           $cMax := xs:integer(ceiling(($tileWidth + $hx) div $columnStep) - 1)
         return if ($points = 0) then (
-          let $rx2 := $radius + $reach,
-            $ry2 := $tall + $reach,
-            $r0 := $tall div $ry2,
+          let $r0 := $radius div $hx,
             $d := $depth * 0.68,
             $upperOnly := $gap = 0 and $xSpacing <= 1 and $ySpacing <= 1
           return (
             if ($upperOnly) then (
               <radialGradient id="japaneseSeigaiha-shadow-grad" gradientUnits="userSpaceOnUse"
-                cx="0" cy="0" r="{$rx2}">{
-                if ($stretch != 1) then
-                  attribute gradientTransform { concat('scale(1,', local:tidy($ry2 div $rx2), ')') } else (),
+                cx="0" cy="0" r="{$hx}">{
                 for $u in (0, 0.2, 0.4, 0.6, 0.8, 1)
                 return <stop offset="{local:tidy($r0 + (1 - $r0) * $u)}" stop-color="{$shadow}"
                   stop-opacity="{local:tidy(1 - math:pow(1 - $d, 1 - $u))}"/>
               }</radialGradient>,
               <path id="japaneseSeigaiha-shadow-one" fill="url(#japaneseSeigaiha-shadow-grad)"
-                d="{concat('M', -$rx2, ',0A', $rx2, ',', $ry2, ' 0 0 1 ', $rx2, ',0L', $radius,
-                  ',0A', $radius, ',', $tall, ' 0 0 0 ', -$radius, ',0z')}"/>,
+                d="{concat('M', -$hx, ',0A', $hx, ',', $hx, ' 0 0 1 ', $hx, ',0L', $radius,
+                  ',0A', $radius, ',', $radius, ' 0 0 0 ', -$radius, ',0z')}"/>,
               <g id="japaneseSeigaiha-shadow">{
                 for $c in $cMin to $cMax
                 return <use href="#japaneseSeigaiha-shadow-one" x="{$c * $columnStep}"/>
@@ -359,7 +367,7 @@
               }</radialGradient>,
               <g id="japaneseSeigaiha-shadow" fill="url(#japaneseSeigaiha-shadow-grad)">{
                 for $c in $cMin to $cMax
-                return <ellipse cx="{$c * $columnStep}" cy="0" rx="{$rx2}" ry="{$ry2}"/>
+                return <circle cx="{$c * $columnStep}" cy="0" r="{$hx}"/>
               }</g>
             )
           )
@@ -420,7 +428,7 @@
       <feComposite in2="lines" operator="in"/>
     </filter>
 
-    <pattern id="pidGeometricSeigaiha" patternUnits="userSpaceOnUse" width="{$tileWidth}" height="{$tileHeight}">
+    <pattern id="pidGeometrySeigaiha" patternUnits="userSpaceOnUse" width="{$tileWidth}" height="{$tileHeight}">
       <switch>
         <g xvg:requiredParams="linesOnly=true" filter="url(#japaneseSeigaihaLines)">
           <use href="#japaneseSeigaiha-rows"/>
@@ -433,5 +441,5 @@
     </pattern>
   </defs>
 
-  <rect width="100%" height="100%" fill="url(#pidGeometricSeigaiha)"/>
+  <rect width="100%" height="100%" fill="url(#pidGeometrySeigaiha)"/>
 </svg>

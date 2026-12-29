@@ -1,0 +1,618 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2026-12-29 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2"
+  width="{$repeatX * round($tileWidth * $size div $baseSize)}"
+  height="{$repeatY * round($tileHeight * $size div $baseSize)}"
+  viewBox="0 0 {$repeatX * $tileWidth} {$repeatY * $tileHeight}" preserveAspectRatio="none">
+  <title>Girih</title>
+  <desc>Girih, the Islamic pattern of stars and interlaced straps.  A hidden grid of polygons is laid edge to edge, two
+    straps cross at the middle of every edge, and the straps of each polygon join up into a star.  Parameters: layout
+    chooses the grid, where garland, decagon, medallion and five are built from the traditional girih tiles, and
+    hexagon, octagon, dodecagon and polygons from regular polygons; size is the width of the largest stars; sharpness
+    changes the angle of the straps, where 0 is the traditional angle; petals grows a rosette inside each of the largest
+    stars, where 0 leaves them plain.  strapWidth and outlineWidth set the weight of the straps and their outlines,
+    inlay is the width of a stripe along the middle of each strap, and interlace weaves the straps over and under.
+    baseColour fills the largest stars or their petals, highlight the centres of the rosettes, secondary and tertiary
+    the smaller stars, and ground the shapes between.  accent, outline and inlayColour colour the straps.
+    bevel lights the edges of the straps from the upper left, and depth lays a soft edge of the shadow colour beneath
+    them.  mixed is the share of stars that are filled with mixedColour or mixedColour2, and seed rearranges them.
+    linesOnly draws the straps in accent on a transparent ground.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Stars">
+        <xvg:param name="layout" default="garland" label="Layout">
+          <xvg:option value="garland" label="Garland (10)"/>
+          <xvg:option value="decagon" label="Decagons (10)"/>
+          <xvg:option value="medallion" label="Medallions (10)"/>
+          <xvg:option value="five" label="Five Tiles (10)"/>
+          <xvg:option value="hexagon" label="Hexagons (6)"/>
+          <xvg:option value="octagon" label="Octagons (8)"/>
+          <xvg:option value="dodecagon" label="Dodecagons (12)"/>
+          <xvg:option value="polygons" label="Mixed Polygons (12)"/>
+        </xvg:param>
+        <xvg:param name="size" type="int" default="128" min="24" max="600" step="2" clamp="true" label="Size"
+          desc="Width of the largest stars.  Scales the whole image."/>
+        <xvg:param name="sharpness" type="number" default="0" min="-1" max="1" step="0.05" clamp="true"
+          label="Sharpness" desc="Points of the stars: 0 is traditional, lower is blunter and higher is sharper."/>
+        <xvg:param name="petals" type="number" default="0.5" min="0" max="1" step="0.05" clamp="true" label="Petals"
+          desc="Length of the petals of a rosette inside each of the largest stars.  0 leaves the stars plain."/>
+      </xvg:group>
+
+      <xvg:group label="Straps">
+        <xvg:param name="strapWidth" type="number" default="6" min="0" max="60" step="0.25" clamp="true"
+          label="Strap Width" desc="Limited to what fits between the crossings."/>
+        <xvg:param name="outlineWidth" type="number" default="1.25" min="0" max="20" step="0.25" clamp="true"
+          label="Outline Width"/>
+        <xvg:param name="inlay" type="number" default="0" min="0" max="0.9" step="0.05" clamp="true" label="Inlay"
+          desc="Width of a stripe along the middle of each strap, relative to the strap."/>
+        <xvg:param name="interlace" type="bool" default="true" label="Interlace"
+          desc="Weaves the straps over and under each other."/>
+      </xvg:group>
+
+      <xvg:group label="Colours">
+        <xvg:param name="baseColour" type="colour" default="#17607a" label="Large Stars"/>
+        <xvg:param name="highlight" type="colour" default="#e0a63c" label="Rosette Centres"/>
+        <xvg:param name="secondary" type="colour" default="#c98a2b" label="Second Stars"/>
+        <xvg:param name="tertiary" type="colour" default="#8f3b2e" label="Third Stars"/>
+        <xvg:param name="ground" type="colour" default="#143046" label="Ground"/>
+        <xvg:param name="accent" type="colour" default="#f3ead6" label="Straps"/>
+        <xvg:param name="outline" type="colour" default="#0c1c2a" label="Outlines"/>
+        <xvg:param name="inlayColour" type="colour" default="#17607a" label="Inlay"/>
+        <xvg:param name="linesOnly" type="bool" default="false" label="Lines Only"
+          desc="Draws the straps in one colour on a transparent ground."/>
+      </xvg:group>
+
+      <xvg:group label="Depth">
+        <xvg:param name="bevel" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Bevel"
+          desc="Lights the edges of the straps from the upper left."/>
+        <xvg:param name="depth" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Depth"
+          desc="Raises the straps above a shadow."/>
+        <xvg:param name="shadow" type="colour" default="#050d14" label="Shadow"/>
+      </xvg:group>
+
+      <xvg:group label="Variety">
+        <xvg:param name="mixed" type="number" default="0" min="0" max="1" step="0.05" clamp="true"
+          label="Mixed Colours" desc="Share of stars filled with one of the mixed colours."/>
+        <xvg:param name="mixedColour" type="colour" default="#3f8f7a" label="Mixed Colour 1"/>
+        <xvg:param name="mixedColour2" type="colour" default="#7a4d78" label="Mixed Colour 2"/>
+        <xvg:param name="seed" type="int" default="1" min="0" max="9999" step="1" label="Seed"/>
+      </xvg:group>
+    </xvg:params>
+
+    <xvg:prolog><![CDATA[
+      declare namespace math = "http://www.w3.org/2005/xpath-functions/math";
+
+      (: Limits a coordinate to a thousandth of a unit, which also clears rounding errors :)
+
+      declare function local:tidy($n) { round($n * 1000) div 1000 };
+
+      declare function local:numbers($text) { for $n in tokenize($text, ' ') return number($n) };
+
+      declare function local:text($numbers) {
+        string-join(for $n in $numbers return string(local:tidy($n)), ' ')
+      };
+
+      declare function local:length($x, $y) { math:sqrt($x * $x + $y * $y) };
+
+      declare function local:random($n) {
+        let $value := math:sin($n * 12.9898) * 43758.5453
+        return $value - floor($value)
+      };
+
+      (: Draws a line through a list of coordinates.  The path is relative and returns to where it started, so that
+         paths can be joined into one and placed by moving to a position first.  Closed shapes have to be joined before
+         open ones, because a move after an open shape does not reset the point that the next shape closes to. :)
+
+      declare function local:line($points, $close) {
+        let $p := if ($close) then $points else (for $v in $points return local:tidy($v)),
+          $n := xs:integer(count($p) div 2 - 1),
+          $x := $p[1], $y := $p[2],
+          $path := string-join(
+            for $i in 1 to $n
+            let $w := subsequence($p, $i * 2 - 1, 4)
+            return concat(local:tidy($w[3] - $w[1]), ',', local:tidy($w[4] - $w[2])), ' ')
+        return if ($close) then concat('m', $x, ',', $y, 'l', $path, 'zm', -$x, ',', -$y)
+          else
+            let $end := subsequence($p, $n * 2 + 1, 2)
+            return concat('m', $x, ',', $y, 'l', $path, 'm', -$end[1], ',', -$end[2])
+      };
+
+      (: The same for a shape with four corners :)
+
+      declare function local:quad($x1, $y1, $x2, $y2, $x3, $y3, $x4, $y4) {
+        let $x := local:tidy($x1), $y := local:tidy($y1)
+        return concat('m', $x, ',', $y, 'l', local:tidy($x2 - $x1), ',', local:tidy($y2 - $y1), ' ',
+          local:tidy($x3 - $x2), ',', local:tidy($y3 - $y2), ' ', local:tidy($x4 - $x3), ',', local:tidy($y4 - $y3),
+          'zm', -$x, ',', -$y)
+      };
+
+      (: One path that draws every star that touches the tile, from a list with a path for each kind of polygon.  A path
+         can hold 8,192 commands, so the detailed layers draw a number of stars at a time, as a list of paths. :)
+
+      declare function local:some($list, $number) {
+        let $paths := tokenize($list, ';'), $all := tokenize($places, ';')
+        for $i in 0 to xs:integer(ceiling(count($all) div $number) - 1)
+        let $joined := string-join(
+          for $place in subsequence($all, $i * $number + 1, $number)
+          let $v := tokenize($place, ' '), $path := subsequence($paths, number($v[1]), 1)
+          return if ($path = '' or empty($path)) then () else concat($v[2], $path), '')
+        return if ($joined = '') then () else $joined
+      };
+
+      declare function local:layer($list) { string-join(local:some($list, 1000), '') };
+
+      (: The lit edges on one side of a strap that runs through a list of coordinates, each as the brightness of the
+         slope from -4 to 4 and a path.  The list has an extra point at either end, which gives the direction of the
+         next strap to mitre the corner with. :)
+
+      declare function local:bevel($p, $side) {
+        for $i in 2 to xs:integer(count($p) div 2 - 2)
+        let $w := subsequence($p, $i * 2 - 3, 8),
+          $x := $w[3], $y := $w[4], $x2 := $w[5], $y2 := $w[6],
+          $ax := $x - $w[1], $ay := $y - $w[2], $a := $side div local:length($ax, $ay),
+          $tx := $x2 - $x, $ty := $y2 - $y, $b := $side div local:length($tx, $ty),
+          $cx := $w[7] - $x2, $cy := $w[8] - $y2, $c := $side div local:length($cx, $cy),
+          $nx := -$ty * $b, $ny := $tx * $b,
+          $lx := -$ay * $a, $ly := $ax * $a, $rx := -$cy * $c, $ry := $cx * $c,
+          $l := 1 div max((0.05, 1 + $nx * $lx + $ny * $ly)), $r := 1 div max((0.05, 1 + $nx * $rx + $ny * $ry)),
+          $sx := ($nx + $lx) * $l, $sy := ($ny + $ly) * $l, $ex := ($nx + $rx) * $r, $ey := ($ny + $ry) * $r,
+          $h := $strap * 0.5, $level := round(($nx * $lightX + $ny * $lightY) * 4)
+        where $level != 0
+        return concat($level, ' ', local:quad($x + $sx * $h, $y + $sy * $h,
+          $x2 + $ex * $h, $y2 + $ey * $h, $x2 + $ex * $crest, $y2 + $ey * $crest,
+          $x + $sx * $crest, $y + $sy * $crest))
+      };
+
+      declare function local:closed($p, $side) { local:bevel(($p, subsequence($p, 1, 6)), $side) };
+
+      (: Joins the paths that are marked with the same number, for each number in turn :)
+
+      declare function local:sorted($list, $from, $to) {
+        string-join(
+          for $n in $from to $to
+          let $mark := concat($n, ' ')
+          return string-join(
+            for $path in $list where starts-with($path, $mark) return substring-after($path, ' '), ''), '|')
+      };
+
+      (: How far a strap has to run past the middle of a crossing to cover the one below, given their directions :)
+
+      declare function local:cover($ax, $ay, $tx, $ty) {
+        let $sin := abs($ax * $ty - $ay * $tx), $cos := abs($ax * $tx + $ay * $ty)
+        return ($strap * 0.5 + $full * 0.5 * $cos) div max((0.2, $sin))
+      };
+
+      (: The section of strap that passes over a crossing.  A crossing is listed as its position, the two directions of
+         the strap above and the two directions of the strap below. :)
+
+      declare function local:over($n, $extra) {
+        let $x := $n[1], $y := $n[2], $ax := $n[3], $ay := $n[4], $tx := $n[5], $ty := $n[6],
+          (: At a shared edge the two straps run straight, so all four angles give the same cover. :)
+          $first := local:cover($ax, $ay, $n[7], $n[8]),
+          $l := $extra + (if ($ax = -$tx and $ay = -$ty and $n[7] = -$n[9] and $n[8] = -$n[10]) then $first
+            else max(($first, local:cover($ax, $ay, $n[9], $n[10]), local:cover($tx, $ty, $n[7], $n[8]),
+              local:cover($tx, $ty, $n[9], $n[10]))))
+        return ($x + $ax * $l, $y + $ay * $l, $x, $y, $x + $tx * $l, $y + $ty * $l)
+      };
+
+      (: The shadow that a crossing casts along the strap below it, in direction $cx,$cy, as five steps that reach
+         further each time.  It starts under the strap above, which runs in direction $ax,$ay. :)
+
+      declare function local:cast($x, $y, $ax, $ay, $cx, $cy) {
+        let $turn := $ax * $cy - $ay * $cx, $sin := if (abs($turn) < 0.2) then 0.2 else $turn,
+          $w := $strap * 0.5 div $sin, $sx := local:tidy($ax * $w), $sy := local:tidy($ay * $w),
+          $mx := local:tidy($x + $sx), $my := local:tidy($y + $sy),
+          $back := concat(' ', -2 * $sx, ',', -2 * $sy, ' '), $home := concat('zm', -$mx, ',', -$my)
+        for $i in 1 to 5
+        let $l := ($full * 0.5 + $reach * $i * 0.2) div abs($sin),
+          $ex := local:tidy($cx * $l), $ey := local:tidy($cy * $l)
+        return concat($i, ' m', $mx, ',', $my, 'l', $ex, ',', $ey, $back, -$ex, ',', -$ey, $home)
+      };
+
+      (: The direction from one point to another :)
+
+      declare function local:toward($x, $y, $x2, $y2) {
+        let $l := local:length($x2 - $x, $y2 - $y)
+        return (($x2 - $x) div $l, ($y2 - $y) div $l)
+      };
+    ]]></xvg:prolog>
+
+    <!-- Each grid is a rectangular cell of polygons with sides of 1 unit.  Its table gives the width and height of the
+         cell, the width of the largest polygon, and the traditional, bluntest and sharpest angles between a strap and
+         the edge that it crosses.  Next are the kinds of polygon, as the number of sides (or h, b and r for the
+         hexagon, bowtie and rhombus of the girih tiles), the direction of the first side and the number of the fill
+         colour.  Last are the polygons in the cell, as the kind and position of each. -->
+
+    <xvg:let name="table" expr="
+      if ($layout = 'decagon') then concat('3.61803 4.9798 3.07768 54 38 70|10 0 1;b 0 2|1 0 0;1 1.80902 2.4899;',
+        '2 0 2.4899;2 1.80902 0')
+      else if ($layout = 'medallion') then concat('9.47214 5.42882 3.07768 54 38 61|10 0 1;h 0 2;h 108 2;h 144 2;',
+        'b 36 3;b 144 3|1 0 0;1 4.73607 2.71441;2 2.36803 4.07162;2 7.1041 1.35721;3 2.36803 1.35721;',
+        '3 7.1041 4.07162;4 0 2.12663;4 0 3.3022;4 1.80902 2.71441;4 2.92705 0;4 4.73607 .58779;4 4.73607 4.84104;',
+        '4 6.54508 0;4 7.66312 2.71441;5 1.46353 1.06331;5 3.27254 1.6511;5 6.19959 3.77773;5 8.00861 4.36551;',
+        '6 1.46353 4.36551;6 3.27254 3.77773;6 6.19959 1.6511;6 8.00861 1.06331')
+      else if ($layout = 'five') then concat('5.61803 4.9798 3.07768 54 38 61|10 0 1;5 0 2;5 36 2;h 0 3;h 108 3;b 0 2;',
+        'r 0 3;r 108 3;r 144 3|1 0 0;2 2.80902 1.63925;3 2.80902 3.34055;4 1.25 3.25932;4 4.36803 1.72048;',
+        '5 1.25 1.72048;5 4.36803 3.25932;6 0 2.4899;6 2.80902 0;7 1.96353 4.50427;7 3.65451 .47553;',
+        '8 1.96353 .47553;8 3.65451 4.50427;9 2 2.4899;9 3.61803 2.4899')
+      else if ($layout = 'hexagon') then '1.73205 3 1.73205 60 40 72|6 30 1|1 0 0;1 .86603 1.5'
+      else if ($layout = 'octagon') then '2.41421 2.41421 2.41421 67.5 48 75|8 0 1;4 45 2|1 0 0;2 1.20711 1.20711'
+      else if ($layout = 'dodecagon') then concat('3.73205 6.4641 3.73205 60 40 74|12 0 1;3 0 2;3 60 2|1 0 0;',
+        '1 1.86603 3.23205;3 0 4.3094;3 1.86603 1.07735;2 0 2.1547;2 1.86603 5.38675')
+      else if ($layout = 'polygons') then concat('4.73205 8.19615 3.73205 60 40 74|12 0 1;6 0 2;4 0 3;4 60 3;',
+        '4 30 3|1 0 0;1 2.36603 4.09808;2 0 5.4641;2 0 2.73205;2 2.36603 6.83013;2 2.36603 1.36603;3 0 4.09808;',
+        '3 2.36603 0;4 1.18301 2.04904;4 3.54904 6.14711;5 1.18301 6.14711;5 3.54904 2.04904')
+      else concat('5.8541 4.25325 3.07768 54 38 61|10 0 1;h 144 2;b 36 3;b 144 3|1 0 0;1 2.92705 2.12663;',
+        '2 0 2.12663;2 2.92705 0;3 1.46353 1.06331;3 4.39058 3.18994;4 1.46353 3.18994;4 4.39058 1.06331')"/>
+    <xvg:let name="kinds" expr="tokenize($table, '\|')[2]"/>
+
+    <!-- A cell measures a whole number of units so that the pattern stays sharp.  A tile is one cell, or a larger block
+         when the colours are mixed. -->
+
+    <xvg:let name="baseSize" expr="128"/>
+    <xvg:let name="scale" expr="$baseSize div local:numbers(tokenize($table, '\|')[1])[3]"/>
+    <xvg:let name="cellWidth" expr="round(local:numbers(tokenize($table, '\|')[1])[1] * $scale)"/>
+    <xvg:let name="cellHeight" expr="max((2, round(local:numbers(tokenize($table, '\|')[1])[2] * $scale)))"/>
+    <xvg:let name="xUnit" expr="$cellWidth div local:numbers(tokenize($table, '\|')[1])[1]"/>
+    <xvg:let name="yUnit" expr="$cellHeight div local:numbers(tokenize($table, '\|')[1])[2]"/>
+    <xvg:let name="angle" expr="
+      let $n := local:numbers(tokenize($table, '\|')[1])
+      return $n[4] + (if ($sharpness &lt; 0) then ($n[4] - $n[5]) * $sharpness else ($n[6] - $n[4]) * $sharpness)"/>
+    <xvg:let name="stars" expr="string-join(
+      for $star in tokenize(tokenize($table, '\|')[3], ';')
+      let $n := local:numbers($star)
+      return concat($n[1], ' ', local:tidy($n[2] * $xUnit), ' ', local:tidy($n[3] * $yUnit)), ';')"/>
+    <xvg:let name="starCount" expr="count(tokenize($stars, ';'))"/>
+    <xvg:let name="columns" expr="if ($mixed > 0)
+      then max((2, ceiling(math:sqrt(40 div $starCount * $cellHeight div $cellWidth)))) else 1"/>
+    <xvg:let name="rows" expr="if ($mixed > 0) then max((2, ceiling(40 div ($starCount * $columns)))) else 1"/>
+    <xvg:let name="tileWidth" expr="$columns * $cellWidth"/>
+    <xvg:let name="tileHeight" expr="$rows * $cellHeight"/>
+
+    <!-- Keep whole repeats in the view box and round each scaled repeat to whole pixels. -->
+
+    <xvg:let name="repeatX" expr="max((1, round(486 div $tileWidth)))"/>
+    <xvg:let name="repeatY" expr="max((1, round(531 div $tileHeight)))"/>
+
+    <!-- The width of a strap without and with its outlines, the distance from its middle to the edge of the flat top
+         between its bevels, the reach of its shadow, and the direction of the light -->
+
+    <xvg:let name="strap" expr="min(($strapWidth, 0.2 * $scale))"/>
+    <xvg:let name="full" expr="$strap + 2 * min(($outlineWidth, 0.06 * $scale))"/>
+    <xvg:let name="crest" expr="$strap * 0.22"/>
+    <xvg:let name="reach" expr="$scale * 0.16"/>
+    <xvg:let name="steps" expr="xs:integer(xvg:clamp(ceiling($reach * 0.7), 5, 14))"/>
+    <xvg:let name="lightX" expr="math:cos(xvg:rad(-125))"/>
+    <xvg:let name="lightY" expr="math:sin(xvg:rad(-125))"/>
+    <xvg:let name="woven" expr="$interlace and $strap > 0"/>
+    <xvg:let name="lit" expr="$bevel > 0 and $strap > 0 and not($linesOnly)"/>
+    <xvg:let name="shaded" expr="$depth > 0 and not($linesOnly)"/>
+
+    <!-- The stars of a tile that have a mixed colour, with a digit for each: 4 or 5, or 0 for its usual colour.  The
+         stars are put in an order that spreads them evenly, and those chosen for one share stay chosen when it is
+         raised.  The letter in front keeps the digits from being read as a number. -->
+
+    <xvg:let name="mixes" expr="if ($mixed = 0) then '' else
+      let $total := xs:integer($columns * $rows * $starCount), $chosen := round($mixed * $total),
+        $list := for $i in 1 to $total
+          let $spread := $i * 0.618034
+          order by $spread - floor($spread) + 0.6 * local:random($seed * 1.37 + $i * 7.31)
+          return $i
+      return concat('x', string-join(
+        for $i at $rank in $list
+        order by $i
+        return if ($rank > $chosen) then '0' else string(4 + $rank mod 2), ''))"/>
+
+    <!-- Every star that touches the tile, as its kind, a move to its position and its fill colour -->
+
+    <xvg:let name="places" expr="string-join(
+      let $colours := for $kind in tokenize($kinds, ';') return tokenize($kind, ' ')[3],
+        $pad := $baseSize * 0.55 + $reach + $full
+      for $star at $s in tokenize($stars, ';')
+      let $v := local:numbers($star), $colour := subsequence($colours, $v[1], 1)
+      for $j in -1 to xs:integer($rows)
+      let $y := local:tidy($v[3] + $j * $cellHeight)
+      where $y > -$pad and $y &lt; $tileHeight + $pad
+      return for $i in -1 to xs:integer($columns)
+        let $x := local:tidy($v[2] + $i * $cellWidth),
+          $digit := if ($mixed = 0) then '0' else substring($mixes,
+            ((($j + $rows) mod $rows) * $columns + ($i + $columns) mod $columns) * $starCount + $s + 1, 1)
+        where $x > -$pad and $x &lt; $tileWidth + $pad
+        return concat($v[1], ' M', $x, ',', $y, ' ', if ($digit = '0') then $colour else $digit), ';')"/>
+
+    <!-- The star inside each kind of polygon, as coordinates that alternate between the middle of an edge and the
+         corner where the straps from two edges meet.  The straps leave an edge at the chosen angle to either side.
+         Every polygon holds one star, except for the bowtie, whose straps cross its waist to form two kites. -->
+
+    <xvg:let name="outlines" expr="string-join(
+      for $kind in tokenize($kinds, ';')
+      let $k := tokenize($kind, ' '), $shape := $k[1], $turn := xvg:rad(number($k[2])), $open := xvg:rad($angle),
+        $cos := math:cos($turn), $sin := math:sin($turn),
+        $corners := if ($shape = 'h') then (-1.059017, -0.769421, -0.059017, -0.769421, 0.75, -0.181636,
+            1.059017, 0.769421, 0.059017, 0.769421, -0.75, 0.181636)
+          else if ($shape = 'b') then (-0.5, -0.951057, 0.5, -0.951057, 0.190983, 0, 0.5, 0.951057, -0.5, 0.951057,
+            -0.190983, 0)
+          else if ($shape = 'r') then (-0.654508, -0.475528, 0.345492, -0.475528, 0.654508, 0.475528,
+            -0.345492, 0.475528)
+          else
+            let $sides := number($shape), $r := 0.5 div math:sin(3.141592654 div $sides)
+            return for $i in 0 to xs:integer($sides - 1)
+              let $a := (($i - 0.5) div $sides) * 6.283185307 - 1.570796327
+              return ($r * math:cos($a), $r * math:sin($a)),
+        $n := xs:integer(count($corners) div 2),
+        $ring := ($corners, subsequence($corners, 1, 2)),
+        $edges := for $i in 1 to $n
+          let $w := subsequence($ring, $i * 2 - 1, 4)
+          return (($w[1] + $w[3]) * 0.5, ($w[2] + $w[4]) * 0.5, math:atan2($w[4] - $w[2], $w[3] - $w[1])),
+        $loops := if ($shape = 'b') then ('1 2 6 1', '3 4 5 3')
+          else concat(string-join(for $i in 1 to $n return string($i), ' '), ' 1')
+      return string-join(
+        for $loop in $loops
+        let $route := local:numbers($loop)
+        return local:text(
+          for $step in 1 to xs:integer(count($route) - 1)
+          let $pair := subsequence($route, $step, 2),
+            $a := subsequence($edges, $pair[1] * 3 - 2, 3), $b := subsequence($edges, $pair[2] * 3 - 2, 3),
+            $x := $a[1], $y := $a[2], $dx := $b[1] - $x, $dy := $b[2] - $y,
+            $ahead := $a[3] + $open, $back := $b[3] - $open,
+            $meet := math:sin($back - $ahead),
+            $far := if (abs($meet) &lt; 0.0001) then 0.5 * local:length($dx, $dy)
+              else ($dx * math:sin($back) - $dy * math:cos($back)) div $meet,
+            $px := $x + $far * math:cos($ahead), $py := $y + $far * math:sin($ahead)
+          return (($x * $cos - $y * $sin) * $xUnit, ($x * $sin + $y * $cos) * $yUnit,
+            ($px * $cos - $py * $sin) * $xUnit, ($px * $sin + $py * $cos) * $yUnit)), ','), ';')"/>
+
+    <!-- The inner ends of the petals in the largest star.  The sides of a petal run inwards from two corners of the
+         star, draw together so that the points of a smaller star fit between the petals, and close in a tip.  Each
+         petal is listed as five points from one corner to the next. -->
+
+    <xvg:let name="rosette" expr="if ($petals = 0) then '' else
+      let $p := local:numbers(tokenize($outlines, ';')[1]), $n := xs:integer(count($p) div 4),
+        $ring := (subsequence($p, $n * 4 - 1, 2), $p)
+      return string-join(
+        for $i in 1 to $n
+        let $w := subsequence($ring, $i * 4 - 3, 6),
+          $x := $w[3], $y := $w[4], $hx := ($w[5] - $w[1]) * 0.5, $hy := ($w[6] - $w[2]) * 0.5,
+          $from := (($w[1] + $w[5]) * $x + ($w[2] + $w[6]) * $y) * 0.5 div ($x * $x + $y * $y),
+          $tip := max(($from * (0.8 - 0.65 * $petals),
+            min(($from * 0.8, 0.2 * $n * $full div local:length($x, $y))))),
+          $end := $tip + ($from - $tip) * 0.42, $wide := $end div $from * 0.5
+        return local:text(($w[1], $w[2], $x * $end - $hx * $wide, $y * $end - $hy * $wide, $x * $tip, $y * $tip,
+          $x * $end + $hx * $wide, $y * $end + $hy * $wide, $w[5], $w[6])), ',')"/>
+
+    <!-- The outline of the star in each kind of polygon, the sides of the petals and the star that they surround -->
+
+    <xvg:let name="starPaths" expr="string-join(
+      for $kind in tokenize($outlines, ';')
+      return string-join(for $loop in tokenize($kind, ',') return local:line(local:numbers($loop), true()), ''), ';')"/>
+    <xvg:let name="petalPath" expr="if ($petals = 0) then '' else string-join(
+      for $petal in tokenize($rosette, ',') return local:line(local:numbers($petal), false()), '')"/>
+    <xvg:let name="centrePath" expr="if ($petals = 0 or $linesOnly) then '' else local:line(
+      for $petal in tokenize($rosette, ',') return subsequence(local:numbers($petal), 1, 8), true())"/>
+    <xvg:let name="strapPath" expr="concat(local:layer($starPaths), local:layer($petalPath))"/>
+
+    <!-- The crossings in each kind of polygon, as the position, the two directions of the strap above and the two
+         directions of the strap below.  Seen from the middle of any star, the strap that leaves an edge one way round
+         is always above, which makes every strap pass over and under in turn.  An edge is shared by two polygons, and
+         only the one above or to the left of it lists the crossing. -->
+
+    <xvg:let name="crossings" expr="if (not($woven)) then '' else string-join(
+      for $kind at $k in tokenize($outlines, ';')
+      return string-join((
+        for $loop in tokenize($kind, ',')
+        let $p := local:numbers($loop), $n := xs:integer(count($p) div 4),
+          $ring := (subsequence($p, $n * 4 - 1, 2), $p)
+        for $i in 1 to $n
+        let $w := subsequence($ring, $i * 4 - 3, 6), $x := $w[3], $y := $w[4],
+          $ua := local:toward($x div $xUnit, $y div $yUnit, $w[5] div $xUnit, $w[6] div $yUnit),
+          $ub := local:toward($x div $xUnit, $y div $yUnit, $w[1] div $xUnit, $w[2] div $yUnit),
+          $across := $ua[1] + $ub[1], $down := $ua[2] + $ub[2]
+        where $down &lt; -0.03 or ($down &lt; 0.03 and $across &lt; 0)
+        return
+          let $a := local:toward($x, $y, $w[5], $w[6]), $b := local:toward($x, $y, $w[1], $w[2])
+          return local:text(($x, $y, $a, -$a[1], -$a[2], $b, -$b[1], -$b[2])),
+        if ($k = 1 and $petals > 0) then
+          let $p := local:numbers($kind), $points := (subsequence($p, 1), subsequence($p, 1, 2)),
+            $q := for $petal in tokenize($rosette, ',') return local:numbers($petal),
+            $inner := ($q, subsequence($q, 1, 10))
+          for $i in 1 to xs:integer(count($p) div 4)
+          let $w := subsequence($points, $i * 4 - 3, 6), $x := $w[3], $y := $w[4],
+            $v := subsequence($inner, $i * 10 - 3, 8)
+          return local:text(($x, $y, local:toward($x, $y, $w[5], $w[6]), local:toward($x, $y, $v[1], $v[2]),
+            local:toward($x, $y, $w[1], $w[2]), local:toward($x, $y, $v[7], $v[8])))
+        else ()), ','), ';')"/>
+    <xvg:let name="overPaths" expr="if (not($woven) or $full = $strap) then '' else string-join(
+      for $kind in tokenize($crossings, ';')
+      return string-join(for $c in tokenize($kind, ',') where $c != ''
+        return local:line(local:over(local:numbers($c), 0), false()), ''), ';')"/>
+    <xvg:let name="coverPaths" expr="if (not($woven)) then '' else string-join(
+      for $kind in tokenize($crossings, ';')
+      return string-join(for $c in tokenize($kind, ',') where $c != ''
+        return local:line(local:over(local:numbers($c), 0.8), false()), ''), ';')"/>
+
+    <!-- The shadows of the crossings on the straps below -->
+
+    <xvg:let name="castPaths" expr="if (not($woven and $shaded)) then '' else string-join(
+      for $kind in tokenize($crossings, ';')
+      return local:sorted(
+        for $c in tokenize($kind, ',')
+        where $c != ''
+        return
+          let $n := local:numbers($c), $above := local:toward($n[5], $n[6], $n[3], $n[4])
+          return (local:cast($n[1], $n[2], $above[1], $above[2], $n[7], $n[8]),
+            local:cast($n[1], $n[2], $above[1], $above[2], $n[9], $n[10])), 1, 5), ';')"/>
+
+    <!-- The lit edges of the straps in each kind of polygon: those that face into its stars or petals, those that face
+         out of them, and those of the straps above the crossings -->
+
+    <xvg:let name="innerBevels" expr="if (not($lit)) then '' else string-join(
+      for $kind at $k in tokenize($outlines, ';')
+      return local:sorted(
+        if ($k = 1 and $petals > 0) then (
+          let $p := local:numbers($kind), $n := xs:integer(count($p) div 4),
+            $ring := (subsequence($p, $n * 4 - 1, 2), $p)
+          for $petal at $i in tokenize($rosette, ',')
+          let $q := local:numbers($petal), $w := subsequence($ring, $i * 4 - 3, 6)
+          return local:closed(($w[3], $w[4], $w[5], $w[6], $q[7], $q[8], $q[5], $q[6], $q[3], $q[4], $w[1], $w[2]), 1),
+          local:closed(for $petal in tokenize($rosette, ',') return subsequence(local:numbers($petal), 1, 8), 1))
+        else for $loop in tokenize($kind, ',') return local:closed(local:numbers($loop), 1), -4, 4), ';')"/>
+    <xvg:let name="outerBevels" expr="if (not($lit)) then '' else string-join(
+      for $kind in tokenize($outlines, ';')
+      return local:sorted(
+        for $loop in tokenize($kind, ',')
+        let $p := local:numbers($loop), $n := xs:integer(count($p) div 4),
+          $ring := (subsequence($p, $n * 4 - 1, 2), $p, subsequence($p, 1, 4))
+        for $i in 1 to $n
+        let $w := subsequence($ring, $i * 4 - 3, 10)
+        return local:bevel((2 * $w[3] - $w[1], 2 * $w[4] - $w[2], subsequence($w, 3, 6),
+          2 * $w[7] - $w[9], 2 * $w[8] - $w[10]), -1), -4, 4), ';')"/>
+    <xvg:let name="overBevels" expr="if (not($lit) or not($woven)) then '' else string-join(
+      for $kind in tokenize($crossings, ';')
+      return local:sorted(
+        for $c in tokenize($kind, ',')
+        where $c != ''
+        return
+          let $w := local:over(local:numbers($c), 0.8),
+            $p := (2 * $w[1] - $w[3], 2 * $w[2] - $w[4], $w, 2 * $w[5] - $w[3], 2 * $w[6] - $w[4])
+          return (local:bevel($p, 1), local:bevel($p, -1)), -4, 4), ';')"/>
+
+    <!-- The fills of the stars, one path for each colour -->
+
+    <xvg:query><![CDATA[
+      <g id="culturalGirih-fill">
+        {
+          if ($linesOnly) then ()
+          else
+            let $paths := tokenize($starPaths, ';'),
+              $placed := for $place in tokenize($places, ';')
+                let $v := tokenize($place, ' ')
+                return concat($v[3], $v[2], subsequence($paths, number($v[1]), 1))
+            for $fill at $c in ($baseColour, $secondary, $tertiary, $mixedColour, $mixedColour2)
+            let $mark := concat($c, 'M'),
+              $path := string-join(for $p in $placed where starts-with($p, $mark) return substring($p, 2), '')
+            return if ($path = '') then () else <path d="{$path}" fill="{$fill}"/>
+        }{
+          if ($petals = 0 or $linesOnly) then ()
+          else <path d="{local:layer($centrePath)}" fill="{$highlight}"/>
+        }</g>
+    ]]></xvg:query>
+
+    <!-- The straps, from the shadow up to the pieces that pass over each crossing.  linesOnly draws them in black and
+         white, and a filter turns the white into the accent colour and the black into clear ground. -->
+
+    <xvg:query><![CDATA[
+      <g id="culturalGirih-straps" fill="none" stroke-linejoin="miter" stroke-miterlimit="8">
+        {
+          if ($shaded) then
+            let $veil := 1 - math:pow(1 - $depth * 0.6, 1 div $steps)
+            for $i in 1 to $steps
+            return <path d="{$strapPath}" stroke="{$shadow}" stroke-width="{$full + 2 * $reach * $i div $steps}"
+              stroke-opacity="{$veil}" stroke-linejoin="round"/>
+          else (),
+          if ($full > $strap) then
+            <path d="{$strapPath}" stroke="{if ($linesOnly) then 'black' else $outline}" stroke-width="{$full}"/>
+          else (),
+          if ($strap > 0) then
+            <path d="{$strapPath}" stroke="{if ($linesOnly) then 'white' else $accent}" stroke-width="{$strap}"/>
+          else (),
+          if ($strap > 0 and $inlay > 0) then
+            <path d="{$strapPath}" stroke="{if ($linesOnly) then 'black' else $inlayColour}"
+              stroke-width="{$strap * $inlay}"/>
+          else ()
+        }</g>
+    ]]></xvg:query>
+
+    <xvg:query><![CDATA[
+      <g id="culturalGirih-bevels">
+        {
+          if ($lit) then
+            let $lists := (tokenize($innerBevels, ';'), tokenize($outerBevels, ';')),
+              $n := xs:integer(count($lists) div 2)
+            for $b in (1, 2, 3, 4, 6, 7, 8, 9)
+            for $path in local:some(string-join(
+              for $k in 1 to $n
+              return concat(tokenize(subsequence($lists, $k, 1), '\|')[$b],
+                tokenize(subsequence($lists, $k + $n, 1), '\|')[$b]), ';'), 16)
+            return <path d="{$path}" fill="{if ($b > 5) then 'white' else $shadow}"
+              fill-opacity="{abs($b - 5) * 0.16 * $bevel}"/>
+          else ()
+        }</g>
+    ]]></xvg:query>
+
+    <xvg:query><![CDATA[
+      <g id="culturalGirih-casts" fill="{$shadow}" fill-opacity="{1 - math:pow(1 - $depth * 0.6, 0.2)}">
+        {
+          if ($woven and $shaded) then
+            let $lists := tokenize($castPaths, ';')
+            for $i in 1 to 5
+            for $path in local:some(string-join(
+              for $kind in $lists return concat('', tokenize($kind, '\|')[$i]), ';'), 16)
+            return <path d="{$path}"/>
+          else ()
+        }</g>
+    ]]></xvg:query>
+
+    <xvg:query><![CDATA[
+      <g id="culturalGirih-crossings" fill="none" stroke-linejoin="miter" stroke-miterlimit="8">
+        {
+          if ($woven and $full > $strap) then
+            <path d="{local:layer($overPaths)}" stroke="{if ($linesOnly) then 'black' else $outline}"
+              stroke-width="{$full}"/>
+          else (),
+          if ($woven) then
+            let $path := local:layer($coverPaths)
+            return (<path d="{$path}" stroke="{if ($linesOnly) then 'white' else $accent}" stroke-width="{$strap}"/>,
+              if ($inlay > 0) then
+                <path d="{$path}" stroke="{if ($linesOnly) then 'black' else $inlayColour}"
+                  stroke-width="{$strap * $inlay}"/>
+              else ())
+          else ()
+        }</g>
+    ]]></xvg:query>
+
+    <xvg:query><![CDATA[
+      <g id="culturalGirih-overBevels">
+        {
+          if ($woven and $lit) then
+            let $lists := tokenize($overBevels, ';')
+            for $b in (1, 2, 3, 4, 6, 7, 8, 9)
+            for $path in local:some(string-join(
+              for $kind in $lists return concat('', tokenize($kind, '\|')[$b]), ';'), 16)
+            return <path d="{$path}" fill="{if ($b > 5) then 'white' else $shadow}"
+              fill-opacity="{abs($b - 5) * 0.16 * $bevel}"/>
+          else ()
+        }</g>
+    ]]></xvg:query>
+
+    <filter id="culturalGirihLines" filterUnits="userSpaceOnUse" x="0" y="0" width="{$tileWidth}"
+      height="{$tileHeight}" color-interpolation-filters="sRGB">
+      <feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  1 0 0 0 0" result="lines"/>
+      <feFlood flood-color="{$accent}"/>
+      <feComposite in2="lines" operator="in"/>
+    </filter>
+
+    <pattern id="pidGeometryGirih" patternUnits="userSpaceOnUse" width="{$tileWidth}" height="{$tileHeight}">
+      <switch>
+        <g xvg:requiredParams="linesOnly=true" filter="url(#culturalGirihLines)">
+          <rect width="{$tileWidth}" height="{$tileHeight}" fill="black"/>
+          <use href="#culturalGirih-straps"/>
+          <use href="#culturalGirih-crossings"/>
+        </g>
+        <g>
+          <rect width="{$tileWidth}" height="{$tileHeight}" fill="{$ground}"/>
+          <use href="#culturalGirih-fill"/>
+          <use href="#culturalGirih-straps"/>
+          <use href="#culturalGirih-bevels"/>
+          <use href="#culturalGirih-casts"/>
+          <use href="#culturalGirih-crossings"/>
+          <use href="#culturalGirih-overBevels"/>
+        </g>
+      </switch>
+    </pattern>
+  </defs>
+
+  <rect width="100%" height="100%" fill="url(#pidGeometryGirih)"/>
+</svg>

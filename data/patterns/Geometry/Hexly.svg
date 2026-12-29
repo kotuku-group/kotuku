@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
-<!-- Last optimised: 2026-12-26 -->
+<!-- Last optimised: 2026-12-29 -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2"
-  width="570" height="550" viewBox="0 0 570 550" preserveAspectRatio="xMidYMid slice">
+  width="{$repeatX * round($tileWidth * $size div $pitch)}"
+  height="{$repeatY * round($tileHeight * $size div $pitch)}"
+  viewBox="0 0 {$repeatX * $tileWidth} {$repeatY * $tileHeight}" preserveAspectRatio="none">
   <title>Hexly</title>
   <desc>Staggered hexagons, each divided into rings around a centre.</desc>
 
@@ -11,15 +13,13 @@
     <xvg:params>
       <xvg:group label="Hexagons">
         <xvg:param name="size" type="int" default="110" min="8" max="400" step="1" clamp="true" label="Size"
-          desc="Distance between neighbouring hexagons."/>
+          desc="Distance between neighbouring hexagons.  Scales the whole image."/>
         <xvg:param name="hexSize" type="number" default="0.725" min="0.05" max="1.6" step="0.005" clamp="true"
           label="Hexagon Size" desc="At 1 the hexagons fill the pattern.  Higher values make them overlap."/>
         <xvg:param name="orientation" default="flat" label="Orientation">
           <xvg:option value="flat" label="Flat Tops"/>
           <xvg:option value="pointed" label="Pointed Tops"/>
         </xvg:param>
-        <xvg:param name="stretch" type="number" default="1" min="0.4" max="2.5" step="0.05" clamp="true"
-          label="Stretch"/>
         <xvg:param name="turn" type="number" default="0" min="-30" max="30" step="1" clamp="true" label="Turn"
           desc="Rotates each hexagon in place.  30 sets the corners against the neighbours."/>
         <xvg:param name="rounding" type="number" default="0" min="0" max="1" step="0.05" clamp="true"
@@ -138,13 +138,9 @@
         for $i in 0 to $sides - 1
         let $a := ($turn + $n * $twist + $i * 360 div $sides) * 0.01745329252,
           $d := if ($sides = 12 and $i mod 2 = 1) then $r * 0.8660254038 * (1 - $dent) else $r,
-          $u := $d * math:cos($a) * $lineScale, $v := $d * math:sin($a) * $pitchScale
+          $u := $d * math:cos($a) * $lineScale, $v := $d * math:sin($a)
         return if ($pointed) then ($v, $u) else ($u, $v)
       };
-
-      (: One item from a list.  This takes far fewer steps than a predicate, which tests every number in turn. :)
-
-      declare function local:of($list, $n) { subsequence($list, $n, 1) };
 
       declare function local:at($x, $y) { concat(local:tidy($x), ',', local:tidy($y), ' ') };
 
@@ -152,17 +148,19 @@
 
       declare function local:outline($c) {
         let $m := 2 * $sides, $f := $rounding * 0.5
-        return concat('M', local:at((local:of($c, 1) + local:of($c, $m - 1)) * 0.5,
-          (local:of($c, 2) + local:of($c, $m)) * 0.5), string-join(
+        return concat('M', local:at((subsequence($c, 1, 1) + subsequence($c, $m - 1, 1)) * 0.5,
+          (subsequence($c, 2, 1) + subsequence($c, $m, 1)) * 0.5), string-join(
           for $i in 0 to $sides - 1
-          let $x := local:of($c, 2 * $i + 1), $y := local:of($c, 2 * $i + 2)
+          let $x := subsequence($c, 2 * $i + 1, 1), $y := subsequence($c, 2 * $i + 2, 1)
           return if ($f = 0) then concat('L', local:at($x, $y))
             else
               let $p := (2 * $i + $m - 2) mod $m, $q := (2 * $i + 2) mod $m
               return concat(
-                'L', local:at($x + (local:of($c, $p + 1) - $x) * $f, $y + (local:of($c, $p + 2) - $y) * $f),
+                'L', local:at($x + (subsequence($c, $p + 1, 1) - $x) * $f,
+                  $y + (subsequence($c, $p + 2, 1) - $y) * $f),
                 'Q', local:at($x, $y),
-                local:at($x + (local:of($c, $q + 1) - $x) * $f, $y + (local:of($c, $q + 2) - $y) * $f)), ''), 'z')
+                local:at($x + (subsequence($c, $q + 1, 1) - $x) * $f,
+                  $y + (subsequence($c, $q + 2, 1) - $y) * $f)), ''), 'z')
       };
 
       (: Length of an outline.  Each rounded corner is measured by the average speed along its curve. :)
@@ -171,13 +169,14 @@
         let $m := 2 * $sides, $f := $rounding * 0.5
         return sum(
           for $i in 0 to $sides - 1
-          let $p := (2 * $i + $m - 2) mod $m, $q := (2 * $i + 2) mod $m,
-            $x := local:of($c, 2 * $i + 1), $y := local:of($c, 2 * $i + 2),
-            $ax := $x - local:of($c, $p + 1), $ay := $y - local:of($c, $p + 2),
-            $bx := local:of($c, $q + 1) - $x, $by := local:of($c, $q + 2) - $y
+          let $q := (2 * $i + 2) mod $m,
+            $x := subsequence($c, 2 * $i + 1, 1), $y := subsequence($c, 2 * $i + 2, 1),
+            $bx := subsequence($c, $q + 1, 1) - $x, $by := subsequence($c, $q + 2, 1) - $y
           return ((1 - $rounding) * local:length($bx, $by),
-            if ($f = 0) then ()
-            else for $t in (0.1, 0.3, 0.5, 0.7, 0.9)
+            if ($f = 0) then () else
+              let $p := (2 * $i + $m - 2) mod $m,
+                $ax := $x - subsequence($c, $p + 1, 1), $ay := $y - subsequence($c, $p + 2, 1)
+              for $t in (0.1, 0.3, 0.5, 0.7, 0.9)
               return 0.4 * $f * local:length($ax + $t * ($bx - $ax), $ay + $t * ($by - $ay))))
       };
 
@@ -238,7 +237,7 @@
           order by (if ($pointed) then $u else $v), (if ($pointed) then $v else $u)
           return
             let $cell := (($row + 20 * $rows) mod $rows) * $columns + $line,
-              $entry := local:of($grid, $cell + 1)
+              $entry := subsequence($grid, $cell + 1, 1)
             return if ($entry = 'x') then () else
               concat(substring($entry, 1, 1), 'translate(', if ($pointed) then concat($v, ',', $u)
                 else concat($u, ',', $v), ')', substring($entry, 2)), ';')
@@ -248,8 +247,8 @@
         for $place in tokenize($places, ';')
         let $move := substring($place, 2)
         return (
-          if ($depth > 0 and not($castFirst)) then <use href="#geometricHexly-shadow" transform="{$move}"/> else (),
-          <use href="#geometricHexly-hex{substring($place, 1, 1)}" transform="{$move}"/>)
+          if ($depth > 0 and not($castFirst)) then <use href="#geometryHexly-shadow" transform="{$move}"/> else (),
+          <use href="#geometryHexly-hex{substring($place, 1, 1)}" transform="{$move}"/>)
       };
     ]]></xvg:prolog>
 
@@ -258,18 +257,17 @@
          hexagons are scaled to match so that they always fit together. -->
 
     <xvg:let name="pointed" expr="$orientation = 'pointed'"/>
-    <xvg:let name="lineStep" expr="max((2, round($size * 0.8660254038 * (if ($pointed) then $stretch else 1))))"/>
-    <xvg:let name="pitch" expr="max((2, round($size * (if ($pointed) then 1 else $stretch))))"/>
-    <xvg:let name="lineScale" expr="$lineStep div ($size * 0.8660254038)"/>
-    <xvg:let name="pitchScale" expr="$pitch div $size"/>
-    <xvg:let name="radius" expr="$size * 0.5773502692 * $hexSize"/>
+    <xvg:let name="pitch" expr="110"/>
+    <xvg:let name="lineStep" expr="round($pitch * 0.8660254038)"/>
+    <xvg:let name="lineScale" expr="$lineStep div ($pitch * 0.8660254038)"/>
+    <xvg:let name="radius" expr="$pitch * 0.5773502692 * $hexSize"/>
     <xvg:let name="sides" expr="if ($dent = 0) then 6 else 12"/>
 
     <!-- The number of lines and of hexagons in each before the pattern repeats.  A pattern with variety repeats less
-         often, in a block of about 12 by 12 that is smaller if the hexagons are large. -->
+         often, in a block of at least 12 by 12. -->
 
     <xvg:let name="varied" expr="$jitter > 0 or $mixed > 0 or $blank > 0"/>
-    <xvg:let name="least" expr="if ($varied) then xvg:clamp(1600 div $size, 4, 12) else 1"/>
+    <xvg:let name="least" expr="if ($varied) then 12 else 1"/>
     <xvg:let name="lineCount" expr="if ($scheme = 'flowers') then 14 else 2"/>
     <xvg:let name="rowCount" expr="if ($scheme = 'flowers') then 7 else if ($scheme = ('cycle', 'spots')) then 3
       else if ($scheme = 'zigzag') then 2 else 1"/>
@@ -280,10 +278,15 @@
     <xvg:let name="tileWidth" expr="if ($pointed) then $along else $across"/>
     <xvg:let name="tileHeight" expr="if ($pointed) then $across else $along"/>
 
+    <!-- Keep whole repeats in the view box and round each scaled repeat to whole pixels. -->
+
+    <xvg:let name="repeatX" expr="max((1, round(570 div $tileWidth)))"/>
+    <xvg:let name="repeatY" expr="max((1, round(550 div $tileHeight)))"/>
+
     <!-- How far a hexagon reaches from its middle, with its lines and shadow -->
 
-    <xvg:let name="blur" expr="$depth * $size * 0.05"/>
-    <xvg:let name="extent" expr="$radius * max((1, 0.8660254038 * (1 - $dent))) * max(($lineScale, $pitchScale))"/>
+    <xvg:let name="blur" expr="$depth * $pitch * 0.05"/>
+    <xvg:let name="extent" expr="$radius * max((1, 0.8660254038 * (1 - $dent)))"/>
     <xvg:let name="reach" expr="$extent + $strokeWidth * 2 + $spokes * 0.5 + 3 * $blur"/>
 
     <!-- Reuse each ring outline for the fill, clipping path and stroke.  Open rings make a single compound path
@@ -297,26 +300,26 @@
       let $outlines := tokenize($paths, ';'), $outer := if ($bands = 'open') then string-join($outlines, '')
         else $outlines[1]
       return (
-        <path id="geometricHexly-ring0" d="{$outer}" fill-rule="evenodd"/>,
+        <path id="geometryHexly-ring0" d="{$outer}" fill-rule="evenodd"/>,
         if ($bands = 'open') then () else
           for $n in 1 to $rings - 1
-          return <path id="geometricHexly-ring{$n}" d="{$outlines[$n + 1]}"/>,
+          return <path id="geometryHexly-ring{$n}" d="{$outlines[$n + 1]}"/>,
         if ($facets > 0) then
-          <clipPath id="geometricHexly-clip"><path d="{$outer}" clip-rule="evenodd"/></clipPath>
+          <clipPath id="geometryHexly-clip"><path d="{$outer}" clip-rule="evenodd"/></clipPath>
         else (),
         if ($shade != 0) then
-          <radialGradient id="geometricHexly-shade">
+          <radialGradient id="geometryHexly-shade">
             <stop offset="{if ($shade > 0) then 0 else 0.3}" stop-color="{$shadow}" stop-opacity="{max((0, $shade))}"/>
             <stop offset="1" stop-color="{$shadow}" stop-opacity="{max((0, -$shade))}"/>
           </radialGradient>
         else (),
         if ($depth > 0) then (
-          <filter id="geometricHexly-blur" filterUnits="userSpaceOnUse" x="{-$reach}" y="{-$reach}"
+          <filter id="geometryHexly-blur" filterUnits="userSpaceOnUse" x="{-$reach}" y="{-$reach}"
             width="{2 * $reach}" height="{2 * $reach}">
             <feGaussianBlur stdDeviation="{$blur}"/>
           </filter>,
-          <g id="geometricHexly-shadow" fill="{$shadow}" fill-opacity="{0.35 + 0.4 * $depth}">
-            <use href="#geometricHexly-ring0" filter="url(#geometricHexly-blur)"/>
+          <g id="geometryHexly-shadow" fill="{$shadow}" fill-opacity="{0.35 + 0.4 * $depth}">
+            <use href="#geometryHexly-ring0" filter="url(#geometryHexly-blur)"/>
           </g>)
         else ())
     ]]></xvg:query>
@@ -329,20 +332,20 @@
       let $lx := math:sin(xvg:rad($light)), $ly := -math:cos(xvg:rad($light)), $m := 2 * $sides,
         $all := for $n in 0 to $rings - 1 return local:corners($n),
         $points := for $i in 0 to $rings * $sides - 1
-          return local:at(local:of($all, 2 * $i + 1), local:of($all, 2 * $i + 2))
-      return <g id="geometricHexly-facets">{
+          return local:at(subsequence($all, 2 * $i + 1, 1), subsequence($all, 2 * $i + 2, 1))
+      return <g id="geometryHexly-facets">{
         for $n in 0 to $rings - (if ($relief = 'stud' and $rings > 1) then 2 else 1)
         let $c := subsequence($all, $n * $m + 1, $m), $last := $n = $rings - 1,
           $fall := if ($relief = 'stepped' and $n mod 2 = 1) then -1 else 1
         where $bands != 'open' or $n mod 2 = 0
         return for $i in 0 to $sides - 1
           let $j := ($i + 1) mod $sides, $p := $n * $sides + $i + 1, $q := $n * $sides + $j + 1,
-            $dx := local:of($c, 2 * $j + 1) - local:of($c, 2 * $i + 1),
-            $dy := local:of($c, 2 * $j + 2) - local:of($c, 2 * $i + 2),
+            $dx := subsequence($c, 2 * $j + 1, 1) - subsequence($c, 2 * $i + 1, 1),
+            $dy := subsequence($c, 2 * $j + 2, 1) - subsequence($c, 2 * $i + 2, 1),
             $lit := ($dy * $lx - $dx * $ly) div local:length($dx, $dy) * $fall * (if ($pointed) then -1 else 1)
-          return <path d="M{local:of($points, $p)}L{local:of($points, $q)}{
+          return <path d="M{subsequence($points, $p, 1)}L{subsequence($points, $q, 1)}{
               if ($last) then 'L0,0'
-              else concat('L', local:of($points, $q + $sides), 'L', local:of($points, $p + $sides))}z"
+              else concat('L', subsequence($points, $q + $sides, 1), 'L', subsequence($points, $p + $sides, 1))}z"
             fill="{if ($lit > 0) then '#ffffff' else $shadow}"
             fill-opacity="{local:tidy(abs($lit) * $facets * (if ($lit > 0) then 0.5 else 0.65))}"/>
       }</g>
@@ -353,9 +356,9 @@
     <xvg:query><![CDATA[
       if ($strokeWidth + $spokes = 0 or $blank = 1) then () else
       let $m := 2 * $sides,
-        $all := if ($spokes > 0 or $dashes > 0) then
+        $all := if ($spokes > 0 or ($dashes > 0 and $strokeWidth > 0)) then
           (for $n in 0 to $rings - 1 return local:corners($n)) else ()
-      return <g id="geometricHexly-lines" fill="none" stroke="{$outline}" stroke-linejoin="{
+      return <g id="geometryHexly-lines" fill="none" stroke="{$outline}" stroke-linejoin="{
         if ($rounding > 0) then 'round' else 'miter'}" stroke-linecap="{if ($dashes > 0) then 'round' else 'butt'}">
         {
           for $path at $i in (if ($strokeWidth > 0) then tokenize($paths, ';') else ())
@@ -374,12 +377,13 @@
               for $i in 0 to $sides - 1
               return concat('M0,0', string-join(
                 for $k in 0 to $rings - 1
-                let $o := ($rings - 1 - $k) * $m, $x := local:of($all, $o + 2 * $i + 1),
-                  $y := local:of($all, $o + 2 * $i + 2),
+                let $o := ($rings - 1 - $k) * $m, $x := subsequence($all, $o + 2 * $i + 1, 1),
+                  $y := subsequence($all, $o + 2 * $i + 2, 1),
                   $p := $o + (2 * $i + $m - 2) mod $m, $q := $o + (2 * $i + 2) mod $m
                 return if ($f = 0) then concat('L', local:at($x, $y))
-                  else concat('L', local:at($x + (local:of($all, $p + 1) + local:of($all, $q + 1) - 2 * $x) * $f,
-                    $y + (local:of($all, $p + 2) + local:of($all, $q + 2) - 2 * $y) * $f)), '')), '')}">{
+                  else concat('L', local:at(
+                    $x + (subsequence($all, $p + 1, 1) + subsequence($all, $q + 1, 1) - 2 * $x) * $f,
+                    $y + (subsequence($all, $p + 2, 1) + subsequence($all, $q + 2, 1) - 2 * $y) * $f)), '')), '')}">{
               if ($dashes = 0) then ()
               else
                 let $dash := max((0.001, $dashes * $dashFill - $spokes))
@@ -397,18 +401,18 @@
       let $ink := ($baseColour, $secondary, $tertiary, $mixedColour, $mixedColour2)[$colour + 1]
       where $colour = 0 or ($colour = 1 and $scheme != 'plain') or ($colour = 2 and $scheme = ('cycle', 'flowers'))
         or ($colour > 2 and $mixed > 0)
-      return <g id="geometricHexly-hex{$colour}">
+      return <g id="geometryHexly-hex{$colour}">
         {
           for $n in 0 to (if ($bands = 'open') then 0 else $rings - 1)
-          return <use href="#geometricHexly-ring{$n}" fill="{
+          return <use href="#geometryHexly-ring{$n}" fill="{
             if ($n = 0) then $ink
             else if ($bands = 'fade') then (xvg:mix-colour($ink, $ringColour, $n div ($rings - 1)), $ringColour)[1]
             else if ($n mod 2 = 1) then $ringColour else $ink}"/>,
-          if ($shade != 0) then <use href="#geometricHexly-ring0" fill="url(#geometricHexly-shade)"/> else (),
+          if ($shade != 0) then <use href="#geometryHexly-ring0" fill="url(#geometryHexly-shade)"/> else (),
           if ($facets > 0) then
-            <g clip-path="url(#geometricHexly-clip)"><use href="#geometricHexly-facets"/></g>
+            <g clip-path="url(#geometryHexly-clip)"><use href="#geometryHexly-facets"/></g>
           else (),
-          if ($strokeWidth + $spokes > 0) then <use href="#geometricHexly-lines"/> else ()
+          if ($strokeWidth + $spokes > 0) then <use href="#geometryHexly-lines"/> else ()
         }</g>
     ]]></xvg:query>
 
@@ -416,7 +420,7 @@
 
     <xvg:query><![CDATA[
       if ($links = 0) then () else
-      <path id="geometricHexly-links" fill="none" stroke-linecap="round" d="{string-join(
+      <path id="geometryHexly-links" fill="none" stroke-linecap="round" d="{string-join(
         for $c in -1 to $columns, $row in -1 to $rows
         let $u := ($c + 0.5) * $lineStep, $v := ($row + 0.25 + (abs($c) mod 2) * 0.5) * $pitch,
           $start := if ($pointed) then concat('M', $v, ',', $u, 'L') else concat('M', $u, ',', $v, 'L')
@@ -443,13 +447,13 @@
     <xvg:let name="lower" expr="if ($blank = 1) then '' else local:place(1)"/>
     <xvg:let name="castFirst" expr="$depth > 0 and $hexSize &lt;= 1"/>
 
-    <pattern id="pidGeometricHexly" patternUnits="userSpaceOnUse" width="{$tileWidth}" height="{$tileHeight}">
+    <pattern id="pidGeometryHexly" patternUnits="userSpaceOnUse" width="{$tileWidth}" height="{$tileHeight}">
       <rect xvg:if="not($clearGround)" width="{$tileWidth}" height="{$tileHeight}" fill="{$ground}"/>
 
       <g xvg:if="$links > 0">
-        <use xvg:if="$strokeWidth > 0" href="#geometricHexly-links" stroke="{$outline}"
+        <use xvg:if="$strokeWidth > 0" href="#geometryHexly-links" stroke="{$outline}"
           stroke-width="{$links + 2 * $strokeWidth}"/>
-        <use href="#geometricHexly-links" stroke="{$linkColour}" stroke-width="{$links}"/>
+        <use href="#geometryHexly-links" stroke="{$linkColour}" stroke-width="{$links}"/>
       </g>
 
       <!-- Overlapping hexagons sit immediately above their shadows.  Otherwise all shadows go down first. -->
@@ -457,7 +461,7 @@
       <xvg:query><![CDATA[
         if ($castFirst) then
           for $place in (tokenize($upper, ';'), tokenize($lower, ';'))
-          return <use href="#geometricHexly-shadow" transform="{substring($place, 2)}"/>
+          return <use href="#geometryHexly-shadow" transform="{substring($place, 2)}"/>
         else ()
       ]]></xvg:query>
 
@@ -470,10 +474,10 @@
         for $c in (if ($studs > 0) then -1 to $columns else ()), $row in -1 to $rows, $k in (-1, 1)
         let $u := ($c + 0.5 + $k div 3) * $lineStep, $v := ($row + 0.75 + (abs($c) mod 2) * 0.5) * $pitch
         return <circle cx="{if ($pointed) then $v else $u}" cy="{if ($pointed) then $u else $v}"
-          r="{$studs * $size * 0.5}" fill="{$highlight}"/>
+          r="{$studs * $pitch * 0.5}" fill="{$highlight}"/>
       ]]></xvg:query>
     </pattern>
   </defs>
 
-  <rect width="100%" height="100%" fill="url(#pidGeometricHexly)"/>
+  <rect width="100%" height="100%" fill="url(#pidGeometryHexly)"/>
 </svg>
