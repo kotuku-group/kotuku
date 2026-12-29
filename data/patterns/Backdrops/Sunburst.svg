@@ -323,11 +323,10 @@
       (: One path knot at $x,$y.  Curved rays are joined by cubic Beziers, with ($dx,$dy) as the control handle. :)
 
       declare function local:knot($j, $firstCmd, $x, $y, $dx, $dy) {
-        if ($curved) then concat(
+        concat(
           if ($j = 0) then $firstCmd else concat(local:tidy($x - $dx), ',', local:tidy($y - $dy), ' '),
           local:tidy($x), ',', local:tidy($y),
           if ($j < $steps) then concat('C', local:tidy($x + $dx), ',', local:tidy($y + $dy), ' ') else '')
-        else concat(if ($j = 0) then $firstCmd else 'L', local:tidy($x), ',', local:tidy($y))
       };
 
       (: SVG path emitter for one radial curve.  Each knot takes its handles from the exact tangent of the polar curve,
@@ -359,18 +358,21 @@
               $r := $rMin + $rSpan * $t,
               $u := $r * $invREnd,
               $env := min((1, $u * 6)),
-              $wv := if ($wave = 0) then 0 else $waveAmp * $env * math:sin($u * $waveFreqRad),
+              $wSin := if ($wave = 0) then 0 else math:sin($u * $waveFreqRad),
+              $wv := $waveAmp * $env * $wSin,
               $dwv := if ($wave = 0) then 0
                 else $waveAmp * $invREnd * ($env * $waveFreqRad * math:cos($u * $waveFreqRad)
-                  + (if ($env < 1) then 6 * math:sin($u * $waveFreqRad) else 0)),
+                  + (if ($env < 1) then 6 * $wSin else 0)),
               $sh := if ($rayShape = 'flare') then 0.14 + 0.86 * $t * $t
                 else if ($rayShape = 'petal') then math:sin($t * 3.141592653589793)
                 else 1,
               $dsh := if ($rayShape = 'flare') then 1.72 * $t div $rSpan
                 else if ($rayShape = 'petal') then 3.141592653589793 * math:cos($t * 3.141592653589793) div $rSpan
                 else 0,
-              $ang := $a0 + local:twist($u) + $sway * $wv + $side * max((0.001, $half * $sh + $pulse * $wv)),
-              $dTheta := local:twistRate($u) * $invREnd + $sway * $dwv + $side * ($half * $dsh + $pulse * $dwv),
+              $ang := $a0 + (if ($linearSpin) then $spinRad * $u else local:twist($u))
+                + $sway * $wv + $side * max((0.001, $half * $sh + $pulse * $wv)),
+              $dTheta := (if ($linearSpin) then $spinRate else local:twistRate($u) * $invREnd)
+                + $sway * $dwv + $side * ($half * $dsh + $pulse * $dwv),
               $ca := math:cos($ang),
               $sa := math:sin($ang)
             return local:knot($j, $firstCmd, $cx + $r * $ca * $rxScale, $cy + $r * $sa * $ryScale,
@@ -384,7 +386,24 @@
             $s1 := if ($lineTaper < 0) then 1 + $lineTaper else 1,
             $hw0 := 0.5 * $ribbonW * $ribbonSide * $s0,
             $hwSpan := 0.5 * $ribbonW * $ribbonSide * ($s1 - $s0)
-          return string-join(
+          (: Straight beams, needles and tapered lines need only the two endpoint offsets. :)
+          return if (not($curved)) then
+            let $ang := $a0 + $side * max((0.001, $half)),
+              $ca := math:cos($ang),
+              $sa := math:sin($ang),
+              $tx := $ca * $rxScale,
+              $ty := $sa * $ryScale,
+              $length := math:sqrt($tx * $tx + $ty * $ty)
+            return string-join(
+              for $j in 0 to 1
+              let $t := if ($rev) then 1 - $j else $j,
+                $r := $rMin + $rSpan * $t,
+                $w := $wBase * (1 - $point * $t),
+                $hw := ($hw0 + $hwSpan * $t) div $length
+              return concat(if ($j = 0) then $firstCmd else 'L',
+                local:tidy($cx + ($r * $ca - $sa * $w) * $rxScale - $ty * $hw), ',',
+                local:tidy($cy + ($r * $sa + $ca * $w) * $ryScale + $tx * $hw)), '')
+          else string-join(
             for $j in 0 to $steps
             let $t := (if ($rev) then $steps - $j else $j) * $invSteps,
               $r := $rMin + $rSpan * $t,
@@ -401,11 +420,13 @@
               $dsh := if ($rayShape = 'flare') then 1.72 * $t div $rSpan
                 else if ($rayShape = 'petal') then 3.141592653589793 * math:cos($t * 3.141592653589793) div $rSpan
                 else 0,
-              $ang := $a0 + local:twist($u) + $sway * $waveAmp * $wv
+              $ang := $a0 + (if ($linearSpin) then $spinRad * $u else local:twist($u))
+                + $sway * $waveAmp * $wv
                 + $side * max((0.001, $half * $sh + $pulse * $waveAmp * $wv)),
-              $dTheta := local:twistRate($u) * $invREnd + $sway * $waveAmp * $dwv
+              $dTheta := (if ($linearSpin) then $spinRate else local:twistRate($u) * $invREnd)
+                + $sway * $waveAmp * $dwv
                 + $side * ($half * $dsh + $pulse * $waveAmp * $dwv),
-              $bend := $invREnd * $invREnd * (local:twistBend($u)
+              $bend := if ($linearSpin and $wave = 0) then 0 else $invREnd * $invREnd * (local:twistBend($u)
                 + $sway * $waveAmp * $waveFreqRad * (2 * $dEnv * $wCos - $env * $waveFreqRad * $wSin)),
               $ca := math:cos($ang),
               $sa := math:sin($ang),
@@ -553,8 +574,8 @@
               let $slot := if ($scheme = 'alternate') then $i mod 2
                 else if ($scheme = 'cycle') then $i mod 3
                 else xs:integer(floor(local:random($seed * 1.93 + $i * 7.13) * 3)) mod 3,
-                $half := local:rayHalf($i)
-              where $slot = $g and $half > 0
+                $half := if ($slot = $g) then local:rayHalf($i) else 0
+              where $half > 0
               return local:rayBand($i, local:rayAngle($i), $half, local:rayReach($i), -1, 1), '')
           where $d != ''
           return <path d="{$d}" fill="{$paint}"/>
@@ -637,6 +658,8 @@
     <xvg:let name="sector" expr="6.283185307179586 div $rays"/>
     <xvg:let name="rotRad" expr="xvg:rad($rotation)"/>
     <xvg:let name="spinRad" expr="xvg:rad($spin)"/>
+    <xvg:let name="linearSpin" expr="$spin = 0 or $spinCurve = 'linear'"/>
+    <xvg:let name="spinRate" expr="$spinRad * $invREnd"/>
     <xvg:let name="waveFreqRad" expr="$waveFrequency * 6.283185307179586"/>
     <xvg:let name="waveAmp" expr="$wave * $sector * 0.65"/>
 
@@ -907,11 +930,12 @@
       if ($glow <= 0) then () else
       <radialGradient id="backdropsSunburst-glow" gradientUnits="userSpaceOnUse"
         cx="{local:tidy($cx)}" cy="{local:tidy($cy)}" r="{local:tidy($size * $glowSize)}"
-        color-interpolation="oklab" easing="cubicOut">{
+        color-interpolation="oklab">{
         if ($radXform != '') then attribute gradientTransform { $radXform } else (),
-        <stop offset="0" stop-color="{$glowColour}" stop-opacity="{local:tidy4($glow)}"/>,
-        <stop offset="0.45" stop-color="{$glowColour}" stop-opacity="{local:tidy4($glow * 0.38)}"/>,
-        <stop offset="1" stop-color="{$glowColour}" stop-opacity="0"/>
+        (: Closely spaced stops follow a smooth curve, which leaves no visible ring. :)
+        for $i in 0 to 12
+        return <stop offset="{$i div 12}" stop-color="{$glowColour}"
+          stop-opacity="{local:tidy4($glow * math:pow(1 - $i div 12, 2.5))}"/>
       }</radialGradient>
     ]]></xvg:query>
 

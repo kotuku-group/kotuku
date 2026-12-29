@@ -1,0 +1,373 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2026-12-29 -->
+
+<!-- Keep the original square framing for raw HDR imports. Backdrop fills use the client viewport. -->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="100%" height="100%" viewBox="{if ($rawHDR) then '0 0 512 512' else ()}" preserveAspectRatio="none">
+  <title>Nebula</title>
+  <desc>Two layers of glowing gas behind reddened dust lanes, with a field of coloured stars.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:param name="baseColour" type="colour" default="#a19d80" label="Base Colour"/>
+      <xvg:param name="firstLayerColour" type="number" default="0.15" min="0" max="1" clamp="true"
+        label="First Layer Hue"/>
+      <xvg:param name="secondaryLayerColour" type="number" default="0.23" min="0" max="1" clamp="true"
+        label="Secondary Layer Hue"/>
+      <xvg:param name="hueVariation" type="number" default="0.7" min="0" max="1" step="0.01" clamp="true"
+        label="Hue Variation"
+        desc="Shifts the hue of each major cloud at random, by up to half a turn at a value of one."/>
+      <xvg:param name="hueSeed" type="int" default="1" min="1" max="30000" clamp="true" label="Hue Seed"
+        desc="Selects another set of random hues for the clouds."/>
+      <xvg:param name="seed" type="int" default="17728" min="1" max="30000" clamp="true" label="Seed"/>
+      <xvg:param name="sizeFactor" type="number" default="1" min="0.25" max="4" clamp="true" label="Size Factor"/>
+
+      <xvg:param name="dustAmount" type="number" default=".4" min="0" max="1.5" step="0.01" clamp="true"
+        label="Dust Amount" desc="Density of the dark filaments.  Higher values also draw dust from dimmer gas."/>
+
+      <xvg:param name="dustReach" type="number" default=".6" min="0" max="1.2" step="0.01" clamp="true"
+        label="Dust Reach" desc="How far the hotspots blow the dust outwards."/>
+
+      <xvg:param name="dustGrain" type="number" default=".5" min="0" max=".5" step="0.01" clamp="true"
+        label="Dust Grain" desc="Strength of the fine speckle in the dust's opacity.  Zero gives smooth, solid dust."/>
+
+      <xvg:param name="exposure" type="number" default="0" min="-4" max="4" clamp="true" label="Exposure (EV)"/>
+      <xvg:param name="toneMap" default="pbrNeutral" values="clamp,pbrNeutral,aces,agx,reinhard" label="Tone Curve"/>
+      <xvg:param name="rawHDR" type="bool" default="false" label="Raw HDR"
+        desc="Send linear radiance to an HDR parent without display exposure or tone mapping."/>
+    </xvg:params>
+
+    <!-- Seed, gain and bias for each low-frequency field, per preset seed. -->
+    <xvg:data id="domains">
+      <field seed="17728" veil="144" veilGain="1.697" veilBias="-0.5212"
+        cloud="228" cloudGain="2.868" cloudBias="-1.0011" dust="15" dustGain="4.243" dustBias="-1.76"/>
+      <field seed="8059" veil="276" veilGain="1.29" veilBias="-0.2738"
+        cloud="234" cloudGain="5.807" cloudBias="-2.3642" dust="96" dustGain="4.244" dustBias="-1.6537"/>
+      <field seed="4340" veil="3" veilGain="1.636" veilBias="-0.4329"
+        cloud="266" cloudGain="4.837" cloudBias="-2.0414" dust="218" dustGain="4.19" dustBias="-1.7375"/>
+      <field seed="25870" veil="13" veilGain="1.466" veilBias="-0.3604"
+        cloud="9" cloudGain="2.253" cloudBias="-0.6361" dust="325" dustGain="5.141" dustBias="-2.1067"/>
+      <field seed="5010" veil="312" veilGain="1.537" veilBias="-0.3887"
+        cloud="307" cloudGain="3.616" cloudBias="-1.3447" dust="55" dustGain="3.426" dustBias="-1.4272"/>
+      <field seed="19959" veil="23" veilGain="1.33" veilBias="-0.2857"
+        cloud="198" cloudGain="3.561" cloudBias="-1.288" dust="345" dustGain="6.099" dustBias="-2.7611"/>
+      <field seed="29772" veil="93" veilGain="1.049" veilBias="-0.2009"
+        cloud="353" cloudGain="4.641" cloudBias="-1.9041" dust="309" dustGain="5.23" dustBias="-2.1723"/>
+      <field seed="19580" veil="72" veilGain="1.195" veilBias="-0.2207"
+        cloud="89" cloudGain="4.809" cloudBias="-1.972" dust="281" dustGain="7.71" dustBias="-3.3778"/>
+      <field seed="21600" veil="160" veilGain="1.913" veilBias="-0.5741"
+        cloud="89" cloudGain="3.786" cloudBias="-1.4665" dust="312" dustGain="3.368" dustBias="-1.2356"/>
+      <field seed="15992" veil="323" veilGain="1.269" veilBias="-0.2586"
+        cloud="143" cloudGain="2.812" cloudBias="-0.8699" dust="326" dustGain="5.162" dustBias="-2.1662"/>
+      <field seed="30000" veil="119" veilGain="1.244" veilBias="-0.2483"
+        cloud="35" cloudGain="3.975" cloudBias="-1.4888" dust="183" dustGain="4.135" dustBias="-1.6122"/>
+      <field seed="28636" veil="325" veilGain="1.6" veilBias="-0.4301"
+        cloud="206" cloudGain="2.997" cloudBias="-1.1012" dust="36" dustGain="4.336" dustBias="-1.9346"/>
+    </xvg:data>
+
+    <!-- Keep the cloud frequencies and star spacing in user units as the viewport grows. -->
+    <xvg:let name="cells" expr="round(6 * $sizeFactor)"/>
+    <xvg:let name="freq" expr="$sizeFactor div 512"/>
+    <!-- Resolution of the smooth gas fields. -->
+    <xvg:let name="soft" expr="xvg:clamp(0.5 * $sizeFactor, 0.5, 1)"/>
+    <!-- Resolution of the maps that divide the gas into its major clouds and hold their colours. -->
+    <xvg:let name="coarse" expr="0.125"/>
+    <!-- Distance over which neighbouring clouds blend their colours. -->
+    <xvg:let name="blend" expr="60 div $sizeFactor"/>
+    <!-- Dust thins out below an amount of one, then fades away below a half. -->
+    <xvg:let name="opacity" expr="min((1, 2 * $dustAmount))"/>
+    <!-- A reach below one retreats into the hottest gas, and above one advances beyond it. -->
+    <xvg:let name="retreat" expr="max((0, 1 - $dustReach))"/>
+    <xvg:let name="advance" expr="max((0, $dustReach - 1))"/>
+    <!-- Range of dust density over which the lanes turn opaque.  Grain widens it, so that specks show in the cores. -->
+    <xvg:let name="laneStart" expr="0.79 - 0.03 * $dustGrain"/>
+    <xvg:let name="laneEnd" expr="0.98 + 0.06 * $dustGrain"/>
+    <xvg:let name="streak" expr="22 * (1 - $retreat + 0.3 * $advance) div $sizeFactor"/>
+
+    <xvg:prolog><![CDATA[
+      (: Decode one channel of a hex colour, from 0 to 1. :)
+      declare function local:digit($hex, $i) {
+        string-length(substring-before('0123456789abcdef', substring($hex, $i, 1)))
+      };
+
+      declare function local:channel($hex, $i) {
+        (local:digit($hex, 2 * $i) * 16 + local:digit($hex, 2 * $i + 1)) div 255
+      };
+    ]]></xvg:prolog>
+    <!-- Normalise named and functional colours to hex, retaining any alpha. -->
+    <xvg:let name="baseHex" expr="(xvg:lighten($baseColour, 0), '#000000')[1]"/>
+    <xvg:let name="baseAlpha" expr="if (string-length($baseHex) = 9) then local:channel($baseHex, 4) else 1"/>
+
+    <!-- Star motifs, as one sheet for each colour channel: points on the first row and flares on the second.  Alpha
+         holds the square root of the channel's light, which leaves room in a byte for a faint halo. -->
+    <xvg:let name="motif" expr="xvg:clamp(24 div $sizeFactor, 24, 64)"/>
+    <xvg:query><![CDATA[
+      for $ch at $c in ('R', 'G', 'B'), $colour at $i in ('#9dbcff', $baseHex, '#ffb27a', '#dbe8ff')
+      let $dim := if ($i = 2) then $baseAlpha else 1, $tint := $dim * local:channel($colour, $c)
+      return (
+        <radialGradient id="point{$ch}{$i}">
+          <stop offset="0" stop-opacity="{($dim + $tint) div 2}"/>
+          <stop offset="0.14" stop-opacity="{0.9 * $tint}"/>
+          <stop offset="0.27" stop-opacity="{0.3 * $tint}"/>
+          <stop offset="0.5" stop-opacity="{0.08 * $tint}"/>
+          <stop offset="1" stop-opacity="0"/>
+        </radialGradient>,
+        <radialGradient id="flare{$ch}{$i}">
+          <stop offset="0" stop-opacity="{$dim}"/>
+          <stop offset="0.17" stop-opacity="{$dim}"/>
+          <stop offset="0.24" stop-opacity="{0.62 * $tint}"/>
+          <stop offset="0.5" stop-opacity="{0.27 * $tint}"/>
+          <stop offset="0.7" stop-opacity="{0.12 * $tint}"/>
+          <stop offset="1" stop-opacity="0"/>
+        </radialGradient>
+      )
+    ]]></xvg:query>
+    <xvg:query><![CDATA[
+      for $ch in ('R', 'G', 'B') return
+        <g id="motifs{$ch}">{
+          for $i in 1 to 4
+          let $x := ($i - 1) * $motif, $mid := $x + $motif div 2, $y := 1.5 * $motif, $w := $motif div 80
+          return (
+            <rect x="{$x}" width="{$motif}" height="{$motif}" fill="url(#point{$ch}{$i})"/>,
+            <rect x="{$x}" y="{$motif}" width="{$motif}" height="{$motif}" fill="url(#flare{$ch}{$i})"/>,
+            <path fill-opacity="0.4" d="M{$x} {$y}L{$mid} {$y - $w} {$x + $motif} {$y} {$mid} {$y + $w}Z"/>,
+            <path fill-opacity="0.4" d="M{$mid} {$motif}L{$mid + $w} {$y} {$mid} {2 * $motif} {$mid - $w} {$y}Z"/>
+          )
+        }</g>
+    ]]></xvg:query>
+
+    <filter id="atmosphereNebulaFX" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB" xvg:precision="hdr">
+      <!-- One slow field folds the gas and dust through the noise's third dimension, which draws fine
+           detail out into wisps, and leaves some areas smoother than others. -->
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{2.2 * $freq}" seed="{$seed}"
+        persistence="0.4" numOctaves="4" normalise="true" amplitude="1.8" offset="-0.4" outputMode="height"
+        resolutionScale="{xvg:clamp(0.25 * $sizeFactor, 0.25, 1)}" result="fold"/>
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{1.8 * $freq}"
+        origin="{if ($seed = 17728) then '-1735.168 -3954.176' else '-199.168 -370.176'}"
+        seed="{($domains/field[@seed = $seed]/@veil, $seed + 2108)[1]}"
+        numOctaves="{7 - floor($sizeFactor div 2)}" persistence="0.45" normalise="true"
+        amplitude="{($domains/field[@seed = $seed]/@veilGain, 1.4)[1]}"
+        offset="{($domains/field[@seed = $seed]/@veilBias, -0.33)[1]}"
+        outputMode="height" resolutionScale="{$soft}" result="veil">
+        <xvg:param target="persistence" in="fold" min="0.4" max="0.6"/>
+        <xvg:param target="phase" in="fold" min="-0.5" max="0.5"/>
+      </xvg:feFractalNoise>
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{1.25 * $freq}"
+        origin="{if ($seed = 17728) then '-3783.168 -6002.176' else '-199.168 -370.176'}"
+        seed="{($domains/field[@seed = $seed]/@cloud, $seed + 11282)[1]}"
+        numOctaves="{7 - floor($sizeFactor div 2)}" persistence="0.45" normalise="true"
+        amplitude="{($domains/field[@seed = $seed]/@cloudGain, 3.7)[1]}"
+        offset="{($domains/field[@seed = $seed]/@cloudBias, -1.4)[1]}"
+        outputMode="height" resolutionScale="{$soft}" result="cloud">
+        <xvg:param target="persistence" in="fold" min="0.4" max="0.6"/>
+        <xvg:param target="phase" in="fold" min="-0.4" max="0.4"/>
+      </xvg:feFractalNoise>
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{1.05 * $freq}"
+        origin="{if ($seed = 17728) then '-7367.168 -370.176' else '-199.168 -370.176'}"
+        seed="{($domains/field[@seed = $seed]/@dust, $seed + 11777)[1]}"
+        numOctaves="6" persistence="0.42" normalise="true"
+        amplitude="{($domains/field[@seed = $seed]/@dustGain, 4.1)[1]}"
+        offset="{($domains/field[@seed = $seed]/@dustBias, -1.62)[1]}"
+        outputMode="height" resolutionScale="{$soft}" result="extent">
+        <xvg:param target="phase" in="fold" min="-0.3" max="0.3"/>
+      </xvg:feFractalNoise>
+
+      <!-- Extent of the gas, which gathers into a few major clouds. -->
+      <xvg:feMath in="extent" operator="smoothstep" valueB="0" valueC="1" resolutionScale="{$soft}" result="body"/>
+
+      <!-- Give every major cloud one random hue.  The blur merges the lumps of a cloud into a single hill.  Each pixel
+           holds the position of a point one small step uphill, and a map that looks itself up doubles its steps.  Nine
+           doublings take every pixel to the summit of its own cloud, where it reads that cloud's random value. -->
+      <feGaussianBlur in="body" stdDeviation="{80 div $sizeFactor}" edgeMode="duplicate" xvg:outputMode="height"
+        xvg:resolutionScale="{$coarse}" result="hill"/>
+      <xvg:feEdge in="hill" outputMode="gradient" resolutionScale="{$coarse}" result="slope"/>
+      <xvg:feMath in="slope" operator="length" resolutionScale="{$coarse}" result="steepness"/>
+      <xvg:feMath in="steepness" operator="add" valueB="0.00001" resolutionScale="{$coarse}" result="divisor"/>
+      <xvg:feMath in="slope" in2="divisor" operator="divide" outputMode="vector" resolutionScale="{$coarse}"
+        result="uphill"/>
+      <xvg:feMath in="uphill" operator="multiply" valueB="0.002" outputMode="vector" resolutionScale="{$coarse}"
+        result="step"/>
+      <xvg:feMath operator="position" outputMode="vector" resolutionScale="{$coarse}" result="place"/>
+      <xvg:feMath in="place" in2="step" operator="add" outputMode="vector" resolutionScale="{$coarse}"
+        result="climb0"/>
+      <xvg:query><![CDATA[
+        for $i in 1 to 9 return
+          <xvg:feLookup in="climb{$i - 1}" coordinates="climb{$i - 1}" edgeMode="clamp" antialias="false"
+            resolutionScale="{$coarse}" result="climb{$i}"/>
+      ]]></xvg:query>
+      <xvg:feCellular mode="cell" seed="{$seed + 7919 * $hueSeed}" cellSize="{110 div $sizeFactor}"
+        outputMode="height" resolutionScale="{$coarse}" result="lots"/>
+      <xvg:feLookup in="lots" coordinates="climb9" edgeMode="clamp" antialias="false" resolutionScale="{$coarse}"
+        result="lot"/>
+
+      <!-- Turn the hue of each layer around the HSV wheel, which has six sectors, by the layer's own setting and the
+           cloud's random shift.  The borders between clouds fall along dark valleys.  A wide blur blends the colours
+           across them, weighted by the gas so that the haze takes the mixture and dense clouds keep their own. -->
+      <xvg:feMath in="lot" operator="multiply" valueB="{6 * $hueVariation}" resolutionScale="{$coarse}"
+        result="turn"/>
+      <xvg:feMath in="body" in2="body" operator="multiply" resolutionScale="{$coarse}" result="bodySquare"/>
+      <xvg:feMath in="bodySquare" operator="max" valueB="0.01" resolutionScale="{$coarse}" result="mass"/>
+      <feGaussianBlur in="mass" stdDeviation="{$blend}" edgeMode="duplicate" xvg:outputMode="height"
+        xvg:resolutionScale="{$coarse}" result="massSum"/>
+      <xvg:query><![CDATA[
+        for $layer at $n in ('cool', 'warm'), $ch at $i in ('R', 'G', 'B')
+        let $hue := (3.7043 + 6 * $secondaryLayerColour, 0.0934 + 6 * $firstLayerColour)[$n],
+          $chroma := (1.658915, 0.99534)[$n], $low := (0.341085, 0.22171)[$n], $id := concat($layer, $ch)
+        return (
+          <xvg:feMath in="turn" operator="add" valueB="{$hue + (0, 4, 2)[$i] + 3 - 3 * $hueVariation}"
+            resolutionScale="{$coarse}" result="sector{$id}"/>,
+          <xvg:feMath in="sector{$id}" operator="modulo" valueB="6" resolutionScale="{$coarse}" result="wheel{$id}"/>,
+          <xvg:feMath in="wheel{$id}" operator="subtract" valueB="3" resolutionScale="{$coarse}" result="side{$id}"/>,
+          <xvg:feMath in="side{$id}" operator="abs" resolutionScale="{$coarse}" result="away{$id}"/>,
+          <xvg:feMath in="away{$id}" operator="subtract" valueB="1" resolutionScale="{$coarse}" result="ramp{$id}"/>,
+          <xvg:feMath in="ramp{$id}" operator="clamp" valueB="0" valueC="1" resolutionScale="{$coarse}"
+            result="pure{$id}"/>,
+          <xvg:feMath in="pure{$id}" in2="mass" operator="multiply" resolutionScale="{$coarse}" result="load{$id}"/>,
+          <feGaussianBlur in="load{$id}" stdDeviation="{$blend}" edgeMode="duplicate" xvg:outputMode="height"
+            xvg:resolutionScale="{$coarse}" result="sum{$id}"/>,
+          <xvg:feMath in="sum{$id}" in2="massSum" operator="divide" resolutionScale="{$coarse}" result="mean{$id}"/>,
+          <xvg:feMath in="mean{$id}" operator="multiply" valueB="{$chroma}" resolutionScale="{$coarse}"
+            result="tone{$id}"/>,
+          <xvg:feMath in="tone{$id}" operator="add" valueB="{$low}" resolutionScale="{$coarse}" result="dye{$id}"/>
+        )
+      ]]></xvg:query>
+
+      <!-- Reduce the noise to two gas densities and a dust bias, which are smooth enough to stay at the lower
+           resolution.  The faint term leaves a thin haze between the clouds. -->
+      <xvg:feMath in="body" in2="veil" operator="multiply" resolutionScale="{$soft}" result="cool"/>
+      <xvg:feMath in="body" in2="cloud" operator="multiply" resolutionScale="{$soft}" result="warm"/>
+      <xvg:feMath in="fold" in2="veil" operator="multiply" resolutionScale="{$soft}" result="drift"/>
+      <xvg:feMath in="drift" operator="multiply" valueB="0.045" resolutionScale="{$soft}" result="faint"/>
+      <xvg:feMath in="cool" in2="cool" operator="multiply" resolutionScale="{$soft}" result="coolSquare"/>
+      <xvg:feMath in="coolSquare" in2="faint" operator="add" resolutionScale="{$soft}" result="coolGas"/>
+      <xvg:feMath in="warm" in2="warm" operator="multiply" resolutionScale="{$soft}" result="warmGas"/>
+
+      <xvg:query><![CDATA[
+        if ($dustAmount = 0) then () else (
+          (: Heat marks the brightest gas. A longer reach spreads it thinner, so restore its strength after blurring. :)
+          <xvg:feMath in="coolGas" in2="warmGas" operator="add" resolutionScale="{$soft}" result="output"/>,
+          <xvg:feMath in="output" operator="smoothstep" valueB="{0.02 + 0.1 * $retreat}"
+            valueC="{(0.2 + 0.25 * $retreat) div max((1, $dustAmount))}" resolutionScale="{$soft}" result="bright"/>,
+          <feGaussianBlur in="bright" stdDeviation="{40 * $dustReach div $sizeFactor}" edgeMode="duplicate"
+            xvg:outputMode="height" xvg:resolutionScale="{$soft div max((1, $dustReach))}" result="spread"/>,
+          <xvg:feMath in="spread" operator="multiply" valueB="{1 + 0.9 * $advance}" resolutionScale="{$soft}"
+            result="gained"/>,
+          <xvg:feMath in="gained" operator="min" valueB="1" resolutionScale="{$soft}" result="heat"/>,
+
+          (: Ridged noise draws branching threads off the lattice axes. The slope blur extends them down the heat
+             field, furthest where it is hottest. More than 12 samples would exceed the blur's work limit at 4K. :)
+          <xvg:feFractalNoise type="ridged" baseFrequency="{2.8 * $freq}" seed="{$seed + 401}" angle="33"
+            numOctaves="{8 - floor($sizeFactor div 2)}" persistence="0.59" normalise="true"
+            outputMode="height" result="ridge">
+            <xvg:param target="phase" in="fold" min="-0.45" max="0.45"/>
+            <xvg:param target="persistence" in="heat" min="0.5" max="0.66"/>
+          </xvg:feFractalNoise>,
+          <xvg:feSlopeBlur in="ridge" slopeMap="heat" intensity="{$streak}"
+            heightScale="{160 * $dustReach div $sizeFactor}" samples="12" mode="max" result="blown">
+            <xvg:param target="intensity" in="heat" min="0" max="{$streak}"/>
+          </xvg:feSlopeBlur>,
+          <xvg:feMath in="heat" operator="multiply" valueB="{0.2 + 0.1 * $dustAmount}"
+            resolutionScale="{$soft}" result="push"/>,
+          <xvg:feMath in="push" operator="subtract" valueB="0.14" resolutionScale="{$soft}" result="gather"/>,
+          <xvg:feMath in="ridge" in2="blown" operator="lerp" valueC="0.5" result="ejecta"/>,
+          (: End the scalar run before colouring the gas so its noise can be released. :)
+          <xvg:feMath in="ejecta" in2="gather" operator="add"
+            color-interpolation-filters="{if ($dustGrain > 0) then 'sRGB' else 'linearRGB'}"
+            result="{if ($dustGrain > 0) then 'thread' else 'dusty'}"/>,
+
+          (: Keep the grain in user units, as specks finer than a pixel would average away. :)
+          if ($dustGrain > 0) then (
+            <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.37" seed="{$seed + 977}" angle="27"
+              numOctaves="3" persistence="0.8" normalise="true" amplitude="{0.6 * $dustGrain}"
+              offset="{-0.3 * $dustGrain}" outputMode="height" result="grain"/>,
+            <xvg:feMath in="thread" in2="grain" operator="add" color-interpolation-filters="linearRGB" result="dusty"/>
+          ) else ()
+        )
+      ]]></xvg:query>
+
+      <!-- Gas whitens where both layers are dense. Add a trace of sky glow. Alternate colour spaces to end
+           the fused run after each channel, so the dyes need not all be expanded to full resolution at once. -->
+      <xvg:query><![CDATA[
+        for $ch at $i in ('R', 'G', 'B')
+        let $space := ('sRGB', 'linearRGB', 'sRGB')[$i]
+        return (
+          <xvg:feMath in="coolGas" in2="dyecool{$ch}" operator="multiply" resolutionScale="{$soft}"
+            color-interpolation-filters="{$space}" result="cool{$ch}"/>,
+          <xvg:feMath in="warmGas" in2="dyewarm{$ch}" operator="multiply" resolutionScale="{$soft}"
+            color-interpolation-filters="{$space}" result="warm{$ch}"/>,
+          <xvg:feMath in="cool{$ch}" in2="warm{$ch}" operator="add" resolutionScale="{$soft}"
+            color-interpolation-filters="{$space}" result="tint{$ch}"/>,
+          <xvg:feMath in="coolGas" in2="warmGas" operator="multiply" resolutionScale="{$soft}"
+            color-interpolation-filters="{$space}" result="both{$ch}"/>,
+          <xvg:feMath in="both{$ch}" operator="multiply" valueB="2.4" resolutionScale="{$soft}"
+            color-interpolation-filters="{$space}" result="core{$ch}"/>,
+          <xvg:feMath in="tint{$ch}" in2="core{$ch}" operator="add" resolutionScale="{$soft}"
+            color-interpolation-filters="{$space}" result="cloud{$ch}"/>,
+          <xvg:feMath in="cloud{$ch}" operator="add" valueB="{(0.011, 0.01, 0.0135)[$i]}"
+            resolutionScale="{$soft}" color-interpolation-filters="{$space}" result="glow{$ch}"/>
+        )
+      ]]></xvg:query>
+
+      <!-- Combine gas and stars one channel at a time so they share the same dust lanes without storing a full-size
+           colour image. Dense dust absorbs less red than green or blue, while thinner smoke shades the gas alone. -->
+      <xvg:query><![CDATA[
+        let $absorb := (-0.76 * $opacity, -0.87 * $opacity, -0.86 * $opacity)
+        for $ch at $i in ('R', 'G', 'B') return (
+          (: Flares are rare and points are common. Drop layers finer than a pixel as the pattern shrinks. :)
+          <feImage href="#motifs{$ch}" x="0" y="0" width="{4 * $motif}" height="{2 * $motif}" result="motifs{$ch}"/>,
+          <xvg:feScatter seed="{$seed}" cellSize="{512 div $cells}" size="{21 div $sizeFactor}"
+            sizeJitter="0.85" jitter="1" rotationJitter="0" layerScale="0.54" layerOpacity="0.88"
+            layers="{if ($sizeFactor ge 3) then 2 else if ($sizeFactor gt 1.5) then 3 else 4}"
+            blendMode="lighten" outputMode="height" result="stars{$ch}">
+            {
+              for $weight at $n in (30, 22, 16, 30, 1, 0.5, 0.7, 0.6)
+              let $x := (($n - 1) mod 4) * $motif, $y := (if ($n gt 4) then $motif else 0)
+              return <xvg:particle in="motifs{$ch}" weight="{$weight}" rect="{$x} {$y} {$motif} {$motif}"/>
+            }{
+              if ($dustAmount > 0) then
+                <xvg:param target="density" in="dusty" min="{1 + 0.8 * $opacity}" max="{1 - 0.8 * $opacity}"/>
+              else ()
+            }
+          </xvg:feScatter>,
+
+          <xvg:feMath in="stars{$ch}" in2="stars{$ch}" operator="multiply" result="light{$ch}"/>,
+          if ($dustAmount = 0) then (
+            <xvg:feMath in="glow{$ch}" operator="multiply" valueB="1.12" result="gas{$ch}"/>,
+            <xvg:feMath in="light{$ch}" operator="multiply" valueB="2.5" result="point{$ch}"/>
+          ) else (
+            <xvg:feMath in="dusty" operator="smoothstep" valueB="0.5" valueC="0.92" result="smoke{$ch}"/>,
+            <xvg:feMath in="smoke{$ch}" operator="multiply" valueB="{-0.62 * $opacity}" result="shade{$ch}"/>,
+            <xvg:feMath in="shade{$ch}" operator="add" valueB="1.12" result="glowing{$ch}"/>,
+            <xvg:feMath in="glow{$ch}" in2="glowing{$ch}" operator="multiply" result="lit{$ch}"/>,
+            <xvg:feMath in="dusty" operator="smoothstep" valueB="{$laneStart}" valueC="{$laneEnd}" result="lane{$ch}"/>,
+            <xvg:feMath in="lane{$ch}" operator="multiply" valueB="{$absorb[$i]}" result="block{$ch}"/>,
+            <xvg:feMath in="block{$ch}" operator="add" valueB="1" result="pass{$ch}"/>,
+            <xvg:feMath in="lit{$ch}" in2="pass{$ch}" operator="multiply" result="gas{$ch}"/>,
+            <xvg:feMath in="lane{$ch}" operator="multiply" valueB="{2.5 * $absorb[$i]}" result="dim{$ch}"/>,
+            <xvg:feMath in="dim{$ch}" operator="add" valueB="2.5" result="gain{$ch}"/>,
+            <xvg:feMath in="light{$ch}" in2="gain{$ch}" operator="multiply" result="point{$ch}"/>
+          ),
+          <xvg:feMath in="gas{$ch}" in2="point{$ch}" operator="add" result="final{$ch}"/>
+        )
+      ]]></xvg:query>
+
+      <xvg:feChannel operation="assemble" first="finalR" second="finalG" third="finalB" result="space"/>
+      <xvg:query><![CDATA[
+        if ($rawHDR) then () else
+          <xvg:feToneMap in="space" operator="{$toneMap}" exposure="{$exposure}" outputMode="hdr"/>
+      ]]></xvg:query>
+    </filter>
+
+    <pattern id="pidBackdropsNebula" patternUnits="objectBoundingBox" x="0" y="0" width="1" height="1">
+      <rect width="100%" height="100%" filter="url(#atmosphereNebulaFX)"/>
+    </pattern>
+  </defs>
+
+  <!-- Draw the filter directly so rawHDR imports retain highlights above white. -->
+  <rect width="100%" height="100%" filter="url(#atmosphereNebulaFX)"/>
+</svg>

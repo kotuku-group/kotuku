@@ -1,13 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  Inspired by the work of Mike Blackney.  SPDX-License-Identifier: CC0-1.0 -->
+
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid slice">
   <title>Diamond Plate</title>
-  <desc>After Mike Blackney's diamond_plate_879.ffxml. Metallic surface at size factor 1.
-    Divot repeat ranges from 1 to 8. Other integer controls range from 1 to 100. Plate sheen ranges from 0 to 1.</desc>
+  <desc></desc>
 
   <xvg:params>
     <xvg:group label="Tread">
       <xvg:param name="seed" type="int" default="1" label="Seed"/>
-      <xvg:param name="seamless" type="bool" default="0" label="Seamless Tiling"/>
+      <xvg:param name="seamless" type="bool" default="true" label="Seamless Tiling"/>
       <xvg:param name="divotRepeat" type="int" default="3" min="1" max="8" step="1" clamp="true" label="Divot Repeat"/>
       <xvg:param name="divotSize" type="number" default="82" min="1" max="100" step="1" clamp="true"
         label="Divot Size" expr="($divotSize - 1) div 99"/>
@@ -199,5 +201,6 @@
       <rect width="512" height="512" filter="url(#metalsDiamondPlateFX)"/>
     </pattern>
   </defs>
+
   <rect width="100%" height="100%" filter="url(#metalsDiamondPlateFX)"/>
 </svg>

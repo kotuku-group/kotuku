@@ -113,7 +113,10 @@
       <xvg:feGrade in="blur" whitePoint="0.86" outputBlack="0.20796720" result="threshold3"/>
       <xvg:feGrade in="tone" blackPoint="0.22" result="mask1"/>
       <xvg:feMath in="none" valueA="0.42635168" in2="threshold3" in3="mask1" operator="lerp" result="threshold1"/>
-      <xvg:feGrade in="threshold1" blackPoint="0.29" whitePoint="0.71" result="mask2"/>
+      <!-- Keep the 0.29 to 0.71 ramp in the same pass as both blends. -->
+      <xvg:feMath in="threshold1" operator="subtract" valueB="0.29" result="high"/>
+      <xvg:feMath in="high" operator="divide" valueB="0.42" result="highLevel"/>
+      <xvg:feMath in="highLevel" operator="clamp" valueB="0" valueC="1" result="mask2"/>
       <xvg:feMath in="none" valueA="0.44707468" in2="threshold1" in3="mask2" operator="lerp" result="elevation"/>
 
       <!-- Map elevation to the three-colour ramp. Each transition finishes at 96% of its interval, including the return

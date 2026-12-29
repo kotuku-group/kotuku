@@ -1,0 +1,376 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2026-12-29 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="100%" height="100%">
+  <title>Conic Gradient</title>
+  <desc>Configurable conic gradient of two or three colours, or a named colour map, repeated around its centre as a
+    sunburst. Choose the number of rays and whether they are pleated or softly folded, or use a single ray for a plain
+    sweep. Spin them into a spiral, shape the blend with easing and gamma, reduce it to flat bands, or add waves, grain,
+    glow and a vignette. The default is a pleated burst of slate blue rays.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Colours">
+        <xvg:param name="start" type="colour" default="#466085" label="Start"/>
+        <xvg:param name="useMid" type="bool" default="true" label="Use Mid"
+          desc="Turn off to blend straight from Start to End."/>
+        <xvg:param name="mid" type="colour" default="#2a3c54" label="Mid"/>
+        <xvg:param name="midPosition" type="number" default="0.5" min="0.02" max="0.98" step="0.01" clamp="true"
+          label="Mid Position" desc="Where Mid falls between Start (0) and End (1)."/>
+        <xvg:param name="end" type="colour" default="#111924" label="End"/>
+        <xvg:param name="colourMap" default="custom" label="Colour Map"
+          desc="Uses a preset palette in place of Start, Mid and End.">
+          <xvg:option value="custom" label="Custom Colours"/>
+          <xvg:option value="crest" label="Crest"/>
+          <xvg:option value="flare" label="Flare"/>
+          <xvg:option value="icefire" label="Icefire"/>
+          <xvg:option value="inferno" label="Inferno"/>
+          <xvg:option value="magma" label="Magma"/>
+          <xvg:option value="mako" label="Mako"/>
+          <xvg:option value="plasma" label="Plasma"/>
+          <xvg:option value="rocket" label="Rocket"/>
+          <xvg:option value="viridis" label="Viridis"/>
+        </xvg:param>
+      </xvg:group>
+
+      <xvg:group label="Rays">
+        <xvg:param name="rays" type="int" default="16" min="1" max="120" step="1" clamp="true" label="Rays"
+          desc="How many times the colours repeat around the centre. 1 is a single sweep."/>
+        <xvg:param name="spread" default="repeat" label="Spread" desc="How each ray meets the next.">
+          <xvg:option value="repeat" label="Repeat (crisp pleats)"/>
+          <xvg:option value="reflect" label="Reflect (soft folds)"/>
+        </xvg:param>
+        <xvg:param name="rotation" type="number" default="0" min="-180" max="180" step="1" label="Rotation"
+          desc="Turns the rays around the centre, in degrees."/>
+        <xvg:param name="centreX" type="number" default="0.5" min="-0.5" max="1.5" step="0.01" clamp="true"
+          label="Centre X" desc="Horizontal position of the centre. 0 is the left edge and 1 is the right."/>
+        <xvg:param name="centreY" type="number" default="0.5" min="-0.5" max="1.5" step="0.01" clamp="true"
+          label="Centre Y" desc="Vertical position of the centre. 0 is the top edge and 1 is the bottom."/>
+        <xvg:param name="stretch" type="number" default="1" min="0.3" max="3" step="0.05" clamp="true" label="Stretch"
+          desc="Stretches the rays vertically, or horizontally below 1."/>
+        <xvg:param name="spin" type="number" default="0" min="-540" max="540" step="5" clamp="true" label="Spin"
+          desc="Twists the rays into a spiral between the centre and the furthest edge, in degrees."/>
+      </xvg:group>
+
+      <xvg:group label="Blend">
+        <xvg:param name="interpolation" default="sRGB" label="Colour Mixing"
+          desc="How in-between colours are mixed. Colour maps ignore this.">
+          <xvg:option value="sRGB" label="sRGB (standard)"/>
+          <xvg:option value="linearRGB" label="Linear RGB (bright)"/>
+          <xvg:option value="oklab" label="OKLab (smooth)"/>
+          <xvg:option value="oklch" label="OKLCH (vivid)"/>
+          <xvg:option value="oklchLong" label="OKLCH Long (rainbow)"/>
+          <xvg:option value="pigment" label="Pigment (painterly)"/>
+        </xvg:param>
+        <xvg:param name="easing" default="linear" label="Easing"
+          desc="Shapes the blend between each pair of colours.">
+          <xvg:option value="linear" label="Linear"/>
+          <xvg:option value="in" label="Ease In"/>
+          <xvg:option value="out" label="Ease Out"/>
+          <xvg:option value="inOut" label="Ease In-Out"/>
+          <xvg:option value="cubicIn" label="Cubic In"/>
+          <xvg:option value="cubicOut" label="Cubic Out"/>
+          <xvg:option value="cubicInOut" label="Cubic In-Out"/>
+          <xvg:option value="circleIn" label="Circle In"/>
+          <xvg:option value="circleOut" label="Circle Out"/>
+          <xvg:option value="circleInOut" label="Circle In-Out"/>
+        </xvg:param>
+        <xvg:param name="gamma" type="number" default="1" min="0.1" max="10" step="0.05" clamp="true" label="Gamma"
+          desc="Balance of each ray. Above 1 gives more room to Start, below 1 gives more to End."/>
+        <xvg:param name="resolution" type="number" default="1" min="0.5" max="1" step="0.01" clamp="true"
+          label="Resolution"
+          desc="1 is smooth. Lower values step the colours: 0.9 gives 10 bands and 0.5 gives a flat sunburst."/>
+        <xvg:param name="bandShadow" type="number" default="0" min="0" max="1" step="0.05" clamp="true"
+          label="Band Shadow" desc="Shades the edge of each band like layers of cut paper. Needs Resolution below 1."/>
+      </xvg:group>
+
+      <xvg:group label="Effects">
+        <xvg:param name="warp" type="number" default="0" min="0" max="1" step="0.02" clamp="true" label="Warp"
+          desc="Bends the rays into flowing waves."/>
+        <xvg:param name="warpDetail" type="number" default="1" min="0.25" max="6" step="0.25" clamp="true"
+          label="Warp Detail" desc="Low values give broad swells, high values give tight ripples."/>
+        <xvg:param name="grain" type="number" default="0" min="0" max="1" step="0.02" clamp="true" label="Grain"
+          desc="Adds fine noise. A small amount also hides banding in subtle gradients."/>
+        <xvg:param name="grainStyle" default="film" label="Grain Style">
+          <xvg:option value="film" label="Film (light and dark)"/>
+          <xvg:option value="spray" label="Spray (speckles the blend)"/>
+        </xvg:param>
+        <xvg:param name="grainSize" type="number" default="1" min="0.5" max="8" step="0.25" clamp="true"
+          label="Grain Size" desc="Approximate size of the grain in pixels."/>
+        <xvg:param name="seed" type="int" default="1" min="1" max="99999" step="1" label="Seed"
+          desc="Changes the arrangement of the warp and grain."/>
+      </xvg:group>
+
+      <xvg:group label="Atmosphere">
+        <xvg:param name="glow" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Core Glow"
+          desc="Soft light around the centre."/>
+        <xvg:param name="glowSize" type="number" default="0.45" min="0.05" max="1.5" step="0.05" clamp="true"
+          label="Glow Size" desc="Reach of the glow. 1 is the length of the longest side."/>
+        <xvg:param name="glowColour" type="colour" default="#f3d999" label="Glow Colour"/>
+        <xvg:param name="vignette" type="number" default="0" min="0" max="1" step="0.05" clamp="true"
+          label="Vignette" desc="Darkens the outer edges of the backdrop."/>
+        <xvg:param name="vignetteColour" type="colour" default="#070b12" label="Vignette Colour"/>
+      </xvg:group>
+    </xvg:params>
+
+    <xvg:prolog><![CDATA[
+      declare namespace math = "http://www.w3.org/2005/xpath-functions/math";
+    ]]></xvg:prolog>
+
+    <xvg:let name="squeeze" expr="math:sqrt($stretch)"/>
+    <xvg:let name="farX" expr="max(($centreX, 1 - $centreX))"/>
+    <xvg:let name="farY" expr="max(($centreY, 1 - $centreY))"/>
+    <xvg:let name="bands" expr="if ($resolution >= 0.996) then 0 else round(1 div (1 - $resolution))"/>
+    <xvg:let name="mapped" expr="$colourMap != 'custom'"/>
+
+    <!-- The colours of one ray. The filter takes only the stops, so it has to set the blend for itself. -->
+    <conicGradient id="backdropsConicGradient-ramp"
+      href="{if ($mapped) then concat('url(#cmap:', $colourMap, ')') else ()}">
+      <stop offset="0" stop-color="param(start)"/>
+      <stop offset="{$midPosition}" stop-color="param(mid)" xvg:if="$useMid"/>
+      <stop offset="1" stop-color="param(end)"/>
+    </conicGradient>
+
+    <!-- Rulers that give the filter each pixel's position. Two measure pixels across and down from the centre, over a
+         range of 16384. The third uses slice to compare the two far edge distances in pixels, so the furthest edge
+         is a quarter of the square canvas from the centre. Height capture preserves the full precision. -->
+    <linearGradient id="backdropsConicGradient-across">
+      <stop offset="0" stop-opacity="0"/>
+      <stop offset="1"/>
+    </linearGradient>
+    <linearGradient id="backdropsConicGradient-down" x2="0" y2="1" href="#backdropsConicGradient-across"/>
+    <radialGradient id="backdropsConicGradient-distance" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="2048"
+      gradientTransform="scale({1 div $squeeze} {$squeeze})" href="#backdropsConicGradient-across"/>
+
+    <svg id="backdropsConicGradient-fieldX" x="{$centreX * 100}%" y="{$centreY * 100}%" overflow="visible">
+      <rect x="-8192" y="-8192" width="16384" height="16384" fill="url(#backdropsConicGradient-across)"/>
+    </svg>
+    <svg id="backdropsConicGradient-fieldY" x="{$centreX * 100}%" y="{$centreY * 100}%" overflow="visible">
+      <rect x="-8192" y="-8192" width="16384" height="16384" fill="url(#backdropsConicGradient-down)"/>
+    </svg>
+    <svg id="backdropsConicGradient-fieldD" x="{($centreX - 2 * $farX) * 100}%" y="{($centreY - 2 * $farY) * 100}%"
+      width="{$farX * 400}%" height="{$farY * 400}%" viewBox="-1024 -1024 2048 2048"
+      preserveAspectRatio="xMidYMid slice">
+      <rect x="-1024" y="-1024" width="2048" height="2048" fill="url(#backdropsConicGradient-distance)"/>
+    </svg>
+
+    <!-- Every pixel is given a position along the rays, then coloured from the gradient above. A plain conicGradient
+         has jagged edges where one ray meets the next. Here the size of a pixel is known, so edges are smoothed as
+         they would be on a drawn shape. -->
+    <filter id="backdropsConicGradientFX" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <feImage href="#backdropsConicGradient-fieldX" x="0" y="0" width="100%" height="100%" xvg:outputMode="height"
+        result="rulerX"/>
+      <feImage href="#backdropsConicGradient-fieldY" x="0" y="0" width="100%" height="100%" xvg:outputMode="height"
+        result="rulerY"/>
+      <xvg:query><![CDATA[
+        if ($spin != 0) then
+          <feImage href="#backdropsConicGradient-fieldD" x="0" y="0" width="100%" height="100%"
+            xvg:outputMode="height" result="rulerD"/>
+        else ()
+      ]]></xvg:query>
+
+      <xvg:query><![CDATA[
+        let $turn := 6.283185307179586,
+          $detail := $warpDetail * $turn,
+          $spun := if ($spin != 0) then 'spun' else 'fan',
+          $bent := if ($warp > 0) then 'bent' else $spun,
+          $rough := if ($grain > 0 and $grainStyle = 'spray') then 'rough' else $bent
+        return (
+          if ($grain > 0) then
+            <xvg:feFractalNoise type="fractalNoise" baseFrequency="{0.8 div $grainSize}" numOctaves="2"
+              seed="{$seed}" outputMode="height" result="noise"/> else (),
+
+          <xvg:feMath in="rulerX" in2="rulerY" operator="pack" outputMode="vector" result="rulers"/>,
+          <xvg:feMath in="rulers" operator="subtract" valueB="0.5" outputMode="vector" result="centred"/>,
+          <xvg:feMath in="centred" operator="multiply" valueB="{16384 * $squeeze} {16384 div $squeeze}"
+            outputMode="vector" result="place"/>,
+          <xvg:feMath in="place" operator="vecX" result="placeX"/>,
+          <xvg:feMath in="place" operator="vecY" result="placeY"/>,
+          <xvg:feMath in="placeY" in2="placeX" operator="atan2" result="angle"/>,
+          <xvg:feMath in="angle" operator="multiply" valueB="{$rays div $turn}" result="turned"/>,
+          <xvg:feMath in="turned" operator="add" valueB="{-$rays * $rotation div 360}" result="fan"/>,
+
+          (: The share of a ray that one pixel crosses. :)
+
+          <xvg:feMath in="place" operator="dot" in2="place" result="square"/>,
+          <xvg:feMath in="square" operator="max" valueB="0.01" result="squareSafe"/>,
+          <xvg:feMath in="centred" operator="length" result="straight"/>,
+          <xvg:feMath in="straight" operator="multiply" valueB="{16384 * $rays div $turn}" result="crossing"/>,
+          <xvg:feMath in="crossing" in2="squareSafe" operator="divide"
+            result="{if ($spin != 0) then 'pixelFan' else 'pixel'}"/>,
+
+          if ($spin != 0) then (
+            <xvg:feMath in="rulerD" operator="multiply" valueB="{-4 * $rays * $spin div 360}" result="twist"/>,
+            <xvg:feMath in="fan" in2="twist" operator="add" result="spun"/>,
+            <xvg:feMath in="squareSafe" operator="sqrt" result="radius"/>,
+            <xvg:feMath in="twist" in2="radius" operator="divide" result="pixelTwist"/>,
+            <xvg:feMath in="pixelFan" in2="pixelTwist" operator="hypot" result="pixel"/>
+          ) else (),
+
+          (: Two sets of waves cross the rays. The first sine bends the second to break up its regularity.
+             Tighter waves are shallower, so they ripple instead of folding over. :)
+
+          if ($warp > 0) then (
+            <xvg:feMath operator="position" outputMode="vector" result="spot"/>,
+            <xvg:feMath in="spot" operator="dot" result="sway"
+              valueB="{-0.55 * $detail} {0.9 * $detail}"/>,
+            <xvg:feMath in="sway" operator="add" valueB="{$seed * 2.399963}" result="swayPhase"/>,
+            <xvg:feMath in="swayPhase" operator="sin" result="swaySine"/>,
+            <xvg:feMath in="spot" operator="dot" result="swell"
+              valueB="{-0.8 * $detail} {0.25 * $detail}"/>,
+            <xvg:feMath in="swell" operator="add" in2="swaySine" result="swellBent"/>,
+            <xvg:feMath in="swellBent" operator="add" valueB="{$seed * 4.1327}" result="swellPhase"/>,
+            <xvg:feMath in="swellPhase" operator="sin" result="swellSine"/>,
+            <xvg:feMath in="swellSine" operator="multiply"
+              valueB="{0.08 * $rays * $warp div max((1, $warpDetail))}" result="wave"/>,
+            <xvg:feMath in="{$spun}" operator="add" in2="wave" result="bent"/>
+          ) else (),
+
+          if ($grain > 0) then
+            <xvg:feMath in="noise" operator="subtract" valueB="0.5" result="speckle"/> else (),
+
+          if ($rough = 'rough') then (
+            <xvg:feMath in="speckle" operator="multiply" valueB="{0.8 * $grain}" result="scatter"/>,
+            <xvg:feMath in="{$bent}" operator="add" in2="scatter" result="rough"/>
+          ) else (),
+
+          (: Bring every ray back to 0 to 1. A reflected ray runs there and back. :)
+
+          <xvg:feMath in="{$rough}" operator="fract" result="{if ($spread = 'reflect') then 'lap' else 'cycle'}"/>,
+          if ($spread = 'reflect') then (
+            <xvg:feMath in="lap" operator="multiply" valueB="2" result="lapTwice"/>,
+            <xvg:feMath in="lapTwice" operator="subtract" valueB="1" result="lapSide"/>,
+            <xvg:feMath in="lapSide" operator="abs" result="lapFold"/>,
+            <xvg:feMath in="none" valueA="1" in2="lapFold" operator="subtract" result="cycle"/>
+          ) else (),
+
+          (: Rays narrower than a pixel cannot be drawn, so they merge into the middle of the blend. :)
+
+          <xvg:feMath in="pixel" operator="smoothstep" valueB="0.25" valueC="0.8" result="merge"/>
+        )
+      ]]></xvg:query>
+
+      <xvg:query><![CDATA[
+        let $steps := max((1, $bands)),
+          $edged := $bands > 0 or $spread = 'repeat',
+          $sides := if ($edged) then ('Near', 'Far') else 'Far'
+        return (
+
+          (: Find the closest edge, and how much of the pixel lies past it. The colours on both sides are then mixed in
+             that proportion. Bands are numbered from 0, with the end colours kept at full strength. :)
+
+          if ($edged) then (
+            <xvg:feMath in="cycle" operator="multiply" valueB="{$steps}" result="steps"/>,
+            <xvg:feMath in="steps" operator="round" result="edge"/>,
+            <xvg:feMath in="steps" in2="edge" operator="subtract" result="past"/>,
+            <xvg:feMath in="pixel" operator="multiply"
+              valueB="{$steps * (if ($spread = 'reflect') then 2 else 1)}" result="pixelSteps"/>,
+            <xvg:feMath in="past" in2="pixelSteps" operator="divide" result="pastPixels"/>,
+            <xvg:feMath in="pastPixels" operator="add" valueB="0.5" result="pastHalf"/>,
+            <xvg:feMath in="pastHalf" operator="clamp" valueB="0" valueC="1" result="cover"/>
+          ) else (),
+
+          if ($bands > 0) then (
+            <xvg:feMath in="edge" operator="subtract" valueB="1" result="before"/>,
+            if ($spread = 'repeat') then (
+              <xvg:feMath in="before" operator="modulo" valueB="{$bands}" result="bandNear"/>,
+              <xvg:feMath in="edge" operator="modulo" valueB="{$bands}" result="bandFar"/>
+            ) else (
+              <xvg:feMath in="before" operator="max" valueB="0" result="bandNear"/>,
+              <xvg:feMath in="edge" operator="min" valueB="{$bands - 1}" result="bandFar"/>
+            ),
+            <xvg:feMath in="bandNear" operator="divide" valueB="{$bands - 1}" result="levelNear"/>,
+            <xvg:feMath in="bandFar" operator="divide" valueB="{$bands - 1}" result="levelFar"/>
+          ) else if ($edged) then (
+            <xvg:feMath in="edge" in2="cycle" valueC="1" operator="select" result="levelNear"/>,
+            <xvg:feMath in="edge" valueB="0" in3="cycle" operator="select" result="levelFar"/>
+          ) else (),
+
+          for $side in $sides
+          return <xvg:feMath in="{if ($edged) then concat('level', $side) else 'cycle'}" valueB="0.5" in3="merge"
+            operator="lerp" result="tone{$side}"/>
+        )
+      ]]></xvg:query>
+
+      <xvg:query><![CDATA[
+        let $edged := $bands > 0 or $spread = 'repeat',
+          $shaded := $bands > 0 and $bandShadow > 0
+        return (
+          (: Each band lies on top of the next one and shades its near edge. When rays are reflected, the first band
+             has nothing above it. :)
+
+          if ($shaded) then (
+            <xvg:feMath in="past" operator="smoothstep" valueB="0" valueC="0.6" result="openFar"/>,
+            <xvg:feMath in="past" operator="smoothstep" valueB="-1" valueC="-0.4" result="openNear"/>,
+            <xvg:feMath in="openNear" in2="openFar" in3="cover" operator="lerp" result="openEdge"/>,
+            <xvg:feMath in="openEdge" in2="merge" operator="max" result="open"/>,
+            if ($spread = 'repeat') then () else (
+              <xvg:feMath in="steps" operator="less" valueB="1" result="topmost"/>,
+              <xvg:feMath in="open" operator="max" in2="topmost" result="open"/>
+            ),
+            <xvg:feMath in="none" valueA="{1 - 0.6 * $bandShadow}" operator="lerp" valueB="1" in3="open"
+              result="shade"/>
+          ) else (),
+
+          for $side in (if ($edged) then ('Near', 'Far') else 'Far')
+          return <xvg:feGradientMap in="tone{$side}"
+            href="{if ($mapped) then concat('url(#cmap:', $colourMap, ')') else '#backdropsConicGradient-ramp'}"
+            interpolation="{if ($interpolation = ('sRGB', 'linearRGB')) then 'default'
+              else if ($interpolation = 'oklchLong') then 'oklch' else $interpolation}"
+            hueMethod="{if ($interpolation = 'oklchLong') then 'longer' else 'shorter'}"
+            color-interpolation-filters="{if ($interpolation = 'linearRGB') then 'linearRGB' else 'sRGB'}"
+            easing="{$easing}" gamma="{$gamma}" result="colour{$side}"/>,
+
+          if ($edged) then
+            <feComposite in="colourFar" in2="colourNear" xvg:operator="copy" xvg:amountMask="cover"
+              xvg:maskChannel="luminance" result="colours"/>
+          else (),
+
+          if ($shaded) then
+            <xvg:feMath in="colours" operator="multiply" in2="shade" outputMode="image" result="layered"/>
+          else (),
+
+          if ($grain > 0 and $grainStyle = 'film') then (
+            <xvg:feMath in="speckle" operator="multiply" valueB="{$grain}" result="film"/>,
+            <xvg:feMath in="{if ($shaded) then 'layered' else if ($edged) then 'colours' else 'colourFar'}"
+              operator="add" in2="film" outputMode="image"/>
+          ) else ()
+        )
+      ]]></xvg:query>
+    </filter>
+
+    <xvg:query><![CDATA[
+      if ($glow <= 0) then () else
+      <radialGradient id="backdropsConicGradient-glow" gradientUnits="userSpaceOnUse" cx="0" cy="0"
+        r="{$glowSize * 512}" gradientTransform="scale({1 div $squeeze} {$squeeze})"
+        color-interpolation="oklab">{
+        (: Closely spaced stops follow a smooth curve, which leaves no visible ring. :)
+        for $i in 0 to 12
+        return <stop offset="{$i div 12}" stop-color="{$glowColour}"
+          stop-opacity="{$glow * math:pow(1 - $i div 12, 2.5)}"/>
+      }</radialGradient>
+    ]]></xvg:query>
+
+    <xvg:query><![CDATA[
+      if ($vignette <= 0) then () else
+      <radialGradient id="backdropsConicGradient-vignette" r="0.713" color-interpolation="oklab" easing="in">
+        <stop offset="0.32" stop-color="{$vignetteColour}" stop-opacity="0"/>
+        <stop offset="1" stop-color="{$vignetteColour}" stop-opacity="{$vignette * 0.92}"/>
+      </radialGradient>
+    ]]></xvg:query>
+
+    <pattern id="pidBackdropsConicGradient" patternUnits="objectBoundingBox" x="0" y="0" width="1" height="1">
+      <rect width="100%" height="100%" filter="url(#backdropsConicGradientFX)"/>
+      <svg xvg:if="$glow > 0" x="{$centreX * 100 - 200}%" y="{$centreY * 100 - 200}%" width="400%" height="400%"
+        viewBox="-1024 -1024 2048 2048" preserveAspectRatio="xMidYMid slice">
+        <rect x="-1024" y="-1024" width="2048" height="2048" fill="url(#backdropsConicGradient-glow)"/>
+      </svg>
+      <rect xvg:if="$vignette > 0" width="100%" height="100%" fill="url(#backdropsConicGradient-vignette)"/>
+    </pattern>
+  </defs>
+
+  <rect width="100%" height="100%" fill="url(#pidBackdropsConicGradient)"/>
+</svg>

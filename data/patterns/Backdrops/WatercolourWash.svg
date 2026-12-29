@@ -167,11 +167,8 @@
       };
 
       declare function local:fronds() {
-        (
-          <xvg:feFractalNoise type="fractalNoise" baseFrequency="{17 * $sizeFactor div 512}" origin="{$origin}"
-            seed="311" numOctaves="5" persistence="0.56" normalise="true" outputMode="height" result="fray"/>,
-          <xvg:feMath in="fray" operator="subtract" valueB="0.5" result="fronds"/>
-        )
+        <xvg:feFractalNoise type="fractalNoise" baseFrequency="{17 * $sizeFactor div 512}" origin="{$origin}"
+          seed="311" numOctaves="5" persistence="0.56" normalise="true" outputMode="height" result="fray"/>
       };
 
       (: Each drying rim multiplies the pigment load on the painted side of its mask. The first two rims
@@ -211,7 +208,7 @@
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="{1.12 * $sizeFactor div 512} {3.56 * $sizeFactor div 512}"
         origin="{$origin}" angle="{$angle}" seed="51" numOctaves="6" persistence="0.42"
         normalise="true" outputMode="height" result="narrow"/>
-      <xvg:query expr="local:fronds()"/>
+      <xvg:query expr="if ($bleed > 0 or $edges > 0) then local:fronds() else ()"/>
 
       <!-- Wetness decides how far an edge spreads. Fine fronds feather the wet edges and crinkle the crisp ones, which
            also catch on the raised grain. -->
@@ -221,6 +218,8 @@
       <xvg:feMath in="none" operator="subtract" valueA="1" in2="wet" result="crisp"/>
       <xvg:feMath in="none" operator="lerp" valueA="{0.036 * $bleed + 0.018 * $edges}"
         valueB="{0.33 * $bleed + 0.018 * $edges}" in3="wet" result="travel"/>
+      <xvg:feMath in="{if ($bleed > 0 or $edges > 0) then 'fray' else 'none'}" operator="subtract"
+        valueB="0.5" result="fronds"/>
       <xvg:feMath in="fronds" operator="multiply" in2="travel" result="feather"/>
       <xvg:feMath in="{if ($dryBrush * $tooth > 0) then 'grit' else 'none'}" operator="multiply"
         valueB="{0.14 * $dryBrush * $tooth}" result="drag"/>
@@ -344,6 +343,7 @@
           <xvg:feMath in="drop" operator="divide" in2="radius" result="round"/>,
           <xvg:feMath in="room" operator="multiply" valueB="1.1" result="fence"/>,
           <xvg:feMath in="round" operator="max" in2="fence" result="outline"/>,
+          <xvg:feMath in="fray" operator="subtract" valueB="0.5" result="fronds"/>,
           <xvg:feMath in="fronds" operator="multiply" valueB="1.3" result="crinkle"/>,
           <xvg:feMath in="slant" operator="multiply" valueB="3" result="lean"/>,
           <xvg:feMath in="crinkle" operator="add" in2="lean" result="warp"/>,
@@ -372,7 +372,8 @@
           <xvg:feMath in="{if ($tooth > 0) then 'grit' else 'none'}" operator="multiply"
             valueB="{-2 * $tooth}" result="hollow"/>,
           <xvg:feMath in="hollow" operator="add" in2="clumps" result="settle"/>,
-          <xvg:feMath in="fronds" operator="multiply" valueB="3" result="patch"/>,
+          <xvg:feMath in="fray" operator="subtract" valueB="0.5" result="texture"/>,
+          <xvg:feMath in="texture" operator="multiply" valueB="3" result="patch"/>,
           <xvg:feMath in="patch" operator="add" valueB="0.7" result="patch1"/>,
           <xvg:feMath in="patch1" operator="max" valueB="0.1" result="patch2"/>,
           <xvg:feMath in="settle" operator="multiply" in2="patch2" result="settle1"/>,
@@ -414,38 +415,46 @@
       <feBlend in="{if ($hasStains) then 'dye' else 'SourceGraphic'}" in2="backing"
         mode="multiply" result="albedo"/>
 
-      <!-- Recover the slope of the grain from its normals. The alpha is zero where the surface has no normal map. -->
-      <xvg:feChannel in="grain" colourModel="normal" channel="x" result="nx"/>
-      <xvg:feChannel in="grain" colourModel="normal" channel="y" result="ny"/>
-      <xvg:feChannel in="grain" colourModel="normal" channel="z" result="nz"/>
-      <xvg:feChannel in="grain" channel="alpha" result="coverage"/>
-      <xvg:feMath in="coverage" operator="multiply" valueB="{-$relief}" result="depth"/>
-      <xvg:feMath in="nz" operator="max" valueB="0.05" result="facing"/>
-      <xvg:feMath in="depth" operator="divide" in2="facing" result="steepness"/>
-      <xvg:feMath in="nx" operator="multiply" in2="steepness" result="slopeX"/>
-      <xvg:feMath in="ny" operator="multiply" in2="steepness" result="slopeY"/>
-      <xvg:feMath in="slopeX" operator="pack" in2="slopeY" outputMode="vector" result="slope"/>
+      <!-- A flat print needs only constant illumination and an upward normal for export. -->
+      <xvg:query><![CDATA[
+        if ($relief = 0) then
+          <xvg:feChannel operation="assemble" colourModel="normal" thirdValue="1" result="normals"/>
+        else (
+          (: Recover the slope of the grain from its normals. The alpha is zero where the surface has no normal map. :)
+          <xvg:feChannel in="grain" colourModel="normal" channel="x" result="nx"/>,
+          <xvg:feChannel in="grain" colourModel="normal" channel="y" result="ny"/>,
+          <xvg:feChannel in="grain" colourModel="normal" channel="z" result="nz"/>,
+          <xvg:feChannel in="grain" channel="alpha" result="coverage"/>,
+          <xvg:feMath in="coverage" operator="multiply" valueB="{-$relief}" result="depth"/>,
+          <xvg:feMath in="nz" operator="max" valueB="0.05" result="facing"/>,
+          <xvg:feMath in="depth" operator="divide" in2="facing" result="steepness"/>,
+          <xvg:feMath in="nx" operator="multiply" in2="steepness" result="slopeX"/>,
+          <xvg:feMath in="ny" operator="multiply" in2="steepness" result="slopeY"/>,
+          <xvg:feMath in="slopeX" operator="pack" in2="slopeY" outputMode="vector" result="slope"/>,
 
-      <!-- The lighting tints a flat surface slightly blue. Only the surface supplies relief. The light is soft enough
-           to give the default paper the same contrast here as in its own document. -->
-      <xvg:feMath in="slope" operator="dot" valueB="{0.108 * math:sin($light)} {0.108 * math:cos($light)}"
-        result="window"/>
-      <xvg:feMath in="slope" operator="dot" in2="slope" result="squared"/>
-      <xvg:feMath in="squared" operator="multiply" valueB="0.0224" result="falloff"/>
-      <xvg:feMath in="window" operator="subtract" in2="falloff" result="shade"/>
+          (: The lighting tints a flat surface slightly blue. Only the surface supplies relief. The light is soft enough
+               to give the default paper the same contrast here as in its own document. :)
+          <xvg:feMath in="slope" operator="dot" result="window"
+            valueB="{0.108 * math:sin($light)} {0.108 * math:cos($light)}"/>,
+          <xvg:feMath in="slope" operator="dot" in2="slope" result="squared"/>,
+          <xvg:feMath in="squared" operator="multiply" valueB="0.0224" result="falloff"/>,
+          <xvg:feMath in="window" operator="subtract" in2="falloff" result="shade"/>,
+          <xvg:feMath in="shade" operator="add" valueB="0.921" result="illumination"/>,
 
-      <!-- Export the normals at the adjusted relief. -->
-      <xvg:feMath in="squared" operator="add" valueB="1" result="lengthSquared"/>
-      <xvg:feMath in="lengthSquared" operator="sqrt" result="length"/>
-      <xvg:feMath in="none" operator="divide" valueA="-1" in2="length" result="inverse"/>
-      <xvg:feMath in="slopeX" operator="multiply" in2="inverse" result="normalX"/>
-      <xvg:feMath in="slopeY" operator="multiply" in2="inverse" result="normalY"/>
-      <xvg:feMath in="none" operator="divide" valueA="1" in2="length" result="normalZ"/>
-      <xvg:feChannel operation="assemble" colourModel="normal" first="normalX" second="normalY" third="normalZ"
-        result="normals"/>
+          (: Export the normals at the adjusted relief. :)
+          <xvg:feMath in="squared" operator="add" valueB="1" result="lengthSquared"/>,
+          <xvg:feMath in="lengthSquared" operator="sqrt" result="length"/>,
+          <xvg:feMath in="none" operator="divide" valueA="-1" in2="length" result="inverse"/>,
+          <xvg:feMath in="slopeX" operator="multiply" in2="inverse" result="normalX"/>,
+          <xvg:feMath in="slopeY" operator="multiply" in2="inverse" result="normalY"/>,
+          <xvg:feMath in="inverse" operator="negate" result="normalZ"/>,
+          <xvg:feChannel operation="assemble" colourModel="normal" first="normalX" second="normalY" third="normalZ"
+            result="normals"/>
+        )
+      ]]></xvg:query>
 
-      <xvg:feMath in="shade" operator="add" valueB="0.921" result="illumination"/>
-      <xvg:feMath in="albedo" operator="multiply" in2="illumination" outputMode="image" result="lit"/>
+      <xvg:feMath in="albedo" operator="multiply" in2="{if ($relief = 0) then 'none' else 'illumination'}"
+        valueB="0.921" outputMode="image" result="lit"/>
       <xvg:feMath in="lit" operator="multiply" outputMode="image"
         valueB="{0.998 * $exposure} {$exposure} {1.002 * $exposure}"/>
     </filter>

@@ -4,8 +4,8 @@
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid slice">
-  <title>Taffy Dream</title>
-  <desc>Glossy bands of coloured taffy with adjustable streaks, distortion and surface relief.</desc>
+  <title>Candy River</title>
+  <desc>Glossy bands of melted candy with adjustable streaks, distortion and surface relief.</desc>
 
   <defs>
     <xvg:params>
@@ -90,7 +90,7 @@
       div (1 + 0.6 * $reflectionBlur)"/>
     <xvg:let name="body" expr="$brightness * math:sqrt(1 - 0.48 * $metallic * $reflectivity)"/>
 
-    <filter id="backdropsTaffyDreamFX" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+    <filter id="backdropsCandyRiverFX" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
       x="0" y="0" width="512" height="512" color-interpolation-filters="sRGB">
       <xvg:maps diffuse="albedo" bump="height" bumpScale="{$slope}" normalScale="{0.5 * $slope}" normalEdge="repeat"
         reflectivity="finishReflectivity" metallic="finishMetallic" roughness="finishRoughness"/>
@@ -104,16 +104,21 @@
       <!-- Warp the horizontal bands with noise. Only the vertical displacement changes the colour, so evaluate both
         gradients at the displaced coordinate before resolving the fine stripes. -->
 
-      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{$cells div 512}" seed="{$seed}"
-        origin="{512 * (($seed * 17) mod 23)} {512 * (($seed * 11) mod 29)}"
-        period="{$cells}" blend="true" numOctaves="3" persistence="0.05"
-        resolutionScale="2" outputMode="height" result="noise"/>
-      <xvg:feMath in="noise" operator="subtract" valueB="0.5" resolutionScale="2" result="centred"/>
-      <xvg:feMath in="centred" operator="multiply" valueB="{$distortion}" resolutionScale="2" result="shift"/>
+      <xvg:query><![CDATA[
+        if ($distortion > 0) then (
+          <xvg:feFractalNoise type="fractalNoise" baseFrequency="{$cells div 512}" seed="{$seed}"
+            origin="{512 * (($seed * 17) mod 23)} {512 * (($seed * 11) mod 29)}"
+            period="{$cells}" blend="true" numOctaves="3" persistence="0.05"
+            resolutionScale="2" outputMode="height" result="noise"/>,
+          <xvg:feMath in="noise" operator="subtract" valueB="0.5" resolutionScale="2" result="centred"/>,
+          <xvg:feMath in="centred" operator="multiply" valueB="{$distortion}" resolutionScale="2" result="shift"/>
+        ) else ()
+      ]]></xvg:query>
       <xvg:feMath operator="position" outputMode="vector" resolutionScale="2" result="uv"/>
       <xvg:feMath in="uv" operator="vecY" resolutionScale="2" result="v"/>
       <xvg:feMath in="v" operator="multiply" valueB="{$sizeFactor}" resolutionScale="2" result="y"/>
-      <xvg:feMath in="y" operator="add" in2="shift" resolutionScale="2" result="warped"/>
+      <xvg:feMath in="y" operator="add" in2="{if ($distortion > 0) then 'shift' else 'none'}" valueB="0"
+        resolutionScale="2" result="warped"/>
 
       <!-- A triangular wave of the band phase. 18% of this wave is subtracted from Y to slant the stripes. -->
 
@@ -174,6 +179,27 @@
       <xvg:feMath in="gradient" operator="dot" valueB="{$keyX} {$keyY}" result="side"/>
       <xvg:feMath in="side" operator="add" valueB="{$keyZ}" result="direction"/>
       <xvg:feMath in="direction" operator="divide" in2="norm" result="direct"/>
+
+      <!-- Reflection blur widens the highlight and lowers its peak. Metallic glaze takes the colour
+           of the streak underneath. Combine the two light contributions in linear RGB. -->
+
+      <xvg:query><![CDATA[
+        if ($shine > 0) then (
+          <xvg:feMath in="gradient" operator="dot" valueB="{$wx} {$wy}" result="tilt"/>,
+          <xvg:feMath in="tilt" operator="add" valueB="{$wz}" result="halfDot"/>,
+          <xvg:feMath in="halfDot" operator="divide" in2="norm" result="facing"/>,
+          <xvg:feMath in="facing" operator="divide" valueB="{$halfLength}" result="cosine"/>,
+          <xvg:feMath in="cosine" operator="clamp" valueB="0" valueC="1" result="visible"/>,
+          <xvg:feMath in="visible" operator="pow" valueB="{$power}" result="focus"/>,
+          <xvg:feMath in="focus" operator="multiply" valueB="{$peak}" result="glint"/>,
+          <xvg:feMath in="direct" operator="multiply" valueB="0.12" result="sky"/>,
+          <xvg:feMath in="sky" operator="add" valueB="0.165" result="ambient"/>,
+          <xvg:feMath in="none" valueA="1" operator="divide" in2="norm" result="nz"/>,
+          <xvg:feMath in="none" valueA="{0.02 + 0.14 * $metallic}" operator="lerp" valueB="0" in3="nz" result="rim"/>,
+          <xvg:feMath in="ambient" operator="add" in2="rim" result="fill"/>
+        ) else ()
+      ]]></xvg:query>
+
       <xvg:feMath in="direct" operator="add" valueB="0.526" result="light"/>
       <xvg:feMath in="light" operator="max" valueB="0.45" result="irradiance"/>
       <xvg:feMath in="irradiance" operator="multiply" valueB="{$body}" result="gain"/>
@@ -181,38 +207,29 @@
       <xvg:feMath in="paint" operator="multiply" valueB="{1 + 0.035 * $saturation} 1 {1 - 0.03 * $saturation}"
         outputMode="image" result="diffuse"/>
 
-      <!-- Reflection blur widens the highlight and lowers its peak. Metallic glaze takes the colour
-           of the streak underneath. Combine the two light contributions in linear RGB. -->
-
-      <xvg:feMath in="gradient" operator="dot" valueB="{$wx} {$wy}" result="tilt"/>
-      <xvg:feMath in="tilt" operator="add" valueB="{$wz}" result="halfDot"/>
-      <xvg:feMath in="halfDot" operator="divide" in2="norm" result="facing"/>
-      <xvg:feMath in="facing" operator="divide" valueB="{$halfLength}" result="cosine"/>
-      <xvg:feMath in="cosine" operator="clamp" valueB="0" valueC="1" result="visible"/>
-      <xvg:feMath in="visible" operator="pow" valueB="{$power}" result="focus"/>
-      <xvg:feMath in="focus" operator="multiply" valueB="{$peak}" result="glint"/>
-      <feGaussianBlur in="glint" stdDeviation="0.43" edgeMode="wrap"
-        xvg:outputMode="height" result="highlight"/>
-      <xvg:feMath in="direct" operator="multiply" valueB="0.12" result="sky"/>
-      <xvg:feMath in="sky" operator="add" valueB="0.165" result="ambient"/>
-      <xvg:feMath in="none" valueA="1" operator="divide" in2="norm" result="nz"/>
-      <xvg:feMath in="none" valueA="{0.02 + 0.14 * $metallic}" operator="lerp" valueB="0" in3="nz" result="rim"/>
-      <xvg:feMath in="ambient" operator="add" in2="rim" result="fill"/>
-      <xvg:feMath in="fill" operator="add" in2="highlight" result="radiance"/>
-      <xvg:feMath in="radiance" operator="multiply" valueB="{$shine * (1 + 0.3 * $reflectionBlur)}" result="strength"/>
-      <xvg:feMath in="none" valueA="1" operator="lerp" in2="albedo" valueC="{math:pow($metallic, 1.5)}"
-        outputMode="image" color-interpolation-filters="linearRGB" result="glaze"/>
-      <xvg:feMath in="glaze" operator="multiply" in2="strength" outputMode="image" result="coat"/>
-      <xvg:feMath in="coat" operator="multiply" valueB="{1 + 0.064 * $saturation} 1 {1 - 0.086 * $saturation}"
-        outputMode="image" result="reflection"/>
+      <xvg:query><![CDATA[
+        if ($shine > 0) then (
+          <feGaussianBlur in="glint" stdDeviation="0.43" edgeMode="wrap"
+            xvg:outputMode="height" result="highlight"/>,
+          <xvg:feMath in="fill" operator="add" in2="highlight" result="radiance"/>,
+          <xvg:feMath in="radiance" operator="multiply" valueB="{$shine * (1 + 0.3 * $reflectionBlur)}"
+            result="strength"/>,
+          <xvg:feMath in="none" valueA="1" operator="lerp" in2="albedo" valueC="{math:pow($metallic, 1.5)}"
+            outputMode="image" color-interpolation-filters="linearRGB" result="glaze"/>,
+          <xvg:feMath in="glaze" operator="multiply" in2="strength" outputMode="image" result="coat"/>,
+          <xvg:feMath in="coat" operator="multiply" valueB="{1 + 0.064 * $saturation} 1 {1 - 0.086 * $saturation}"
+            outputMode="image" result="reflection"/>
+        ) else <feFlood flood-color="black" result="reflection"/>
+      ]]></xvg:query>
+      <!-- The black reflection still contributes coverage when the candy colours are translucent. -->
       <feComposite in="diffuse" in2="reflection" operator="arithmetic" k2="1" k3="1"
         color-interpolation-filters="linearRGB"/>
     </filter>
 
-    <pattern id="pidBackdropsTaffyDream" patternUnits="userSpaceOnUse" width="512" height="512" viewBox="0 0 512 512">
-      <rect width="512" height="512" filter="url(#backdropsTaffyDreamFX)"/>
+    <pattern id="pidBackdropsCandyRiver" patternUnits="userSpaceOnUse" width="512" height="512" viewBox="0 0 512 512">
+      <rect width="512" height="512" filter="url(#backdropsCandyRiverFX)"/>
     </pattern>
   </defs>
 
-  <rect width="512" height="512" filter="url(#backdropsTaffyDreamFX)"/>
+  <rect width="512" height="512" filter="url(#backdropsCandyRiverFX)"/>
 </svg>
