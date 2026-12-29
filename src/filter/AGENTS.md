@@ -289,6 +289,9 @@ The usual sequence is:
 6. Coordinates: map pixel centres with `render.Transform` and `Inverse` (`map_filter_pixel_centre()`).  Resolve lengths
    with `resolve_unit()`, `primitive_frame`, `render.primitive_scales()` and `axis_scales()`.  Remember that
    `PrimitiveUnits` can be `BOUNDING_BOX`.
+   To decide which pixels to write, compare their centres with `filter_coverage_region(render, step->Subregion)`.  It
+   keeps the partial cells at the edges of a reduced grid, which the base grid samples.  Use `Subregion` itself for
+   geometry such as tile periods.
 7. Guard SIMD paths with `#ifdef FILTER_SSE2` and always keep a scalar fallback.
 
 **Re-entrancy rule:** capturing SourceGraphic, draw subscribers and CustomFX can run client code mid-draw, and client

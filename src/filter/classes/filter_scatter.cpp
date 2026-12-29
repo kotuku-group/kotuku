@@ -1030,7 +1030,7 @@ static ERR SCATTERFX_Draw(extScatterFX *Self, struct acDraw *Args)
 
    primitive_frame frame;
    if (not frame.init(render)) return ERR::Okay;
-   const auto region = frame.map(step->Subregion);
+   const auto region = frame.map(filter_coverage_region(render, step->Subregion));
    const auto domain = frame.map(render.FilterRegion);
 
    const auto to_local = frame.transform(render.Transform); // Primitive units to local pixel coordinates

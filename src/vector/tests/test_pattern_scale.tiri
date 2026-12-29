@@ -52,6 +52,7 @@ end
 
 @Test function UserSpaceViewBoxScale()
    testSharp(VUNIT_USERSPACE, 4, 4, true, nil, 'USERSPACE, 8x viewBox')
+   testSharp(VUNIT_USERSPACE, '50%', '100%', true, nil, 'USERSPACE percentages, 8x viewBox')
 end
 
 @Test function BoundingBoxViewBoxScale()

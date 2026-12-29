@@ -708,3 +708,112 @@ end
       assert(merged[i] is value, f'Merge changed sample {i} from {value} to {merged[i]}')
    end
 end
+
+-- At these scales a 17 by 9 region ends inside a cell whose centre lies outside it.  Pixels at the right and bottom
+-- edges still sample that cell, so a result that covers the region must stay opaque when it is resampled.
+
+function borderChain(Filter:obj, Name:str, Scale:num):obj
+   local noise = (() => Filter.new('TurbulenceFX', { type=TB_NOISE, fx=0.07, fy=0.11, outputMode=FOM_HEIGHT,
+      resolutionScale=Scale }))
+   local flood = (() => Filter.new('FloodFX', { colour='#ff0000', resolutionScale=Scale }))
+
+   if Name is 'Flood' then return flood()
+   elseif Name is 'Cellular' then return Filter.new('CellularFX', { resolutionScale=Scale })
+   elseif Name is 'Percentile' then
+      return Filter.new('PercentileFX', { input=flood(), resolutionScale=Scale })
+   elseif Name is 'Transform' then
+      return Filter.new('TransformFX', { input=flood(), matrix={0.985, 0.174, -0.174, 0.985, 0, 0}, edgeMode=FEM_MIRROR,
+         resolutionScale=Scale })
+   end
+
+   local height = noise()
+   if Name is 'Math' then
+      height = Filter.new('MathFX', { input=height, operator=MTH_MULTIPLY, valueB={0.5}, outputMode=FOM_SCALAR,
+         resolutionScale=Scale })
+      height = Filter.new('MathFX', { input=height, operator=MTH_ADD, valueB={0.1}, outputMode=FOM_SCALAR,
+         resolutionScale=Scale })
+   elseif Name is 'Blur' then
+      height = Filter.new('BlurFX', { input=height, sx=1, sy=1, outputMode=FOM_HEIGHT, resolutionScale=Scale })
+   end
+   return Filter.new('GradientMapFX', { input=height, resolutionScale=Scale })
+end
+
+@Test function ReducedGridKeepsBorders()
+   for precision in values(array<int> { VFP_SDR, VFP_HDR }) do
+      for scale in values(array<double> { 0.5, 0.25 }) do
+         for name in values(array<str> { 'Flood', 'Cellular', 'Percentile', 'Transform', 'Noise', 'Math', 'Blur' }) do
+            local scene <close>, filter = newFilter(17, 9)
+            filter.precision = precision
+            borderChain(filter, name, scale)
+            local samples = array<float, (17 * 9 * 4)>
+            check filter.mtEvaluate(17, 9, nil, samples)
+            for i in {3 to #samples by 4} do
+               assert(samples[i] > 0.99, f'{name} at scale {scale}, precision {precision}: sample {i} ' ..
+                  f'has alpha {samples[i]}')
+            end
+         end
+      end
+   end
+end
+
+-- At quarter resolution the last cell spans [16,20) by [8,12), but only [16,17) by [8,9) is covered.
+-- Check POSITION on its own and when fused with a strict consumer.
+
+@Test function ReducedGridPositionStaysInsidePrimitive()
+   for scale in values(array<double> { 0.5, 0.25 }) do
+      local scene <close>, filter = newFilter(17, 9)
+      filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR, resolutionScale=scale,
+         scaleFilter=VSM_NEIGHBOUR })
+      local samples = array<float, (17 * 9 * 2)>
+      check filter.mtEvaluate(17, 9, nil, samples)
+      local last = #samples - 2
+      assert(math.abs(samples[last] - 16.5 / 17) < 1e-6 and math.abs(samples[last + 1] - 8.5 / 9) < 1e-6,
+         f'Unexpected border position at scale {scale}: {samples[last]}, {samples[last + 1]}')
+      assert(math.abs(samples[0] - 0.5 / scale / 17) < 1e-6, 'Interior cell centres must stay on the original grid')
+   end
+
+   local scene <close>, filter = newFilter(17, 9)
+   local position = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR, resolutionScale=0.25 })
+   local x = filter.new('MathFX', { input=position, operator=MTH_VEC_X, resolutionScale=0.25 })
+   filter.new('MathFX', { input=x, operator=MTH_ASIN, domainPolicy=MDP_ERROR,
+      resolutionScale=0.25, scaleFilter=VSM_NEIGHBOUR })
+   local samples = array<float, (17 * 9)>
+   check filter.mtEvaluate(17, 9, nil, samples)
+   assert(math.abs(samples[16] - math.asin(16.5 / 17)) < 1e-6, 'The fused ramp must use the covered centre')
+
+   x.{ operator=MTH_ADD, valueB={1} }
+   assert(filter.mtEvaluate(17, 9, nil, samples) is ERR_OutOfRange, 'Strict ASIN must still reject X + 1')
+end
+
+@Test function ReducedGridPositionPassesGamutCheck()
+   local scene <close>, filter = newFilter(17, 9)
+   local position = filter.new('MathFX', { operator=MTH_POSITION, outputMode=FOM_VECTOR, resolutionScale=0.25 })
+   local y = filter.new('MathFX', { input=position, operator=MTH_VEC_Y, resolutionScale=0.25 })
+   filter.new('ChannelFX', { operation=CHO_ASSEMBLE, first=y, gamutMode=CGM_ERROR, resolutionScale=0.25,
+      scaleFilter=VSM_NEIGHBOUR })
+   local samples = array<float, (17 * 9 * 4)>
+   check filter.mtEvaluate(17, 9, nil, samples)
+   assert(math.abs(samples[#samples - 4] - 8.5 / 9) < 1 / 255, 'The bottom row must contain the ramp colour')
+end
+
+-- Only the edges that meet the filter region keep the rounded cell.  An inner edge still ends at the last cell
+-- with its centre inside the primitive.
+
+@Test function ReducedGridClipsInnerEdges()
+   for precision in values(array<int> { VFP_SDR, VFP_HDR }) do
+      local scene <close>, filter = newFilter(17, 9)
+      filter.precision = precision
+      local height = filter.new('TurbulenceFX', { type=TB_NOISE, fx=0.07, fy=0.11, outputMode=FOM_HEIGHT,
+         x=0, y=0, width=5, height=9, resolutionScale=0.5, scaleFilter=VSM_NEIGHBOUR })
+      filter.new('GradientMapFX', { input=height, resolutionScale=0.5, scaleFilter=VSM_NEIGHBOUR })
+      local samples = array<float, (17 * 9 * 4)>
+      check filter.mtEvaluate(17, 9, nil, samples)
+      for y in {0 to 9} do
+         for x in {0 to 17} do
+            local alpha = samples[4 * (y * 17 + x) + 3]
+            local expected = x < 4 ? 1 : 0
+            assert(alpha is expected, f'Expected alpha {expected} at {x},{y} for precision {precision}, got {alpha}')
+         end
+      end
+   end
+end

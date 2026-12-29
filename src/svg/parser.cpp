@@ -1311,14 +1311,21 @@ void svgState::proc_pattern(XTag &Tag) noexcept
 
    // NOTE: In SVG 1.0 the default pattern units value is 'userSpaceOnUse'; from 1.1 it changed to 'objectBoundingBox'.
 
-   const bool rel_coords = units.value_or(VUNIT::BOUNDING_BOX) IS VUNIT::BOUNDING_BOX;
    pattern->setUnits(units.value_or(VUNIT::BOUNDING_BOX));
    pattern->setContentUnits(content_units.value_or(VUNIT::USERSPACE));
 
-   if (x.defined())      pattern->setX(Unit(x, rel_coords ? FD_SCALED : 0));
-   if (y.defined())      pattern->setY(Unit(y, rel_coords ? FD_SCALED : 0));
-   if (width.defined())  pattern->setWidth(Unit(width, rel_coords ? FD_SCALED : 0));
-   if (height.defined()) pattern->setHeight(Unit(height, rel_coords ? FD_SCALED : 0));
+   // Bounding-box numbers are fractions.  In user space only explicit percentages are relative to the viewport.
+   if (pattern->Units IS VUNIT::BOUNDING_BOX) {
+      x.Type      |= FD_SCALED;
+      y.Type      |= FD_SCALED;
+      width.Type  |= FD_SCALED;
+      height.Type |= FD_SCALED;
+   }
+
+   if (x.defined())      pattern->setX(x);
+   if (y.defined())      pattern->setY(y);
+   if (width.defined())  pattern->setWidth(width);
+   if (height.defined()) pattern->setHeight(height);
    if (opacity)          pattern->setOpacity(*opacity);
    if (transform)        pattern->setTransform(*transform);
    if (overflow)         viewport->setOverflow(*overflow);

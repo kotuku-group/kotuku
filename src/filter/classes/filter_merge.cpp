@@ -92,7 +92,8 @@ static ERR MERGEFX_Draw(extMergeFX *Self, struct acDraw *Args)
    const auto &valid = target.Valid;
    // Unlike RGBA8, float targets can have padding even when the primitive covers the full filter region.
    const bool aligned = (render.Inverse.shx IS 0) and (render.Inverse.shy IS 0);
-   auto clip = (hdr and aligned) ? intersect_subregion_box(render.Inverse, step->Subregion, valid) :
+   auto clip = (hdr and aligned) ?
+      intersect_subregion_box(render.Inverse, filter_coverage_region(render, step->Subregion), valid) :
       filter_image_clip(render, step->Subregion, valid);
    std::vector<merge_layer> layers;
    layers.reserve(step->Inputs.size());
@@ -109,12 +110,15 @@ static ERR MERGEFX_Draw(extMergeFX *Self, struct acDraw *Args)
       if (not bounds.valid()) continue;
 
       // Resampling can extend coverage beyond the original primitive.  On the same grid, match the producer's
-      // clip so full-region byte images retain rounded border samples for the final resampling pass.
+      // clip so full-region images retain rounded border samples for the final resampling pass.
       if (auto producer = step->Inputs[i].Producer; producer and (producer->Scale IS render.Scale)) {
          if (aligned and (producer->Format IS filter_surface_format::RGBA8)) {
             bounds = filter_image_clip(render, producer->Subregion, bounds);
          }
-         else bounds = filter_producer_region(render.Transform, producer->Subregion, bounds);
+         else {
+            const auto coverage = filter_coverage_region(render, producer->Subregion);
+            bounds = filter_producer_region(render.Transform, coverage, bounds);
+         }
       }
       if (bounds.valid()) layers.push_back({ source.Data, source.Stride, bounds, Self->Layers[i].Opacity });
    }

@@ -43,6 +43,29 @@ using row_kernel = int (*)(const inputs &, const rows &, float *, int);
 using kernel = void (*)(const inputs &, double *, double *, int);
 
 //********************************************************************************************************************
+// A reduced, axis-aligned grid keeps partial cells at the filter edges.  If the nominal centre falls outside
+// the primitive, use the midpoint of the covered interval.  Leave interior samples on their original grid.
+// Each POSITION strip is either a horizontal ramp (of either sign) or a constant Y coordinate.
+
+inline void adjust_position_edges(double *Values, int Count, double DX, double DY)
+{
+   auto outside = [](double V) { return (V < 0.0) or (V >= 1.0); };
+   auto midpoint = [](double V, double Span) {
+      const double radius = 0.5 * std::abs(Span);
+      return 0.5 * (std::clamp(V - radius, 0.0, 1.0) + std::clamp(V + radius, 0.0, 1.0));
+   };
+
+   if (DX IS 0.0) {
+      if (outside(Values[0])) std::fill_n(Values, Count, midpoint(Values[0], DY));
+   }
+   else {
+      int i = 0;
+      for (; (i < Count) and outside(Values[i]); ++i) Values[i] = midpoint(Values[i], DX);
+      for (int j = Count - 1; (j >= i) and outside(Values[j]); --j) Values[j] = midpoint(Values[j], DX);
+   }
+}
+
+//********************************************************************************************************************
 // Scalar reference and tails.  Preserve the excluded endpoint of floored modulo even after rounding.
 
 template<MTH Op>

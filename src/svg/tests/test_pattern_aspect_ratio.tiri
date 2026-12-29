@@ -254,6 +254,24 @@ function reloadHash(Path:str, Width:num, Height:num):num
    return drawScene(scene, newBitmap(Width, Height))
 end
 
+@Test function UserSpacePercentagesFollowViewport()
+   -- The 40x20 tile starts at (20,10).  A second definition inherits its size but supplies the offsets.
+   local defs = [[
+      <pattern id="base" patternUnits="userSpaceOnUse" width="50%" height="50%">
+         <rect width="40" height="20" fill="green"/>
+         <rect width="10" height="10" fill="red"/>
+      </pattern>
+      <pattern id="p" href="#base" x="25%" y="25%"/>
+   ]]
+   local scene, bmp, hash = renderPatterns(defs, 'p', 80, 40)
+   assert(isRed(bmp, 25, 15) and isRed(bmp, 65, 35), 'Percentage offsets and tile pitch should use the viewport')
+   assert(isGreen(bmp, 5, 5) and isGreen(bmp, 45, 15), 'The tile must retain its green area')
+
+   local path = 'temp:svg_pattern_percentages.svg'
+   saveScene(scene, path)
+   assert(reloadHash(path, 80, 40) is hash, 'User-space percentages should survive export and reload')
+end
+
 @Test function ExportPreservesAspectRatio()
    for _, ratio in { 'none', 'xMinYMax slice', 'xMaxYMin meet' } do
       scene, bmp, hash = renderPatterns(squarePattern('p', f'preserveAspectRatio="{ratio}"'), 'p', 100, 50)

@@ -46,6 +46,7 @@ struct program {
    std::vector<int> Last;
    std::vector<int> External, Physical;
    bool Strict = false;
+   bool PartialCells = false;
 
    int new_value() {
       Last.push_back(int(Ops.size()));
@@ -206,6 +207,9 @@ inline bool run_strip(const program &Program, strip *Regs, uint8_t *const *Rows,
             auto out = Regs[op.Dest[0]].Data;
             auto second = (op.Dest[1] < 0) ? nullptr : Regs[op.Dest[1]].Data;
             op.Run(in, out, second, Count);
+            if ((op.Code IS opcode::POSITION) and Program.PartialCells) {
+               adjust_position_edges(out, Count, args[1].Value, args[2].Value);
+            }
             if (op.Round) {
                auto round = [&](double *V) {
                   if (Strict and op.Strict) return Ops::template round_f32<true>(V, Count);

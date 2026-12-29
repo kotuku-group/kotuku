@@ -941,8 +941,10 @@
           <feDisplacementMap in="SourceGraphic" scale="{$warpScale}" xvg:vectorMap="off"
             xvg:edgeMode="clamp" result="warped"/>
         ) else (),
+        (: At 4K the square can span 3840 pixels. Quarter resolution keeps even a 257-tap
+           bilinear sweep below the blur's limit of 1 Gi sample reads. :)
         if ($radialBlur > 0) then
-          <xvg:feRadialBlur in="{if ($distortion > 0) then 'warped' else 'SourceGraphic'}"
+          <xvg:feRadialBlur in="{if ($distortion > 0) then 'warped' else 'SourceGraphic'}" resolutionScale="0.25"
             cx="{local:tidy($cx)}" cy="{local:tidy($cy)}" mode="{$blurMode}" edgeMode="clamp">{
             if ($blurMode = 'spin') then attribute angle { local:tidy($radialBlur * 90) }
             else attribute zoom { local:tidy4($radialBlur * 0.65) }

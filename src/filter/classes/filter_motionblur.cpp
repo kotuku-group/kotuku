@@ -595,7 +595,8 @@ static ERR MOTIONBLURFX_Draw(extMotionBlurFX *Self, struct acDraw *Args)
       clip = target.Valid;
    }
 
-   const auto output = filter_producer_region(render.Transform, step->Subregion, clip);
+   const auto coverage = filter_coverage_region(render, step->Subregion);
+   const auto output = filter_producer_region(render.Transform, coverage, clip);
    if (not output.valid()) return ERR::Okay;
 
    const auto producer = step->Inputs.front().Producer;

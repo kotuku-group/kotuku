@@ -174,10 +174,11 @@ static ERR draw_height_composite(extCompositeFX *Self, const filter_surface_view
    const bool aligned = cb::aligned_mask(Mask, target.OriginX, target.OriginY, target.Valid);
    const auto step = active_filter_step(Self);
    if (not step) return ERR::InvalidState;
-   const auto &inverse = Self->Filter->Render->Inverse;
+   const auto &render = *Self->Filter->Render;
+   const auto &inverse = render.Inverse;
    auto clip = target.Valid;
    if ((inverse.shx IS 0) and (inverse.shy IS 0)) {
-      clip = intersect_subregion_box(inverse, step->Subregion, clip);
+      clip = intersect_subregion_box(inverse, filter_coverage_region(render, step->Subregion), clip);
       if (not clip.valid()) return ERR::Okay;
    }
    const int stride = target.Stride / sizeof(float);

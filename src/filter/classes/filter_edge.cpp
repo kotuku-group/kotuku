@@ -275,7 +275,8 @@ static ERR EDGEFX_Draw(extEdgeFX *Self, struct acDraw *Args)
    filter_derivatives stencil;
    if (auto error = stencil.prepare(render.Transform, lengths.UnitX, lengths.UnitY); error != ERR::Okay) return error;
 
-   const auto output = filter_producer_region(render.Transform, step->Subregion, clip);
+   const auto coverage = filter_coverage_region(render, step->Subregion);
+   const auto output = filter_producer_region(render.Transform, coverage, clip);
    if (not output.valid()) return ERR::Okay;
 
    filter_surface_view source;

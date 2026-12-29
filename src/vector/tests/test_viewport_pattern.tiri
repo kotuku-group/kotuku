@@ -136,6 +136,42 @@ end
    checkOutside(bmp, 'USERSPACE')
 end
 
+@Test function ViewportGradientFollowsLocalBounds()
+   local scene, viewport = newScene(PAGE)
+   local svg <close> = obj.new('svg', { target=scene, statement=[[
+      <svg xmlns="http://www.w3.org/2000/svg" width="80" height="80">
+         <defs>
+            <linearGradient id="ramp">
+               <stop offset="0" stop-color="red"/>
+               <stop offset="1" stop-color="blue"/>
+            </linearGradient>
+         </defs>
+      </svg>
+   ]] })
+   local vp = viewport.new('VectorViewport', { x=VP_X, y=VP_Y, width=VP_SIZE, height=VP_SIZE })
+   local bmp <close> = newBitmap(PAGE, PAGE)
+
+   for _, fill in { 'url(#ramp)', 'none;url(#ramp)' } do
+      vp.fill = fill
+      drawScene(scene, bmp)
+      assert(isRed(bmp, VP_X + 3, VP_Y + 10), f'{fill} should start at the left of the childless viewport')
+      assert(isBlue(bmp, VP_X + VP_SIZE - 3, VP_Y + 10), f'{fill} should reach blue at the right edge')
+      checkOutside(bmp, fill)
+   end
+
+   vp.width = TILE
+   vp.fillOpacity = 0.5
+   vp.new('VectorRectangle', { width=10, height=10, fill='green' })
+   viewport.new('VectorRectangle', { y=VP_Y, width=TILE, height=VP_SIZE, fill='url(#ramp)', fillOpacity=0.5 })
+   drawScene(scene, bmp)
+   local right = readPixel(bmp, VP_X + TILE - 2, VP_Y + 5)
+   local reference = readPixel(bmp, TILE - 2, VP_Y + 5)
+   assert(right.blue is reference.blue and right.red is reference.red and right.blue > right.red,
+      'The resized gradient should match a rectangle with the same fill opacity')
+   assert(isGreen(bmp, VP_X + 5, VP_Y + 5), 'Children should draw over the gradient')
+   assert(isBlack(bmp, VP_X + TILE + 2, VP_Y + 5), 'The gradient must stay inside the resized viewport')
+end
+
 function checkForegroundPattern(Live:bool)
    local scene, viewport = newScene(PAGE)
    local options = Live ? { width='100%', height='100%', units=VUNIT_BOUNDING_BOX } :

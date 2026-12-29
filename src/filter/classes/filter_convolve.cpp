@@ -528,7 +528,8 @@ static std::optional<std::pair<double, double>> uniform_convolution_spacing(cons
    const auto &render = *Effect.Filter->Render;
    auto subregion = active_filter_step(&Effect)->Subregion;
    subregion.shrinking(render.FilterRegion);
-   const auto output = filter_producer_region(render.ToScene, subregion, render.FilterClip);
+   const auto coverage = filter_coverage_region(render, subregion);
+   const auto output = filter_producer_region(render.ToScene, coverage, render.FilterClip);
    const auto &clip = render.VectorClip;
    if ((not output.valid()) or (output.left < clip.left) or (output.top < clip.top) or
        (output.right > clip.right) or (output.bottom > clip.bottom)) return std::nullopt;
