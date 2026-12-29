@@ -432,6 +432,31 @@ struct DiffusionCurve {
    FRGB left_start, left_end, right_start, right_end;
 };
 
+constexpr double DIFFUSION_SOURCE_DISTANCE = 1.5;  // Solve-texel offset from centre line to left/right lanes
+constexpr double DIFFUSION_LANE_RADIUS     = 0.75; // Half-width of each lane (> 0.5 prevents 4-connected leaks)
+constexpr int    DIFFUSION_GUARD_TEXELS    = 3;    // Guard band on each side (>= ceil(source_distance) + 1)
+constexpr int    DIFFUSION_MIN_MAJOR       = 128;
+constexpr int    DIFFUSION_MIN_MINOR       = 16;
+constexpr int    DIFFUSION_MAX_AXIS        = 2048;
+
+struct DiffusionVertex {
+   agg::point_d pos;          // Position in solve-grid coordinates (texel centres at ix + 0.5, iy + 0.5)
+   agg::point_d tangent;      // Unit tangent at this vertex
+   agg::point_d normal;       // Unit left normal (-tangent.y, tangent.x)
+   double arc_fraction = 0.0; // Normalised arc-length position in [0, 1] along the source cubic
+};
+
+struct DiffusionFlattenedCurve {
+   size_t source_index = 0; // Index into extGradientDiffusion::Curves
+   std::vector<DiffusionVertex> vertices;
+};
+
+struct DiffusionField {
+   uint64_t hash; // Geometry, solve rectangle, grid dimensions, palette, colour space and output format
+   int width, height;
+   std::vector<agg::rgba16> pixels; // Premultiplied until the renderer converts the filtered span
+};
+
 // One mesh triangle after coordinate transformation and colour conversion, ready to hand to a Gouraud span.
 
 struct GouraudTriangle {
@@ -658,18 +683,17 @@ class extGradientDiffusion : public extGradient {
 
    std::vector<DiffusionCurve> Curves;
 
-   // Solved colour field, cached until the fingerprint changes (cf. ContourCache).  The buffer holds
-   // premultiplied rgba16 texels sized FieldWidth * FieldHeight, optionally in linear RGB space.  Sampling stays
-   // premultiplied until the filtered span is converted for rendering, avoiding fringes around translucent curves.
-   std::vector<agg::rgba16> FieldBuffer;
-   int FieldWidth = 0, FieldHeight = 0;
-   uint64_t FieldHash = 0; // Fingerprint of the curves, grid dimensions, solve rectangle and colour space
+   // Cached flattened geometry in solve-grid space.  Invalidated only when control points, units, solve rectangle
+   // or grid dimensions change; palette-only edits reuse this stage.
+   std::vector<DiffusionFlattenedCurve> FlattenedCurves;
+   uint64_t GeometryHash = 0;
+
+   std::list<DiffusionField> Fields; // Most recently sampled field first, bounded by entry count and total texels
 
    extGradientDiffusion(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extGradient(ClassPtr, ObjectID) { }
 
-   // Ensures FieldBuffer holds the solved colour field for the given grid dimensions and solve rectangle
-   // (gradient-space).  Implemented in painters/gradient_diffusion.cpp.
-   void refresh_field(int GridWidth, int GridHeight, const TClipRectangle<double> &SolveRect);
+   // Borrow the solved field for the duration of a fill.
+   std::span<agg::rgba16> get_field(int GridWidth, int GridHeight, const TClipRectangle<double> &SolveRect);
 };
 
 class extGradientDistal : public extGradient {

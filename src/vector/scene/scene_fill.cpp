@@ -596,6 +596,11 @@ static BS::thread_pool<> * gouraud_pool()
    return glGouraudPool.get();
 }
 
+BS::thread_pool<> * vector_worker_pool()
+{
+   return gouraud_pool();
+}
+
 // Bin in painter's order. The bevel around an edge extends at most half a pixel from its vertices.
 // Include a pixel for subpixel rounding. Bound replication for tall, heavily overlapping triangles.
 
@@ -1526,53 +1531,92 @@ static void fill_diffusion(const TClipRectangle<double> &Bounds, extGradientDiff
 {
    if (Gradient.Curves.empty()) return;
 
-   // The solve rectangle is the region the colour field covers in the gradient's coordinate space.  BOUNDING_BOX
+   // The base solve rectangle is the region the colour field covers in the gradient's coordinate space.  BOUNDING_BOX
    // solves over the normalised unit square (so a pure translation of the path never re-solves); USERSPACE solves
    // over the target path's bounds in viewport coordinates.
 
-   TClipRectangle<double> solve_rect;
-   if (Gradient.Units IS VUNIT::USERSPACE) solve_rect = Bounds;
-   else solve_rect = { 0.0, 0.0, 1.0, 1.0 };
+   if ((not std::isfinite(Bounds.left)) or (not std::isfinite(Bounds.top)) or
+       (not std::isfinite(Bounds.right)) or (not std::isfinite(Bounds.bottom))) return;
 
-   const double rect_width  = solve_rect.width();
-   const double rect_height = solve_rect.height();
-   if ((rect_width <= 0) or (rect_height <= 0)) return;
+   TClipRectangle<double> base_rect;
+   if (Gradient.Units IS VUNIT::USERSPACE) base_rect = Bounds;
+   else base_rect = { 0.0, 0.0, 1.0, 1.0 };
 
-   // Resolution scales the solve grid: 128 texels on the longest axis at 0, up to 512 at 1.0.  The short axis
-   // scales proportionally with a floor of 16 texels.
+   const double rect_width  = base_rect.width();
+   const double rect_height = base_rect.height();
+   if ((not std::isfinite(rect_width)) or (not std::isfinite(rect_height)) or
+       (rect_width <= 0.0) or (rect_height <= 0.0)) return;
+
+   // Build the gradient-to-device transform first so solve grid density can scale with the rendered pixel footprint.
+
+   agg::trans_affine grad_to_device;
+   if (Gradient.Units IS VUNIT::BOUNDING_BOX) {
+      const double bounds_w = Bounds.width();
+      const double bounds_h = Bounds.height();
+      if ((bounds_w <= 0.0) or (bounds_h <= 0.0)) return;
+      grad_to_device.scale(bounds_w, bounds_h);
+      grad_to_device.translate(Bounds.left, Bounds.top);
+   }
+   apply_gradient_transforms(Gradient, grad_to_device, Bounds);
+   grad_to_device *= Transform;
+
+   const double footprint_x = rect_width  * std::hypot(grad_to_device.sx,  grad_to_device.shy);
+   const double footprint_y = rect_height * std::hypot(grad_to_device.shx, grad_to_device.sy);
+   if ((not std::isfinite(footprint_x)) or (not std::isfinite(footprint_y)) or
+       (footprint_x <= 0.0) or (footprint_y <= 0.0)) return;
+
+   // Resolution maps to target solve density: 0.25 texels/px at 0.0, 0.5 at 0.5 and 1.0 at 1.0.  Clamp the longest
+   // inner axis to [DIFFUSION_MIN_MAJOR, DIFFUSION_MAX_AXIS - 2 * pad] and preserve aspect ratio with a floor of
+   // DIFFUSION_MIN_MINOR on the short axis.
 
    const double resolution = std::clamp(Gradient.Resolution, 0.0, 1.0);
-   const int grid_max = int(std::round(128.0 + (resolution * 384.0)));
-   int grid_width, grid_height;
-   if (rect_width >= rect_height) {
-      grid_width  = grid_max;
-      grid_height = std::max(16, int(std::round(double(grid_max) * rect_height / rect_width)));
+   const double density    = 0.25 * std::pow(4.0, resolution);
+   const int pad           = DIFFUSION_GUARD_TEXELS;
+   const int inner_max     = DIFFUSION_MAX_AXIS - (2 * pad);
+   const double target = std::max(footprint_x, footprint_y) * density;
+   const int major = int(std::round(std::clamp(target, double(DIFFUSION_MIN_MAJOR), double(inner_max))));
+
+   int inner_width, inner_height;
+   if (footprint_x >= footprint_y) {
+      inner_width  = major;
+      inner_height = std::max(DIFFUSION_MIN_MINOR, int(std::round(major * (footprint_y / footprint_x))));
    }
    else {
-      grid_height = grid_max;
-      grid_width  = std::max(16, int(std::round(double(grid_max) * rect_width / rect_height)));
+      inner_height = major;
+      inner_width  = std::max(DIFFUSION_MIN_MINOR, int(std::round(major * (footprint_x / footprint_y))));
    }
 
-   Gradient.refresh_field(grid_width, grid_height, solve_rect);
-   if (Gradient.FieldBuffer.empty()) return;
+   // Expand the solve rectangle by the rasterisation guard band so curves on or adjacent to 0.0/1.0 (or the target
+   // bounds) retain both colour lanes inside the grid without clipping.
+
+   const double texel_w = rect_width  / double(inner_width);
+   const double texel_h = rect_height / double(inner_height);
+   const TClipRectangle<double> solve_rect = {
+      base_rect.left   - (double(pad) * texel_w),
+      base_rect.top    - (double(pad) * texel_h),
+      base_rect.right  + (double(pad) * texel_w),
+      base_rect.bottom + (double(pad) * texel_h)
+   };
+
+   const int grid_width  = inner_width  + (2 * pad);
+   const int grid_height = inner_height + (2 * pad);
+
+   auto field = Gradient.get_field(grid_width, grid_height, solve_rect);
+   if (field.empty()) return;
 
    // Build the grid-to-scene transform, then invert it for span sampling - the same sequence as fill_image().
 
    agg::trans_affine transform;
-   transform.scale(rect_width / double(grid_width), rect_height / double(grid_height));
+   transform.scale(solve_rect.width() / double(grid_width), solve_rect.height() / double(grid_height));
    transform.translate(solve_rect.left, solve_rect.top);
-   if (Gradient.Units IS VUNIT::BOUNDING_BOX) {
-      transform.scale(Bounds.width(), Bounds.height());
-      transform.translate(Bounds.left, Bounds.top);
-   }
-   apply_gradient_transforms(Gradient, transform, Bounds);
-   transform *= Transform;
+   transform *= grad_to_device;
+   if (std::abs(transform.determinant()) < 1e-18) return;
    transform.invert();
 
    // Wrap the solved field in a pixel format and sample it bilinearly.  The clone accessor clamps reads at the
    // field edges, so the fill extends the boundary colours rather than darkening toward transparent black.
 
-   agg::rendering_buffer field_buffer((agg::int8u *)Gradient.FieldBuffer.data(), grid_width, grid_height,
+   agg::rendering_buffer field_buffer((agg::int8u *)field.data(), grid_width, grid_height,
       grid_width * sizeof(agg::rgba16));
    agg::pixfmt_rgba64 field_pixels(field_buffer);
    DiffusionSource source(field_pixels);

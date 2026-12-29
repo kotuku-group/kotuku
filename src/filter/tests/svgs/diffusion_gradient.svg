@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- GradientDiffusion diagnostic suite.
+
+Row 1: shaded leaf artwork (Spring palette), wide-gap blue/yellow drift & blend test in sRGB, the same wide-gap test in
+linearRGB, and an intersecting 45-degree diagonal cross.
+Row 2: nested closed loops forming a thin ring, three butt-ended open strokes with along-curve ramps, four adjacent
+tiles sharing a single userSpaceOnUse diffusionGradient (Phase 3 seam continuity), and translucent alpha curves over a
+checkerboard backdrop.
+
+Each tile is a 220 x 220 region in its own user space. -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="980" height="500"
+  viewBox="0 0 980 500">
+  <defs>
+    <pattern id="checker" width="22" height="22" patternUnits="userSpaceOnUse">
+      <rect width="22" height="22" fill="#e6e8ec"/>
+      <rect width="11" height="11" fill="#c5cad3"/>
+      <rect x="11" y="11" width="11" height="11" fill="#c5cad3"/>
+    </pattern>
+
+    <!-- Tile 1: Shaded Leaf (Spring palette) -->
+    <diffusionGradient id="shaded_leaf" gradientUnits="userSpaceOnUse">
+      <curve d="M 110,209 C 99,143 114.4,77 110,11" left-start="#8cd940" left-end="#1a5914"
+        right-start="#2e8c1a" right-end="#1a5914"/>
+      <curve d="M 110,11 C 33,55 17.6,143 110,209" left-start="#d9f273" left-end="#d9f273"
+        right-start="#d9f273" right-end="#2e8c1a"/>
+      <curve d="M 110,209 C 202.4,143 187,55 110,11" left-start="#d9f273" left-end="#d9f273"
+        right-start="#8cd940" right-end="#d9f273"/>
+      <curve d="M 107.8,154 C 77,132 61.6,114.4 48.4,105.6" left-start="#1a5914" left-end="#1a5914"
+        right-start="#1a5914" right-end="#1a5914"/>
+      <curve d="M 112.2,121 C 143,99 158.4,83.6 171.6,74.8" left-start="#1a5914" left-end="#1a5914"
+        right-start="#1a5914" right-end="#1a5914"/>
+    </diffusionGradient>
+
+    <!-- Tile 2: Wide Gap (Blue/Yellow, sRGB) -->
+    <diffusionGradient id="wide_gap_srgb" gradientUnits="userSpaceOnUse" color-interpolation="sRGB">
+      <curve d="M 48.4,8.8 C 70.4,77 35.2,143 57.2,211.2" left-start="#2563eb" left-end="#2563eb"
+        right-start="#facc15" right-end="#facc15"/>
+      <curve d="M 136.4,48.4 L 184.8,48.4" left-start="#2563eb" left-end="#2563eb"
+        right-start="#facc15" right-end="#facc15"/>
+    </diffusionGradient>
+
+    <!-- Tile 3: Wide Gap (Blue/Yellow, linearRGB) -->
+    <diffusionGradient id="wide_gap_linear" gradientUnits="userSpaceOnUse" color-interpolation="linearRGB">
+      <curve d="M 48.4,8.8 C 70.4,77 35.2,143 57.2,211.2" left-start="#2563eb" left-end="#2563eb"
+        right-start="#facc15" right-end="#facc15"/>
+      <curve d="M 136.4,48.4 L 184.8,48.4" left-start="#2563eb" left-end="#2563eb"
+        right-start="#facc15" right-end="#facc15"/>
+    </diffusionGradient>
+
+    <!-- Tile 4: 45-degree Diagonal Cross -->
+    <diffusionGradient id="diagonal_cross" gradientUnits="userSpaceOnUse">
+      <curve d="M 0,0 L 220,220" left-start="#eb2e2e" left-end="#fa851a"
+        right-start="#2563eb" right-end="#14b8a6"/>
+      <curve d="M 220,0 L 0,220" left-start="#7a2ed1" left-end="#2563eb"
+        right-start="#facc15" right-end="#fafafa"/>
+    </diffusionGradient>
+
+    <!-- Tile 5: Closed Loop & Thin Ring -->
+    <diffusionGradient id="closed_loop_ring" gradientUnits="userSpaceOnUse">
+      <curve d="M 52.8,52.8 L 167.2,52.8" left-start="#14b8a6" left-end="#14b8a6"
+        right-start="#1a1f2e" right-end="#1a1f2e"/>
+      <curve d="M 167.2,52.8 L 167.2,167.2" left-start="#14b8a6" left-end="#14b8a6"
+        right-start="#1a1f2e" right-end="#1a1f2e"/>
+      <curve d="M 167.2,167.2 L 52.8,167.2" left-start="#14b8a6" left-end="#14b8a6"
+        right-start="#1a1f2e" right-end="#1a1f2e"/>
+      <curve d="M 52.8,167.2 L 52.8,52.8" left-start="#14b8a6" left-end="#14b8a6"
+        right-start="#1a1f2e" right-end="#1a1f2e"/>
+      <curve d="M 68.2,68.2 L 151.8,68.2" left-start="#fa851a" left-end="#fa851a"
+        right-start="#14b8a6" right-end="#14b8a6"/>
+      <curve d="M 151.8,68.2 L 151.8,151.8" left-start="#fa851a" left-end="#fa851a"
+        right-start="#14b8a6" right-end="#14b8a6"/>
+      <curve d="M 151.8,151.8 L 68.2,151.8" left-start="#fa851a" left-end="#fa851a"
+        right-start="#14b8a6" right-end="#14b8a6"/>
+      <curve d="M 68.2,151.8 L 68.2,68.2" left-start="#fa851a" left-end="#fa851a"
+        right-start="#14b8a6" right-end="#14b8a6"/>
+    </diffusionGradient>
+
+    <!-- Tile 6: Open Strokes -->
+    <diffusionGradient id="open_strokes" gradientUnits="userSpaceOnUse">
+      <curve d="M 39.6,55 C 77,22 143,22 180.4,55" left-start="#eb2e2e" left-end="#facc15"
+        right-start="#7a2ed1" right-end="#14b8a6"/>
+      <curve d="M 44,114.4 C 88,83.6 132,145.2 176,114.4" left-start="#fafafa" left-end="#fa851a"
+        right-start="#2563eb" right-end="#1a1f2e"/>
+      <curve d="M 48.4,176 C 92.4,202.4 127.6,202.4 171.6,176" left-start="#14b8a6" left-end="#facc15"
+        right-start="#eb2e2e" right-end="#7a2ed1"/>
+    </diffusionGradient>
+
+    <!-- Tile 7: Adjacent Shapes (USERSPACE continuity) -->
+    <diffusionGradient id="adjacent_userspace" gradientUnits="userSpaceOnUse">
+      <curve d="M 17.6,180.4 C 70.4,154 149.6,66 202.4,39.6" left-start="#2563eb" left-end="#14b8a6"
+        right-start="#fa851a" right-end="#eb2e2e"/>
+      <curve d="M 35.2,44 C 57.2,26.4 83.6,57.2 96.8,74.8" left-start="#facc15" left-end="#fafafa"
+        right-start="#7a2ed1" right-end="#2563eb"/>
+    </diffusionGradient>
+
+    <!-- Tile 8: Translucent Alpha -->
+    <diffusionGradient id="translucent_alpha" gradientUnits="userSpaceOnUse">
+      <curve d="M 33,33 C 88,77 132,143 187,187" left-start="rgb(242,51,64,0.95)" left-end="rgb(242,204,38,0.95)"
+        right-start="rgb(0,0,0,0)" right-end="rgb(0,0,0,0)"/>
+      <curve d="M 187,33 C 132,77 88,143 33,187" left-start="rgb(31,115,242,0.85)" left-end="rgb(26,204,178,0.85)"
+        right-start="rgb(250,250,250,0.15)" right-end="rgb(250,250,250,0)"/>
+    </diffusionGradient>
+  </defs>
+
+  <rect width="100%" height="100%" fill="#262a30"/>
+
+  <!-- Row 1 -->
+  <g transform="translate(20 20)">
+    <rect width="220" height="220" fill="#eceff4"/>
+    <path d="M 110,11 C 33,55 17.6,143 110,209 C 202.4,143 187,55 110,11 Z" fill="url(#shaded_leaf)"
+      stroke="#1e2814" stroke-width="1.1"/>
+  </g>
+  <g transform="translate(260 20)"><rect width="220" height="220" fill="url(#wide_gap_srgb)"/></g>
+  <g transform="translate(500 20)"><rect width="220" height="220" fill="url(#wide_gap_linear)"/></g>
+  <g transform="translate(740 20)"><rect width="220" height="220" fill="url(#diagonal_cross)"/></g>
+
+  <!-- Row 2 -->
+  <g transform="translate(20 260)"><rect width="220" height="220" fill="url(#closed_loop_ring)"/></g>
+  <g transform="translate(260 260)"><rect width="220" height="220" fill="url(#open_strokes)"/></g>
+  <g transform="translate(500 260)">
+    <rect x="0" y="0" width="110" height="110" fill="url(#adjacent_userspace)" stroke="#222" stroke-width="0.5"/>
+    <rect x="110" y="0" width="110" height="110" fill="url(#adjacent_userspace)" stroke="#222" stroke-width="0.5"/>
+    <rect x="0" y="110" width="110" height="110" fill="url(#adjacent_userspace)" stroke="#222" stroke-width="0.5"/>
+    <rect x="110" y="110" width="110" height="110" fill="url(#adjacent_userspace)" stroke="#222" stroke-width="0.5"/>
+  </g>
+  <g transform="translate(740 260)">
+    <rect width="220" height="220" fill="url(#checker)"/>
+    <rect width="220" height="220" fill="url(#translucent_alpha)"/>
+  </g>
+</svg>

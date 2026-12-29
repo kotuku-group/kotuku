@@ -11,27 +11,19 @@ function newBitmap(Width: num, Height: num)
    return bmp
 end
 
--- Build a DiffusionCurveRecord for a straight line from (X0,Y0) to (X1,Y1) with the given per-side colours.
--- Each colour is a 4-element table { r, g, b, a }.
-
-function lineCurve(X0: num, Y0: num, X1: num, Y1: num, LeftStart: table, LeftEnd: table, RightStart: table, RightEnd: table)
+function cubicCurve(X0: num, Y0: num, CX1: num, CY1: num, CX2: num, CY2: num, X1: num, Y1: num,
+   LeftStart: table, LeftEnd: table, RightStart: table, RightEnd: table)
    local rec = struct.new('DiffusionCurveRecord')
-   local dx = X1 - X0
-   local dy = Y1 - Y0
-   rec.curve.startX = X0
-   rec.curve.startY = Y0
-   rec.curve.x1 = X0 + (dx / 3.0)
-   rec.curve.y1 = Y0 + (dy / 3.0)
-   rec.curve.x2 = X0 + (dx * 2.0 / 3.0)
-   rec.curve.y2 = Y0 + (dy * 2.0 / 3.0)
-   rec.curve.endX = X1
-   rec.curve.endY = Y1
+   rec.curve.startX = X0;  rec.curve.startY = Y0
+   rec.curve.x1     = CX1; rec.curve.y1     = CY1
+   rec.curve.x2     = CX2; rec.curve.y2     = CY2
+   rec.curve.endX   = X1;  rec.curve.endY   = Y1
 
    local function setColour(Field, Colour: table)
       Field.red   = Colour[0]
       Field.green = Colour[1]
       Field.blue  = Colour[2]
-      Field.alpha = Colour[3] ?? 1.0
+      Field.alpha = Colour[3] is nil ? 1.0 : Colour[3]
    end
 
    setColour(rec.leftStart, LeftStart)
@@ -39,6 +31,14 @@ function lineCurve(X0: num, Y0: num, X1: num, Y1: num, LeftStart: table, LeftEnd
    setColour(rec.rightStart, RightStart)
    setColour(rec.rightEnd, RightEnd)
    return rec
+end
+
+function lineCurve(X0: num, Y0: num, X1: num, Y1: num,
+   LeftStart: table, LeftEnd: table, RightStart: table, RightEnd: table)
+   local dx = X1 - X0
+   local dy = Y1 - Y0
+   return cubicCurve(X0, Y0, X0 + (dx / 3.0), Y0 + (dy / 3.0), X0 + (dx * 2.0 / 3.0), Y0 + (dy * 2.0 / 3.0),
+      X1, Y1, LeftStart, LeftEnd, RightStart, RightEnd)
 end
 
 RED  = { 1.0, 0.0, 0.0 }
@@ -141,6 +141,19 @@ end
 
    local after = drawHash(scene, bmp)
    assert(before != after, 'Mutating curve colours should invalidate the cached colour field')
+end
+
+@Test function CacheInvalidationOnCoordinateSignChange()
+   local scene, gradient = newDiffusionScene(verticalCurves())
+   local bmp = newBitmap(100, 100)
+   local original = drawHash(scene, bmp)
+
+   -- Only the sign bits of the four X coordinates change. The new curve lies entirely outside the fill.
+   local moved = { lineCurve(-50, 0, -50, 100, RED, RED, BLUE, BLUE) }
+   gradient.curves = moved
+   local updated = drawHash(scene, bmp)
+   assert(updated != original, 'Moving a curve across the origin should invalidate its cached geometry')
+   assert(updated is drawHash(newDiffusionScene(moved), bmp), 'Updated geometry should match a fresh solve')
 end
 
 @Test function UnitsProduceEquivalentOutput()
@@ -315,4 +328,450 @@ end
    local p = readPixel(bmp, 44, 50)
    assert(p.red is 3 and p.green is 3 and p.blue is 3,
       f'Expected sRGB 20 at 12.5% opacity over black to round to 3, got {p.red},{p.green},{p.blue}')
+end
+
+GREEN = { 0.0, 1.0, 0.0 }
+
+function newSizedDiffusionScene(Width: num, Height: num, Curves: table, Fields: table)
+   local scene = obj.new('VectorScene', { pageWidth=Width, pageHeight=Height })
+   local viewport = scene.new('VectorViewport', { x=0, y=0, width='100%', height='100%' })
+
+   local fields = Fields ?? { }
+   fields.units ??= VUNIT_USERSPACE
+   if Curves != nil then fields.curves = Curves end
+
+   local gradient = scene.new('GradientDiffusion', fields)
+   check scene.mtAddDef('diffusion', gradient)
+   local rect = viewport.new('VectorRectangle', { x=0, y=0, width='100%', height='100%', fill='url(#diffusion)' })
+   return scene, gradient, rect
+end
+
+@Test function SharedGradientReusesDifferentGridSizes()
+   -- Adjacent shapes share a gradient but their aspect ratios require distinct solve grids.
+   local curves = { lineCurve(0.5, 0, 0.5, 1, RED, RED, BLUE, BLUE) }
+   local scene, gradient, rect = newSizedDiffusionScene(127, 64, curves, { units=VUNIT_BOUNDING_BOX })
+   rect.width = 64
+   scene.viewport.new('VectorRectangle', { x=64, y=0, width=63, height=64, fill='url(#diffusion)' })
+   local bmp = newBitmap(127, 64)
+
+   local start = mSys.PreciseTime()
+   local first = drawHash(scene, bmp)
+   local cold = mSys.PreciseTime() - start
+
+   -- Compare with the initial solve on this machine. Take the fastest redraw to tolerate scheduling delays.
+   local best = cold
+   for i in {0 to 3} do
+      start = mSys.PreciseTime()
+      local current = drawHash(scene, bmp)
+      best = math.min(best, mSys.PreciseTime() - start)
+      assert(current is first, 'Sharing a gradient must preserve both fields across redraws')
+   end
+   assert(best * 2 < cold, f'Shared gradient appears to solve again on redraw (cold {cold} us, best {best} us)')
+
+   gradient.curves = { lineCurve(0.5, 0, 0.5, 1, BLUE, BLUE, RED, RED) }
+   drawScene(scene, bmp)
+   for _, x in ipairs({ 12, 76 }) do
+      assert(readPixel(bmp, x, 32).blue > 220, f'Palette change must refresh the cached field at x={x}')
+   end
+end
+
+@Test function BoundaryToBoundaryCurvesSealGuardBand()
+   -- At quarter density the guard extends twelve pixels beyond each edge. Neither end should let colour through.
+   local vertical = { lineCurve(256, 0, 256, 64, RED, RED, BLUE, BLUE) }
+   local horizontal = { lineCurve(1, 0.5, 0, 0.5, RED, RED, BLUE, BLUE) }
+   local wide = newBitmap(512, 64)
+   local tall = newBitmap(64, 512)
+   drawScene(newSizedDiffusionScene(512, 64, vertical, { resolution=0.0 }), wide)
+   drawScene(newSizedDiffusionScene(64, 512, horizontal, { units=VUNIT_BOUNDING_BOX, resolution=0.0 }), tall)
+
+   for _, edge in ipairs({ 0, 32, 63 }) do
+      for _, p in ipairs({ readPixel(wide, 238, edge), readPixel(tall, edge, 238) }) do
+         assert(p.red >= 254 and p.blue <= 1, f'Blue leaked into red at {edge} (r={p.red} b={p.blue})')
+      end
+      for _, p in ipairs({ readPixel(wide, 273, edge), readPixel(tall, edge, 273) }) do
+         assert(p.blue >= 254 and p.red <= 1, f'Red leaked into blue at {edge} (r={p.red} b={p.blue})')
+      end
+   end
+end
+
+@Test function GuardBandPreservesInteriorTips()
+   local bmp = newBitmap(512, 64)
+   local curves = { lineCurve(150, 0, 350, 64, RED, RED, BLUE, BLUE) }
+   local scene, gradient = newSizedDiffusionScene(512, 64, curves, { resolution=0.0 })
+   drawScene(scene, bmp)
+   assert(readPixel(bmp, 132, 0).blue <= 1, 'A shallow crossing should seal the top edge')
+   assert(readPixel(bmp, 368, 63).red <= 1, 'A shallow crossing should seal the bottom edge')
+
+   -- Move the tips one solve texel inside the domain. Both ends must now allow diffusion around them.
+   gradient.curves = { lineCurve(256, 4, 256, 60, RED, RED, BLUE, BLUE) }
+   drawScene(scene, bmp)
+   assert(readPixel(bmp, 238, 0).blue > 20, 'The interior start should allow blue around the tip')
+   assert(readPixel(bmp, 273, 63).red > 20, 'The interior end should allow red around the tip')
+end
+
+@Test function ShortCurveBetweenTexelCentres()
+   -- At quarter density this two-pixel line spans half a texel. Try both a grid boundary and a texel centre.
+   local bmp = newBitmap(512, 512)
+   for _, y in ipairs({ 256, 258 }) do
+      local curves = { lineCurve(256, y - 1, 256, y + 1, RED, RED, RED, RED) }
+      drawScene(newSizedDiffusionScene(512, 512, curves, { resolution=0.0 }), bmp)
+      assert(readPixel(bmp, 256, y).red >= 254, f'Short curve at y={y} must constrain the field')
+   end
+end
+
+@Test function LargeCurveCrossesSolveGrid()
+   -- Even after subdivision the segments entering and leaving the grid extend beyond the signed integer range.
+   local curves = { lineCurve(50, -1e13, 50, 1e13, RED, RED, BLUE, BLUE) }
+   local bmp = newBitmap(100, 100)
+   drawScene(newDiffusionScene(curves), bmp)
+   for _, y in ipairs({ 10, 90 }) do
+      assert(readPixel(bmp, 45, y).red >= 250, f'Left colour lost when clipping a long curve at y={y}')
+      assert(readPixel(bmp, 55, y).blue >= 250, f'Right colour lost when clipping a long curve at y={y}')
+   end
+end
+
+@Test function LargeFootprintPreservesNearEdgeColour()
+   -- The transformed width exceeds INT_MAX. At maximum grid density the visible region is left of both lanes.
+   local curves = { lineCurve(0.25, -10, 0.25, 110, RED, RED, BLUE, BLUE) }
+   local scene = newDiffusionScene(curves, { transform='scale(100000000 1)', resolution=1.0 })
+   local bmp = newBitmap(100, 100)
+   drawScene(scene, bmp)
+   local sample = readPixel(bmp, 50, 50)
+   assert(sample.red >= 250 and sample.blue <= 5, 'Large gradient scale should saturate at maximum grid density')
+end
+
+@Test function DiagonalBarrierAtMultipleResolutions()
+   -- A 45-degree curve from (0,0) to (200,200) has left normal (-dy, dx) pointing toward bottom-left (x < y)
+   -- and right normal pointing toward top-right (x > y).  Both sides must remain cleanly separated with no
+   -- same-texel colour collisions or 4-connected diagonal leaks across multiple solve resolutions.
+
+   local curves = { lineCurve(0, 0, 200, 200, RED, RED, BLUE, BLUE) }
+   local bmp = newBitmap(200, 200)
+
+   for _, res in ipairs({ 0.0, 0.5, 1.0 }) do
+      local scene = newSizedDiffusionScene(200, 200, curves, { resolution=res })
+      drawScene(scene, bmp)
+
+      for _, pt in ipairs({ { 30, 170 }, { 85, 115 }, { 140, 160 } }) do
+         local left = readPixel(bmp, pt[0], pt[1])
+         assert(left.red > 220 and left.blue < 30,
+            f"Diagonal left ({pt[0]},{pt[1]}) at res={res} should stay red (r={left.red} b={left.blue})")
+      end
+
+      for _, pt in ipairs({ { 170, 30 }, { 115, 85 }, { 160, 140 } }) do
+         local right = readPixel(bmp, pt[0], pt[1])
+         assert(right.blue > 220 and right.red < 30,
+            f"Diagonal right ({pt[0]},{pt[1]}) at res={res} should stay blue (r={right.red} b={right.blue})")
+      end
+   end
+end
+
+@Test function CurveReversalMatchesOriginal()
+   -- Reversing cubic control points and swapping left/right endpoint colours must produce an equivalent field.
+
+   local forward = { cubicCurve(20, 10, 75, 25, 25, 75, 80, 90, RED, GREEN, BLUE, RED) }
+   local reversed = { cubicCurve(80, 90, 25, 75, 75, 25, 20, 10, RED, BLUE, GREEN, RED) }
+
+   local fwd_bmp = newBitmap(100, 100)
+   local rev_bmp = newBitmap(100, 100)
+   drawScene(newDiffusionScene(forward), fwd_bmp)
+   drawScene(newDiffusionScene(reversed), rev_bmp)
+
+   for _, pt in ipairs({ { 15, 50 }, { 85, 50 }, { 50, 20 }, { 50, 80 }, { 30, 70 }, { 70, 30 } }) do
+      local a = readPixel(fwd_bmp, pt[0], pt[1])
+      local b = readPixel(rev_bmp, pt[0], pt[1])
+      local max_diff = math.max(math.abs(a.red - b.red), math.abs(a.green - b.green), math.abs(a.blue - b.blue))
+      assert(max_diff <= 4,
+         f"Reversed curve should match original at ({pt[0]},{pt[1]}): fwd=({a.red},{a.green},{a.blue}) rev=({b.red},{b.green},{b.blue})")
+   end
+end
+
+@Test function ClosedLoopSeparatesInteriorAndExterior()
+   -- Four joined edges form a clockwise square loop in Y-down coordinates: left normal (-dy, dx) points inward
+   -- and right normal points outward.  Interior and exterior must remain cleanly separated without corner pinholes
+   -- across resolutions.
+
+   local curves = {
+      lineCurve(60, 60, 140, 60, GREEN, GREEN, RED, RED),
+      lineCurve(140, 60, 140, 140, GREEN, GREEN, RED, RED),
+      lineCurve(140, 140, 60, 140, GREEN, GREEN, RED, RED),
+      lineCurve(60, 140, 60, 60, GREEN, GREEN, RED, RED)
+   }
+   local bmp = newBitmap(200, 200)
+
+   for _, res in ipairs({ 0.5, 1.0 }) do
+      local scene = newSizedDiffusionScene(200, 200, curves, { resolution=res })
+      drawScene(scene, bmp)
+
+      for _, pt in ipairs({ { 100, 100 }, { 72, 72 }, { 128, 128 } }) do
+         local inside = readPixel(bmp, pt[0], pt[1])
+         assert(inside.green > 220 and inside.red < 30,
+            f"Loop interior ({pt[0]},{pt[1]}) at res={res} should be green (r={inside.red} g={inside.green})")
+      end
+
+      for _, pt in ipairs({ { 20, 100 }, { 180, 100 }, { 100, 20 }, { 100, 180 } }) do
+         local outside = readPixel(bmp, pt[0], pt[1])
+         assert(outside.red > 220 and outside.green < 30,
+            f"Loop exterior ({pt[0]},{pt[1]}) at res={res} should be red (r={outside.red} g={outside.green})")
+      end
+   end
+end
+
+@Test function CrossingCurvesRenderDeterministically()
+   local curves = {
+      lineCurve(10, 10, 90, 90, RED, RED, BLUE, BLUE),
+      lineCurve(90, 10, 10, 90, GREEN, GREEN, RED, RED)
+   }
+
+   local bmp_a = newBitmap(100, 100)
+   local bmp_b = newBitmap(100, 100)
+   local hash_a = drawHash(newDiffusionScene(curves), bmp_a)
+   local hash_b = drawHash(newDiffusionScene(curves), bmp_b)
+
+   assert(hash_a is hash_b, 'Crossing curves must render deterministically across runs')
+   local centre = readPixel(bmp_a, 50, 50)
+   assert(centre.red + centre.green + centre.blue > 0, 'Crossing curves intersection must be non-empty')
+end
+
+@Test function ThinStructurePreservesInteriorColour()
+   -- Two parallel vertical curves separated by 12 pixels, both presenting green toward the narrow interior and
+   -- red toward the exterior.
+
+   local curves = {
+      lineCurve(94, 0, 94, 200, RED, RED, GREEN, GREEN),
+      lineCurve(106, 0, 106, 200, GREEN, GREEN, RED, RED)
+   }
+   local bmp = newBitmap(200, 200)
+
+   for _, res in ipairs({ 0.5, 1.0 }) do
+      local scene = newSizedDiffusionScene(200, 200, curves, { resolution=res })
+      drawScene(scene, bmp)
+
+      local inside = readPixel(bmp, 100, 100)
+      local left_out = readPixel(bmp, 40, 100)
+      local right_out = readPixel(bmp, 160, 100)
+
+      assert(inside.green > 210 and inside.red < 40,
+         f"Thin interior at res={res} should stay green (r={inside.red} g={inside.green})")
+      assert(left_out.red > 220 and left_out.green < 30,
+         f"Left exterior at res={res} should stay red (r={left_out.red} g={left_out.green})")
+      assert(right_out.red > 220 and right_out.green < 30,
+         f"Right exterior at res={res} should stay red (r={right_out.red} g={right_out.green})")
+   end
+end
+
+@Test function NearEdgeCurvePreservesInwardSide()
+   -- A curve lying directly on the left boundary (x=0 in BOUNDING_BOX) relies on the rasterisation guard band
+   -- so its inward-facing (right) side is not clipped off the grid.
+
+   local curves = { lineCurve(0.0, 0.0, 0.0, 1.0, BLUE, BLUE, RED, RED) }
+   local scene = newDiffusionScene(curves, { units=VUNIT_BOUNDING_BOX })
+   local bmp = newBitmap(100, 100)
+   drawScene(scene, bmp)
+
+   local near = readPixel(bmp, 5, 50)
+   local far  = readPixel(bmp, 90, 50)
+   assert(near.red > 220 and near.blue < 30,
+      f"Near-edge inward sample should be red (r={near.red} b={near.blue})")
+   assert(far.red > 220 and far.blue < 30,
+      f"Far inward sample from boundary curve should be red (r={far.red} b={far.blue})")
+end
+
+@Test function SmoothSegmentJoinHasNoDiscontinuity()
+   -- Two consecutive curves meeting at (100, 100) with matching endpoint colours must join cleanly without
+   -- normal flips or colour dropouts across the join.
+
+   local curves = {
+      lineCurve(100, 0, 100, 100, RED, RED, BLUE, BLUE),
+      lineCurve(100, 100, 100, 200, RED, RED, BLUE, BLUE)
+   }
+   local scene = newSizedDiffusionScene(200, 200, curves, { resolution=1.0 })
+   local bmp = newBitmap(200, 200)
+   drawScene(scene, bmp)
+
+   local left_join  = readPixel(bmp, 90, 100)
+   local right_join = readPixel(bmp, 110, 100)
+   assert(left_join.red > 220 and left_join.blue < 30,
+      f"Left of smooth join should stay red (r={left_join.red} b={left_join.blue})")
+   assert(right_join.blue > 220 and right_join.red < 30,
+      f"Right of smooth join should stay blue (r={right_join.red} b={right_join.blue})")
+end
+
+@Test function SharedTexelCentreContributesOnce()
+   -- A split exactly on a texel centre must give that sample the same gradient as the unsplit line.
+   local whole = { lineCurve(100, 0, 100, 200, RED, RED, BLUE, BLUE) }
+   local scene, gradient = newSizedDiffusionScene(200, 200, whole, { resolution=1.0 })
+   local bmp = newBitmap(200, 200)
+   local reference = drawHash(scene, bmp)
+   gradient.curves = {
+      lineCurve(100, 0, 100, 100.5, RED, RED, BLUE, BLUE),
+      lineCurve(100, 100.5, 100, 200, RED, RED, BLUE, BLUE)
+   }
+   assert(drawHash(scene, bmp) is reference, 'Splitting a curve at a texel centre changed the rendered field')
+end
+
+@Test function NonFiniteCurvesRejectedTransactionally()
+   local scene, gradient = newDiffusionScene(verticalCurves())
+   local nan = 0.0 / 0.0
+   local inf = 1.0 / 0.0
+
+   local function expectInvalid(Label: str, BadCurves: table)
+      local rejected = false
+      try
+         gradient.curves = BadCurves
+      except _
+         rejected = true
+      end
+      assert(rejected, f"Expected non-finite {Label} to be rejected")
+      local current = gradient.curves
+      assert(#current is 1 and math.abs(current[0].curve.startX - 50) < 0.001,
+         f"Rejected {Label} assignment must leave existing curves untouched")
+   end
+
+   expectInvalid('NaN geometry', { lineCurve(nan, 0, 50, 100, RED, RED, BLUE, BLUE) })
+   expectInvalid('Inf geometry', { lineCurve(50, 0, inf, 100, RED, RED, BLUE, BLUE) })
+   expectInvalid('NaN colour',   { lineCurve(50, 0, 50, 100, { nan, 0, 0 }, RED, BLUE, BLUE) })
+   expectInvalid('Inf alpha',    { lineCurve(50, 0, 50, 100, RED, RED, BLUE, { 0, 0, 1, inf }) })
+end
+
+@Test function ConstantFieldIsUniform()
+   -- Equal colours on both sides of every curve must converge to a uniform field everywhere.
+
+   local teal = { 42 / 255, 168 / 255, 152 / 255 }
+   local curves = {
+      lineCurve(40, 10, 40, 190, teal, teal, teal, teal),
+      cubicCurve(80, 30, 140, 20, 120, 180, 170, 160, teal, teal, teal, teal)
+   }
+   local scene = newSizedDiffusionScene(200, 200, curves, { resolution=1.0 })
+   local bmp = newBitmap(200, 200)
+   drawScene(scene, bmp)
+
+   for _, pt in ipairs({ { 5, 5 }, { 100, 100 }, { 195, 195 }, { 10, 190 }, { 180, 20 } }) do
+      local p = readPixel(bmp, pt[0], pt[1])
+      assert(math.abs(p.red - 42) <= 1 and math.abs(p.green - 168) <= 1 and math.abs(p.blue - 152) <= 1,
+         f"Constant field drifted at ({pt[0]},{pt[1]}): got ({p.red},{p.green},{p.blue})")
+   end
+end
+
+@Test function ConstantFieldOnLongThinGrid()
+   local curves = { lineCurve(1021, 0, 1021, 20, RED, RED, RED, RED) }
+   local bmp = newBitmap(2042, 20)
+   drawScene(newSizedDiffusionScene(2042, 20, curves, { resolution=1.0 }), bmp)
+   for _, x in ipairs({ 0, 510, 1021, 1531, 2041 }) do
+      local sample = readPixel(bmp, x, 10)
+      assert(sample.red >= 254, f'Uniform red faded to {sample.red} at x={x} on a long thin grid')
+   end
+end
+
+@Test function WideSingleColourGapHasZeroDrift()
+   -- A single curve with blue (#2563eb) on the left and yellow (#facc15) on the right near the left edge leaves
+   -- a wide open region bordered solely by yellow.  The entire yellow region must converge without drifting toward
+   -- blue or a global average across both Resolution=0.5 and Resolution=1.0, including on a power-of-2 solve grid.
+
+   local blue   = { 37 / 255, 99 / 255, 235 / 255 }
+   local yellow = { 250 / 255, 204 / 255, 21 / 255 }
+
+   for _, cfg in ipairs({ { 320, 0.5 }, { 320, 1.0 }, { 250, 1.0 } }) do
+      local sz  = cfg[0]
+      local res = cfg[1]
+      local cx  = math.floor(sz * 0.15)
+      local curves = { lineCurve(cx, -10, cx, sz + 10, blue, blue, yellow, yellow) }
+      local scene = newSizedDiffusionScene(sz, sz, curves, { resolution=res })
+      local bmp = newBitmap(sz, sz)
+      drawScene(scene, bmp)
+
+      local left = readPixel(bmp, 8, sz / 2)
+      assert(math.abs(left.red - 37) <= 2 and math.abs(left.green - 99) <= 2 and math.abs(left.blue - 235) <= 2,
+         f"WideGap {sz} res={res} left drifted: ({left.red},{left.green},{left.blue})")
+
+      for _, x in ipairs({ cx + 20, math.floor(sz * 0.5), sz - 8 }) do
+         local p = readPixel(bmp, x, sz / 2)
+         assert(math.abs(p.red - 250) <= 2 and math.abs(p.green - 204) <= 2 and math.abs(p.blue - 21) <= 2,
+            f"WideGap {sz} res={res} drifted at x={x}: got ({p.red},{p.green},{p.blue})")
+      end
+   end
+end
+
+@Test function LinearStripMatchesHarmonicRamp()
+   -- Two parallel vertical curves at x=20 (right side red) and x=180 (left side blue) bound an interior strip
+   -- whose harmonic solution is a linear ramp from red to blue between the facing colour lanes.
+
+   local curves = {
+      lineCurve(20, -10, 20, 210, BLUE, BLUE, RED, RED),
+      lineCurve(180, -10, 180, 210, BLUE, BLUE, RED, RED)
+   }
+   local scene = newSizedDiffusionScene(200, 200, curves, { resolution=1.0 })
+   local bmp = newBitmap(200, 200)
+   drawScene(scene, bmp)
+
+   local x_left  = 21.5
+   local x_right = 178.5
+   for _, x in ipairs({ 60, 100, 140 }) do
+      local t = (x - x_left) / (x_right - x_left)
+      local exp_r = math.floor(((1.0 - t) * 255.0) + 0.5)
+      local exp_b = math.floor((t * 255.0) + 0.5)
+      local p = readPixel(bmp, x, 100)
+      assert(math.abs(p.red - exp_r) <= 4 and math.abs(p.blue - exp_b) <= 4 and p.green <= 2,
+         f"Linear strip at x={x} expected ({exp_r},0,{exp_b}), got ({p.red},{p.green},{p.blue})")
+   end
+end
+
+@Test function PoissonSignMatchesDirectedNormalInBothAxes()
+   -- Verify the Poisson normal-gradient sign convention along both X (vertical curve) and Y (horizontal curve).
+   -- In Y-down coordinates, a horizontal curve travelling left-to-right has left normal (0, +1) pointing downward.
+
+   local horiz = { lineCurve(-10, 50, 110, 50, RED, RED, BLUE, BLUE) }
+   local scene = newDiffusionScene(horiz, { resolution=1.0 })
+   local bmp = newBitmap(100, 100)
+   drawScene(scene, bmp)
+
+   local above = readPixel(bmp, 50, 20)
+   local below = readPixel(bmp, 50, 80)
+   assert(above.blue > 240 and above.red < 10,
+      f"Right side (above horizontal curve) should be blue (r={above.red} b={above.blue})")
+   assert(below.red > 240 and below.blue < 10,
+      f"Left side (below horizontal curve) should be red (r={below.red} b={below.blue})")
+end
+
+@Test function TransparentConstraintsHaveNoDarkFringe()
+   -- Diffusing from opaque white to transparent white over a white background must stay pure white everywhere,
+   -- proving premultiplied diffusion and span conversion do not introduce dark transparent fringes.
+
+   local white_opaque = { 1.0, 1.0, 1.0, 1.0 }
+   local white_clear  = { 1.0, 1.0, 1.0, 0.0 }
+   local curves = { lineCurve(50, 20, 50, 80, white_opaque, white_opaque, white_clear, white_clear) }
+   local scene, gradient = newDiffusionScene(curves, { resolution=1.0 })
+   local curve = gradient.curves[0]
+   assert(curve.rightStart.alpha is 0 and curve.rightEnd.alpha is 0, 'Both right endpoints must be transparent')
+   local black = newBitmap(100, 100)
+   drawScene(scene, black)
+   assert(readPixel(black, 48, 50).red > 240 and readPixel(black, 51, 50).red < 15,
+      'Opaque and transparent white should be distinct over black')
+
+   local bmp = obj.new('bitmap', { width=100, height=100, bitsPerPixel=32, bkgd='255,255,255,255' })
+   drawScene(scene, bmp)
+
+   for _, pt in ipairs({ { 30, 50 }, { 48, 50 }, { 50, 50 }, { 52, 50 }, { 70, 50 }, { 50, 10 } }) do
+      local p = readPixel(bmp, pt[0], pt[1])
+      assert(p.red >= 253 and p.green >= 253 and p.blue >= 253,
+         f"Transparent white transition darkened at ({pt[0]},{pt[1]}): ({p.red},{p.green},{p.blue})")
+   end
+end
+
+@Test function ResolutionInvarianceBetweenHalfAndFull()
+   -- Rendering the same open curve at Resolution=0.5 and Resolution=1.0 must agree away from the 1-texel core.
+
+   local curves = { cubicCurve(40, 50, 100, 20, 150, 230, 210, 190, RED, GREEN, BLUE, RED) }
+   local half_bmp = newBitmap(256, 256)
+   local full_bmp = newBitmap(256, 256)
+   drawScene(newSizedDiffusionScene(256, 256, curves, { resolution=0.5 }), half_bmp)
+   drawScene(newSizedDiffusionScene(256, 256, curves, { resolution=1.0 }), full_bmp)
+
+   for _, pt in ipairs({ { 20, 20 }, { 20, 230 }, { 230, 20 }, { 230, 230 }, { 128, 30 }, { 128, 226 } }) do
+      local a = readPixel(half_bmp, pt[0], pt[1])
+      local b = readPixel(full_bmp, pt[0], pt[1])
+      local max_diff = math.max(math.abs(a.red - b.red), math.abs(a.green - b.green), math.abs(a.blue - b.blue))
+      assert(max_diff <= 6,
+         f"Resolution 0.5 vs 1.0 diverged at ({pt[0]},{pt[1]}): half=({a.red},{a.green},{a.blue}) full=({b.red},{b.green},{b.blue})")
+   end
 end
