@@ -27,13 +27,14 @@
   <fields>
     <field>
       <name>Curves</name>
-      <comment>Defines the diffusion curves and their per-side colours.</comment>
+      <comment>Defines the diffusion curves, their per-side colours and endpoint blur.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>kt::vector&lt;DiffusionCurveRecord&gt;</type>
       <description>
 <p>The Curves array defines one or more diffusion curves.  Each <st>DiffusionCurveRecord</st> carries the cubic Bezier geometry of one curve segment in its <code>Curve</code> member, plus a start and end colour for each side of the curve: <code>LeftStart</code>, <code>LeftEnd</code>, <code>RightStart</code> and <code>RightEnd</code>.  Colours are interpolated linearly along the curve's arc length, and the left side is the side pointed to by the normal <code>(-dy, dx)</code> when travelling from the curve's start to its end.</p>
 <p>The coordinate system for curve positions is determined by <class name="Gradient" field="Units">Gradient.Units</class>.  Under <code>BOUNDING_BOX</code>, normalised curve coordinates in the range <code>0 - 1.0</code> are scaled into the target path's bounds.  Under <code>USERSPACE</code>, positions are taken in viewport coordinates.  Paths sharing the same user-space gradient and viewport sample a common padded field. Curves outside an individual path can therefore affect its interior.  The path clips the final paint only.</p>
 <p>Colour components are clamped to the range <code>0 - 1.0</code> at assignment.  Alpha participates in the diffusion, so transparent constraints are legal.  Degenerate (zero-length) curve segments are skipped during rendering.</p>
+<p><code>BlurStart</code> and <code>BlurEnd</code> specify non-negative Gaussian standard deviations at the curve endpoints.  Under <code>USERSPACE</code> they use user-space units.  Under <code>BOUNDING_BOX</code> they are fractions of the longest axis of the target bounds.  Both default to zero for a sharp transition.  A negative or non-finite value rejects the entire assignment and leaves the previous curves unchanged.  This beta version stores blur values but still renders sharp transitions.</p>
       </description>
     </field>
 
@@ -53,6 +54,8 @@
       <field name="LeftEnd" type="struct FRGB">Colour on the left side at the end of the curve.</field>
       <field name="RightStart" type="struct FRGB">Colour on the right side at the start of the curve.</field>
       <field name="RightEnd" type="struct FRGB">Colour on the right side at the end of the curve.</field>
+      <field name="BlurStart" type="DOUBLE">Gaussian standard deviation at the start of the curve.</field>
+      <field name="BlurEnd" type="DOUBLE">Gaussian standard deviation at the end of the curve.</field>
     </struct>
 
   </structs>

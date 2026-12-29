@@ -430,6 +430,8 @@ struct MeshGradient {
 struct DiffusionCurve {
    agg::point_d p0, c0, c1, p1;
    FRGB left_start, left_end, right_start, right_end;
+   double blur_start = 0.0;
+   double blur_end = 0.0;
 };
 
 constexpr double DIFFUSION_SOURCE_DISTANCE = 1.5;  // Solve-texel offset from centre line to left/right lanes

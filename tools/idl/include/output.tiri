@@ -361,6 +361,7 @@ end
 -- Emit a getter for a single field when the TDL definition allows reads.
 
 function outputFieldGetter(Class:table, Field:table)
+   if Field.inheritedGetter then return end
    local field_name = cName(Field, true)
    if not field_name?? then return end
    if not Field.read then return end

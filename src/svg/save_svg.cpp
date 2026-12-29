@@ -596,6 +596,8 @@ static void save_diffusion_gradient(objXML *XML, XTag *Tag, objGradientDiffusion
       save_diffusion_curve_colour(curve_tag, "left-end", record.LeftEnd);
       save_diffusion_curve_colour(curve_tag, "right-start", record.RightStart);
       save_diffusion_curve_colour(curve_tag, "right-end", record.RightEnd);
+      if (record.BlurStart > 0.0) xml::NewAttrib(curve_tag, "blur-start", std::format("{}", record.BlurStart));
+      if (record.BlurEnd > 0.0) xml::NewAttrib(curve_tag, "blur-end", std::format("{}", record.BlurEnd));
    }
 }
 

@@ -515,7 +515,7 @@ end
 -- Return true when outputFieldGetter() will require pointer arithmetic into compiled class storage.
 
 function fieldNeedsClassOffset(Field:table):bool
-   if not Field.read or (Field.read is 'Get') or Field.private then return false end
+   if not Field.read or (Field.read is 'Get') or Field.private or Field.inheritedGetter then return false end
 
    return Field.virtual or (Field.flags has (FD_ARRAY|FD_VECTOR|FD_UNIT)) or
       ((Field.flags has FD_STRING) and (Field.flags has FD_ALLOC))
@@ -545,6 +545,7 @@ global function parseClassFields(Class:table, ClientSpec:str)
       end
 
       if metaFields?? then
+         local base = Class.base and glClasses[Class.base.sub(3).lower()]
          for i in {0 to #metaFields} do
             f = metaFields[i]
             def = getMetaFieldDefinition(f)
@@ -560,6 +561,18 @@ global function parseClassFields(Class:table, ClientSpec:str)
                   f.private ?= def.private
                   f.type    ?= tostring(def.type)
                else
+                  -- A setter override shares the base field's storage. Reuse its getter, but only inherit
+                  -- the setter when it already dispatches through the dictionary with the same write access.
+                  if base?.fields and (def.read is 'Read') and def.setField and not (def.flags has FD_VIRTUAL) then
+                     local inherited = findClassField(base, def.name)
+                     if inherited and not inherited.virtual and not inherited.private and inherited.read then
+                        if inherited.setField and (inherited.write is def.write) then continue end
+                        def.inheritedGetter = true
+                        def.type = inherited.type
+                        def.innerType = inherited.innerType
+                        def.struct = inherited.struct
+                     end
+                  end
                   def.virtual = true
                   def.fullType = glTypes.void -- Dummy
                   newFields.insert(def)

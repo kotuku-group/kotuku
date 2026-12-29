@@ -851,6 +851,8 @@ struct DiffusionCurveRecord {
    struct FRGB LeftEnd;         // Colour on the left side at the end of the curve.
    struct FRGB RightStart;      // Colour on the right side at the start of the curve.
    struct FRGB RightEnd;        // Colour on the right side at the end of the curve.
+   double BlurStart = 0.0;      // Gaussian standard deviation at the start of the curve.
+   double BlurEnd = 0.0;        // Gaussian standard deviation at the end of the curve.
 };
 
 // Gradient class definition

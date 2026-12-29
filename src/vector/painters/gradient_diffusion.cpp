@@ -33,6 +33,7 @@ All colour information is supplied through #Curves.
 *********************************************************************************************************************/
 
 #include "../gradient_oklab.h"
+#include "gradient_diffusion_colour.h"
 
 static void invalidate_diffusion(extGradientDiffusion *Self) noexcept
 {
@@ -69,26 +70,15 @@ static ERR GRADIENTDIFFUSION_SET_Stops(extGradientDiffusion *, const std::span<c
 
 //********************************************************************************************************************
 
-static bool diffusion_colour_is_finite(const FRGB &Colour) noexcept
-{
-   return std::isfinite(Colour.Red) and std::isfinite(Colour.Green) and
-      std::isfinite(Colour.Blue) and std::isfinite(Colour.Alpha);
-}
-
-static bool diffusion_record_is_finite(const DiffusionCurveRecord &Record) noexcept
+static bool diffusion_record_is_valid(const DiffusionCurveRecord &Record) noexcept
 {
    return std::isfinite(Record.Curve.StartX) and std::isfinite(Record.Curve.StartY) and
       std::isfinite(Record.Curve.X1) and std::isfinite(Record.Curve.Y1) and
       std::isfinite(Record.Curve.X2) and std::isfinite(Record.Curve.Y2) and
       std::isfinite(Record.Curve.EndX) and std::isfinite(Record.Curve.EndY) and
-      diffusion_colour_is_finite(Record.LeftStart) and diffusion_colour_is_finite(Record.LeftEnd) and
-      diffusion_colour_is_finite(Record.RightStart) and diffusion_colour_is_finite(Record.RightEnd);
-}
-
-static FRGB diffusion_clamp_colour(const FRGB &Colour)
-{
-   return FRGB(std::clamp(Colour.Red, 0.0f, 1.0f), std::clamp(Colour.Green, 0.0f, 1.0f),
-      std::clamp(Colour.Blue, 0.0f, 1.0f), std::clamp(Colour.Alpha, 0.0f, 1.0f));
+      diffusion::valid_colour(Record.LeftStart) and diffusion::valid_colour(Record.LeftEnd) and
+      diffusion::valid_colour(Record.RightStart) and diffusion::valid_colour(Record.RightEnd) and
+      diffusion::valid_blur(Record.BlurStart) and diffusion::valid_blur(Record.BlurEnd);
 }
 
 static DiffusionCurveRecord diffusion_curve_to_record(const DiffusionCurve &Curve)
@@ -104,6 +94,8 @@ static DiffusionCurveRecord diffusion_curve_to_record(const DiffusionCurve &Curv
    record.LeftEnd    = Curve.left_end;
    record.RightStart = Curve.right_start;
    record.RightEnd   = Curve.right_end;
+   record.BlurStart  = Curve.blur_start;
+   record.BlurEnd    = Curve.blur_end;
 
    return record;
 }
@@ -117,10 +109,12 @@ static DiffusionCurve record_to_diffusion_curve(const DiffusionCurveRecord &Reco
    curve.c1 = { Record.Curve.X2, Record.Curve.Y2 };
    curve.p1 = { Record.Curve.EndX, Record.Curve.EndY };
 
-   curve.left_start  = diffusion_clamp_colour(Record.LeftStart);
-   curve.left_end    = diffusion_clamp_colour(Record.LeftEnd);
-   curve.right_start = diffusion_clamp_colour(Record.RightStart);
-   curve.right_end   = diffusion_clamp_colour(Record.RightEnd);
+   curve.left_start  = diffusion::clamp_colour(Record.LeftStart);
+   curve.left_end    = diffusion::clamp_colour(Record.LeftEnd);
+   curve.right_start = diffusion::clamp_colour(Record.RightStart);
+   curve.right_end   = diffusion::clamp_colour(Record.RightEnd);
+   curve.blur_start  = Record.BlurStart;
+   curve.blur_end    = Record.BlurEnd;
 
    return curve;
 }
@@ -128,7 +122,7 @@ static DiffusionCurve record_to_diffusion_curve(const DiffusionCurveRecord &Reco
 /*********************************************************************************************************************
 
 -FIELD-
-Curves: Defines the diffusion curves and their per-side colours.
+Curves: Defines the diffusion curves, their per-side colours and endpoint blur.
 
 The Curves array defines one or more diffusion curves.  Each !DiffusionCurveRecord carries the cubic Bezier geometry
 of one curve segment in its `Curve` member, plus a start and end colour for each side of the curve: `LeftStart`,
@@ -142,6 +136,11 @@ Curves outside an individual path can therefore affect its interior.  The path c
 
 Colour components are clamped to the range `0 - 1.0` at assignment.  Alpha participates in the diffusion, so
 transparent constraints are legal.  Degenerate (zero-length) curve segments are skipped during rendering.
+
+`BlurStart` and `BlurEnd` specify non-negative Gaussian standard deviations at the curve endpoints.  Under
+`USERSPACE` they use user-space units.  Under `BOUNDING_BOX` they are fractions of the longest axis of the target
+bounds.  Both default to zero for a sharp transition.  A negative or non-finite value rejects the entire assignment
+and leaves the previous curves unchanged.  This beta version stores blur values but still renders sharp transitions.
 
 -END-
 *********************************************************************************************************************/
@@ -164,7 +163,7 @@ static ERR GRADIENTDIFFUSION_SET_Curves(extGradientDiffusion *Self, std::span<co
 
    // Validate all records before mutating state so malformed input leaves existing curves untouched.
    for (auto &record : Array) {
-      if (not diffusion_record_is_finite(record)) return kt::Log().warning(ERR::InvalidValue);
+      if (not diffusion_record_is_valid(record)) return kt::Log().warning(ERR::InvalidValue);
    }
 
    Self->Curves.clear();
@@ -514,14 +513,9 @@ inline void diffusion_prepare_colour(FRGB Colour, VCS Space, GCI Interpolation, 
       Out[0] = float(lab.l * Colour.Alpha);
       Out[1] = float(lab.a * Colour.Alpha);
       Out[2] = float(lab.b * Colour.Alpha);
+      Out[3] = Colour.Alpha;
    }
-   else {
-      if (Space IS VCS::LINEAR_RGB) glLinearRGB.convert(Colour);
-      Out[0] = Colour.Red * Colour.Alpha;
-      Out[1] = Colour.Green * Colour.Alpha;
-      Out[2] = Colour.Blue * Colour.Alpha;
-   }
-   Out[3] = Colour.Alpha;
+   else diffusion::prepare_rgb(Colour, Space, Out);
 }
 
 inline bool diffusion_colours_match(const FRGB &A, const FRGB &B) noexcept
@@ -832,12 +826,10 @@ void diffusion_rasterise_constraints(const std::vector<DiffusionFlattenedCurve> 
          const bool seg_end_open   = (k IS last_seg) and (not joined_end[i]);
 
          float l0[4], l1[4], r0[4], r1[4];
-         for (int c = 0; c < 4; c++) {
-            l0[c] = float(left_start[c]  + ((left_end[c]  - left_start[c])  * v0.arc_fraction));
-            l1[c] = float(left_start[c]  + ((left_end[c]  - left_start[c])  * v1.arc_fraction));
-            r0[c] = float(right_start[c] + ((right_end[c] - right_start[c]) * v0.arc_fraction));
-            r1[c] = float(right_start[c] + ((right_end[c] - right_start[c]) * v1.arc_fraction));
-         }
+         diffusion::interpolate(left_start, left_end, v0.arc_fraction, l0);
+         diffusion::interpolate(left_start, left_end, v1.arc_fraction, l1);
+         diffusion::interpolate(right_start, right_end, v0.arc_fraction, r0);
+         diffusion::interpolate(right_start, right_end, v1.arc_fraction, r1);
 
          const agg::point_d left_p0(v0.pos.x + (n0.x * DIFFUSION_SOURCE_DISTANCE),
             v0.pos.y + (n0.y * DIFFUSION_SOURCE_DISTANCE));

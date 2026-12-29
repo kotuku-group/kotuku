@@ -981,6 +981,8 @@ follow a <code>url()</code> reference.</li>
       <field name="LeftEnd" type="struct FRGB">Colour on the left side at the end of the curve.</field>
       <field name="RightStart" type="struct FRGB">Colour on the right side at the start of the curve.</field>
       <field name="RightEnd" type="struct FRGB">Colour on the right side at the end of the curve.</field>
+      <field name="BlurStart" type="DOUBLE">Gaussian standard deviation at the start of the curve.</field>
+      <field name="BlurEnd" type="DOUBLE">Gaussian standard deviation at the end of the curve.</field>
     </struct>
 
     <struct name="FontMetrics" comment="Font metrics, measured in the same pixel units as the font size">

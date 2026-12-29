@@ -716,7 +716,7 @@ end
 @Doc(text=[[
 @desc Define a C or C++ structure from TDL field declarations
 @input Structure name
-@input Structure options including type, version, comment, module, and restrict
+@input Options include type, version, comment, module, restrict and defaults (C++ initialisers by field name)
 @input TDL field definition block
 @input Optional raw text to append inside the generated structure
 ]])
@@ -769,6 +769,9 @@ global function structdef(Name:str, Options:table, Def:str, Append:str)
          field_name = cName(f, true)
          local left
          if field_name?? then -- field_name can be nil if the field describes a function pointer
+            if Options.defaults and Options.defaults[f.name] != nil then
+               field_name ..= ' = ' .. Options.defaults[f.name]
+            end
             left = string.format('   %-' .. type_len .. 's %s;', (f.extType ?? f.type), field_name)
          else
             left = string.format('   %-' .. type_len .. 's;', (f.extType ?? f.type))
