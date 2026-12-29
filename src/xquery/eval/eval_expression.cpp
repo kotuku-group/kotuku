@@ -9,6 +9,7 @@
 #include "eval_detail.h"
 #include "date_time_utils.h"
 #include "../api/xquery_errors.h"
+#include "../api/xquery_functions.h"
 #include "../../xml/schema/schema_types.h"
 #include "../../xml/schema/type_checker.h"
 #include "../../xml/unescape.h"
@@ -3100,6 +3101,25 @@ XPathVal XPathEvaluator::handle_binary_op(const XPathNode *Node, uint32_t Curren
       case BinaryOperationKind::INTERSECT:
       case BinaryOperationKind::EXCEPT:
          return handle_binary_set_ops(Node, left_node, right_node, CurrentPrefix, op_kind);
+
+      case BinaryOperationKind::CONCAT: {
+         // Resolve fn:concat directly, independent of the default function namespace.
+         auto &library = XPathFunctionLibrary::instance();
+         std::vector<XPathVal> args;
+         if (left_node->get_cached_binary_kind() != BinaryOperationKind::CONCAT) {
+            return library.call_function("concat", args, context, Node, CurrentPrefix);
+         }
+
+         // Join the left chain once, avoiding repeated copies of the growing prefix.
+         auto operands = collect_operation_chain(Node, op_kind);
+         if (sandboxed() and not charge_sandbox_steps(operands.size() - 2)) return XPathVal();
+         args.reserve(operands.size());
+         for (auto operand : operands) {
+            args.push_back(evaluate_expression(operand, CurrentPrefix));
+            if (expression_unsupported) return XPathVal();
+         }
+         return library.call_function("concat", args, context);
+      }
 
       case BinaryOperationKind::COMMA:
       case BinaryOperationKind::RANGE:

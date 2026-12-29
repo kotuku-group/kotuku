@@ -92,6 +92,7 @@ constexpr std::array keyword_mappings{
 };
 
 constexpr std::array multi_char_operators{
+   std::pair{ std::string_view("||"), XPathTokenType::CONCAT },
    std::pair{ std::string_view("//"), XPathTokenType::DOUBLE_SLASH },
    std::pair{ std::string_view(".."), XPathTokenType::DOUBLE_DOT },
    std::pair{ std::string_view("::"), XPathTokenType::AXIS_SEPARATOR },

@@ -18,10 +18,11 @@
       BinaryOperationKind kind;
    };
 
-   static constexpr std::array<BinaryOperatorMapping, 28> mappings = {{
+   static constexpr std::array<BinaryOperatorMapping, 29> mappings = {{
       {"and", BinaryOperationKind::AND},
       {"or", BinaryOperationKind::OR},
       {"|", BinaryOperationKind::UNION},
+      {"||", BinaryOperationKind::CONCAT},
       {"intersect", BinaryOperationKind::INTERSECT},
       {"except", BinaryOperationKind::EXCEPT},
       {",", BinaryOperationKind::COMMA},
@@ -2333,7 +2334,7 @@ std::unique_ptr<XPathNode> XPathParser::parse_and_expr()
 
 std::unique_ptr<XPathNode> XPathParser::parse_comparison_expr()
 {
-   auto left = parse_instance_of_expr();
+   auto left = parse_concat_expr();
    if (not left) return nullptr;
 
    using Token = XPathTokenType;
@@ -2343,9 +2344,23 @@ std::unique_ptr<XPathNode> XPathParser::parse_comparison_expr()
        check(Token::GE) or check(Token::NODE_BEFORE) or check(Token::NODE_AFTER) or check_keyword("is")) {
       const auto &op = peek();
       advance();
-      return create_binary_op(std::move(left), op, parse_instance_of_expr());
+      return create_binary_op(std::move(left), op, parse_concat_expr());
    }
 
+   return left;
+}
+
+//********************************************************************************************************************
+// Concatenation associates to the left and binds between comparisons and ranges.
+
+std::unique_ptr<XPathNode> XPathParser::parse_concat_expr()
+{
+   auto left = parse_instance_of_expr();
+   while (left and match(XPathTokenType::CONCAT)) {
+      const auto &op = previous();
+      auto right = parse_instance_of_expr();
+      left = create_binary_op(std::move(left), op, std::move(right));
+   }
    return left;
 }
 

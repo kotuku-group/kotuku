@@ -316,6 +316,7 @@ static std::string token_type_name(XPathTokenType Type)
       case XPathTokenType::COMMA: return "COMMA";
       case XPathTokenType::SEMICOLON: return "SEMICOLON";
       case XPathTokenType::PIPE: return "PIPE";
+      case XPathTokenType::CONCAT: return "CONCAT";
       case XPathTokenType::EQUALS: return "EQUALS";
       case XPathTokenType::NOT_EQUALS: return "NOT_EQUALS";
       case XPathTokenType::LESS_THAN: return "LESS_THAN";
@@ -928,6 +929,39 @@ static void test_general_path_steps()
       "The parenthesised expression should be one step followed by both axes and the function call");
 }
 
+//********************************************************************************************************************
+// Check operator boundaries independently of the string conversions used at run time.
+
+static void test_string_concatenation()
+{
+   using Op = BinaryOperationKind;
+   XPathTokeniser tokeniser;
+   auto block = tokeniser.tokenize("a|b||'c'||d");
+   const auto &tokens = block.tokens;
+   test_assert((tokens.size() >= 7) and (tokens[1].type IS XPathTokenType::PIPE) and
+      (tokens[3].type IS XPathTokenType::CONCAT) and (tokens[5].type IS XPathTokenType::CONCAT),
+      "Pipe tokens", "A single pipe should remain a union operator");
+
+   XPathParser parser;
+   auto query = parser.parse(tokeniser.tokenize("1 to 2 || 34 - 50 || 3 instance of xs:integer eq 'x'"));
+   auto comparison = expression_body(query.expression);
+   auto chain = comparison ? comparison->get_child(0) : nullptr;
+   auto first = chain ? chain->get_child(0) : nullptr;
+   auto type_test = chain ? chain->get_child(1) : nullptr;
+   auto range = first ? first->get_child(0) : nullptr;
+   auto difference = first ? first->get_child(1) : nullptr;
+   test_assert(comparison and (comparison->get_cached_binary_kind() IS Op::VALUE_EQ) and
+      chain and (chain->get_cached_binary_kind() IS Op::CONCAT) and first and
+      (first->get_cached_binary_kind() IS Op::CONCAT), "Concatenation associativity",
+      "The left-associated chain should be the left operand of eq");
+   test_assert(range and (range->get_cached_binary_kind() IS Op::RANGE) and
+      difference and (difference->get_cached_binary_kind() IS Op::SUB) and
+      type_test and (type_test->type IS XQueryNodeType::INSTANCE_OF_EXPRESSION), "Concatenation precedence",
+      "Ranges, arithmetic and instance of should bind more tightly than concatenation");
+}
+
+//********************************************************************************************************************
+
 static void test_parser_map_array_lookup_nodes()
 {
    kt::Log log("ParserMapArrayNodes");
@@ -1200,6 +1234,7 @@ static void run_unit_tests(std::string_view Options, int &Passed, int &Total)
       test_tokeniser_map_array_lookup();
       test_parser_operator_cache_population();
       test_general_path_steps();
+      test_string_concatenation();
       test_parser_map_array_lookup_nodes();
       test_prolog_api();
       test_query_date_time();
