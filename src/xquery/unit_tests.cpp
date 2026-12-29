@@ -317,6 +317,7 @@ static std::string token_type_name(XPathTokenType Type)
       case XPathTokenType::SEMICOLON: return "SEMICOLON";
       case XPathTokenType::PIPE: return "PIPE";
       case XPathTokenType::CONCAT: return "CONCAT";
+      case XPathTokenType::BANG: return "BANG";
       case XPathTokenType::EQUALS: return "EQUALS";
       case XPathTokenType::NOT_EQUALS: return "NOT_EQUALS";
       case XPathTokenType::LESS_THAN: return "LESS_THAN";
@@ -962,6 +963,32 @@ static void test_string_concatenation()
 
 //********************************************************************************************************************
 
+static void test_simple_map()
+{
+   using Kind = XQueryNodeType;
+   XPathTokeniser tokeniser;
+   auto block = tokeniser.tokenize("a!b != '!'");
+
+   const auto &tokens = block.tokens;
+   test_assert((tokens.size() >= 5) and (tokens[1].type IS XPathTokenType::BANG) and
+      (tokens[3].type IS XPathTokenType::NOT_EQUALS), "Simple map tokens", "Keep != distinct from !");
+
+   XPathParser parser;
+   auto query = parser.parse(tokeniser.tokenize("-a/b ! c/d ! ."));
+   auto sign = expression_body(query.expression);
+   auto chain = sign ? sign->get_child(0) : nullptr;
+   auto first = chain ? chain->get_child(0) : nullptr;
+   test_assert(sign and (sign->type IS Kind::UNARY_OP) and chain and first and
+      (chain->get_cached_binary_kind() IS BinaryOperationKind::SIMPLE_MAP) and
+      (first->get_cached_binary_kind() IS BinaryOperationKind::SIMPLE_MAP), "Simple map associativity",
+      "A unary sign should apply to the entire left-associated map chain");
+   test_assert(first and (first->child_count() IS 2) and (first->get_child(0)->type IS Kind::LOCATION_PATH) and
+      (first->get_child(1)->type IS Kind::LOCATION_PATH), "Simple map precedence",
+      "Both operands should contain complete paths");
+}
+
+//********************************************************************************************************************
+
 static void test_parser_map_array_lookup_nodes()
 {
    kt::Log log("ParserMapArrayNodes");
@@ -1235,6 +1262,7 @@ static void run_unit_tests(std::string_view Options, int &Passed, int &Total)
       test_parser_operator_cache_population();
       test_general_path_steps();
       test_string_concatenation();
+      test_simple_map();
       test_parser_map_array_lookup_nodes();
       test_prolog_api();
       test_query_date_time();

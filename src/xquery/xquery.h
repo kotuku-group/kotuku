@@ -24,6 +24,7 @@ enum class BinaryOperationKind {
    EXCEPT,
    COMMA,
    CONCAT,
+   SIMPLE_MAP,
    GENERAL_EQ,
    GENERAL_NE,
    GENERAL_LT,
@@ -82,6 +83,7 @@ enum class XPathTokenType {
    SEMICOLON,         // ;
    PIPE,              // |
    CONCAT,            // ||
+   BANG,              // !
 
    // Operators
    EQUALS,            // =
@@ -733,6 +735,7 @@ class XPathParser {
    std::unique_ptr<XPathNode> parse_unary_expr();
    std::unique_ptr<XPathNode> parse_intersect_expr();
    std::unique_ptr<XPathNode> parse_union_expr();
+   std::unique_ptr<XPathNode> parse_simple_map_expr();
    std::unique_ptr<XPathNode> parse_path_expr();
    std::unique_ptr<XPathNode> parse_filter_expr();
    std::unique_ptr<XPathNode> parse_if_expr();
@@ -1360,6 +1363,9 @@ class XPathEvaluator : public XPathErrorReporter {
    XPathVal handle_quantified_expression(const XPathNode *Node, uint32_t CurrentPrefix);
    XPathVal handle_filter(const XPathNode *Node, uint32_t CurrentPrefix);
    XPathVal handle_path(const XPathNode *Node, uint32_t CurrentPrefix);
+   XPathVal handle_simple_map(const XPathNode *Node, uint32_t CurrentPrefix);
+   XPathVal evaluate_focus_step(const XPathNode *Step, const XPathVal &Input, size_t Index, size_t Size,
+      uint32_t CurrentPrefix);
    XPathVal handle_unary_op(const XPathNode *Node, uint32_t CurrentPrefix);
    XPathVal handle_binary_op(const XPathNode *Node, uint32_t CurrentPrefix);
    bool is_arithmetic_chain_candidate(BinaryOperationKind OpKind) const;

@@ -2892,6 +2892,51 @@ XPathVal XPathEvaluator::handle_filter(const XPathNode *Node, uint32_t CurrentPr
 }
 
 //********************************************************************************************************************
+// Both / and ! establish a one-based focus. Keep a non-node item alive until the guard restores the caller.
+
+XPathVal XPathEvaluator::evaluate_focus_step(const XPathNode *Step, const XPathVal &Input, size_t Index,
+   size_t Size, uint32_t CurrentPrefix)
+{
+   if (is_node_item(Input, Index)) {
+      auto *attribute = Index < Input.node_set_attributes.size() ? Input.node_set_attributes[Index] : nullptr;
+      ContextGuard guard(*this, Input.node_set[Index], Index + 1, Size, attribute);
+      return evaluate_expression(Step, CurrentPrefix);
+   }
+
+   auto item = for_sequence_item(Input, Index);
+   if (item.Type IS XPVT::NodeSet) item = atomise_sequence_item(item, 0);
+   ContextGuard guard(*this, nullptr, Index + 1, Size);
+   context.atomic_item = &item;
+   return evaluate_expression(Step, CurrentPrefix);
+}
+
+//********************************************************************************************************************
+// Complete each left-associated map before numbering the next input. Parenthesised right operands own their focus.
+
+XPathVal XPathEvaluator::handle_simple_map(const XPathNode *Node, uint32_t CurrentPrefix)
+{
+   auto operands = collect_operation_chain(Node, BinaryOperationKind::SIMPLE_MAP);
+   if (sandboxed() and not charge_sandbox_steps(operands.size() - 2)) return XPathVal();
+   auto input = evaluate_expression(operands.front(), CurrentPrefix);
+   if (expression_unsupported) return XPathVal();
+
+   for (size_t step = 1; step < operands.size(); ++step) {
+      auto size = for_sequence_length(input);
+      if (not size) return input;
+      if (not charge_sandbox_steps(size)) return XPathVal();
+
+      XPathVal output(NODES{});
+      for (size_t i = 0; i < size; ++i) {
+         auto result = evaluate_focus_step(operands[step], input, i, size, CurrentPrefix);
+         if (expression_unsupported) return XPathVal();
+         append_for_result(output, result);
+      }
+      input = finish_for_result(std::move(output));
+   }
+   return input;
+}
+
+//********************************************************************************************************************
 // Evaluate each slash against the entire preceding sequence. Only node results have set semantics.
 
 XPathVal XPathEvaluator::handle_path(const XPathNode *Node, uint32_t CurrentPrefix)
@@ -2915,9 +2960,7 @@ XPathVal XPathEvaluator::handle_path(const XPathNode *Node, uint32_t CurrentPref
       XPathVal values(NODES{});
       std::optional<bool> node_result;
       for (size_t i = 0; i < size; ++i) {
-         auto *attribute = i < input.node_set_attributes.size() ? input.node_set_attributes[i] : nullptr;
-         ContextGuard guard(*this, input.node_set[i], i + 1, size, attribute);
-         auto result = evaluate_expression(right, CurrentPrefix);
+         auto result = evaluate_focus_step(right, input, i, size, CurrentPrefix);
          if (expression_unsupported) return XPathVal();
 
          auto count = for_sequence_length(result);
@@ -3101,6 +3144,9 @@ XPathVal XPathEvaluator::handle_binary_op(const XPathNode *Node, uint32_t Curren
       case BinaryOperationKind::INTERSECT:
       case BinaryOperationKind::EXCEPT:
          return handle_binary_set_ops(Node, left_node, right_node, CurrentPrefix, op_kind);
+
+      case BinaryOperationKind::SIMPLE_MAP:
+         return handle_simple_map(Node, CurrentPrefix);
 
       case BinaryOperationKind::CONCAT: {
          // Resolve fn:concat directly, independent of the default function namespace.

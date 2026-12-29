@@ -18,11 +18,12 @@
       BinaryOperationKind kind;
    };
 
-   static constexpr std::array<BinaryOperatorMapping, 29> mappings = {{
+   static constexpr std::array<BinaryOperatorMapping, 30> mappings = {{
       {"and", BinaryOperationKind::AND},
       {"or", BinaryOperationKind::OR},
       {"|", BinaryOperationKind::UNION},
       {"||", BinaryOperationKind::CONCAT},
+      {"!", BinaryOperationKind::SIMPLE_MAP},
       {"intersect", BinaryOperationKind::INTERSECT},
       {"except", BinaryOperationKind::EXCEPT},
       {",", BinaryOperationKind::COMMA},
@@ -2546,12 +2547,12 @@ std::unique_ptr<XPathNode> XPathParser::parse_unary_expr()
 // Parses set intersection and exception expressions using 'intersect' and 'except' operators.
 
 std::unique_ptr<XPathNode> XPathParser::parse_intersect_expr() {
-   auto left = parse_path_expr();
+   auto left = parse_simple_map_expr();
    if (not left) return nullptr;
 
    while (match_keyword("intersect") or match_keyword("except")) {
       const auto &op = previous();
-      auto right = parse_path_expr();
+      auto right = parse_simple_map_expr();
       if (not right) {
          report_error("XPST0003: Expected expression after set operator");
          return nullptr;
@@ -2586,6 +2587,20 @@ std::unique_ptr<XPathNode> XPathParser::parse_union_expr()
    }
 
    return union_node;
+}
+
+//********************************************************************************************************************
+// A map operand is an entire path. Unary signs and set operators apply outside the map chain.
+
+std::unique_ptr<XPathNode> XPathParser::parse_simple_map_expr()
+{
+   auto left = parse_path_expr();
+   while (left and match(XPathTokenType::BANG)) {
+      const auto &op = previous();
+      auto right = parse_path_expr();
+      left = create_binary_op(std::move(left), op, std::move(right));
+   }
+   return left;
 }
 
 //********************************************************************************************************************
