@@ -144,11 +144,11 @@ end
 
    local err, infValue = xml.mtEvaluate("xs:double('INF')")
    assert(err is ERR_Okay, 'xs:double should accept INF token: ' .. mSys.GetErrorMsg(err))
-   assert(infValue is 'Infinity', 'xs:double("INF") should return Infinity, got: ' .. tostring(infValue))
+   assert(infValue is 'INF', 'xs:double("INF") should return INF, got: ' .. tostring(infValue))
 
    local err, negInfValue = xml.mtEvaluate("xs:double('-INF')")
    assert(err is ERR_Okay, 'xs:double should accept -INF token: ' .. mSys.GetErrorMsg(err))
-   assert(negInfValue is '-Infinity', 'xs:double("-INF") should return -Infinity, got: ' .. tostring(negInfValue))
+   assert(negInfValue is '-INF', 'xs:double("-INF") should return -INF, got: ' .. tostring(negInfValue))
 
    local err, nanValue = xml.mtEvaluate("xs:double('NaN')")
    assert(err is ERR_Okay, 'xs:double should accept NaN token: ' .. mSys.GetErrorMsg(err))
