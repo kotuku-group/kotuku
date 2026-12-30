@@ -416,13 +416,6 @@ struct XPathOrderSpecOptions {
    bool is_descending = false;
    bool has_empty_mode = false;
    bool empty_is_greatest = false;
-   std::string collation_uri;
-   [[nodiscard]] bool has_collation() const { return !collation_uri.empty(); }
-};
-
-struct XPathGroupKeyInfo {
-   std::string variable_name;
-   [[nodiscard]] bool has_variable() const { return !variable_name.empty(); }
 };
 
 struct XPathTypeswitchCaseInfo {
@@ -447,7 +440,6 @@ struct XPathNode {
    bool order_clause_is_stable = false;
    bool contains_cdata = false;
    std::optional<XPathOrderSpecOptions> order_spec_options;
-   std::optional<XPathGroupKeyInfo> group_key_info;
    std::optional<XPathTypeswitchCaseInfo> typeswitch_case_info;
    // Cached operator metadata populated by the parser to avoid repeated string comparisons.
    std::optional<BinaryOperationKind> cached_binary_kind;
@@ -468,9 +460,6 @@ struct XPathNode {
    inline void set_name_expression(std::unique_ptr<XPathNode> expr) { name_expression = std::move(expr); }
    [[nodiscard]] inline XPathNode * get_name_expression() const { return name_expression.get(); }
    [[nodiscard]] inline bool has_name_expression() const { return name_expression != nullptr; }
-   inline void set_group_key_info(XPathGroupKeyInfo Info) { group_key_info = std::move(Info); }
-   [[nodiscard]] inline const XPathGroupKeyInfo * get_group_key_info() const { return group_key_info ? &(*group_key_info) : nullptr; }
-
    inline void set_typeswitch_case_info(XPathTypeswitchCaseInfo Info) { typeswitch_case_info = std::move(Info); }
 
    [[nodiscard]] inline const XPathTypeswitchCaseInfo * get_typeswitch_case_info() const { return typeswitch_case_info ? &(*typeswitch_case_info) : nullptr; }
@@ -746,6 +735,8 @@ class XPathParser {
    int xml_edition = 0;
    bool xquery_literals = false;
    void prepare_tokens(TokenBlock TokenList);
+   void collect_variable_references(CompiledXQuery &Query, XPathNode &Expression, const XQueryProlog *Base,
+      bool ResultExpression);
 
    // Grammar rule methods
    std::unique_ptr<XPathNode> parse_expr();
@@ -754,6 +745,7 @@ class XPathParser {
    std::unique_ptr<XPathNode> parse_flwor_expr();
    std::unique_ptr<XPathNode> parse_where_clause();
    std::unique_ptr<XPathNode> parse_group_clause();
+   bool parse_key_collation();
    std::unique_ptr<XPathNode> parse_order_clause(bool StartsWithStable);
    std::unique_ptr<XPathNode> parse_order_spec();
    std::unique_ptr<XPathNode> parse_count_clause();

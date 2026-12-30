@@ -1,6 +1,6 @@
 -- Flute tests for XML
 
-   include 'xml'
+   include 'xml', 'xquery'
 
 local glXML
 
@@ -437,4 +437,17 @@ end
 
    assert(first is "A.FirstFunction", "List not sorted as expected.")
    assert(last is "Z.LastFunction", "List not sorted as expected.")
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function FlworClauseNames()
+   local xml <close> = obj.new('xml', { statement='<r><group><where><count>ok</count></where></group></r>' })
+   local query <close> = obj.new('xquery', { language=XQL_XQ30, statement=[[
+      for $group in /r/group let $where := $group/where
+      group by $order := $where/count count $count
+      return concat($order, $count)
+   ]] })
+   check query.mtEvaluate(xml)
+   assert(query.resultString is 'ok1', 'Clause names should remain valid path steps and variable names')
 end

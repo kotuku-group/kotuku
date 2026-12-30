@@ -10,16 +10,13 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 struct XPathContext;
 struct XPathNode;
 class XPathEvaluator;
 class extXML;
 enum class BinaryOperationKind;
-
-std::shared_ptr<xml::schema::SchemaTypeDescriptor> schema_descriptor_for_value(const XPathVal &Value);
-bool should_compare_as_boolean(const XPathVal &Left, const XPathVal &Right);
-bool should_compare_as_numeric(const XPathVal &Left, const XPathVal &Right);
 
 XPathVal decimal_product(XPathEvaluator &Evaluator, const XPathVal &Left, const XPathVal &Right);
 XPathVal decimal_sum(const XPathVal &Left, const XPathVal &Right, bool Subtract);
@@ -47,18 +44,7 @@ XPathVal map_entry_key(const XPathMapEntry &Entry);
 XPathMapEntry * find_map_entry(XPathMapStorage &Storage, const XPathVal &Key);
 void put_map_entry(XPathMapStorage &Storage, const XPathVal &Key, const XPathVal &Value);
 
-struct XPathOrderComparatorOptions {
-   bool descending = false;
-   bool has_empty_mode = false;
-   bool empty_is_greatest = false;
-   bool has_collation = false;
-   std::string collation_uri;
-};
-
 bool xpath_collation_supported(const std::string &Uri);
-bool xpath_order_key_is_empty(const XPathVal &Value);
-int xpath_compare_order_keys(const XPathVal &LeftValue, bool LeftEmpty, const XPathVal &RightValue,
-   bool RightEmpty, const XPathOrderComparatorOptions &Options);
 
 // The first XML declaration represents the document when the host supplies a document without a tag index.
 inline bool is_xml_declaration(const XTag *Node)
@@ -110,6 +96,8 @@ std::string nodeset_item_string(const XPathVal &Value, size_t Index);
 std::string node_set_string_value(const XPathVal &Value, size_t Index);
 xml::schema::SchemaType promoted_numeric_type(xml::schema::SchemaType Left, xml::schema::SchemaType Right);
 xml::schema::SchemaType atomic_type(const XPathVal &Value);
+std::pair<std::string_view, std::string_view> qname_key(std::string_view Name);
+std::optional<std::pair<int64_t, std::string_view>> calendar_key(const XPathVal &Value, int ImplicitOffset);
 std::pair<int64_t, double> duration_magnitude(const std::string &Text);
 XPathVal temporal_arithmetic(const XPathVal &Left, const XPathVal &Right, BinaryOperationKind OpKind,
    const XPathContext &Context);
@@ -117,7 +105,6 @@ XPathVal atomise_sequence_item(const XPathVal &Value, size_t Index);
 std::optional<std::partial_ordering> compare_atomic_values(const XPathVal &Left, const XPathVal &Right,
    bool Equality, int ImplicitOffset);
 bool effective_boolean_value(const XPathVal &Value, const XPathContext &Context);
-bool compare_xpath_values(const XPathVal &LeftValue, const XPathVal &RightValue);
 
 bool is_node_item(const XPathVal &Value, size_t Index);
 size_t for_sequence_length(const XPathVal &Value);

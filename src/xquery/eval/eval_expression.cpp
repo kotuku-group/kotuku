@@ -582,7 +582,7 @@ std::string nodeset_item_string(const XPathVal &Value, size_t Index)
 }
 
 //********************************************************************************************************************
-// Recover atomic sequence members before converting XML nodes to their untyped string values.
+// Recover atomic sequence members. Comments and processing instructions atomise to xs:string.
 
 XPathVal atomise_sequence_item(const XPathVal &Value, size_t Index)
 {
@@ -595,8 +595,13 @@ XPathVal atomise_sequence_item(const XPathVal &Value, size_t Index)
       return result;
    }
 
+   using Type = xml::schema::SchemaType;
    XPathVal result(nodeset_item_string(Value, Index));
-   result.set_schema_type(xml::schema::registry().find_descriptor(xml::schema::SchemaType::XSUntypedAtomic));
+   auto node = Index < Value.node_set.size() ? Value.node_set[Index] : nullptr;
+   bool string_node = node and ((node->Flags & (XTF::COMMENT | XTF::INSTRUCTION)) != XTF::NIL) and
+      not is_xml_declaration(node);
+   auto type = string_node ? Type::XSString : Type::XSUntypedAtomic;
+   result.set_schema_type(xml::schema::registry().find_descriptor(type));
    return result;
 }
 
@@ -1375,6 +1380,11 @@ std::optional<bool> XPathEvaluator::matches_sequence_type(const XPathVal &Value,
       return true;
    }
 
+   // A grouping declaration checks the atomised key before any string conversion for comparison.
+   if (ContextNode and (ContextNode->type IS XQueryNodeType::GROUP_KEY) and
+       (Value.get_schema_type() IS xml::schema::SchemaType::XSUntypedAtomic)) {
+      return Value.schema_type_info->is_derived_from(target_descriptor->schema_type);
+   }
    return matches_atomic_type(Value, *target_descriptor, checker);
 }
 

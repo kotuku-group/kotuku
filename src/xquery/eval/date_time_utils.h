@@ -5,6 +5,7 @@
 #include <string>
 #include <string_view>
 #include <chrono>
+#include <utility>
 
 enum class XPVT : int;
 
@@ -57,7 +58,7 @@ std::optional<std::string> extract_time_from_datetime(std::string_view Value);
 std::optional<std::string> canonicalise_xs_date(std::string_view Value);
 std::optional<std::string> canonicalise_xs_time(std::string_view Value);
 std::optional<std::string> canonicalise_xs_datetime(std::string_view Value);
-std::optional<int> compare_xs_datetimes(std::string_view Left, std::string_view Right, XPVT Type,
+std::optional<std::pair<int64_t, std::string_view>> calendar_instant(std::string_view Value, XPVT Type,
    int ImplicitOffset);
 bool parse_xs_duration(std::string_view Value, DurationComponents &Components);
 void normalise_duration_components(DurationComponents &Components);

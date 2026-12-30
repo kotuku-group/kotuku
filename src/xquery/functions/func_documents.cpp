@@ -87,6 +87,7 @@ static extXML * load_document(CompiledXQuery *State, std::string URI, const std:
    // TODO: Loading from URI's needs to be supported by the File class.
 
    auto flags = XMF::WELL_FORMED | XMF::NAMESPACE_AWARE;
+   bool document_node = Path or (State->language IS XQL::XQ30);
    if (Path) flags |= XMF::INCLUDE_WHITESPACE | XMF::INCLUDE_COMMENTS;
    auto document = kt::Create<extXML>::global({ fl::Path(Path ? *Path : key.first), fl::Flags(flags) });
 
@@ -96,9 +97,10 @@ static extXML * load_document(CompiledXQuery *State, std::string URI, const std:
       return nullptr;
    }
 
-   // A mapped URI identifies one document node, including any comments and processing instructions.
+   // Both mapped and file-backed XQuery 3.0 inputs expose a document node for paths such as $doc/*/record.
+   // Automatic XML queries retain their top-level element behaviour.
    // Filter the top level before indexing. Moving the whole vector preserves the indexed tag addresses.
-   if (Path) {
+   if (document_node) {
       auto &tags = document->Tags;
       tags.erase(std::remove_if(tags.begin(), tags.end(), [](const XTag &Tag) {
          return not is_document_child(Tag) or (Tag.isContent() and ((Tag.Flags & XTF::COMMENT) IS XTF::NIL));
@@ -326,7 +328,7 @@ static const std::string * document_location(const XPathContext &Context, const 
 }
 
 //********************************************************************************************************************
-// Load the mapped document node or the top-level elements of a path-backed XML file.
+// Load a document using the query language and any URI mapping supplied by the host.
 
 XPathVal XPathFunctionLibrary::function_doc(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
@@ -417,7 +419,9 @@ XPathVal XPathFunctionLibrary::function_collection(const std::vector<XPathVal> &
       auto document = load_document(Context.eval->parse_context, std::move(entry));
       if (!document) continue;
 
-      for (auto &tag : document->Tags) {
+      auto &tags = document->Tags;
+      auto &roots = is_document_wrapper(&tags.front()) ? tags.front().Children : tags;
+      for (auto &tag : roots) {
          if ((tag.Flags & XTF::INSTRUCTION) != XTF::NIL) continue;
          nodes.push_back(&tag);
       }
