@@ -16,10 +16,16 @@ namespace math_kernels {
 constexpr int STRIP_WIDTH = 64;
 constexpr double FLOAT_LIMIT = std::numeric_limits<float>::max();
 constexpr double INVALID = std::numeric_limits<double>::quiet_NaN();
+constexpr double HYPOT_MIN = 1e-150, HYPOT_MAX = 1e150;
 
 struct alignas(32) strip {
    double Data[STRIP_WIDTH];
 };
+
+inline bool needs_scaled_hypot(double Magnitude)
+{
+   return (Magnitude > HYPOT_MAX) or ((Magnitude != 0) and (Magnitude < HYPOT_MIN));
+}
 
 // An immediate occupies no strip.  Bound numerical inputs have already been sanitised by their loader.
 
@@ -29,9 +35,7 @@ struct source {
 
    double operator[](int I) const { return Data ? Data[I] : Value; }
 
-   bool needs_hypot() const {
-      return (not Data) and ((std::abs(Value) > 1e150) or ((Value != 0) and (std::abs(Value) < 1e-150)));
-   }
+   bool needs_hypot() const { return (not Data) and needs_scaled_hypot(std::abs(Value)); }
 };
 
 struct inputs {
@@ -94,8 +98,9 @@ inline void scalar_op(const inputs &In, double *Out, double *Y, int Count, int S
          case MTH::HYPOT:
          case MTH::LENGTH:
          case MTH::NORMALISE: {
-            const double len = (In.A.needs_hypot() or In.B.needs_hypot()) ? std::hypot(a, b) :
-               std::sqrt(a * a + b * b);
+            const bool scaled = (Op IS MTH::HYPOT) ? needs_scaled_hypot(std::max(std::abs(a), std::abs(b))) :
+               (In.A.needs_hypot() or In.B.needs_hypot());
+            const double len = scaled ? std::hypot(a, b) : std::sqrt(a * a + b * b);
             if constexpr (Op IS MTH::NORMALISE) {
                const bool ok = (len != 0) and std::isfinite(len);
                v = ok ? a / len : INVALID;
@@ -156,6 +161,17 @@ struct scalar {
    template<MTH Op>
    static void eval(const inputs &In, double *Out, double *Y, int Count) {
       scalar_op<Op>(In, Out, Y, Count);
+   }
+
+   static void eval_trunc(const inputs &In, double *Out, double *, int Count) {
+      for (int i = 0; i < Count; i++) Out[i] = std::trunc(In.A[i]);
+   }
+
+   static bool all_finite(const double *Data, int Count) {
+      for (int i = 0; i < Count; i++) {
+         if (not std::isfinite(Data[i])) return false;
+      }
+      return true;
    }
 
    template<bool Vector>
@@ -240,7 +256,13 @@ MATH_INLINE int eval_simd(const inputs &In, double *Out, double *Y, int Count,
          case MTH::ADD:      v = Ops::add(a, b); break;
          case MTH::SUBTRACT: v = Ops::sub(a, b); break;
          case MTH::MULTIPLY: v = Ops::mul(a, b); break;
-         case MTH::DIVIDE:   v = Ops::div(a, b); break;
+         case MTH::DIVIDE:
+            v = Ops::div(a, b);
+            // Unrounded results may feed comparisons in an expression.  Match scalar division by zero.
+            if constexpr (not Direct and not Rounded) {
+               if (In.B.Data) v = Ops::blend(v, Ops::splat(INVALID), Ops::eq(b, zero));
+            }
+            break;
          case MTH::MIN:      v = Ops::min(b, a); break;
          case MTH::MAX:      v = Ops::max(b, a); break;
          case MTH::SQRT:     v = Ops::sqrt(a); break;
@@ -257,7 +279,7 @@ MATH_INLINE int eval_simd(const inputs &In, double *Out, double *Y, int Count,
          }
          case MTH::FRACT: {
             const V r = Ops::sub(a, Ops::floor(a));
-            v = Ops::mask(Ops::lt(r, one), r);
+            v = Ops::blend(r, zero, Ops::le(one, r));
             break;
          }
          case MTH::LESS:          v = Ops::mask(Ops::lt(a, b), one); break;
@@ -290,7 +312,17 @@ MATH_INLINE int eval_simd(const inputs &In, double *Out, double *Y, int Count,
          case MTH::POSITION:
             v = Ops::add(Ops::add(Ops::mul(Ops::ramp(In.A.Value + i), b), c), dv);
             break;
-         case MTH::HYPOT:
+         case MTH::HYPOT: {
+            // Expression registers can exceed the safe squaring range even when both inputs started as floats.
+            const V magnitude = Ops::max(Ops::abs(a), Ops::abs(b));
+            const V scale = Ops::blend(magnitude, one, Ops::eq(magnitude, zero));
+            const V safe = Ops::mask(Ops::le(Ops::splat(HYPOT_MIN), scale), Ops::le(scale, Ops::splat(HYPOT_MAX)));
+            if (not Ops::all(safe)) {
+               scalar_op<Op>(In, Out, Y, i + Ops::Width, i);
+               continue;
+            }
+            [[fallthrough]];
+         }
          case MTH::LENGTH:
          case MTH::NORMALISE:
             v = Ops::sqrt(Ops::add(Ops::mul(a, a), Ops::mul(b, b)));
@@ -337,6 +369,35 @@ MATH_INLINE void load_simd(const float *Src, double *X, double *Y, int Count, do
       if (Alpha) Ops::write(Alpha + i, Ops::mask(valid, Ops::splat(1)));
    }
    if (i < Count) scalar::load<Vector>(Src, X, Y, Count, Alpha, i);
+}
+
+template<class Ops>
+MATH_INLINE void eval_trunc_simd(const inputs &In, double *Out, int Count)
+{
+   const auto av = Ops::splat(In.A.Value);
+   int i = 0;
+   for (; i + Ops::Width <= Count; i += Ops::Width) {
+      const auto a = In.A.Data ? Ops::read(In.A.Data + i) : av;
+      Ops::write(Out + i, Ops::trunc(a));
+   }
+   for (; i < Count; i++) Out[i] = std::trunc(In.A[i]);
+}
+
+template<class Ops>
+MATH_INLINE bool all_finite_simd(const double *Data, int Count)
+{
+   const auto limit = Ops::splat(std::numeric_limits<double>::max());
+   const auto zero = Ops::splat(0);
+   auto valid = Ops::le(zero, zero);
+   int i = 0;
+   for (; i + Ops::Width <= Count; i += Ops::Width) {
+      valid = Ops::mask(valid, Ops::le(Ops::abs(Ops::read(Data + i)), limit));
+   }
+   if (not Ops::all(valid)) return false;
+   for (; i < Count; i++) {
+      if (not std::isfinite(Data[i])) return false;
+   }
+   return true;
 }
 
 // A fused numerical edge has exactly the precision and domain of a store followed by a load.
@@ -394,6 +455,7 @@ struct sse42 {
    static value flip(value X, value Y) { return _mm_xor_pd(X, Y); }
    static value floor(value X) { return _mm_floor_pd(X); }
    static value ceil(value X) { return _mm_ceil_pd(X); }
+   static value trunc(value X) { return _mm_round_pd(X, _MM_FROUND_TO_ZERO | _MM_FROUND_NO_EXC); }
    static value sqrt(value X) { return _mm_sqrt_pd(X); }
    static value abs(value X) { return _mm_andnot_pd(splat(-0.0), X); }
    static value lt(value X, value Y) { return _mm_cmplt_pd(X, Y); }
@@ -441,6 +503,14 @@ struct sse42 {
       eval_simd<sse42, Op>(In, Out, Y, Count);
    }
 
+   static void eval_trunc(const inputs &In, double *Out, double *, int Count) {
+      eval_trunc_simd<sse42>(In, Out, Count);
+   }
+
+   static bool all_finite(const double *Data, int Count) {
+      return all_finite_simd<sse42>(Data, Count);
+   }
+
    template<bool Vector>
    static void load(const float *Src, double *X, double *Y, int Count, double *Alpha) {
       load_simd<sse42, Vector>(Src, X, Y, Count, Alpha);
@@ -484,6 +554,9 @@ struct avx2 {
    KOTUKU_TARGET_AVX2 static value flip(value X, value Y) { return _mm256_xor_pd(X, Y); }
    KOTUKU_TARGET_AVX2 static value floor(value X) { return _mm256_floor_pd(X); }
    KOTUKU_TARGET_AVX2 static value ceil(value X) { return _mm256_ceil_pd(X); }
+   KOTUKU_TARGET_AVX2 static value trunc(value X) {
+      return _mm256_round_pd(X, _MM_FROUND_TO_ZERO | _MM_FROUND_NO_EXC);
+   }
    KOTUKU_TARGET_AVX2 static value sqrt(value X) { return _mm256_sqrt_pd(X); }
    KOTUKU_TARGET_AVX2 static value abs(value X) { return _mm256_andnot_pd(splat(-0.0), X); }
    KOTUKU_TARGET_AVX2 static value lt(value X, value Y) { return _mm256_cmp_pd(X, Y, _CMP_LT_OQ); }
@@ -531,6 +604,14 @@ struct avx2 {
    template<MTH Op>
    KOTUKU_TARGET_AVX2 static void eval(const inputs &In, double *Out, double *Y, int Count) {
       eval_simd<avx2, Op>(In, Out, Y, Count);
+   }
+
+   KOTUKU_TARGET_AVX2 static void eval_trunc(const inputs &In, double *Out, double *, int Count) {
+      eval_trunc_simd<avx2>(In, Out, Count);
+   }
+
+   KOTUKU_TARGET_AVX2 static bool all_finite(const double *Data, int Count) {
+      return all_finite_simd<avx2>(Data, Count);
    }
 
    template<bool Vector>
@@ -647,6 +728,12 @@ inline kernel prepare(MTH Op, const inputs &In)
    if (((Op IS MTH::LENGTH) or (Op IS MTH::NORMALISE) or (Op IS MTH::HYPOT)) and
        (In.A.needs_hypot() or In.B.needs_hypot())) return select<scalar>(Op);
 
+   if ((Op IS MTH::POW) and (not In.A.Data) and (In.A.Value IS 2.0) and In.B.Data) {
+      return [](const inputs &P, double *Out, double *, int N) {
+         for (int i = 0; i < N; i++) Out[i] = std::exp2(P.B.Data[i]);
+      };
+   }
+
    if (not In.B.Data) {
       const double b = In.B.Value;
       if ((Op IS MTH::DIVIDE) and (b IS 0)) return invalid_strip;
@@ -658,12 +745,19 @@ inline kernel prepare(MTH Op, const inputs &In)
          if (b IS 0) return [](const inputs &, double *Out, double *, int N) { std::fill_n(Out, N, 1.0); };
          if (b IS 1) return Ops::template eval<MTH::VEC_X>;
          if (b IS 0.5) return Ops::template eval<MTH::SQRT>;
-         if (b IS -1) return [](const inputs &P, double *Out, double *, int N) {
-            Ops::template eval<MTH::DIVIDE>({ { nullptr, 1 }, P.A }, Out, nullptr, N);
-         };
+         if (b IS -1) {
+            if ((not In.A.Data) and (In.A.Value IS 0)) return invalid_strip;
+            return [](const inputs &P, double *Out, double *, int N) {
+               Ops::template eval<MTH::DIVIDE>({ { nullptr, 1 }, P.A }, Out, nullptr, N);
+            };
+         }
          if ((b IS 2) or (b IS 3)) return [](const inputs &P, double *Out, double *, int N) {
             Ops::template eval<MTH::MULTIPLY>({ P.A, P.A }, Out, nullptr, N);
             if (P.B.Value IS 3) Ops::template eval<MTH::MULTIPLY>({ { Out }, P.A }, Out, nullptr, N);
+         };
+         if (b IS 4) return [](const inputs &P, double *Out, double *, int N) {
+            Ops::template eval<MTH::MULTIPLY>({ P.A, P.A }, Out, nullptr, N);
+            Ops::template eval<MTH::MULTIPLY>({ { Out }, { Out } }, Out, nullptr, N);
          };
       }
    }

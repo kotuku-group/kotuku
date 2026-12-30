@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  Inspired by the work of Constantin Malkov.  SPDX-License-Identifier: CC0-1.0 -->
-<!-- Last optimised: 2026-12-27 -->
+<!-- Last optimised: 2026-12-30 -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid slice">
@@ -93,13 +93,10 @@
         result="finishReflectivity"/>
       <feFlood flood-color="rgb({100 * $metallic}%, {100 * $metallic}%, {100 * $metallic}%)" result="finishMetallic"/>
       <feFlood flood-color="rgb({100 * $blur}%, {100 * $blur}%, {100 * $blur}%)" result="finishRoughness"/>
-      <xvg:feMath operator="position" outputMode="vector" result="uv"/>
-      <xvg:feMath in="uv" operator="vecX" result="x"/>
-      <xvg:feMath in="uv" operator="vecY" result="y"/>
-      <xvg:feMath in="x" operator="multiply" valueB="{$step}" result="cols"/>
-      <xvg:feMath in="y" operator="multiply" valueB="{$step}" result="rows"/>
-      <xvg:feMath in="cols" operator="fract" result="u"/>
-      <xvg:feMath in="rows" operator="fract" result="v"/>
+      <xvg:feMath expression="u * {$step}" result="cols"/>
+      <xvg:feMath in="cols" expression="fract(a)" result="u"/>
+      <xvg:feMath expression="v * {$step}" result="rows"/>
+      <xvg:feMath in="rows" expression="fract(a)" result="v"/>
 
       <!-- Scale taper. Cell values modulate the width of the impulse profile. -->
 
@@ -114,10 +111,10 @@
           <feComponentTransfer in="v" xvg:profile="#taper" result="randomTaper"/>,
           <feComponentTransfer in="v" xvg:profile="Impulse(width=1,shape1=0.7,shape2=0.29,balance=0.59)"
             result="round"/>,
-          <xvg:feMath in="round" operator="lerp" in2="randomTaper" valueC="0.5" result="taperWidth"/>
+          <xvg:feMath in="round" in2="randomTaper" expression="mix(a, b, 0.5)" result="taperWidth"/>
         ) else (
-          <xvg:feMath in="rows" operator="subtract" valueB="0.12" result="shift"/>,
-          <xvg:feMath in="shift" operator="fract" result="phase"/>,
+          <xvg:feMath in="rows" expression="a - 0.12" result="shift"/>,
+          <xvg:feMath in="shift" expression="fract(a)" result="phase"/>,
           <feComponentTransfer in="phase" xvg:profile="Impulse(width=1,smooth=true)" result="taperWidth"/>
         )
       </xvg:query>
@@ -131,14 +128,13 @@
       <feComponentTransfer in="v" xvg:profile="Impulse(width=1,shape1=0.94,shape2=0.94,smooth=true)" result="along"/>
       <feComponentTransfer in="v" xvg:profile="Ease(type=cosine)" result="ramp"/>
 
-      <xvg:feMath in="along" operator="multiply" in2="ramp" result="rise"/>
-      <xvg:feMath in="across" operator="multiply" in2="rise" result="row"/>
+      <xvg:feMath in="across" in2="along" in3="ramp" expression="a * (b * c)" result="row"/>
 
       <!-- Stagger the next row by half a repeat. -->
 
       <xvg:feTransform in="row" dx="{64 div $size}" dy="{64 div $size}" edgeMode="{$edge}"
         resampleMethod="bilinear" result="offset"/>
-      <xvg:feMath in="row" operator="max" in2="offset" result="overlap"/>
+      <xvg:feMath in="row" in2="offset" expression="max(a, b)" result="overlap"/>
 
       <!-- Tint the scales with two correlated grain fields. A separate variation supplies the mottled background. -->
 
@@ -157,8 +153,8 @@
 
       <xvg:query>
         if ($pattern = 'single-colour') then (
-          <xvg:feMath in="none" valueA="0.8915" operator="lerp" valueB="0.5465" in3="mottle" result="grey"/>,
-          <xvg:feMath in="grey" operator="lerp" in2="overlap" in3="amount" result="plain"/>,
+          <xvg:feMath in="mottle" in2="overlap" in3="amount" result="plain"
+            expression="mix(mix(0.8915, 0.5465, a), b, c)"/>,
           <xvg:feMath in="first" operator="multiply" in2="plain" outputMode="image" result="single"/>
         ) else ()
       </xvg:query>
@@ -208,13 +204,10 @@
         seed="{$seed}" period="{15 * $size * $seamless} {64 * $size * $seamless}" numOctaves="3"
         persistence="0.1" normalise="true" outputMode="height" result="wrinkles"/>
 
-      <xvg:feMath in="wrinkles" operator="multiply" valueB="0.145" result="valley"/>
-      <xvg:feMath in="wrinkles" operator="multiply" valueB="{0.02 + 0.08 * $skin}" result="threshold"/>
-      <xvg:feMath in="overlap" operator="subtract" in2="threshold" result="rim"/>
-      <xvg:feMath in="rim" operator="multiply" valueB="3.333333" result="span"/>
-      <xvg:feMath in="span" operator="add" valueB="0.5" result="transition"/>
-      <xvg:feMath in="transition" operator="clamp" valueB="0" valueC="1" result="cover"/>
-      <xvg:feMath in="valley" operator="lerp" in2="overlap" in3="cover" result="plate"/>
+      <xvg:feMath in="wrinkles" expression="a * 0.145" result="valley"/>
+      <xvg:feMath in="wrinkles" expression="a * {0.02 + 0.08 * $skin}" result="threshold"/>
+      <xvg:feMath in="overlap" in2="threshold" expression="clamp((a - b) * 3.333333 + 0.5, 0, 1)" result="cover"/>
+      <xvg:feMath in="valley" in2="overlap" in3="cover" expression="mix(a, b, c)" result="plate"/>
       <xvg:feMath in="valley" operator="lerp" in2="{if ($pattern = 'single-colour') then 'single' else 'camo'}"
         in3="cover" outputMode="image" alphaMode="opaque" result="tinted"/>
 
@@ -225,8 +218,7 @@
           <xvg:feCellular mode="f1" cellSize="{512 div $flecks}" period="{$flecks * $seamless}" jitter="1"
             anisotropy="0.58" seed="{$seed}" numOctaves="3" persistence="0.54" outputMode="height" result="chaff"/>,
           <xvg:feGrade in="chaff" blackPoint="0.07" whitePoint="0.493" outputBlack="1" outputWhite="0" result="spots"/>,
-          <xvg:feMath in="mottle" operator="multiply" valueB="0.632" result="speckle"/>,
-          <xvg:feMath in="tinted" operator="min" in2="speckle" outputMode="image" result="ink"/>,
+          <xvg:feMath in="tinted" in2="mottle" expression="min(a, 0.632 * b)" outputMode="image" result="ink"/>,
           <feBlend in="ink" in2="tinted" mode="multiply" xvg:amount="{$dots}" xvg:amountMask="spots" result="dotted"/>
         ) else ()
       </xvg:query>
@@ -261,8 +253,7 @@
         period="{20 * $size * $seamless}" numOctaves="3" persistence="0.2" normalise="true"
         octaveProfile="Gain(gain=0.75,minimum={0.5 - 0.5 * $scratches})" outputMode="height" result="scratchNoise"/>
 
-      <xvg:feMath in="stones" operator="multiply" valueB="18" result="distance"/>
-      <xvg:feMath in="scratchNoise" operator="add" in2="distance" result="worn"/>
+      <xvg:feMath in="scratchNoise" in2="stones" expression="a + 18 * b" result="worn"/>
 
       <xvg:feGrade in="worn" blackPoint="0.285" whitePoint="0.395" result="scratches"/>
 
@@ -270,7 +261,7 @@
         xvg:outputMode="height" result="cuts"/>
 
       <xvg:feMath in="paint" operator="multiply" in2="cuts" outputMode="image" result="albedo"/>
-      <xvg:feMath in="warped" operator="min" in2="cuts" result="height"/>
+      <xvg:feMath in="warped" in2="cuts" expression="min(a, b)" result="height"/>
 
       <!-- Sample both sides of the joins for diffuse shading and the window highlights. -->
 
@@ -279,28 +270,18 @@
       <xvg:feTransform in="height" dy="-1" edgeMode="{$edge}" result="below"/>
       <xvg:feTransform in="height" dy="1" edgeMode="{$edge}" result="above"/>
 
-      <xvg:feMath in="right" operator="subtract" in2="left" result="dx"/>
-      <xvg:feMath in="below" operator="subtract" in2="above" result="dy"/>
-      <xvg:feMath in="dx" operator="multiply" valueB="{$slope}" result="sx"/>
-      <xvg:feMath in="dy" operator="multiply" valueB="{$slope}" result="sy"/>
-      <xvg:feMath in="sx" operator="hypot" in2="sy" result="steep"/>
-      <xvg:feMath in="steep" operator="hypot" valueB="1" result="length"/>
-      <xvg:feMath in="sy" operator="divide" in2="length" result="sky"/>
-      <xvg:feMath in="sky" operator="multiply" valueB="0.275" result="fill"/>
-      <xvg:feMath in="fill" operator="add" valueB="0.915" result="diffuse"/>
-      <xvg:feMath in="diffuse" operator="multiply" valueB="{1 - $metallic * $reflectivity}" result="gain"/>
+      <xvg:feMath in="right" in2="left" expression="(a - b) * {$slope}" result="sx"/>
+      <xvg:feMath in="below" in2="above" expression="(a - b) * {$slope}" result="sy"/>
+      <xvg:feMath in="sx" in2="sy" expression="hypot(hypot(a, b), 1)" result="length"/>
+      <xvg:feMath in="sy" in2="length" expression="a / b" result="sky"/>
+      <xvg:feMath in="sky" expression="(0.275 * a + 0.915) * {1 - $metallic * $reflectivity}" result="gain"/>
       <xvg:feMath in="albedo" operator="multiply" in2="gain" outputMode="image" result="lit"/>
       <xvg:feMath in="lit" operator="multiply" valueB="1.07 1 0.972" outputMode="image" result="body"/>
 
-      <xvg:feMath in="sx" operator="subtract" valueB="{$radius * math:cos($azimuth)}" result="wx"/>
-      <xvg:feMath in="sy" operator="subtract" valueB="{$radius * math:sin($azimuth)}" result="wy"/>
-      <xvg:feMath in="wx" operator="hypot" in2="wy" result="distanceToWindow"/>
-      <xvg:feMath in="distanceToWindow" operator="divide" in2="length" result="angle"/>
-      <xvg:feMath in="angle" operator="multiply" in2="angle" result="square"/>
-      <xvg:feMath in="square" operator="multiply" valueB="{-1 div (0.03 + 0.29 * $blur * $blur)}" result="power"/>
-      <xvg:feMath in="power" operator="exp" result="window"/>
-      <xvg:feMath in="window" operator="multiply" valueB="{0.475 div (0.25 + $blur)}"
-        result="glint"/>
+      <xvg:feMath in="sx" in2="sy" in3="length" result="angle"
+        expression="hypot(a - {$radius * math:cos($azimuth)}, b - {$radius * math:sin($azimuth)}) / c"/>
+      <xvg:feMath in="angle" result="glint"
+        expression="exp(-a^2 / {0.03 + 0.29 * $blur * $blur}) * {0.475 div (0.25 + $blur)}"/>
 
       <feImage href="{$scene}" width="512" height="512" preserveAspectRatio="none" result="panorama"/>
 
@@ -312,23 +293,16 @@
         roughness="0" reflectivity="0.15" diffuseConstant="0" matcap="#surroundings" matcapMode="reflect"
         matcapProjection="equirectangular" matcapRotation="{$rotation + 180}" result="dome"/>
 
-      <xvg:feMath in="none" valueA="1" operator="divide" in2="length" result="front"/>
-      <xvg:feMath in="front" operator="multiply" valueB="0.84" result="falloff"/>
-      <xvg:feMath in="falloff" operator="add" valueB="0.01" result="visibility"/>
+      <xvg:feMath in="length" expression="1 / a" result="front"/>
+      <xvg:feMath in="front" expression="0.84 * a + 0.01" result="visibility"/>
       <xvg:feMath in="dome" operator="multiply" in2="visibility" outputMode="image" result="ground"/>
-      <xvg:feMath in="front" operator="subtract" valueB="0.26" result="rimAngle"/>
-      <xvg:feMath in="rimAngle" operator="multiply" in2="rimAngle" result="rimSquare"/>
-      <xvg:feMath in="rimSquare" operator="multiply" valueB="{-1 div (0.003 + 0.032 * $blur * $blur)}" result="decay"/>
-      <xvg:feMath in="decay" operator="exp" result="rimLight"/>
-      <xvg:feMath in="rimLight" operator="multiply" valueB="0.10" result="bounce"/>
+      <xvg:feMath in="front" expression="0.1 * exp(-(a - 0.26)^2 / {0.003 + 0.032 * $blur * $blur})" result="bounce"/>
       <xvg:feMath in="ground" operator="add" in2="bounce" outputMode="image" result="ambient"/>
 
       <!-- The exposed tip catches more sky than the overlapping root. Reuse the pigment grain
         to break up the sheen even where Colour Burn has reduced the pigment to black. -->
 
-      <xvg:feMath in="height" operator="multiply" in2="sky" result="exposed"/>
-      <xvg:feMath in="mottle" operator="add" valueB="0.58" result="finish"/>
-      <xvg:feMath in="exposed" operator="multiply" in2="finish" result="sheen"/>
+      <xvg:feMath in="height" in2="sky" in3="mottle" expression="a * b * (c + 0.58)" result="sheen"/>
       <xvg:feMath in="sheen" operator="multiply" valueB="0.098 0.127 0.156" outputMode="image"
         alphaMode="opaque" result="blue"/>
       <xvg:feMath in="ambient" operator="add" in2="blue" outputMode="image" result="skyColour"/>

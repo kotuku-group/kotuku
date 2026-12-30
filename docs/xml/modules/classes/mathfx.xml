@@ -15,6 +15,7 @@
     <description>
 <p>MathFX evaluates mathematical operators pointwise across up to three operands (<code>Input</code>, <code>Mix</code>, and <code>Third</code>, with constant fallbacks <fl>ValueA</fl>, <fl>ValueB</fl>, and <fl>ValueC</fl>).  Operands may be scalar fields (<code>SCALAR_F32</code>), 2D vector fields (<code>VECTOR_F32</code>), or colour images (<code>RGBA8</code> or <code>RGBA_F32</code>).  <fl>OutputMode</fl> selects a scalar field (<code>SCALAR_F32</code>), a vector field (<code>VECTOR_F32</code>) or a colour image.</p>
 <p>Operand A is read from the ordinary <code>Input</code> binding, operand B from <code>Mix</code> and operand C from <fl>Third</fl>.  Setting a binding to <code>NONE</code> selects the matching constant, so a MathFX with <code>SourceType</code> of <code>NONE</code> acts as a generator. Unary operators read A only, and binary operators read A and B.  <code>POSITION</code> and <code>TIME</code> read no inputs and default to the filter region.  Bindings that the <fl>Operator</fl> does not read are ignored, including when they are unset or refer to a removed effect.</p>
+<p>Set <fl>Expression</fl> to combine operations in one formula, such as <code>smoothstep(0, 0.2, a) * (1 - v)^2</code>.  The formula runs independently for each output component and retains double precision until the result is stored.  Only referenced operands contribute to the filter graph.  Preserved alpha comes from A when used and is opaque otherwise.</p>
 <header>Operators</header>
 <p>All angles are in radians.  Arithmetic uses double precision.</p>
 <types type="Operator">
@@ -101,6 +102,28 @@ Preserved alpha is opaque.</type>
       <description>
 <p>Defaults to <code>ZERO</code>, substituting <code>0.0</code> for affected components.  Set to <code>ERROR</code> to fail drawing with <code>ERR::OutOfRange</code> on the first invalid domain or non-finite result within the primitive subregion.</p>
 <types lookup="MDP"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Expression</name>
+      <comment>A componentwise formula that takes precedence over <fl>Operator</fl>.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>STRING</type>
+      <description>
+<p>The case-sensitive names <code>a</code>, <code>b</code> and <code>c</code> read the three operands, including their constant fallbacks.  The names <code>u</code> and <code>v</code> give the normalised pixel centre as for <code>POSITION</code>.  The name <code>time</code> reads <class name="VectorScene" field="Time">VectorScene.Time</class> in seconds without scaling.  Constants include <code>pi</code>, <code>tau</code> and <code>e</code>.  Power (<code>^</code>) associates to the right and precedes unary negation.  Functions use GLSL argument order, including <code>step(edge, x)</code> and <code>smoothstep(low, high, x)</code>.</p>
+<p>Both branches of a conditional are evaluated.  With <fl>DomainPolicy</fl> set to <code>ERROR</code>, any non-finite intermediate fails the draw.  With <code>ZERO</code>, intermediate values remain in double precision and invalid results become zero at the output.  For instance, <code>select(0, 1/0, 5)</code> returns 5 under <code>ZERO</code> and fails under <code>ERROR</code>.</p>
+<p>Assigning an empty or blank string restores <fl>Operator</fl>.  Invalid assignments leave the previous formula in effect and set <fl>ExpressionError</fl>.  See the XVG Reference Manual for the language and complexity limits.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>ExpressionError</name>
+      <comment>The diagnostic from the last failed <fl>Expression</fl> assignment, including a one-based byte position.</comment>
+      <access read="G">Get</access>
+      <type>STRING</type>
+      <description>
+<p>A successful assignment clears this string.</p>
       </description>
     </field>
 

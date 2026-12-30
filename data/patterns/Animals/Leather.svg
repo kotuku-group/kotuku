@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
-<!-- Last optimised: 2026-12-27 -->
+<!-- Last optimised: 2026-12-30 -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="none">
@@ -119,9 +119,7 @@
 
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="{77 div $unit} {211 div $unit}" angle="32"
         seed="{$seed}" period="{77 * $sizeFactor} {211 * $sizeFactor}" blend="true" outputMode="height" result="pores"/>
-      <xvg:feMath in="pores" operator="subtract" valueB="0.5" result="centred"/>
-      <xvg:feMath in="centred" operator="abs" result="distance"/>
-      <xvg:feMath in="distance" operator="less" valueB="0.055" result="mask"/>
+      <xvg:feMath in="pores" expression="lt(abs(a - 0.5), 0.055)" result="mask"/>
 
       <!-- Noise supplies both the fine pigment and the background.
            Soft Light with a black foreground at 90% gives B - 0.9 B (1 - B). -->
@@ -129,13 +127,8 @@
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="{25 div $unit}" seed="{$seed}"
         period="{25 * $sizeFactor}" blend="true" numOctaves="10" persistence="0.96" normalise="true"
         amplitude="3.76" offset="-1.38" outputMode="height" result="fine"/>
-      <xvg:feMath in="none" valueA="0.35825" operator="lerp" valueB="0.50362" in3="fine" result="ground"/>
-      <xvg:feMath in="fine" operator="multiply" valueB="-0.02023" result="quadratic"/>
-      <xvg:feMath in="quadratic" operator="add" valueB="0.03296" result="linear"/>
-      <xvg:feMath in="linear" operator="multiply" in2="fine" result="variationTerm"/>
-      <xvg:feMath in="variationTerm" operator="add" valueB="0.20091" result="reduction"/>
-      <xvg:feMath in="mask" operator="multiply" in2="reduction" result="cut"/>
-      <xvg:feMath in="ground" operator="subtract" in2="cut" result="leatherGrain"/>
+      <xvg:feMath in="fine" in2="mask" result="leatherGrain"
+        expression="mix(0.35825, 0.50362, a) - b * ((0.03296 - 0.02023 * a) * a + 0.20091)"/>
 
       <!-- Sample the device pixel width once.  Pitch and its weights are constant across the tile, so keep
            those calculations on the same coarse grid. -->
@@ -146,13 +139,9 @@
       <xvg:feLookup in="step" antialias="false" scaleX="0" scaleY="0" offsetX="0.5" offsetY="0.5"
         x="0" y="0" width="512" height="512" resolutionScale="0.125" result="sample"/>
       <xvg:feMath in="sample" operator="length" resolutionScale="0.125" result="pixel"/>
-      <xvg:feMath in="pixel" operator="multiply" valueB="{512 * $sizeFactor}" resolutionScale="0.125" result="pitch"/>
-      <xvg:feMath in="pitch" operator="multiply" valueB="-0.116" resolutionScale="0.125" result="falloff"/>
-      <xvg:feMath in="falloff" operator="exp" resolutionScale="0.125" result="weight"/>
-      <xvg:feMath in="pitch" operator="multiply" valueB="0.0002" resolutionScale="0.125" result="factor"/>
-      <xvg:feMath in="factor" operator="add" valueB="0.0325" resolutionScale="0.125" result="rate"/>
-      <xvg:feMath in="rate" operator="multiply" in2="pitch" resolutionScale="0.125" result="attenuation"/>
-      <xvg:feMath in="attenuation" operator="add" valueB="0.351" resolutionScale="0.125" result="divisor"/>
+      <xvg:feMath in="pixel" expression="a * {512 * $sizeFactor}" resolutionScale="0.125" result="pitch"/>
+      <xvg:feMath in="pitch" expression="exp(-0.116 * a)" resolutionScale="0.125" result="weight"/>
+      <xvg:feMath in="pitch" expression="(0.0002 * a + 0.0325) * a + 0.351" resolutionScale="0.125" result="divisor"/>
 
       <!-- Fit the high pass residual with a narrow and a broad kernel. -->
 
@@ -160,10 +149,9 @@
         edgeMode="wrap" result="near"/>
       <feConvolveMatrix in="leatherGrain" order="5" divisor="88" edgeMode="wrap"
         kernelMatrix="1 2 4 2 1  2 8 5 8 2  4 5 0 5 4  2 8 5 8 2  1 2 4 2 1" result="far"/>
-      <xvg:feMath in="near" operator="lerp" in2="far" in3="weight" result="average"/>
-      <xvg:feMath in="leatherGrain" operator="subtract" in2="average" result="residual"/>
-      <xvg:feMath in="residual" operator="divide" in2="divisor" result="detail"/>
-      <xvg:feMath in="detail" operator="multiply" valueB="{$grainDepth}" result="smoothGrain"/>
+      <xvg:feMath in="near" in2="far" in3="weight" expression="mix(a, b, c)" result="average"/>
+      <xvg:feMath in="leatherGrain" in2="average" in3="divisor" result="smoothGrain"
+        expression="(a - b) / c * {$grainDepth}"/>
 
       <!-- Shallow valleys along the contours of stretched noise fade in and out across the hide. -->
 
@@ -175,14 +163,8 @@
           <xvg:feFractalNoise type="fractalNoise" seed="{$seed + 18}" baseFrequency="{1.6 div $unit}"
             period="{1.6 * $sizeFactor}" blend="true" numOctaves="3" persistence="0.5" normalise="true"
             outputMode="height" result="tension"/>,
-          <xvg:feMath in="tension" operator="smoothstep" valueB="0.44" valueC="0.62" result="strength"/>,
-          <xvg:feMath in="folds" operator="subtract" valueB="0.5" result="offset"/>,
-          <xvg:feMath in="offset" operator="abs" result="span"/>,
-          <xvg:feMath in="span" operator="multiply" valueB="-55" result="slope"/>,
-          <xvg:feMath in="slope" operator="exp" result="valleys"/>,
-          <xvg:feMath in="valleys" operator="multiply" in2="strength" result="creases"/>,
-          <xvg:feMath in="creases" operator="multiply" valueB="{0.24 * $creaseDepth}" result="depth"/>,
-          <xvg:feMath in="smoothGrain" operator="subtract" in2="depth" result="folded"/>
+          <xvg:feMath in="smoothGrain" in2="folds" in3="tension" result="folded"
+            expression="a - exp(-55 * abs(b - 0.5)) * smoothstep(0.44, 0.62, c) * {0.24 * $creaseDepth}"/>
         ) else ()
       </xvg:query>
 
@@ -198,12 +180,11 @@
             <xvg:particle in="single" weight="2"/>
             <xvg:particle in="cluster"/>
           </xvg:feScatter>,
-          <xvg:feMath in="marks" operator="multiply" valueB="0.07" result="grooves"/>,
-          <xvg:feMath in="{$grain}" operator="subtract" in2="grooves" result="scratched"/>
+          <xvg:feMath in="{$grain}" in2="marks" expression="a - b * 0.07" result="scratched"/>
         ) else ()
       </xvg:query>
 
-      <xvg:feMath in="{if ($hasScratches) then 'scratched' else $grain}" operator="add" valueB="0.5" result="height"/>
+      <xvg:feMath in="{if ($hasScratches) then 'scratched' else $grain}" expression="a + 0.5" result="height"/>
       <xvg:feEdge in="height" heightScale="{$unit * $relief}" method="scharr"
         edgeMode="repeat" outputMode="normal" result="normal"/>
 
@@ -213,7 +194,7 @@
             period="{0.29 * $sizeFactor}" blend="true" numOctaves="12" persistence="0.84" normalise="true"
             amplitude="{$mottleContrast}" offset="{0.5 - 0.5 * $mottleContrast + $mottleBias}"
             outputMode="height" result="clouds"/>,
-          <xvg:feMath in="clouds" operator="clamp" valueB="0" valueC="1" result="mottle"/>
+          <xvg:feMath in="clouds" expression="clamp(a, 0, 1)" result="mottle"/>
         ) else ()
       </xvg:query>
 
@@ -222,9 +203,9 @@
           <xvg:feFractalNoise type="fractalNoise" baseFrequency="{2 div $unit}" seed="{$seed + 6097}"
             period="{2 * $sizeFactor}" blend="true" numOctaves="11"
             persistence="0.87" normalise="true" amplitude="5.8" offset="-2.4" outputMode="height" result="patches"/>,
-          <xvg:feMath in="patches" operator="multiply" valueB="{$stains}" result="spots"/>,
-          <xvg:feMath in="none" valueA="{local:rgb($darkColour)}" operator="lerp" valueB="{local:rgb($stainColour)}"
-            in3="spots" outputMode="image" result="worn"/>
+          <xvg:feMath in="none" in3="patches"
+            valueA="{local:rgb($darkColour)}" valueB="{local:rgb($stainColour)}" outputMode="image" result="worn"
+            expression="mix(a, b, c * {$stains})"/>
         ) else ()
       </xvg:query>
 
@@ -237,9 +218,8 @@
         if ($hasScratches) then (
           <feGaussianBlur in="marks" stdDeviation="{0.024 * $scratchPitch}" edgeMode="wrap"
             xvg:outputMode="height" result="rim"/>,
-          <xvg:feMath in="marks" operator="subtract" in2="rim" result="profile"/>,
-          <xvg:feMath in="profile" operator="multiply" valueB="0.34" result="wear"/>,
-          <xvg:feMath in="hide" operator="add" in2="wear" outputMode="image" result="scuffed"/>
+          <xvg:feMath in="hide" in2="marks" in3="rim" outputMode="image" result="scuffed"
+            expression="a + (b - c) * 0.34"/>
         ) else ()
       </xvg:query>
 
@@ -258,23 +238,21 @@
 
       <xvg:query>
         if ($dyeAbsorption > 0) then (
-          <xvg:feMath in="none" valueA="0.5" operator="subtract" in2="height" result="recess"/>,
-          <xvg:feMath in="recess" operator="smoothstep" valueB="0" valueC="0.45" result="absorption"/>,
+          <xvg:feMath in="height" expression="smoothstep(0, 0.45, 0.5 - a)" result="absorption"/>,
           <feComposite in="black" in2="baseDye" operator="over" xvg:amountMask="absorption"
             xvg:amount="{$dyeAbsorption}" result="albedo"/>
         ) else ()
       </xvg:query>
 
-      <xvg:feMath in="none" valueA="{$reflectivity}" operator="multiply" result="finish"/>
+      <xvg:feMath expression="{$reflectivity}" result="finish"/>
       <xvg:query>
         if ($roughnessVariation > 0) then (
-          <xvg:feMath in="height" operator="multiply" valueB="{-$roughnessVariation}" result="polish"/>,
-          <xvg:feMath in="polish" operator="add" valueB="{$roughness + 0.5 * $roughnessVariation}" result="texture"/>,
-          <xvg:feMath in="texture" operator="clamp" valueB="0" valueC="1" result="blur"/>
+          <xvg:feMath in="height" result="blur"
+            expression="clamp({$roughness} + (0.5 - a) * {$roughnessVariation}, 0, 1)"/>
         ) else
-          <xvg:feMath in="none" valueA="{$roughness}" operator="multiply" result="blur"/>
+          <xvg:feMath expression="{$roughness}" result="blur"/>
       </xvg:query>
-      <xvg:feMath in="none" valueA="0" operator="multiply" result="zero"/>
+      <xvg:feMath expression="0" result="zero"/>
 
       <feImage href="{$scene}" width="512" height="256" preserveAspectRatio="none"
         xvg:outputMode="hdr" result="panorama"/>

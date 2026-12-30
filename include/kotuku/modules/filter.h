@@ -5820,6 +5820,22 @@ class objMathFX : public objFilterEffect {
       return ERR::Okay;
    }
 
+   inline ERR getExpression(std::string_view &Value) noexcept {
+      auto field = &this->Class->Dictionary[28];
+      SetObjectContext(this, field, AC::NIL);
+      auto error = field->GetValue(this, &Value);
+      RestoreObjectContext();
+      return error;
+   }
+
+   inline ERR getExpressionError(std::string_view &Value) noexcept {
+      auto field = &this->Class->Dictionary[31];
+      SetObjectContext(this, field, AC::NIL);
+      auto error = field->GetValue(this, &Value);
+      RestoreObjectContext();
+      return error;
+   }
+
    inline ERR getThird(objFilterEffect * &Value) noexcept {
       auto field = &this->Class->Dictionary[20];
       return field->GetValue(this, &Value);
@@ -5859,12 +5875,12 @@ class objMathFX : public objFilterEffect {
    }
 
    inline ERR setOutputMode(const FOM Value) noexcept {
-      auto field = &this->Class->Dictionary[28];
+      auto field = &this->Class->Dictionary[29];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setChannel(const MCH Value) noexcept {
-      auto field = &this->Class->Dictionary[29];
+      auto field = &this->Class->Dictionary[30];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
@@ -5876,6 +5892,11 @@ class objMathFX : public objFilterEffect {
    inline ERR setDomainPolicy(const MDP Value) noexcept {
       auto field = &this->Class->Dictionary[24];
       return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setExpression(const std::string_view &Value) noexcept {
+      auto field = &this->Class->Dictionary[28];
+      return field->WriteValue(this, field, 0x00804308, &Value);
    }
 
    inline ERR setThird(objFilterEffect * Value) noexcept {

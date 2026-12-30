@@ -169,15 +169,17 @@ static ERR visit_filter_inputs(const filter_step &Step, Visit AddInput)
 
       case filter_inputs::DUAL:
       case filter_inputs::SINGLE:
-         if (auto error = AddInput(effect->SourceType, effect->Input, filter_input_role::INPUT, 0,
-             { .Kind = operation.Primary, .ContributesRegion = operation.InputRegion,
-               .Optional = operation.PrimaryOptional, .NativeOnly = operation.PrimaryNativeOnly,
-               .NativeGrid = operation.PrimaryNativeGrid });
-             error != ERR::Okay) {
-            return error;
+         if (operation.ActivePrimary) {
+            if (auto error = AddInput(effect->SourceType, effect->Input, filter_input_role::INPUT, 0,
+                { .Kind = operation.Primary, .ContributesRegion = operation.InputRegion,
+                  .Optional = operation.PrimaryOptional, .NativeOnly = operation.PrimaryNativeOnly,
+                  .NativeGrid = operation.PrimaryNativeGrid });
+                error != ERR::Okay) {
+               return error;
+            }
          }
 
-         if (operation.Inputs IS filter_inputs::DUAL) {
+         if ((operation.Inputs IS filter_inputs::DUAL) and operation.ActiveSecondary) {
             if (auto error = AddInput(effect->MixType, effect->Mix, filter_input_role::MIX, 0,
                 { .Kind = operation.Secondary, .Optional = operation.SecondaryOptional }); error != ERR::Okay) {
                return error;
@@ -603,8 +605,8 @@ ERR prepare_filter_plan(extVectorFilter *Filter, filter_plan &Plan, filter_outpu
       size_t count = 0;
       switch (operation.Inputs) {
          case filter_inputs::GENERATOR: break;
-         case filter_inputs::SINGLE: count = 1; break;
-         case filter_inputs::DUAL: count = 2; break;
+         case filter_inputs::SINGLE: count = operation.ActivePrimary; break;
+         case filter_inputs::DUAL: count = operation.ActivePrimary + operation.ActiveSecondary; break;
          case filter_inputs::MERGE: count = mergefx_layer_count(effect); break;
          case filter_inputs::SCATTER: count = scatterfx_particle_count(effect); break;
       }

@@ -1628,5 +1628,6 @@ static ERR query_filter_dependencies(extVectorFilter *Self, filter_dependencies 
 //********************************************************************************************************************
 
 const filter_interface glFilterInterface = {
-   render_filter, finish_filter_composition, filter_has_hdr_output, measure_filter_chain, query_filter_dependencies
+   render_filter, finish_filter_composition, filter_has_hdr_output, measure_filter_chain, query_filter_dependencies,
+   [](const extFilterEffect *Effect) { return describe_filter_operation(Effect).TimeKey != nullptr; }
 };

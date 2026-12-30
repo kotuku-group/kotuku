@@ -5280,6 +5280,80 @@ global function mathRoundTrip(Effects:str, Label:str):str
    return xml
 end
 
+-- The moulded WindowFrame profile samples the same distance ramp with sixteen operators and one expression.
+
+@Test global function MathExpressionWindowFrame()
+   local ramp = [[<xvg:feMath operator="position" outputMode="vector" result="pos"/>
+      <xvg:feMath in="pos" operator="vecX" result="d"/>]]
+   local chain = [[
+      <xvg:feMath in="d" operator="smoothstep" valueB="0" valueC="0.12" result="s1"/>
+      <xvg:feMath in="s1" operator="multiply" valueB="0.22" result="s2"/>
+      <xvg:feMath in="d" operator="subtract" valueB="0.16" result="s3"/>
+      <xvg:feMath in="s3" operator="divide" valueB="0.36" result="s4"/>
+      <xvg:feMath in="s4" operator="clamp" valueB="0" valueC="1" result="s5"/>
+      <xvg:feMath in="s5" operator="multiply" in2="s5" result="s6"/>
+      <xvg:feMath in="s6" operator="multiply" valueB="0.4" result="s7"/>
+      <xvg:feMath in="none" valueA="1" operator="subtract" in2="d" result="s8"/>
+      <xvg:feMath in="s8" operator="divide" valueB="0.46" result="s9"/>
+      <xvg:feMath in="s9" operator="clamp" valueB="0" valueC="1" result="s10"/>
+      <xvg:feMath in="s10" operator="multiply" in2="s10" result="s11"/>
+      <xvg:feMath in="none" valueA="1" operator="subtract" in2="s11" result="s12"/>
+      <xvg:feMath in="s12" operator="sqrt" result="s13"/>
+      <xvg:feMath in="s13" operator="multiply" valueB="0.38" result="s14"/>
+      <xvg:feMath in="s2" operator="add" in2="s7" result="s15"/>
+      <xvg:feMath in="s15" operator="add" in2="s14" result="shape"/>]]
+   local formula = [[<xvg:feMath in="d" result="shape" expression="
+      0.22 * smoothstep(0, 0.12, a)
+      + 0.4 * clamp((a - 0.16) / 0.36, 0, 1)^2
+      + 0.38 * sqrt(1 - clamp((1 - a) / 0.46, 0, 1)^2)"/>]]
+   local output = '<xvg:feMath in="shape" valueB="0" outputMode="image"/>'
+   local reference <close> = mathDocument(ramp .. chain .. output)
+   local actual <close> = mathDocument(ramp .. formula .. output)
+   local diff = imageDifference(draw(reference, 64), draw(actual, 64))
+   assert(diff <= 1 and mathPixel(actual, 1, 32).red < 20 and mathPixel(actual, 63, 32).red > 250,
+      f'WindowFrame profile must agree within one byte, got {diff}')
+
+   local function samples(Profile:str!):array<float>
+      local svg <close> = mathDocument(ramp .. Profile)
+      local _, filter = check svg.scene.mtFindDef('f')
+      local data = array<float, 4096>
+      check filter.mtEvaluate(64, 64, nil, data)
+      return data
+   end
+
+   local expected = samples(chain)
+   for i, value in samples(formula) do
+      assert(math.abs(value - expected[i]) <= 2e-7, f'Profile sample {i} expected {expected[i]}, got {value}')
+   end
+end
+
+@Test global function MathExpressionInputsAndXML()
+   local effects = [[<xvg:feMath in="none" valueA="0.25" valueB="0" result="quarter"/>
+      <xvg:feMath in="SourceGraphic" in2="quarter" valueA="7" valueB="0.75" valueC="9"
+         expression="b &lt; 1 &amp;&amp; b ? b * 2 : 0" outputMode="image"/>]]
+   local xml = mathRoundTrip(effects, 'Expression with escaped operators')
+   assert('expression="b &lt; 1 &amp;&amp; b ? b * 2 : 0"' in xml and 'valueB="0.75"' in xml, xml)
+   assert(not ('operator=' in xml or 'valueA="7"' in xml or 'valueC=' in xml or 'SourceGraphic' in xml), xml)
+   local svg <close> = mathDocument(effects)
+   local p = mathPixel(svg)
+   assert(p.red is 128 and p.alpha is 255, 'An expression reading only B must produce opaque grey')
+   local _, filter = check svg.scene.mtFindDef('f')
+   local fx = obj.find(filter.children('MathFX')[1])
+   assert('expression=' in fx.xmlDef and not ('operator=' in fx.xmlDef), fx.xmlDef)
+end
+
+@Test global function MathExpressionTemplate()
+   local svg <close> = obj.new('svg', { statement=[[<svg xmlns="http://www.w3.org/2000/svg"
+      xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="64" height="64">
+      <xvg:let name="gain" expr="0.5"/><xvg:let name="offset" expr="0.25"/>
+      <filter id="f" color-interpolation-filters="sRGB">
+         <xvg:feMath in="none" valueA="0.5" expression="a * {$gain} + {$offset}" outputMode="image"/>
+      </filter><rect width="64" height="64" filter="url(#f)"/></svg>]] })
+   local _, filter = check svg.scene.mtFindDef('f')
+   assert('expression="a * 0.5 + 0.25"' in filter.effectXML, filter.effectXML)
+   assert(mathPixel(svg).red is 128, 'Expand XVG attributes before compiling per-pixel arithmetic')
+end
+
 @Test global function MathParsesOperandsAndConstants()
    local cases = {
       { '<xvg:feMath in="none" valueA="0.25, 0.5 0.75 1" valueB="0.25" xvg:outputMode="image"/>',

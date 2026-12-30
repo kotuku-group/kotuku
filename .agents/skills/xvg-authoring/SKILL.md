@@ -393,6 +393,25 @@ Pass `--log-xapi` (log level 6) to `origo` to inspect per-step timings (`Filter 
 how `xvg:feMath` primitives fused (`fused N steps, M live-outs`), and per-filter memory totals (`Filter storage:`).
 Profile on a Release build when tuning performance; Debug builds exaggerate per-pixel scalar overhead.
 
+### MathFX expressions
+
+Use a single `<xvg:feMath in="field" expression="smoothstep(0, 0.2, a) * (1 - v)^2"/>` for componentwise arithmetic.
+Omit `operator`.  Only referenced inputs are read.  The names `a`, `b`, `c` use `in`, `in2`, `in3` or, for `none`, the
+animatable constants `valueA`, `valueB`, `valueC`.  Preserved alpha is opaque without `a`.  Use `u`, `v` for normalised
+pixel centres and `time` for scene seconds.  XVG templates expand first, e.g. `expression="a * {$gain}"`.
+
+Names are case-sensitive.  Use `pi`, `tau`, `e`, floored `%` and right-associative power `^` (`-a^2` means `-(a^2)`).
+Arithmetic precedes comparisons, then `and`, `or` and `cond ? t : f`.  Escape `<` and `&&` as `&lt;` and `&amp;&amp;`,
+or use `lt(a,b) and ne(c,0)`.  All branches run.  Under `domainPolicy="error"`, select a safe divisor before dividing.
+
+| Use | Functions |
+|:-|:-|
+| Shaping | `step(edge,x)`, `smoothstep(edge0,edge1,x)`, `mix(a,b,t)`, `lerp(a,b,t)`, `clamp(x,lo,hi)` |
+| Rounding and bounds | `abs(x)`, `sign(x)`, `floor(x)`, `ceil(x)`, `round(x)`, `trunc(x)`, `fract(x)`, `mod(x,y)`, `min(x,y,...)`, `max(x,y,...)` |
+| Powers | `pow(x,y)`, `sqrt(x)`, `inversesqrt(x)`, `hypot(x,y)`, `exp(x)`, `log(x)`, `exp2(x)`, `log2(x)` |
+| Angles | `sin(x)`, `cos(x)`, `tan(x)`, `asin(x)`, `acos(x)`, `atan(x)`, `atan(y,x)`, `atan2(y,x)`, `radians(d)`, `degrees(r)` |
+| Conditions | `lt(x,y)`, `le(x,y)`, `gt(x,y)`, `ge(x,y)`, `eq(x,y)`, `ne(x,y)`, `not(x)`, `select(cond,t,f)` |
+
 ### `xvg:feMath` fusion and numeric pipelines
 
 Consecutive `xvg:feMath` steps with the same subregion, `resolutionScale` and colour space can fuse into a single

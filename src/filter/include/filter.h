@@ -180,6 +180,8 @@ struct filter_operation {
    bool InputFormat = false;          // Inherit the Input format, subject to any non-IMAGE Primary contract
    bool InputRegion = true;           // The Input binding contributes to the default primitive subregion
    filter_input_kind Secondary = filter_input_kind::IMAGE; // Contract kind of the Mix binding of DUAL effects
+   bool ActivePrimary = true;        // The operation reads Input
+   bool ActiveSecondary = true;      // The operation reads Mix
    bool PrimaryOptional = false;      // Allow SourceType == VSF::NONE on Input
    bool PrimaryNativeOnly = false;    // A numerical Input requires a native producer rather than RGBA8 map channels
    bool PrimaryNativeGrid = false;    // Input is read at its producer's own pixel density (see NativeGrid)
@@ -450,7 +452,7 @@ struct math_cluster_step {
 constexpr size_t MAX_MATH_CLUSTER = 192;
 
 bool can_fuse_math(const filter_render_context &, const filter_step &, bool &);
-ERR draw_math_cluster(filter_render_context &, std::span<filter_step>, std::span<const math_cluster_step>);
+ERR draw_math_cluster(filter_render_context &, std::span<const filter_step>, std::span<const math_cluster_step>);
 
 //********************************************************************************************************************
 // A lazily populated standard source (SourceGraphic, SourceAlpha, BackgroundImage or BackgroundAlpha), shared by its

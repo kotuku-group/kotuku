@@ -3561,6 +3561,7 @@ ERR svgState::parse_fe_math(objVectorFilter *Filter, XTag &Tag, bool &Dynamic) n
    };
 
    std::string result_name;
+   bool has_operator = false, has_expression = false;
    for (int a=1; a < std::ssize(Tag.Attribs); a++) {
       auto &val = Tag.Attribs[a].Value;
       if (val.empty()) continue;
@@ -3579,7 +3580,18 @@ ERR svgState::parse_fe_math(objVectorFilter *Filter, XTag &Tag, bool &Dynamic) n
             valid = set_operand(val, &objMathFX::setThirdType, &objMathFX::setThird);
             break;
 
+         case SVF_expression:
+            has_expression = true;
+            if (fx->setExpression(val) != ERR::Okay) {
+               std::string_view message;
+               fx->getExpressionError(message);
+               log.warning("Invalid expression on %s at line %d: %.*s", Tag.name(), Tag.LineNo,
+                  int(message.size()), message.data());
+            }
+            break;
+
          case SVF_operator:
+            has_operator = true;
             if (const auto op = read_math_operator(val)) fx->setOperator(*op);
             else valid = false;
             break;
@@ -3635,10 +3647,14 @@ ERR svgState::parse_fe_math(objVectorFilter *Filter, XTag &Tag, bool &Dynamic) n
       if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
    }
 
+   if (has_operator and has_expression) {
+      log.warning("Both operator and expression on %s at line %d. A valid expression takes precedence.",
+         Tag.name(), Tag.LineNo);
+   }
+
    apply_primitive_attributes(Self, fx, Tag);
    if (!fx->init()) {
-      MTH op;
-      if ((fx->getOperator(op) IS ERR::Okay) and (op IS MTH::TIME)) Dynamic = true;
+      if (svg_effect_uses_time(Filter, fx)) Dynamic = true;
       scan_effect_animations(Tag, fx);
       if (not result_name.empty()) parse_result(Self, fx, result_name);
       return ERR::Okay;

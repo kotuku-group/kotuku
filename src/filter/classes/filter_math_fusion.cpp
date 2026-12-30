@@ -16,7 +16,7 @@ This file is included by filter_math.cpp so both draw paths share the operand co
 bool can_fuse_math(const filter_render_context &Render, const filter_step &Step, bool &Strict)
 {
    const auto effect = (const extMathFX *)Step.Effect;
-   const auto kind = math_operator_kind(effect->Operator);
+   const auto kind = effect->ExprProgram ? math_kind::COMPONENTWISE : math_operator_kind(effect->Operator);
 
    if ((effect->OutputMode IS FOM::SCALAR) and ((kind IS math_kind::PACK) or (kind IS math_kind::NORMALISE) or
        (kind IS math_kind::POSITION))) return false;
@@ -58,7 +58,7 @@ struct external_load {
 struct cluster {
    program Code;
    std::vector<external_load> Loads;
-   std::vector<filter_step *> Targets;
+   std::vector<const filter_step *> Targets;
 
    math_encoder Encode = nullptr;
    channels Offset = {};
@@ -67,14 +67,14 @@ struct cluster {
    // Reuse a load for scalar broadcasts and vector projections.  For an image, distinguish a single channel
    // from the four colour components required by an image operation.
 
-   ERR external(filter_step &Step, const filter_input &Binding, math_read Read, bool Preserve, lanes &Values,
+   ERR external(const filter_step &Step, const filter_input &Binding, math_read Read, bool Preserve, lanes &Values,
       operand &Alpha)
    {
       auto effect = (extMathFX *)Step.Effect;
       auto &render = *effect->Filter->Render;
 
-      render.ActiveStep = &Step;
-      auto restore = kt::Defer([&]() { render.ActiveStep = nullptr; });
+      const auto previous = std::exchange(render.ActiveStep, &Step);
+      auto restore = kt::Defer([&]() { render.ActiveStep = previous; });
 
       filter_surface_view view;
       if (auto error = read_filter_input(effect, Binding, view); error != ERR::Okay) return error;
@@ -139,13 +139,20 @@ struct cluster {
    // Compile steps in producer order so each input can refer to its producer's result registers.
 
    template<class Ops>
-   ERR compile(filter_render_context &Render, std::span<filter_step> Steps,
+   ERR compile(filter_render_context &Render, std::span<const filter_step> Steps,
       std::span<const math_cluster_step> State)
    {
       const bool hdr = Steps.front().Format IS filter_surface_format::RGBA_F32;
       Linear = hdr or (effect_colour_space(Steps.front().Effect) IS VCS::LINEAR_RGB);
-      Loads.reserve(MAX_REGS); // Input.View points into this array.
-      Code.Ops.reserve(Steps.size() * 2);
+      Loads.reserve(std::min<size_t>(MAX_REGS, Steps.size() * 3)); // Input.View points into this array.
+      size_t reserve_ops = Steps.size() * 2;
+      for (const auto &step : Steps) {
+         if (const auto expr = ((const extMathFX *)step.Effect)->ExprProgram.get()) {
+            reserve_ops += expr->Nodes.size();
+         }
+      }
+      Code.Ops.reserve(reserve_ops);
+      Code.Last.reserve(reserve_ops + 8);
       std::vector<lanes> results(Steps.size());
 
       for (size_t i = 0; i < Steps.size(); i++) {
@@ -153,10 +160,13 @@ struct cluster {
 
          auto &step = Steps[i];
          auto effect = (extMathFX *)step.Effect;
+         const auto expr = effect->ExprProgram;
          const auto eval = make_math_evaluator(effect, step, Render);
          const auto op = eval.Operator;
          const bool numeric = is_numeric_format(step.Format);
          const bool strict = State[i].Strict;
+         // Skip per-op narrowing when STORE_SCALAR/STORE_VECTOR will narrow and validate directly.
+         const bool round_step = numeric and ((State[i].Internal != 0) or (not State[i].Output));
 
          const bool pair = (eval.Kind IS math_kind::PACK) or (eval.Kind IS math_kind::POSITION) or
             (eval.Kind IS math_kind::NORMALISE);
@@ -172,8 +182,12 @@ struct cluster {
          bool internal[3] = {};
          operand alpha { -1, 1 };
 
-         for (int j = 0; j < eval.Arity; j++) {
-            const auto &binding = step.Inputs[j];
+         const bool active[] = { step.Operation.ActivePrimary, step.Operation.ActiveSecondary,
+            expr ? expr->UsesC : eval.Arity >= 3 };
+         size_t slot = 0;
+         for (int j = 0; j < 3; j++) {
+            if (not active[j]) continue;
+            const auto &binding = step.Inputs[slot++];
             auto producer = binding.Producer;
             auto &value = inputs[j];
 
@@ -215,10 +229,38 @@ struct cluster {
          auto &out = results[i];
 
          auto emit = [&](MTH Operator, lanes Args, operand *Second = nullptr) {
-            return Code.eval<Ops>(Operator, Args, numeric, strict, Second);
+            return Code.eval<Ops>(Operator, Args, round_step, round_step and strict, Second);
          };
 
-         if (eval.Kind IS math_kind::COMPONENTWISE) {
+         auto position = [&](const std::array<double, 3> &P) {
+            Code.PartialCells = eval.PartialCells;
+            lanes args = { operand{}, { -1, P[0] }, { -1, P[1] }, { -1, P[2] } };
+            return Code.eval<Ops>(MTH::POSITION, args, round_step and (not expr),
+               round_step and (not expr) and strict);
+         };
+
+         if (expr) {
+            const auto u = expr->UsesU ? position(eval.PositionX) : operand{};
+            const auto v = expr->UsesV ? position(eval.PositionY) : operand{};
+            const double time = expr->UsesTime ? Render.scene_time() : 0;
+
+            // A broadcast input aliases lane zero.  Compare immediate bits to distinguish signed zero.
+            int count = 1;
+            for (const auto &input : inputs) {
+               for (int j = 1; j < eval.Lanes; ++j) {
+                  if ((input[j].ID != input[0].ID) or
+                      (std::bit_cast<uint64_t>(input[j].Value) != std::bit_cast<uint64_t>(input[0].Value))) {
+                     count = eval.Lanes;
+                  }
+               }
+            }
+            for (int j = 0; j < count; ++j) {
+               out[j] = math_expr::emit_expression_lane<Ops>(*expr, Code, a[j], b[j], c[j], u, v, time,
+                  round_step, strict);
+            }
+            if (count IS 1) std::fill_n(out.begin(), eval.Lanes, out[0]);
+         }
+         else if (eval.Kind IS math_kind::COMPONENTWISE) {
             for (int j = 0; j < eval.Lanes; j++) {
                out[j] = emit(op, { a[j], b[j], c[j] });
             }
@@ -227,11 +269,6 @@ struct cluster {
             for (int j = 0; j < eval.Lanes; j++) out[j] = emit(op, { operand { -1, eval.Time[j] } });
          }
          else if (op IS MTH::POSITION) {
-            Code.PartialCells = eval.PartialCells;
-            auto position = [&](const std::array<double, 3> &P) {
-               return emit(op, { operand{}, { -1, P[0] }, { -1, P[1] }, { -1, P[2] } });
-            };
-
             out[0] = position(eval.PositionX);
             out[1] = position(eval.PositionY);
          }
@@ -260,7 +297,8 @@ struct cluster {
          }
          else if (not State[i].Output) continue;
          else if (numeric) {
-            Code.store((eval.Mode IS FOM::VECTOR) ? opcode::STORE_VECTOR : opcode::STORE_SCALAR, out, target);
+            Code.store((eval.Mode IS FOM::VECTOR) ? opcode::STORE_VECTOR : opcode::STORE_SCALAR, out, target,
+               strict and (not round_step));
          }
          else {
             if (strict) encoder<Ops, true>(effect, mode);
@@ -278,8 +316,8 @@ struct cluster {
    // origin and valid span of every external input.  No storage is allocated in the strip loop.
 
    template<class Ops, bool Strict>
-   bool draw(const filter_render_context &Render, const TClipRectangle<int> &Keep) const {
-      for (auto step : Targets) clear_filter_margins(*step, Keep);
+   bool draw(const filter_render_context &Render, const TClipRectangle<int> &Keep,
+      const TClipRectangle<double> *Sub = nullptr) const {
       if (not Keep.valid()) return true;
 
       const auto &clip = Render.VectorClip;
@@ -307,14 +345,26 @@ struct cluster {
          for (int y = Start; y < End; y++) {
             if (Strict and failed.load(std::memory_order_relaxed)) return;
 
+            int left = Keep.left, right = Keep.right;
+            if (Sub) {
+               const auto &inv = Render.Inverse;
+               const double sy = double(y) + 0.5;
+               intersect_filter_axis(inv.sx, inv.shx * sy, inv.tx, Sub->left, Sub->right, left, right);
+               intersect_filter_axis(inv.shy, inv.sy * sy, inv.ty, Sub->top, Sub->bottom, left, right);
+               if (left >= right) continue;
+            }
+
             for (size_t i = 0; i < Loads.size(); i++) rows[i].begin_row(Loads[i].Input, y, false);
             for (size_t i = 0; i < Targets.size(); i++) {
                auto step = Targets[i];
-               targets[i] = step->Surface->Data.get() + std::ptrdiff_t(y) * step->Result.Stride;
+               if (auto bitmap = step->Effect->Target) {
+                  targets[i] = bitmap->Data + std::ptrdiff_t(y) * bitmap->LineWidth;
+               }
+               else targets[i] = step->Surface->Data.get() + std::ptrdiff_t(y) * step->Result.Stride;
             }
 
-            for (int x = Keep.left; x < Keep.right; x += STRIP_WIDTH) {
-               const int n = std::min(STRIP_WIDTH, Keep.right - x);
+            for (int x = left; x < right; x += STRIP_WIDTH) {
+               const int n = std::min(STRIP_WIDTH, right - x);
                for (size_t i = 0; i < Loads.size(); i++) {
                   const auto &load = Loads[i];
                   rows[i].load_into<Ops, false>(load.Input, load.Read, x, n, opacity[i], data[i]);
@@ -349,7 +399,7 @@ struct cluster {
 //********************************************************************************************************************
 // Choose the instruction set before compiling.  Count draws only after the run fits the register file.
 
-ERR draw_math_cluster(filter_render_context &Render, std::span<filter_step> Steps,
+ERR draw_math_cluster(filter_render_context &Render, std::span<const filter_step> Steps,
    std::span<const math_cluster_step> State)
 {
    auto dispatch = [&]<class Ops>() {
@@ -357,16 +407,37 @@ ERR draw_math_cluster(filter_render_context &Render, std::span<filter_step> Step
       if (auto error = cluster.compile<Ops>(Render, Steps, State); error != ERR::Okay) return error;
 
       #ifdef UNIT_TESTS
-         math_fusion::glFusedSteps += Steps.size();
-         for (size_t i = 0; i < Steps.size(); i++) {
-            if (State[i].Evaluate) Steps[i].Effect->TestDrawCount++;
+         if (Steps.size() > 1) {
+            math_fusion::glFusedSteps += Steps.size();
+            for (size_t i = 0; i < Steps.size(); i++) {
+               if (State[i].Evaluate) Steps[i].Effect->TestDrawCount++;
+            }
          }
       #endif
 
-      const auto coverage = filter_coverage_region(Render, Steps.front().Subregion);
-      const auto keep = intersect_subregion_box(Render.Inverse, coverage, Render.scratch_clip());
-      const bool ok = cluster.Code.Strict ? cluster.draw<Ops, true>(Render, keep) :
-         cluster.draw<Ops, false>(Render, keep);
+      const auto &first = Steps.front();
+      const auto coverage = filter_coverage_region(Render, first.Subregion);
+      const TClipRectangle<double> *sub = nullptr;
+      auto keep = Render.scratch_clip();
+      if (Steps.size() IS 1) {
+         if (auto bitmap = first.Effect->Target) {
+            const auto &clip = bitmap->Clip;
+            keep = { clip.Left, clip.Top, clip.Right, clip.Bottom };
+         }
+         else keep = first.Result.Valid;
+      }
+      if ((Steps.size() > 1) or (not math_full_region(Render, first, keep))) {
+         if ((Render.Inverse.shx != 0) or (Render.Inverse.shy != 0)) sub = &coverage;
+         else keep = intersect_subregion_box(Render.Inverse, coverage, keep);
+      }
+
+      // Standalone expressions are clipped by execute_filter_step() after Draw.
+      if (Steps.size() > 1) {
+         for (auto step : cluster.Targets) clear_filter_margins(*step, keep);
+      }
+
+      const bool ok = cluster.Code.Strict ? cluster.draw<Ops, true>(Render, keep, sub) :
+         cluster.draw<Ops, false>(Render, keep, sub);
       return ok ? ERR::Okay : ERR::OutOfRange;
    };
 
@@ -378,4 +449,16 @@ ERR draw_math_cluster(filter_render_context &Render, std::span<filter_step> Step
 #else
    return dispatch.operator()<math_kernels::scalar>();
 #endif
+}
+
+//********************************************************************************************************************
+// A standalone expression is a one-step program.  Its caller already owns the surface and the active step.
+
+static ERR draw_math_expression(filter_render_context &Render, const filter_step &Step)
+{
+   if ((Step.Format IS filter_surface_format::RGBA8) and
+       ((not Step.Effect->Target) or (Step.Effect->Target->BytesPerPixel != 4))) return ERR::InvalidState;
+   const math_cluster_step state = { .Output = true, .Evaluate = true,
+      .Strict = ((const extMathFX *)Step.Effect)->DomainPolicy IS MDP::ERROR };
+   return draw_math_cluster(Render, { &Step, 1 }, { &state, 1 });
 }

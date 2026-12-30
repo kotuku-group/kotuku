@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
-<!-- Last optimised: 2026-12-27 -->
+<!-- Last optimised: 2026-12-30 -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="none">
@@ -82,16 +82,16 @@
       x="0" y="0" width="512" height="512" color-interpolation-filters="sRGB">
       <xvg:maps diffuse="albedo" bump="height" bumpScale="{$depth}" normal="normal" reflectivity="zero"
         metallic="zero" roughness="matte"/>
-      <xvg:feMath in="none" valueA="0.85" operator="add" valueB="0" result="matte"/>
-      <xvg:feMath in="none" valueA="0" operator="multiply" result="zero"/>
+      <xvg:feMath expression="0.85" result="matte"/>
+      <xvg:feMath expression="0" result="zero"/>
 
       <!-- Invert the squared distance to raise the cell centres. -->
       <xvg:feCellular mode="f1" cellSize="{$cellWidth} {$cellHeight}" period="{$cols} {$rows}" seed="{$seed + 2712}"
         smoothness="0.012" numOctaves="{$layers}" persistence="{$rough}" outputMode="height" result="across"/>
       <xvg:feCellular mode="f1" cellSize="{$cellHeight} {$cellWidth}" period="{$rows} {$cols}" seed="{$seed + 1989}"
         smoothness="0.012" numOctaves="{$layers}" persistence="{$rough}" outputMode="height" result="along"/>
-      <xvg:feMath in="across" operator="multiply" in2="across" result="across2"/>
-      <xvg:feMath in="along" operator="multiply" in2="along" result="along2"/>
+      <xvg:feMath in="across" expression="a^2" result="across2"/>
+      <xvg:feMath in="along" expression="a^2" result="along2"/>
       <xvg:feGrade in="across2" outputBlack="{$peak}" outputWhite="{$peak - 0.28 - 0.33 * $rough}" result="cell"/>
       <xvg:feGrade in="along2" outputBlack="{$peak}" outputWhite="{$peak - 0.28 - 0.33 * $rough}" result="crossCell"/>
 
@@ -112,7 +112,7 @@
         <xvg:param target="xOffset" in="crossX" min="{-$shift}" max="{$shift}"/>
         <xvg:param target="yOffset" in="crossY" min="{-$shift}" max="{$shift}"/>
       </xvg:feTransform>
-      <xvg:feMath in="warp" operator="lerp" in2="crossWarp" valueC="0.5" result="raw"/>
+      <xvg:feMath in="warp" in2="crossWarp" expression="mix(a, b, 0.5)" result="raw"/>
 
       <!-- The depth noise varies the local contrast of the crease residual. -->
       <xvg:feFractalNoise type="fractalNoise" seed="{$seed}" baseFrequency="{$frequency}"
@@ -123,7 +123,7 @@
         outputMode="height" result="mod"/>
       <feGaussianBlur in="raw" stdDeviation="{$unit * (0.00052 + 0.088 * $radius)}" edgeMode="wrap"
         xvg:outputMode="height" result="smooth"/>
-      <xvg:feMath in="raw" operator="subtract" in2="smooth" result="residual"/>
+      <xvg:feMath in="raw" in2="smooth" expression="a - b" result="residual"/>
 
       <!-- Recover fine ridges softened by bilinear displacement. -->
       <feConvolveMatrix in="residual" order="3" kernelMatrix="0 -0.14 0 -0.14 1.56 -0.14 0 -0.14 0"
@@ -134,16 +134,11 @@
         period="{169 * $sizeFactor}" numOctaves="4" persistence="0.4" normalise="true"
         amplitude="1.11" offset="-0.055" outputMode="height" result="poreNoise"/>
       <xvg:feGrade in="poreNoise" outputBlack="-0.05" outputWhite="0.05" result="grain"/>
-      <xvg:feMath in="mod" operator="min" valueB="0.95" result="limited"/>
-      <xvg:feMath in="none" valueA="1" operator="subtract" in2="limited" result="inverse"/>
-      <xvg:feMath in="sharp" operator="divide" in2="inverse" result="varying"/>
-      <xvg:feMath in="varying" operator="multiply" valueB="0.527" result="creases"/>
-      <xvg:feMath in="creases" operator="add" valueB="0.5" result="hp"/>
-      <xvg:feMath in="creases" operator="abs" result="magnitude"/>
-      <xvg:feMath in="none" valueA="0.5" operator="subtract" in2="magnitude" result="range"/>
-      <xvg:feMath in="range" operator="multiply" in2="grain" result="pores"/>
-      <xvg:feMath in="hp" operator="add" in2="pores" result="surface"/>
-      <xvg:feMath in="surface" operator="clamp" valueB="0" valueC="1" result="height"/>
+      <xvg:feMath in="mod" expression="1 - min(a, 0.95)" result="inverse"/>
+      <xvg:feMath in="sharp" in2="inverse" expression="a / b * 0.527" result="creases"/>
+      <xvg:feMath in="creases" expression="0.5 + a" result="raised"/>
+      <xvg:feMath in="raised" in2="creases" in3="grain" result="height"
+        expression="clamp(a + (0.5 - abs(b)) * c, 0, 1)"/>
       <xvg:feEdge in="height" method="central" heightScale="{$depth}" edgeMode="wrap"
         outputMode="normal" result="normal"/>
 
@@ -178,17 +173,16 @@
             octaveProfile="CircularArc(sector=0.54,start=0.13,end=0.6)"
             outputMode="height" result="joints"/>,
           <xvg:feGrade in="joints" outputBlack="0.685" outputWhite="1.518" result="faded"/>,
-          <xvg:feMath in="faded" operator="min" valueB="1" result="wearMask"/>,
-          <xvg:feMath in="background" operator="lerp" valueB="1" in3="wearMask" result="stone"/>,
+          <xvg:feMath in="background" in2="faded" expression="mix(a, 1, min(b, 1))" result="stone"/>,
           <xvg:feFractalNoise type="fractalNoise" seed="{$seed}" baseFrequency="{9.7 div $unit}"
             period="{9.7 * $sizeFactor}" numOctaves="6" persistence="0.7" normalise="true"
             octaveProfile="CircularArc(sector=0.396,start=0.21,end=0.44)"
             amplitude="1.59" offset="-0.07" outputMode="height" result="spots"/>,
           <xvg:feGrade in="spots" outputBlack="0.25" outputWhite="1" result="stain"/>,
-          <xvg:feMath in="stone" operator="multiply" in2="stain" result="dirt"/>,
+          <xvg:feMath in="stone" in2="stain" expression="a * b" result="dirt"/>,
           <feGaussianBlur in="dirt" stdDeviation="{0.005 * $unit}" edgeMode="wrap"
             xvg:outputMode="height" result="low"/>,
-          <xvg:feMath in="dirt" operator="subtract" in2="low" result="detail"/>,
+          <xvg:feMath in="dirt" in2="low" expression="a - b" result="detail"/>,
           <xvg:feGrade in="detail" outputBlack="0.5" outputWhite="4.2" result="grit"/>,
           <xvg:feMath in="grit" operator="multiply" outputMode="image" result="wear"/>,
           <feBlend in="wear" in2="hide" mode="overlay" xvg:amount="{($grunge - 1) div 198}" result="albedo"/>
@@ -212,13 +206,9 @@
 
       <feConvolveMatrix in="height" order="3" kernelMatrix="0 -1 0 -1 4 -1 0 -1 0"
         divisor="1" edgeMode="wrap" result="curvature"/>
-      <xvg:feMath in="creases" operator="min" valueB="0" result="valleys"/>
-      <xvg:feMath in="valleys" operator="multiply"
-        valueB="{$depth * (0.006 + 0.07 * $shadowing * min((1, $relief * 14)))}" result="shadow"/>
-      <xvg:feMath in="curvature" operator="multiply"
-        valueB="{0.07 * min(($depth, 49)) * $response * min((1, $relief * 20))}" result="rim"/>
-      <xvg:feMath in="shadow" operator="add" in2="rim" result="creaseShading"/>
-      <xvg:feMath in="creaseShading" operator="add" valueB="1" result="gain"/>
+      <xvg:feMath in="creases" in2="curvature" result="gain" expression="
+        1 + min(a, 0) * {$depth * (0.006 + 0.07 * $shadowing * min((1, $relief * 14)))}
+          + b * {0.07 * min(($depth, 49)) * $response * min((1, $relief * 20))}"/>
       <xvg:feMath in="lit" operator="multiply" in2="gain" outputMode="image" result="shaded"/>
       <xvg:feMath in="shaded" operator="multiply" valueB="{$exposure}" outputMode="image" result="diffuse"/>
       <feFlood flood-color="{$ambient}" result="ambient"/>

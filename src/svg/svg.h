@@ -29,6 +29,7 @@ struct svgState;
 struct image_output;
 
 bool svg_filter_hdr(objVectorFilter *);
+bool svg_effect_uses_time(objVectorFilter *, const objFilterEffect *);
 ERR filter_draw_error(OBJECTID);
 std::vector<std::pair<size_t, double>> & text_relative_offsets(objVectorText &, bool);
 bool svg_uses_dynamic_filter(objVector *, const std::set<OBJECTID> &);
@@ -717,6 +718,7 @@ inline constexpr auto SVF_feToneMap           = kt::strhash("feToneMap");
 inline constexpr auto SVF_feGradientMap       = kt::strhash("feGradientMap");
 inline constexpr auto SVF_feImage             = kt::strhash("feImage");
 inline constexpr auto SVF_feLookup            = kt::strhash("feLookup");
+inline constexpr auto SVF_expression          = kt::strhash("expression");
 inline constexpr auto SVF_feMath              = kt::strhash("feMath");
 inline constexpr auto SVF_feMerge             = kt::strhash("feMerge");
 inline constexpr auto SVF_feMergeNode         = kt::strhash("feMergeNode");

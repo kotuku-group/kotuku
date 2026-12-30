@@ -973,6 +973,8 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~int(MCH) Channel
     ~int(MAM) AlphaMode
     ~int(MDP) DomainPolicy
+    ~string Expression
+    ~string ExpressionError
     ~obj(FilterEffect) Third
     ~int(VSF) ThirdType
   ]])

@@ -1574,9 +1574,25 @@ local FEEDBACK_DOCUMENT = [[<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="h
    <rect width="8" height="8" filter="url(#history)"/>
 </svg>]]
 
+@Test global function MathExpressionAnimatedConstant()
+   local primitive = [[<xvg:feMath expression="b * 2" valueB="0">
+      <animate attributeName="valueB" from="0" to="1" dur="2s"/>
+   </xvg:feMath>]]
+   local document = FEEDBACK_DOCUMENT.replace('<xvg:feFeedback in="SourceGraphic"/>', primitive)
+   local svg <close> = obj.new('svg', { statement=document })
+   local _, filter = check svg.scene.mtFindDef('history')
+   local data = array<float, 64>
+   for time in values(array<double> { 0.25, 1.5, 0.75 }) do
+      check svg.acSeek(time, SEEK_START)
+      check filter.mtEvaluate(8, 8, nil, data)
+      nearValue(data[0], time, f'Animated expression operand at {time}')
+   end
+end
+
 @Test global function ProceduralPlaybackWithoutSMIL()
    for primitive in values(array<str> {
       '<xvg:feMath valueB="0.125" operator="time" outputMode="image"/>',
+      '<xvg:feMath expression="time + b" valueB="0.125" outputMode="image"/>',
       '<xvg:feFractalNoise baseFrequency="0.22" phaseRate="0.5"/>',
       '<feTurbulence baseFrequency="0.22" xvg:phaseRate="0.5"/>',
       '<feTurbulence baseFrequency="0.22" phaseRate="0.5"/>',
@@ -1590,7 +1606,9 @@ local FEEDBACK_DOCUMENT = [[<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="h
       local svg <close> = obj.new('svg', { statement=document, target=area })
       local _, filter = check scene.mtFindDef('history')
       local xml = filter.effectXML
-      if primitive.find('feMath') then
+      if primitive.find('expression=') then
+         assert('expression="time + b"' in xml and 'valueB="0.125"' in xml, xml)
+      elseif primitive.find('feMath') then
          assert(xml.find('operator="time"') and xml.find('valueB="0.125"'), xml)
       else
          assert(xml.find('phaseRate="0.5"'), xml)

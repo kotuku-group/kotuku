@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
-<!-- Last optimised: 2026-12-27 -->
+<!-- Last optimised: 2026-12-30 -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="640" height="640" viewBox="0 0 640 640" preserveAspectRatio="xMidYMid slice">
@@ -203,14 +203,11 @@
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.00625" period="4" numOctaves="3" persistence="0.5"
         seed="{$seed + 23}" outputMode="height" resolutionScale="0.25" result="drift"/>
 
-      <xvg:feMath in="drift" operator="subtract" valueB="0.5" resolutionScale="0.25" result="drift0"/>
-      <xvg:feMath in="tone" operator="subtract" valueB="0.5" result="tone00"/>
-      <xvg:feMath in="tone00" operator="add" in2="drift0" result="tone0"/>
-      <xvg:feMath in="tone0" operator="multiply" valueB="{0.38 * $mottle}" result="tone1"/>
-      <xvg:feMath in="outward" operator="add" in2="tone1" result="place"/>
-      <xvg:feMath in="place" operator="smoothstep" valueB="-0.25" valueC="0.5" result="grown"/>
-      <xvg:feMath in="place" operator="smoothstep" valueB="0.55" valueC="1.1" result="fringe0"/>
-      <xvg:feMath in="fringe0" operator="multiply" valueB="{$fringeStrength}" result="fringe"/>
+      <xvg:feMath in="drift" expression="a - 0.5" resolutionScale="0.25" result="cloud"/>
+      <xvg:feMath in="tone" in2="cloud" expression="a - 0.5 + b" result="mottling"/>
+      <xvg:feMath in="outward" in2="mottling" expression="a + b * {0.38 * $mottle}" result="place"/>
+      <xvg:feMath in="place" expression="smoothstep(-0.25, 0.5, a)" result="grown"/>
+      <xvg:feMath in="place" expression="smoothstep(0.55, 1.1, a) * {$fringeStrength}" result="fringe"/>
 
       <feFlood flood-color="{$shadow}" xvg:resolutionScale="0.125" result="down"/>
       <feFlood flood-color="{$baseColour}" xvg:resolutionScale="0.125" result="vane"/>
@@ -222,11 +219,9 @@
       <xvg:query>
         if ($centres > 0) then (
           <feFlood flood-color="{$accent}" xvg:resolutionScale="0.125" result="ink"/>,
-          <xvg:feMath in="tone0" operator="multiply" valueB="{0.25 * $mottle}" result="centre0"/>,
-          <xvg:feMath in="outward" operator="add" in2="centre0" result="centre1"/>,
-          <xvg:feMath in="centre1" operator="smoothstep" valueB="{1.05 * $centres}" valueC="{1.05 * $centres - 0.14}"
-            result="centre2"/>,
-          <xvg:feMath in="centre2" operator="multiply" valueB="{min((1, 8 * $centres))}" result="centre"/>,
+          <xvg:feMath in="outward" in2="mottling" result="centre" expression="
+            smoothstep({1.05 * $centres}, {1.05 * $centres - 0.14}, a + b * {0.25 * $mottle})
+            * {min((1, 8 * $centres))}"/>,
           <xvg:feMath in="coat1" operator="lerp" in2="ink" in3="centre" outputMode="image" result="coat2"/>
         ) else ()
       </xvg:query>
@@ -235,14 +230,12 @@
 
       <xvg:query>
         if ($iridescence > 0) then (
-          <xvg:feMath in="outward" operator="multiply" valueB="0.6" result="turn0"/>,
-          <xvg:feMath in="tone" operator="multiply" valueB="0.45" result="turn1"/>,
-          <xvg:feMath in="turn0" operator="add" in2="turn1" result="turn"/>,
+          <xvg:feMath in="outward" in2="tone" expression="0.6 * a + 0.45 * b" result="turn"/>,
           <xvg:feGradientMap in="turn" interpolation="oklch" result="sheen">
             <stop offset="0" stop-color="{$sheenColour2}"/>
             <stop offset="1" stop-color="{$sheenColour}"/>
           </xvg:feGradientMap>,
-          <xvg:feMath in="shade" operator="multiply" valueB="{1.05 * $iridescence}" result="glint"/>,
+          <xvg:feMath in="shade" expression="a * {1.05 * $iridescence}" result="glint"/>,
           <xvg:feMath in="{$plumage}" operator="lerp" in2="sheen" in3="glint" outputMode="image" result="albedo"/>
         ) else ()
       </xvg:query>
@@ -250,8 +243,7 @@
       <!-- Relief -->
 
       <feGaussianBlur in="shade" stdDeviation="0.75" edgeMode="duplicate" xvg:outputMode="height" result="height"/>
-      <xvg:feMath in="shade" operator="smoothstep" valueB="-0.25" valueC="0.95" result="open"/>
-      <xvg:feMath in="none" valueA="0.22" operator="lerp" valueB="1" in3="open" result="exposure"/>
+      <xvg:feMath in="shade" expression="mix(0.22, 1, smoothstep(-0.25, 0.95, a))" result="exposure"/>
       <xvg:feMath in="{$colour}" operator="multiply" in2="exposure" outputMode="image" result="shaded"/>
 
       <feFlood flood-color="#909090" result="finishRoughness"/>
