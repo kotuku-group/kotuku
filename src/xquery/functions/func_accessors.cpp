@@ -122,7 +122,9 @@ XPathVal XPathFunctionLibrary::function_nilled(const std::vector<XPathVal> &Args
 {
    auto target_node = node_target(Args, Context).node;
    if ((!target_node) or target_node->Attribs.empty()) return XPathVal(kt::vector<XTag *>());
-   if (target_node->Attribs[0].Name.empty()) return XPathVal(kt::vector<XTag *>());
+   if (target_node->Attribs[0].Name.empty() or (target_node->Attribs[0].Name IS "#document")) {
+      return XPathVal(NODES{});
+   }
 
    bool nilled = xpath::accessor::is_element_explicitly_nilled(Context, target_node);
    return XPathVal(nilled);

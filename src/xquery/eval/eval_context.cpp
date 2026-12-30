@@ -48,20 +48,15 @@ static void normalise_location_path(const XPathNode *PathNode, std::vector<const
 }
 
 //********************************************************************************************************************
-// Builds the initial context node set for a path evaluation. For absolute paths this is NULL; for relative paths it
-// is the current context node (or NULL if the current context is undefined).
+// The primary document uses a null root. A focus in a mapped document has its own explicit root.
 
-static NODES build_initial_context(bool HasRoot, const XPathContext &ctx)
+static XTag * mapped_document_root(const XPathEvaluator &Eval, XTag *Node)
 {
-   NODES nodes;
-   if (HasRoot) {
-      nodes.push_back(nullptr);
-   }
-   else {
-      if (ctx.context_node) nodes.push_back(ctx.context_node);
-      else nodes.push_back(nullptr);
-   }
-   return nodes;
+   if (not Node or not Eval.parse_context or Eval.parse_context->XMLCache.empty()) return nullptr;
+   auto document = Eval.resolve_document_for_node(Node);
+   if (not document or document->Tags.empty()) return nullptr;
+   auto root = &document->Tags.front();
+   return is_document_wrapper(root) ? root : nullptr;
 }
 
 //********************************************************************************************************************
@@ -210,7 +205,7 @@ ERR XPathEvaluator::evaluate_location_path(const XPathNode *PathNode, uint32_t C
 
    if (steps.empty()) return ERR::Search;
 
-   auto initial_context = build_initial_context(has_root, context);
+   NODES initial_context { has_root ? mapped_document_root(*this, context.context_node) : context.context_node };
 
    bool matched = false;
    auto result = evaluate_step_sequence(initial_context, steps, 0, CurrentPrefix, matched);
@@ -280,7 +275,7 @@ ERR XPathEvaluator::evaluate_step_ast(const XPathNode *StepNode, uint32_t Curren
    std::vector<const XPathNode *> steps;
    steps.push_back(StepNode);
 
-   auto context_nodes = build_initial_context(false, context);
+   NODES context_nodes { context.context_node };
 
    bool matched = false;
    auto result = evaluate_step_sequence(context_nodes, steps, 0, CurrentPrefix, matched);
@@ -817,13 +812,13 @@ XPathVal XPathEvaluator::evaluate_path_expression_value(const XPathNode *PathNod
             axis_evaluator.evaluate_axis(AxisType::ANCESTOR, node, ancestors);
             if (not ancestors.empty()) node = ancestors.back();
          }
-         if (node->Attribs.empty() or (node->Attribs[0].Name != "#document")) {
+         if (not is_document_wrapper(node)) {
             record_error("XPDY0050: An absolute path requires a document root.", PathNode, true);
             return XPathVal();
          }
          initial = { node, nullptr };
       }
-      else initial = { nullptr, nullptr };
+      else initial = { mapped_document_root(*this, node), nullptr };
    }
 
    // Predicates see axis order before the next slash restores document order.

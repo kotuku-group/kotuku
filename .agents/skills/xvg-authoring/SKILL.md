@@ -440,6 +440,11 @@ fuse with other HDR steps.  Check the profiling log to see which steps fused.
 5. Check stderr.  Invalid values are usually ignored with a warning and the default kept, so a document can render
    plausibly while ignoring an attribute.  Some SVG attribute warnings are only shown with `--log-api`.
 6. Test parameterised documents with and without each parameter so that the fallbacks are exercised.
+7. Test large sizes up to 2560 × 1440 and no larger.  Render a copy with the root `width` and `height` changed to fit
+   within that size, e.g. 1440 × 1440 for a square tile, because scaling with `<image>` can hide failures.  A filter
+   that exceeds its storage limit can draw nothing or lose some of its inputs, so check both the image and the log
+   (use `--log-api` if the cause is not shown).  Do not drop maps, reduce quality or split filters to support larger
+   sizes such as 4K.
 
 ### Exporting an animation to MP4
 

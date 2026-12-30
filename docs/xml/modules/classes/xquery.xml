@@ -135,7 +135,8 @@ if (query.ok()) {
       </input>
       <description>
 <p>Use SetKey to store key-value pairs that can be referenced in XQuery expressions using the variable syntax <code>$variableName</code>.</p>
-<p>A key of the form <code>module{URI}</code> supplies a file location for imports of that namespace without an explicit location, including transitive imports. Changing a location clears the compiled module cache. An empty value removes the hint. The sandbox still prohibits module imports.</p>
+<p>A key of the form <code>module{URI}</code> supplies file locations for imports of that namespace without an explicit location, including transitive imports. Supply one path per line when several libraries share a namespace. Changing the locations clears the compiled module cache. An empty value removes the hints. The sandbox still prohibits module imports.</p>
+<p>A key of the form <code>document{URI}</code> maps a document URI to a local path for <code>doc()</code> and <code>doc-available()</code>. An empty value removes the mapping.  Document access remains subject to sandbox restrictions.</p>
       </description>
       <result>
         <error code="Okay">Operation successful.</error>
@@ -353,6 +354,7 @@ if (query.ok()) {
 <p>Setting Prolog to another XQuery object makes the namespaces, variables and functions declared in that object's prolog available to this object.  This allows a common set of declarations to be compiled once and shared by many queries.  The source object normally contains only a prolog, followed by an empty sequence <code>()</code> as the query body.  A library module (<code>module namespace ...</code>) is also accepted.</p>
 <p>The source object is compiled when the field is set if it has not been compiled already, and the field cannot be set if that compilation fails.  The compiled declarations are captured at that point: modifying the source's <fl>Statement</fl> afterwards does not affect this object until Prolog is set again.  The captured declarations remain valid if the source object is freed, but reading the Prolog field returns <code>NULL</code> once the source no longer exists.</p>
 <p>The object's own <fl>Statement</fl> can declare a prolog in addition to the shared one.  When the names conflict, local declarations take precedence over the shared declarations.  Module imports in the shared prolog are inherited and are therefore blocked when an evaluation uses the <code>SANDBOX</code> flag.</p>
+<p>With the <code>PROLOG_PARAMETERS</code> flag, a local external variable takes its value from the matching variable in the shared prolog before falling back to its default.  This preserves the type and cardinality of the supplied value. Bindings supplied by <action>SetKey</action> still take precedence.</p>
 <p>Setting the field has the same effect as calling <action>Clear</action>: existing results are discarded and the <fl>Statement</fl> is recompiled on its next use.  Set the field to <code>NULL</code> to remove the shared declarations.  An object cannot use itself as its Prolog.</p>
       </description>
     </field>
@@ -456,6 +458,7 @@ if (query.ok()) {
   <types>
     <constants lookup="XEF" comment="Options for XQuery evaluation flags.">
       <const name="LIMIT_SCOPE">For tag specific queries, limit the scope to the specified element.</const>
+      <const name="PROLOG_PARAMETERS">Supply typed values for external variables from the shared prolog.</const>
       <const name="SANDBOX">Block external I/O and module imports. Limit evaluation steps, depth, range size and constructed nodes.</const>
     </constants>
 

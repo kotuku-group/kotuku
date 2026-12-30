@@ -188,7 +188,16 @@ XQueryModuleCache::Libraries XQueryModuleCache::load_import(const XQueryModuleIm
    }
    if (locations.empty()) {
       auto hint = Eval.query->ModuleLocations.find(uri_key);
-      locations.push_back(hint IS Eval.query->ModuleLocations.end() ? uri_key : hint->second);
+      if (hint IS Eval.query->ModuleLocations.end()) locations.push_back(uri_key);
+      else {
+         for (auto part : std::views::split(hint->second, '\n')) {
+            std::string path(part.begin(), part.end());
+            if (not path.empty() and (path.back() IS '\r')) path.pop_back();
+            if (not path.empty() and (std::ranges::find(locations, path) IS locations.end())) {
+               locations.push_back(std::move(path));
+            }
+         }
+      }
    }
 
    Libraries libraries;

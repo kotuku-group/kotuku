@@ -1,6 +1,6 @@
 -- XPath document and text retrieval @Test function s
 
-   include 'xml'
+   include 'xml', 'xquery'
 
 glBaseFolder       = 'temp:xpath_documents/'
 glCollectionFolder = glBaseFolder .. 'collection/'
@@ -89,6 +89,47 @@ end
 @Test function DocSupportsStringUris()
    err, value = glPrimaryXML.mtEvaluate('doc("string:<doc><item code=\'inline\'/></doc>")/doc/item/@code')
    assert(value is 'inline', 'doc() should parse inline XML via string: URIs, got ' .. tostring(value))
+end
+
+@Test function MappedDocumentRoot()
+   local query <close> = obj.new('xquery', { statement=[[
+      let $d := doc("urn:secondary")
+      return $d instance of document-node() and $d/secondary/.. is $d and
+         empty($d/self::*) and empty($d/secondary/ancestor::*) and
+         name($d) eq "" and local-name($d) eq "" and empty(node-name($d))
+   ]] })
+   check query.acSetKey('document{urn:secondary}', glBaseFolder .. 'secondary.xml')
+   check query.acActivate()
+   assert(query.resultString is 'true', 'The mapped document must be an unnamed document node')
+end
+
+@Test function MappedDocumentAbsolutePaths()
+   local query <close> = obj.new('xquery', { statement=[[
+      let $d := doc("urn:secondary")
+      return count($d/secondary/item[/secondary is $d/secondary][not(/library)]) eq 2
+   ]] })
+   check query.acSetKey('document{urn:secondary}', glBaseFolder .. 'secondary.xml')
+   check query.acActivate()
+   assert(query.resultString is 'true', 'Absolute paths must use the mapped document without a primary document')
+   check query.mtEvaluate(glPrimaryXML)
+   assert(query.resultString is 'true', 'Absolute paths in predicates must stay in the mapped document')
+end
+
+@Test function MappedDocumentCacheKeys()
+   local file = glBaseFolder .. 'secondary.xml'
+   local err, path = mSys.ResolvePath(file)
+   check err
+   local query <close> = obj.new('xquery', { statement='1' })
+   check query.acSetKey('document{' .. path .. '}', glBaseFolder .. 'primary.xml')
+   check query.acSetKey('mapped', path)
+   check query.acSetKey('file', file)
+   local plain = 'exists(doc($file)/item)'
+   local mapped = 'doc-available($mapped) and exists(doc($mapped)/library) and document-uri(doc($mapped)) eq $mapped'
+   for _, source in array<str> { plain .. ' and ' .. mapped, mapped .. ' and ' .. plain } do
+      query.statement = source
+      check query.acActivate()
+      assert(query.resultString is 'true', f'File and mapped URI must be independent for {source}')
+   end
 end
 
 -----------------------------------------------------------------------------------------------------------------------

@@ -345,6 +345,7 @@ struct XQueryVariable {
    std::string qname;
    std::unique_ptr<XPathNode> initializer;
    std::optional<std::string> declared_type;
+   const XQueryVariable *shared_parameter = nullptr; // Owned by the immutable parent prolog.
    bool is_private = false;
    bool is_external = false;
 };
@@ -671,8 +672,9 @@ struct CompiledXQuery {
    std::weak_ptr<XQueryModuleCache> module_cache;  // weak_ptr to break circular reference with XQueryModuleCache::modules
    std::string error_msg;
 
-   // Cache for loaded XML documents, e.g. via the doc() function in XQuery.
-   ankerl::unordered_dense::map<URI_STR, extXML *> XMLCache;
+   // A mapped URI can have the same spelling as an independently resolved file path.
+   enum class DocumentSource { File, Mapped };
+   ankerl::unordered_dense::map<std::pair<URI_STR, DocumentSource>, extXML *> XMLCache;
 
    CompiledXQuery() = default;
    CompiledXQuery(CompiledXQuery &&Source) noexcept { *this = std::move(Source); }
@@ -951,6 +953,7 @@ class extXQuery : public objXQuery {
 public:
    ankerl::unordered_dense::map<std::string, std::string, TransparentStringHash, TransparentStringEqual> Variables;
    ankerl::unordered_dense::map<std::string, std::string> ModuleLocations;
+   ankerl::unordered_dense::map<std::string, std::string> DocumentLocations;
    ankerl::unordered_dense::map<std::string, FUNCTION> RegisteredFunctions;
    FUNCTION Callback;
    FUNCTION ResolveVariable;

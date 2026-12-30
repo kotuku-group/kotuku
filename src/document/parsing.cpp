@@ -1786,7 +1786,8 @@ void parser::tag_combobox(const tag_view &Tag)
 
    if (not Tag.Children.empty()) {
       for (auto &scan : Tag.Children) {
-         if ("style" IS scan.name()) {
+         std::string_view name = scan.name();
+         if ("style" IS name) {
             // Client is overriding the decorator: A custom SVG background is expected, defs and body
             // adjustments may also be provided.
             if (scan.hasContent()) {
@@ -1796,7 +1797,7 @@ void parser::tag_combobox(const tag_view &Tag)
                }
             }
          }
-         else if ("option" IS scan.name()) {
+         else if ("option" IS name) {
             std::string value;
 
             if (not scan.Children.empty()) {

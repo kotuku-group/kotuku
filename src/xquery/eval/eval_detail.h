@@ -67,6 +67,12 @@ inline bool is_xml_declaration(const XTag *Node)
       not Node->Attribs.empty() and (Node->Attribs.front().Name IS "?xml");
 }
 
+// Mapped and constructed documents have an explicit root that owns their children.
+inline bool is_document_wrapper(const XTag *Node)
+{
+   return Node and not Node->ParentID and not Node->Attribs.empty() and (Node->Attribs.front().Name IS "#document");
+}
+
 // Retained comments and text have no tag name but are still children of the document.
 inline bool is_document_child(const XTag &Node)
 {
