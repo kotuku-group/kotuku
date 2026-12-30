@@ -538,7 +538,9 @@ XPathVal XPathEvaluator::evaluate_user_defined_function(const XQueryFunction &Fu
    parameters.reserve(parameters.size() + Function.parameter_names.size());
    auto caller = std::exchange(context.variables, &parameters);
    auto caller_scope = std::exchange(constructor_scope, nullptr);
+   auto caller_language = std::exchange(language, Function.language);
    auto restore = kt::Defer([&] {
+      language = caller_language;
       context.variables = caller;
       constructor_scope = caller_scope;
    });

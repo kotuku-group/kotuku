@@ -598,3 +598,99 @@ end
    check query.acActivate()
    assert(query.resultString is 'true', 'Each sort column must retain its own empty mode and direction')
 end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function AllowingEmptyPositions()
+   local query <close> = obj.new('xquery', { language=XQL_XQ30, statement=[[
+      for $x in (0, 2), $y as xs:integer? allowing empty at $p in 1 to $x
+      count $n
+      return concat($x, ":", $y, ":", $p, ":", $n)
+   ]] })
+   query.resultExpression = 'deep-equal($result, ("0::0:1", "2:1:1:2", "2:2:2:3"))'
+   check query.acActivate()
+   assert(query.resultString is 'true', 'Only the empty input should produce a zero position')
+
+   query.statement = 'for $x allowing empty at $p in (), $y allowing empty at $q in "" return (empty($x), $p, $q)'
+   query.resultExpression = 'deep-equal($result, (true(), 0, 1))'
+   check query.acActivate()
+   assert(query.resultString is 'true', 'An empty string is a single item')
+end
+
+@Test function TypedQuantifiedFocus()
+   local query <close> = obj.new('xquery', { language=XQL_XQ30, statement=[[
+      let $x := 42 return (10, 20) ! (
+         (some $x as xs:integer in (., "bad"), $y as xs:integer in $x
+            satisfies $y eq . and $y eq position() * 10),
+         (every $x as xs:integer in (1, "bad") satisfies $x eq 0),
+         $x, ., position(), last()
+      )
+   ]] })
+   query.resultExpression = 'deep-equal($result, (true(), false(), 42, 10, 1, 2, true(), false(), 42, 20, 2, 2))'
+   check query.acActivate()
+   assert(query.resultString is 'true', 'Early exit must restore the enclosing binding and focus')
+
+   query.statement = [[
+      (some $x as xs:integer in () satisfies error()),
+      (every $x as xs:integer in 1, $y as xs:string in () satisfies error())
+   ]]
+   query.resultExpression = 'deep-equal($result, (false(), true()))'
+   check query.acActivate()
+   assert(query.resultString is 'true', 'Empty inputs must skip the condition')
+end
+
+@Test function BindingErrorsAndRecovery()
+   local query <close> = obj.new('xquery', { language=XQL_XQ30, statement='()' })
+   for statement, code in {
+      ['for $x at $p allowing empty in () return $p'] = 'XPST0003',
+      ['for $x allowing in () return $x'] = 'XPST0003',
+      ['some $x allowing empty in () satisfies true()'] = 'XPST0003',
+      ['for $x as xs:integer allowing empty in () return 1'] = 'XPTY0004',
+      ['for $x as xs:string in xs:untypedAtomic("a") return $x'] = 'XPTY0004',
+      ['let $x as xs:string* := ("a", xs:untypedAtomic("b")) return $x'] = 'XPTY0004',
+      ['every $x as xs:string in xs:untypedAtomic("a") satisfies true()'] = 'XPTY0004',
+      ['some $x as xs:integer in number("3.2") satisfies true()'] = 'XPTY0004',
+      ['every $x as xs:integer in (1, number("3")) satisfies true()'] = 'XPTY0004',
+      ['let $x as xs:integer* := (1, number("3.2")) return $x'] = 'XPTY0004',
+      ['for $x as xs:dayTimeDuration in xs:duration("P1Y") return $x'] = 'XPTY0004',
+      ['some $x in (1, "2"), $y as xs:integer in $x satisfies false()'] = 'XPTY0004',
+      ['for $x as processing-instruction("pi") in <?PI data?> return $x'] = 'XPTY0004',
+      ['let $x as processing-instruction() := <pi/> return $x'] = 'XPTY0004'
+   } do
+      query.statement = statement
+      local err = query.acActivate()
+      assert(err != ERR_Okay and query.errorMsg.find(code), f'{statement} expected {code}, got {query.errorMsg}')
+      query.statement = [[
+         for $x as processing-instruction(" pi ") in <?pi data?>
+         return some $y as processing-instruction(pi) in $x satisfies $y is $x
+      ]]
+      check query.acActivate()
+      assert(query.resultString is 'true', 'A matching processing instruction must retain node identity')
+   end
+end
+
+@Test function BindingAtomicTypes()
+   local query <close> = obj.new('xquery', { language=XQL_XQ30, statement=[[
+      let $values as xs:double* := (number("3"), number("3.2"), number("NaN"))
+      return count($values) eq 3 and (every $x as xs:decimal in (1, xs:int(2)) satisfies $x gt 0)
+   ]] })
+   check query.acActivate()
+   assert(query.resultString is 'true', 'Bindings should preserve doubles and accept derived integer types')
+end
+
+@Test function BindingLanguages()
+   for _, mode in array<int> { XQL_XP20, XQL_XP30, XQL_XQ10, XQL_AUTO } do
+      local query <close> = obj.new('xquery', { language=mode, statement='()' })
+      query.statement = 'for $x allowing empty in () return 1'
+      assert(query.acActivate() != ERR_Okay and query.errorMsg.find('XPST0003'),
+         f'Expected allowing empty to require XQuery 3.0 in mode {mode}')
+      query.statement = 'some $x as xs:integer in 1 satisfies $x eq 1'
+      if mode is XQL_XP20 or mode is XQL_XP30 then
+         assert(query.acActivate() != ERR_Okay and query.errorMsg.find('XPST0003'),
+            'XPath does not allow quantified type declarations')
+      else
+         check query.acActivate()
+         assert(query.resultString is 'true', 'Expected a typed quantified expression')
+      end
+   end
+end

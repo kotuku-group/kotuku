@@ -353,8 +353,8 @@ bool XPathEvaluator::match_node_test(const XPathNode *NodeTest, AxisType Axis, X
       if (not candidate_name.empty() and (candidate_name.front() IS '?')) candidate_name.remove_prefix(1);
       if (candidate_name.empty()) return false;
 
-      std::string candidate_target(candidate_name);
-      return kt::iequals(candidate_target, NodeTest->value);
+      if (language != XQL::AUTO) return candidate_name IS NodeTest->value;
+      return kt::iequals(candidate_name, NodeTest->value);
    }
 
    if (not Candidate) return false;

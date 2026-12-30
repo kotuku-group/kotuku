@@ -451,3 +451,13 @@ end
    check query.mtEvaluate(xml)
    assert(query.resultString is 'ok1', 'Clause names should remain valid path steps and variable names')
 end
+
+@Test function AllowingEmptyNames()
+   local query <close> = obj.new('xquery', { language=XQL_XQ30, statement=[[
+      for $allowing in <allowing><empty>ok</empty></allowing>
+      for $empty allowing empty in $allowing/empty
+      return string($empty)
+   ]] })
+   check query.acActivate()
+   assert(query.resultString is 'ok', 'Binding keywords should remain valid names and path steps')
+end

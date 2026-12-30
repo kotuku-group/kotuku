@@ -768,3 +768,42 @@ end
    assert(query.acActivate() is ERR_Syntax and query.errorMsg.find('XPST0008') != nil,
       'The helper binding must not leak into the statement')
 end
+
+@Test function LibraryResultExpression()
+   local query <close> = obj.new('xquery', { language=XQL_XQ30, statement=[[
+      module namespace m = "urn:library";
+      declare namespace alias = "urn:library";
+      declare function m:value($m:v) { $alias:v };
+   ]] })
+   query.resultExpression = 'empty($result) and m:value(42) eq 42'
+   check query.acActivate()
+   assert(query.resultString is 'true', 'The library must resolve parameter aliases before the helper runs')
+
+   query.resultExpression = 'declare variable $x := 1; $x'
+   assert(query.acActivate() is ERR_Syntax and query.errorMsg.find('XPST0003'),
+      'A result expression must not declare its own prolog')
+
+   query.statement = [[
+      module namespace m = "urn:library";
+      declare function m:value() { if (false()) then $result else 42 };
+   ]]
+   query.resultExpression = 'm:value()'
+   assert(query.acActivate() is ERR_Syntax and query.errorMsg.find('XPST0008'),
+      'The helper binding must stay outside library declarations')
+end
+
+@Test function ResultExpressionProcessingInstructions()
+   local query <close> = obj.new('xquery', { language=XQL_AUTO, statement=[[
+      declare variable $matches := <?PI data?> instance of processing-instruction(pi);
+      declare function local:matches() { <?PI data?> instance of processing-instruction(pi) };
+      <?PI data?>
+   ]] })
+   query.resultExpression = [[
+      $matches and local:matches() and
+      not($result instance of processing-instruction(pi)) and
+      $result instance of processing-instruction(PI) and
+      empty($result/self::processing-instruction(pi))
+   ]]
+   check query.acActivate()
+   assert(query.resultString is 'true', 'Only the AUTO declarations should ignore target case')
+end

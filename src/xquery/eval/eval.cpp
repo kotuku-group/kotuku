@@ -10,6 +10,7 @@
 
 XPathEvaluator::XPathEvaluator(extXQuery *Query, extXML *XML, const XPathNode *QueryRoot, CompiledXQuery *ParseContext)
    : xml(XML), query_root(QueryRoot), parse_context(ParseContext),
+     language(ParseContext ? ParseContext->language : XQL::AUTO),
      axis_evaluator(ParseContext, XML, arena, &external_documents, &constructed_nodes)
 {
    trace_xpath_enabled = GetResource(RES::LOG_DEPTH) >= 8;
@@ -469,7 +470,10 @@ ERR XPathEvaluator::evaluate_xpath_expression(const XPathNode &XPath, XPathVal *
       VariableBindingGuard binding(context, "result", std::move(*Result));
       auto helper = parse_context->result_expression.get();
       if (helper->type IS XQueryNodeType::EXPRESSION) helper = helper->get_child(0);
+      // Result expressions are compiled as XQuery 3.0 independently of the statement language.
+      auto previous_language = std::exchange(language, XQL::XQ30);
       *Result = evaluate_expression(helper, CurrentPrefix);
+      language = previous_language;
    }
    Result->is_integer = is_single_integer(*Result);
 
