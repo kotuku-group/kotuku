@@ -70,14 +70,17 @@ end
 end
 
 @Test function DecimalProductBudget()
-   local source = [[let $x := xs:decimal(concat("0.", string-join((1 to 350) ! "1", "")))
+   local source = [[let $x := xs:decimal(concat("0.", string-join((1 to 2600) ! "1", "")))
       return string-length(string($x * $x))]]
    assertBlocked(source, 'Evaluation step limit')
 
    local query <close> = obj.new('xquery', { statement=source })
    check query.mtEvaluate(nil, 0, 0)
-   assert(query.resultString is '702', 'Unrestricted multiplication should retain all 700 fractional digits')
+   assert(query.resultString is '5202', 'Unrestricted multiplication should retain all 5200 fractional digits')
    query.statement = '0.1 * 0.2'
    check query.mtEvaluate(nil, 0, XEF_SANDBOX)
    assert(query.resultString is '0.02', 'Small decimal products should fit the sandbox budget')
+   query.statement = 'let $t := 5 div 7 return count(for $i in 1 to 4000 return $t * $t)'
+   check query.mtEvaluate(nil, 0, XEF_SANDBOX)
+   assert(query.resultString is '4000', 'Repeated products of divided values should fit the sandbox budget')
 end

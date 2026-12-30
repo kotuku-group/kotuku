@@ -279,9 +279,11 @@ XPathVal decimal_product(XPathEvaluator &Evaluator, const XPathVal &Left, const 
    bool negative = a.starts_with('-') != b.starts_with('-');
    auto scale = decimal_digits(a) + decimal_digits(b);
    if (Evaluator.sandboxed()) {
-      // Charge the maximum number of digit pairs before allocating or starting the nested loops.
+      // Charge the maximum number of digit pairs before allocating or starting the nested loops.  A pair takes a
+      // few nanoseconds, so 64 of them cost no more than one ordinary step.
+      constexpr uint64_t pairs_per_step = 64;
       auto work = XPathInteger(a.size()).multiply(XPathInteger(b.size()));
-      if (not Evaluator.charge_sandbox_steps(work ? work->magnitude : SIZE_MAX)) return XPathVal();
+      if (not Evaluator.charge_sandbox_steps(work ? work->magnitude / pairs_per_step : SIZE_MAX)) return XPathVal();
    }
    std::string digits(a.size() + b.size(), '0');
    for (auto i = a.size(); i > 0; --i) {
