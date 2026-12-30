@@ -33,6 +33,7 @@ set (filter_sources
    "${CMAKE_CURRENT_SOURCE_DIR}/filter_surfaces.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/filter_cache.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/filter_curve_eval.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/math_expr.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/filter_inputs.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/filter_regions.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/pptbf.cpp"

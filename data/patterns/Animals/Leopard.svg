@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
-<!-- Last optimised: 2026-12-27 -->
+<!-- Last optimised: 2026-12-30 -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="640" height="640" viewBox="0 0 640 640" preserveAspectRatio="xMidYMid slice">
@@ -56,24 +56,17 @@
            is tiled before the next one reads it, so that the spots of the neighbouring tiles are placed as they are in
            this one. -->
 
-      <xvg:feMath operator="position" outputMode="vector" resolutionScale="0.25" result="unit"/>
-      <xvg:feMath in="unit" operator="multiply" valueB="{640 + 2 * $reach}" outputMode="vector" resolutionScale="0.25"
-        result="user"/>
-      <xvg:feMath in="user" operator="subtract" valueB="{$reach + 64} {$reach + 64}" outputMode="vector"
-        resolutionScale="0.25" result="offset"/>
-      <xvg:feMath in="offset" operator="length" resolutionScale="0.25" result="range"/>
-      <xvg:feMath in="range" operator="multiply" valueB="-0.015625" resolutionScale="0.25" result="range1"/>
-      <xvg:feMath in="range1" operator="add" valueB="1" resolutionScale="0.25" result="cone0"/>
-      <xvg:feMath in="cone0" operator="clamp" valueB="0" valueC="1" resolutionScale="0.25" result="cone1"/>
-      <xvg:feChannel operation="assemble" alpha="cone1" resolutionScale="0.25" result="cone"/>
+      <xvg:feMath resolutionScale="0.25" result="coneMask" expression="
+        clamp(1 - hypot(u * {640 + 2 * $reach} - {$reach + 64},
+                        v * {640 + 2 * $reach} - {$reach + 64}) / 64, 0, 1)"/>
+      <xvg:feChannel operation="assemble" alpha="coneMask" resolutionScale="0.25" result="cone"/>
       <xvg:feScatter seed="{$seed + 14}" cellSize="{$cell}" origin="{$reach}" period="{$rosettes}"
         size="{2.688 * $cell}" sizeJitter="0.15" density="16" jitter="1" rotationJitter="180" aspectJitter="0.25"
         spacing="0.4464" blendMode="lighten" outputMode="height" resolutionScale="0.25" result="large">
         <xvg:particle in="cone" rect="0 0 128 128"/>
       </xvg:feScatter>
-      <xvg:feMath in="large" operator="multiply" valueB="1.344" resolutionScale="0.25" result="large0"/>
-      <xvg:feMath in="large0" operator="subtract" valueB="0.784" resolutionScale="0.25" result="largeField"/>
-      <xvg:feMath in="largeField" operator="less" valueB="-0.52" resolutionScale="0.25" result="gaps"/>
+      <xvg:feMath in="large" expression="a * 1.344 - 0.784" resolutionScale="0.25" result="largeField"/>
+      <xvg:feMath in="largeField" expression="lt(a, -0.52)" resolutionScale="0.25" result="gaps"/>
       <xvg:feScatter seed="{$seed + 15}" cellSize="{0.5 * $cell}" origin="{$reach}" period="{2 * $rosettes}"
         size="{2.208 * $cell}" sizeJitter="0.15" density="16" jitter="1" rotationJitter="180" aspectJitter="0.3"
         spacing="0.4529" blendMode="lighten" outputMode="height" resolutionScale="0.25" result="broad">
@@ -81,14 +74,13 @@
         <xvg:param target="density" in="gaps" min="0" max="16"/>
       </xvg:feScatter>
 
-      <xvg:feMath in="broad" operator="multiply" valueB="1.104" resolutionScale="0.25" result="broad0"/>
-      <xvg:feMath in="broad0" operator="subtract" valueB="0.644" resolutionScale="0.25" result="broadField"/>
-      <xvg:feMath in="largeField" operator="max" in2="broadField" resolutionScale="0.25" result="field1Cut"/>
+      <xvg:feMath in="largeField" in2="broad" resolutionScale="0.25" result="field1Cut"
+        expression="max(a, b * 1.104 - 0.644)"/>
 
       <feTile in="field1Cut" xvg:tileX="0" xvg:tileY="0" xvg:tileWidth="640" xvg:tileHeight="640"
         xvg:resolutionScale="0.25" result="field1"/>
 
-      <xvg:feMath in="field1" operator="less" valueB="-0.42" resolutionScale="0.25" result="nooks"/>
+      <xvg:feMath in="field1" expression="lt(a, -0.42)" resolutionScale="0.25" result="nooks"/>
 
       <xvg:feScatter seed="{$seed + 16}" cellSize="{0.5 * $cell}" origin="{$reach}" period="{2 * $rosettes}"
         size="{1.68 * $cell}" sizeJitter="0.2" density="16" jitter="1" rotationJitter="180" aspectJitter="0.35"
@@ -97,14 +89,13 @@
         <xvg:param target="density" in="nooks" min="0" max="16"/>
       </xvg:feScatter>
 
-      <xvg:feMath in="medium" operator="multiply" valueB="0.84" resolutionScale="0.25" result="medium0"/>
-      <xvg:feMath in="medium0" operator="subtract" valueB="0.49" resolutionScale="0.25" result="mediumField"/>
-      <xvg:feMath in="field1" operator="max" in2="mediumField" resolutionScale="0.25" result="field2Cut"/>
+      <xvg:feMath in="field1" in2="medium" resolutionScale="0.25" result="field2Cut"
+        expression="max(a, b * 0.84 - 0.49)"/>
 
       <feTile in="field2Cut" xvg:tileX="0" xvg:tileY="0" xvg:tileWidth="640" xvg:tileHeight="640"
         xvg:resolutionScale="0.25" result="field2"/>
 
-      <xvg:feMath in="field2" operator="less" valueB="-0.3" resolutionScale="0.25" result="chinks"/>
+      <xvg:feMath in="field2" expression="lt(a, -0.3)" resolutionScale="0.25" result="chinks"/>
 
       <xvg:feScatter seed="{$seed + 17}" cellSize="{0.25 * $cell}" origin="{$reach}" period="{4 * $rosettes}"
         size="{1.104 * $cell}" sizeJitter="0.2" density="{16 * $spots}" jitter="1" rotationJitter="180"
@@ -114,9 +105,8 @@
         <xvg:param target="density" in="chinks" min="0" max="{16 * $spots}"/>
       </xvg:feScatter>
 
-      <xvg:feMath in="small" operator="multiply" valueB="0.552" resolutionScale="0.25" result="small0"/>
-      <xvg:feMath in="small0" operator="subtract" valueB="0.322" resolutionScale="0.25" result="smallField"/>
-      <xvg:feMath in="field2" operator="max" in2="smallField" resolutionScale="0.25" result="field3Cut"/>
+      <xvg:feMath in="field2" in2="small" resolutionScale="0.25" result="field3Cut"
+        expression="max(a, b * 0.552 - 0.322)"/>
 
       <feTile in="field3Cut" xvg:tileX="0" xvg:tileY="0" xvg:tileWidth="640" xvg:tileHeight="640"
         xvg:resolutionScale="0.25" result="field3"/>
@@ -126,19 +116,17 @@
            and the difference shows where to keep them apart.  Red is the distance from the edge of the spots and green
            is the distance from the edge of the centres, both centred on one half. -->
 
-      <xvg:feMath in="field2" operator="multiply" valueB="0.5" resolutionScale="0.25" result="heart1"/>
-      <xvg:feMath in="heart1" operator="add" valueB="0.5" resolutionScale="0.25" result="heart2"/>
+      <xvg:feMath in="field2" expression="a * 0.5 + 0.5" resolutionScale="0.25" result="coreField"/>
 
-      <feGaussianBlur in="heart2" stdDeviation="{0.03 * $cell}" edgeMode="duplicate" xvg:outputMode="height"
-        xvg:resolutionScale="0.25" result="heart3"/>
+      <feGaussianBlur in="coreField" stdDeviation="{0.03 * $cell}" edgeMode="duplicate" xvg:outputMode="height"
+        xvg:resolutionScale="0.25" result="softCore"/>
 
-      <xvg:feMath in="field3" operator="multiply" valueB="0.5" resolutionScale="0.25" result="edge1"/>
-      <xvg:feMath in="edge1" operator="add" valueB="0.5" resolutionScale="0.25" result="edge2"/>
+      <xvg:feMath in="field3" expression="a * 0.5 + 0.5" resolutionScale="0.25" result="spotField"/>
 
-      <feGaussianBlur in="edge2" stdDeviation="{0.03 * $cell}" edgeMode="duplicate" xvg:outputMode="height"
-        xvg:resolutionScale="0.25" result="edge3"/>
+      <feGaussianBlur in="spotField" stdDeviation="{0.03 * $cell}" edgeMode="duplicate" xvg:outputMode="height"
+        xvg:resolutionScale="0.25" result="softEdge"/>
 
-      <feGaussianBlur in="edge2" stdDeviation="{0.09 * $cell}" edgeMode="duplicate" xvg:outputMode="height"
+      <feGaussianBlur in="spotField" stdDeviation="{0.09 * $cell}" edgeMode="duplicate" xvg:outputMode="height"
         xvg:resolutionScale="0.25" result="wide"/>
 
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="{$coarse div 640}" period="{$coarse}" numOctaves="3"
@@ -148,24 +136,12 @@
         numOctaves="2" persistence="0.4" seed="{$seed + 26}" outputMode="height" resolutionScale="0.25"
         result="lobes"/>
 
-      <xvg:feMath in="ragged" operator="subtract" valueB="0.5" resolutionScale="0.25" result="ragged0"/>
-      <xvg:feMath in="ragged0" operator="multiply" valueB="0.56" resolutionScale="0.25" result="ragged1"/>
-      <xvg:feMath in="wide" operator="subtract" in2="edge2" resolutionScale="0.25" result="valley0"/>
-      <xvg:feMath in="valley0" operator="max" valueB="0" resolutionScale="0.25" result="valley1"/>
-      <xvg:feMath in="valley1" operator="multiply" valueB="4" resolutionScale="0.25" result="valley"/>
-      <xvg:feMath in="edge3" operator="subtract" in2="valley" resolutionScale="0.25" result="band"/>
-      <xvg:feMath in="band" operator="multiply" valueB="4" resolutionScale="0.25" result="edge4"/>
-      <xvg:feMath in="edge4" operator="add" in2="ragged1" resolutionScale="0.25" result="edge5"/>
-      <xvg:feMath in="edge5" operator="subtract" valueB="{1.31 - 0.24 * ($spread - 1)}" resolutionScale="0.25"
-        result="edge6"/>
-      <xvg:feMath in="edge6" operator="clamp" valueB="0" valueC="1" resolutionScale="0.25" result="edge"/>
-      <xvg:feMath in="lobes" operator="subtract" valueB="0.5" resolutionScale="0.25" result="lobe0"/>
-      <xvg:feMath in="lobe0" operator="multiply" valueB="{1.5 * $broken}" resolutionScale="0.25" result="lobe1"/>
-      <xvg:feMath in="heart3" operator="multiply" valueB="2" resolutionScale="0.25" result="heart4"/>
-      <xvg:feMath in="heart4" operator="add" in2="lobe1" resolutionScale="0.25" result="heart5"/>
-      <xvg:feMath in="heart5" operator="subtract" valueB="{0.5 + 0.2 * $thickness}" resolutionScale="0.25"
-        result="heart6"/>
-      <xvg:feMath in="heart6" operator="clamp" valueB="0" valueC="1" resolutionScale="0.25" result="heart"/>
+      <xvg:feMath in="softEdge" in2="wide" in3="spotField" resolutionScale="0.25" result="band"
+        expression="a - 4 * max(b - c, 0)"/>
+      <xvg:feMath in="band" in2="ragged" resolutionScale="0.25" result="edge"
+        expression="clamp(4 * a + (b - 0.5) * 0.56 - {1.31 - 0.24 * ($spread - 1)}, 0, 1)"/>
+      <xvg:feMath in="softCore" in2="lobes" resolutionScale="0.25" result="heart"
+        expression="clamp(2 * a + (b - 0.5) * {1.5 * $broken} - {0.5 + 0.2 * $thickness}, 0, 1)"/>
 
       <xvg:feChannel operation="assemble" first="edge" second="heart" resolutionScale="0.25" result="layout"/>
     </filter>
@@ -185,21 +161,16 @@
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.4" period="256" numOctaves="1" persistence="0.5"
         seed="{$seed + 37}" outputMode="height" resolutionScale="0.5" result="grizzle"/>
 
-      <xvg:feMath in="grizzle" operator="subtract" valueB="0.5" resolutionScale="0.5" result="mix0"/>
-      <xvg:feMath in="mix0" operator="multiply" valueB="0.16" resolutionScale="0.5" result="mix1"/>
-      <xvg:feMath in="edge" operator="add" in2="mix1" resolutionScale="0.5" result="spot1"/>
-      <xvg:feMath in="spot1" operator="subtract" valueB="0.5" resolutionScale="0.5" result="spot2"/>
-      <xvg:feMath in="spot2" operator="multiply" valueB="15" resolutionScale="0.5" result="spot3"/>
-      <xvg:feMath in="spot3" operator="clamp" valueB="0" valueC="1" resolutionScale="0.5" result="spot"/>
-      <xvg:feMath in="mix0" operator="multiply" valueB="0.85" resolutionScale="0.5" result="mix2"/>
-      <xvg:feMath in="heart" operator="add" in2="mix2" resolutionScale="0.5" result="inner1"/>
-      <xvg:feMath in="inner1" operator="subtract" valueB="0.5" resolutionScale="0.5" result="inner2"/>
-      <xvg:feMath in="inner2" operator="multiply" valueB="10" resolutionScale="0.5" result="inner3"/>
-      <xvg:feMath in="inner3" operator="clamp" valueB="0" valueC="1" resolutionScale="0.5" result="inner"/>
-      <xvg:feMath in="spot" operator="multiply" in2="inner" resolutionScale="0.5" result="centre0"/>
-      <xvg:feMath in="centre0" operator="clamp" valueB="0.01" valueC="1" resolutionScale="0.5" result="centre"/>
-      <xvg:feMath in="spot" operator="subtract" in2="centre0" resolutionScale="0.5" result="rim0"/>
-      <xvg:feMath in="rim0" operator="clamp" valueB="0.01" valueC="1" resolutionScale="0.5" result="rim"/>
+      <xvg:feMath in="edge" in2="grizzle" resolutionScale="0.5" result="boundary"
+        expression="a + (b - 0.5) * 0.16"/>
+      <xvg:feMath in="boundary" resolutionScale="0.5" result="spot"
+        expression="clamp((a - 0.5) * 15, 0, 1)"/>
+      <xvg:feMath in="heart" in2="grizzle" resolutionScale="0.5" result="coreBoundary"
+        expression="a + (b - 0.5) * 0.85"/>
+      <xvg:feMath in="spot" in2="coreBoundary" resolutionScale="0.5" result="inner"
+        expression="a * clamp((b - 0.5) * 10, 0, 1)"/>
+      <xvg:feMath in="inner" expression="clamp(a, 0.01, 1)" resolutionScale="0.5" result="centre"/>
+      <xvg:feMath in="spot" in2="inner" expression="clamp(a - b, 0.01, 1)" resolutionScale="0.5" result="rim"/>
 
       <!-- The hairs are short and straight.  Each one takes its direction, its tone and its marking from the point
            where it is rooted. -->
@@ -213,13 +184,9 @@
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.4" period="256" numOctaves="1" persistence="0.5"
         seed="{$seed + 19}" outputMode="height" resolutionScale="0.5" result="shades"/>
 
-      <xvg:feMath in="stray" operator="subtract" valueB="0.5" resolutionScale="0.5" result="stray0"/>
-      <xvg:feMath in="stray0" operator="add" in2="sway" resolutionScale="0.5" result="lie0"/>
-      <xvg:feMath in="lie0" operator="clamp" valueB="0" valueC="1" resolutionScale="0.5" result="lie"/>
-      <xvg:feMath in="shades" operator="subtract" valueB="0.5" resolutionScale="0.5" result="tone0"/>
-      <xvg:feMath in="tone0" operator="multiply" valueB="{2.8 * $mottle}" resolutionScale="0.5" result="shade1"/>
-      <xvg:feMath in="shade1" operator="add" valueB="0.5" resolutionScale="0.5" result="shade2"/>
-      <xvg:feMath in="shade2" operator="clamp" valueB="0.02" valueC="1" resolutionScale="0.5" result="coatShade"/>
+      <xvg:feMath in="stray" in2="sway" expression="clamp(a - 0.5 + b, 0, 1)" resolutionScale="0.5" result="lie"/>
+      <xvg:feMath in="shades" resolutionScale="0.5" result="coatShade"
+        expression="clamp((a - 0.5) * {2.8 * $mottle} + 0.5, 0.02, 1)"/>
 
       <!-- The same hairs are drawn several times.  With a flat profile and an even height, the height falls from 1 at
            the root of a hair to 0 at its tip.  Dividing by that leaves the value that a hair took from its root, so
@@ -232,7 +199,7 @@
         let $map := if ($pass = 'shadeAlong') then 'coatShade'
           else if ($pass = 'brownAlong') then 'centre' else 'rim'
         return if ($pass = 'shadeAlong' and $mottle = 0) then
-          <xvg:feMath in="along" operator="multiply" valueB="0.5" result="shadeAlong"/>
+          <xvg:feMath in="along" expression="a * 0.5" result="shadeAlong"/>
         else
           <xvg:feFlow seed="{$seed + 47}" bidirectional="false" angle="{$direction}" fieldStrength="0"
             wavelengthX="320" wavelengthY="320" cellWidth="8" cellHeight="8" periodX="80" periodY="80"
@@ -244,22 +211,15 @@
           </xvg:feFlow>
       ]]></xvg:query>
 
-      <xvg:feMath in="along" operator="max" valueB="0.03" result="rootward"/>
+      <xvg:feMath in="along" expression="max(a, 0.03)" result="rootward"/>
 
-      <xvg:feMath in="shadeAlong" operator="divide" in2="rootward" result="shade0"/>
-      <xvg:feMath in="shade0" operator="clamp" valueB="0" valueC="1" result="shade"/>
-      <xvg:feMath in="none" valueA="1" operator="subtract" in2="rootward" result="far"/>
-      <xvg:feMath in="far" operator="smoothstep" valueB="0" valueC="0.8" result="body0"/>
-      <xvg:feMath in="shade" operator="multiply" valueB="1.25" result="body1"/>
-      <xvg:feMath in="body1" operator="add" valueB="0.05" result="body2"/>
-      <xvg:feMath in="body0" operator="multiply" in2="body2" result="body3"/>
-      <xvg:feMath in="body3" operator="clamp" valueB="0" valueC="1" result="bodyMix"/>
+      <xvg:feMath in="shadeAlong" in2="rootward" expression="clamp(a / b, 0, 1)" result="shade"/>
+      <xvg:feMath in="shade" in2="rootward" result="bodyMix"
+        expression="clamp(smoothstep(0, 0.8, 1 - b) * (1.25 * a + 0.05), 0, 1)"/>
 
-      <xvg:feMath in="brownAlong" operator="divide" in2="rootward" result="brown0"/>
-      <xvg:feMath in="brown0" operator="clamp" valueB="0" valueC="1" result="brown"/>
+      <xvg:feMath in="brownAlong" in2="rootward" expression="clamp(a / b, 0, 1)" result="brown"/>
 
-      <xvg:feMath in="darkAlong" operator="divide" in2="rootward" result="dark0"/>
-      <xvg:feMath in="dark0" operator="clamp" valueB="0" valueC="1" result="dark"/>
+      <xvg:feMath in="darkAlong" in2="rootward" expression="clamp(a / b, 0, 1)" result="dark"/>
 
       <feFlood flood-color="{$baseColour}" xvg:resolutionScale="0.125" result="field"/>
       <feFlood flood-color="{$centreColour}" xvg:resolutionScale="0.125" result="core"/>
@@ -279,13 +239,8 @@
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.4" period="256" numOctaves="1" persistence="0.5"
         seed="{$seed + 31}" outputMode="height" resolutionScale="0.5" result="glints"/>
 
-      <xvg:feMath in="glints" operator="subtract" valueB="0.5" resolutionScale="0.5" result="pale1"/>
-      <xvg:feMath in="pale1" operator="multiply" valueB="3.6" resolutionScale="0.5" result="pale2"/>
-      <xvg:feMath in="pale2" operator="add" valueB="0.55" resolutionScale="0.5" result="pale3"/>
-      <xvg:feMath in="none" valueA="1" operator="subtract" in2="rim" resolutionScale="0.5" result="unmarked"/>
-      <xvg:feMath in="unmarked" operator="multiply" in2="unmarked" resolutionScale="0.5" result="unmarked2"/>
-      <xvg:feMath in="pale3" operator="multiply" in2="unmarked2" resolutionScale="0.5" result="pale4"/>
-      <xvg:feMath in="pale4" operator="clamp" valueB="0.01" valueC="1" resolutionScale="0.5" result="paleness"/>
+      <xvg:feMath in="glints" in2="rim" resolutionScale="0.5" result="paleness"
+        expression="clamp(((a - 0.5) * 3.6 + 0.55) * (1 - b)^2, 0.01, 1)"/>
 
       <xvg:feFlow seed="{$seed + 61}" angle="{$direction}" fieldStrength="0" wavelengthX="320" wavelengthY="320"
         cellWidth="8" cellHeight="8" periodX="80" periodY="80" originX="{$margin}" originY="{$margin}"
@@ -311,8 +266,7 @@
 
       <feGaussianBlur in="round" stdDeviation="0.5" edgeMode="duplicate" xvg:outputMode="height" result="height"/>
 
-      <xvg:feMath in="height" operator="smoothstep" valueB="0.05" valueC="0.5" result="open"/>
-      <xvg:feMath in="none" valueA="0.8" operator="lerp" valueB="1" in3="open" result="exposure"/>
+      <xvg:feMath in="height" expression="mix(0.8, 1, smoothstep(0.05, 0.5, a))" result="exposure"/>
       <xvg:feMath in="albedo" operator="multiply" in2="exposure" outputMode="image" result="shaded"/>
 
       <!-- Hair has a slight sheen. -->

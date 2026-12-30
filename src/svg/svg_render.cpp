@@ -107,6 +107,14 @@ ERR filter_draw_error(OBJECTID FilterID)
 
 //********************************************************************************************************************
 
+bool svg_effect_uses_time(objVectorFilter *Filter, const objFilterEffect *Effect)
+{
+   auto filter = (extVectorFilter *)Filter;
+   return filter->Interface and filter->Interface->effect_uses_time((const extFilterEffect *)Effect);
+}
+
+//********************************************************************************************************************
+
 bool svg_filter_hdr(objVectorFilter *Filter)
 {
    auto filter = (extVectorFilter *)Filter;

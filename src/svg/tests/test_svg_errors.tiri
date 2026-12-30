@@ -56,6 +56,13 @@ function expectError(Body:str!, Terms:array<str>!)
    end
 end
 
+@Test function MathExpressionDiagnostics()
+   local body = '<filter id="math">\n<xvg:feMath @ outputMode="image"/></filter>'
+   expectError(body.replace('@', 'expression="a ** 2"'), array<str> { 'Invalid expression', 'line 3', 'byte 3', '^' })
+   expectError(body.replace('@', 'expression="bogus(a)"'), array<str> { 'Unknown function', 'bogus', 'line 3' })
+   expectError(body.replace('@', 'operator="time" expression="u"'), array<str> { 'operator and expression', 'line 3' })
+end
+
 @Test function ValidDocumentHasNoErrors()
    local body:str = [[
       <xvg:let name="size" expr="4 * 2"/>

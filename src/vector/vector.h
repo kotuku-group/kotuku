@@ -909,6 +909,7 @@ struct filter_interface {
    bool (*has_hdr_output)(extVectorFilter *);
    ERR (*measure_chain)(extVectorFilter *, const filter_render_request &, bool Demand, filter_chain_metrics &);
    ERR (*dependencies)(extVectorFilter *, filter_dependencies &);
+   bool (*effect_uses_time)(const extFilterEffect *);
 };
 
 enum class filter_map_transfer { STORED, LINEAR };

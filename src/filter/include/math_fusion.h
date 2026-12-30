@@ -66,12 +66,54 @@ struct program {
       }
    }
 
+   // Operations whose output can be non-finite when all inputs are finite.
+
+   static bool may_fail_finite(MTH Operator, const inputs &In, kernel Run) {
+      if (Run IS invalid_strip) return true;
+      switch (Operator) {
+         case MTH::NEGATE:
+         case MTH::ABS:
+         case MTH::SIGN:
+         case MTH::FLOOR:
+         case MTH::CEIL:
+         case MTH::ROUND:
+         case MTH::FRACT:
+         case MTH::MIN:
+         case MTH::MAX:
+         case MTH::LESS:
+         case MTH::LESS_EQUAL:
+         case MTH::GREATER:
+         case MTH::GREATER_EQUAL:
+         case MTH::EQUAL:
+         case MTH::NOT_EQUAL:
+         case MTH::SELECT:
+         case MTH::SIN:
+         case MTH::COS:
+         case MTH::ATAN:
+         case MTH::ATAN2:
+         case MTH::VEC_X:
+         case MTH::VEC_Y:
+         case MTH::PACK:
+         case MTH::POSITION:
+         case MTH::TIME:
+            return false;
+         case MTH::CLAMP:
+            return In.B.Data or In.C.Data or (In.B.Value > In.C.Value);
+         case MTH::SMOOTHSTEP:
+            return In.B.Data or In.C.Data or (In.B.Value IS In.C.Value) or
+               ((In.C.Value - In.B.Value) IS 0) or (not std::isfinite(In.C.Value - In.B.Value));
+         default:
+            return true;
+      }
+   }
+
    template<class OpsType>
    operand eval(MTH Operator, lanes Args, bool Numeric, bool Check, operand *Second = nullptr) {
       // prepare() only inspects whether a source is bound and the values of immediates.
       const double bound = 0;
       auto input = [&](operand Arg) -> source { return { Arg.ID < 0 ? nullptr : &bound, Arg.Value }; };
-      auto run = prepare<OpsType>(Operator, { input(Args[0]), input(Args[1]), input(Args[2]), input(Args[3]) });
+      const inputs in = { input(Args[0]), input(Args[1]), input(Args[2]), input(Args[3]) };
+      auto run = prepare<OpsType>(Operator, in);
       bool round = Numeric;
       if (Numeric and (not Check) and (run != invalid_strip)) {
          if (auto rounded = select_row<OpsType, true>(Operator)) {
@@ -79,12 +121,24 @@ struct program {
             round = false;
          }
       }
+      const bool strict = Check and (round or may_fail_finite(Operator, in, run));
       read(Args);
       const int x = new_value(), y = Second ? new_value() : -1;
       if (Second) Second->ID = y;
       const auto code = (Operator IS MTH::POSITION) ? opcode::POSITION : opcode::EVAL;
-      Ops.push_back({ code, Args, run, { x, y, -1, -1 }, -1, round, Check });
-      Strict |= Check;
+      Ops.push_back({ code, Args, run, { x, y, -1, -1 }, -1, round, strict });
+      Strict |= strict;
+      return { x };
+   }
+
+   template<class OpsType>
+   operand eval_trunc(operand Arg, bool Numeric, bool Check) {
+      lanes args = { Arg };
+      read(args);
+      const int x = new_value();
+      const bool strict = Numeric and Check;
+      Ops.push_back({ opcode::EVAL, args, OpsType::eval_trunc, { x, -1, -1, -1 }, -1, Numeric, strict });
+      Strict |= strict;
       return { x };
    }
 
@@ -191,10 +245,18 @@ inline bool run_strip(const program &Program, strip *Regs, uint8_t *const *Rows,
             break;
          }
          case opcode::STORE_SCALAR:
-            store_scalar_f32<false, Ops>(data(0), (float *)Rows[op.Target] + X, Count, error);
+            if (Strict and op.Strict) {
+               store_scalar_f32<true, Ops>(data(0), (float *)Rows[op.Target] + X, Count, error);
+               if (error) return false;
+            }
+            else store_scalar_f32<false, Ops>(data(0), (float *)Rows[op.Target] + X, Count, error);
             break;
          case opcode::STORE_VECTOR:
-            store_vector_f32<false, Ops>(data(0), data(1), (float *)Rows[op.Target] + 2 * X, Count, error);
+            if (Strict and op.Strict) {
+               store_vector_f32<true, Ops>(data(0), data(1), (float *)Rows[op.Target] + 2 * X, Count, error);
+               if (error) return false;
+            }
+            else store_vector_f32<false, Ops>(data(0), data(1), (float *)Rows[op.Target] + 2 * X, Count, error);
             break;
          case opcode::STORE_IMAGE:
             return StoreImage(args, Rows[op.Target] + 4 * X);
@@ -216,6 +278,12 @@ inline bool run_strip(const program &Program, strip *Regs, uint8_t *const *Rows,
                   return Ops::template round_f32<false>(V, Count);
                };
                if ((not round(out)) or (second and (not round(second)))) return false;
+            }
+            else if (Strict and op.Strict) {
+               // A later SELECT or comparison can hide an invalid expression intermediate.
+               if ((not Ops::all_finite(out, Count)) or (second and (not Ops::all_finite(second, Count)))) {
+                  return false;
+               }
             }
          }
       }

@@ -1114,12 +1114,13 @@ static ERR bind_filter_xml(std::span<extFilterEffect * const> Effects, std::span
       auto &element = Elements[i];
 
       const auto operation = describe_filter_operation(effect);
-      if ((operation.Inputs IS filter_inputs::SINGLE) or (operation.Inputs IS filter_inputs::DUAL)) {
+      if (operation.ActivePrimary and
+          ((operation.Inputs IS filter_inputs::SINGLE) or (operation.Inputs IS filter_inputs::DUAL))) {
          if (operation.PrimaryOptional and (effect->SourceType IS VSF::NONE)) element.attribute("in", "none");
          else if (auto error = bind_filter_xml_input(element, "in", effect->SourceType, effect->Input, Positions,
              i, Elements); error != ERR::Okay) return error;
       }
-      if ((operation.Inputs IS filter_inputs::DUAL) and
+      if (operation.ActiveSecondary and (operation.Inputs IS filter_inputs::DUAL) and
           ((not operation.SecondaryOptional) or (effect->MixType != VSF::NONE))) {
          if (auto error = bind_filter_xml_input(element, "in2", effect->MixType, effect->Mix, Positions,
              i, Elements); error != ERR::Okay) return error;

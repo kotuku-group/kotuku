@@ -19,6 +19,10 @@ Unary operators read A only, and binary operators read A and B.  `POSITION` and 
 default to the filter region.  Bindings that the #Operator does not read are ignored, including when they are
 unset or refer to a removed effect.
 
+Set #Expression to combine operations in one formula, such as `smoothstep(0, 0.2, a) * (1 - v)^2`.  The formula
+runs independently for each output component and retains double precision until the result is stored.  Only
+referenced operands contribute to the filter graph.  Preserved alpha comes from A when used and is opaque otherwise.
+
 <header>Operators</header>
 
 All angles are in radians.  Arithmetic uses double precision.
@@ -79,7 +83,7 @@ within the output format is handled by #DomainPolicy.  Only pixels within the pr
 *********************************************************************************************************************/
 
 #include "../../link/simd_avx2.h"
-#include "math_kernels.h"
+#include "math_expr.h"
 
 static int math_operator_arity(MTH Operator)
 {
@@ -149,6 +153,8 @@ class extMathFX : public extFilterEffect {
 
    // Internal storage for virtual fields.
 
+   std::string ExpressionText, ExpressionError;
+   std::shared_ptr<const math_expr::program> ExprProgram;
    std::array<double, 4> ValueA = { 0.0, 0.0, 0.0, 0.0 };
    std::array<double, 4> ValueB = { 1.0, 0.0, 0.0, 0.0 };
    std::array<double, 4> ValueC = { 0.5, 0.0, 0.0, 0.0 };
@@ -180,7 +186,8 @@ class extMathFX : public extFilterEffect {
 static bool math_input_active(const extFilterEffect *Effect, size_t Slot)
 {
    if (Slot != 0) return false;
-   return math_operator_arity(((const extMathFX *)Effect)->Operator) >= 3;
+   const auto math = (const extMathFX *)Effect;
+   return math->ExprProgram ? math->ExprProgram->UsesC : math_operator_arity(math->Operator) >= 3;
 }
 
 //********************************************************************************************************************
@@ -327,7 +334,8 @@ struct math_evaluator {
 static math_evaluator make_math_evaluator(const extMathFX *Self, const filter_step &Step,
    const filter_render_context &Render)
 {
-   const auto kind = math_operator_kind(Self->Operator);
+   const auto expr = Self->ExprProgram.get();
+   const auto kind = expr ? math_kind::COMPONENTWISE : math_operator_kind(Self->Operator);
    const int arity = math_operator_arity(Self->Operator);
    math_evaluator eval = {
       .Operator  = Self->Operator,
@@ -347,7 +355,7 @@ static math_evaluator make_math_evaluator(const extMathFX *Self, const filter_st
       default:              eval.Read = math_read::EMBED; break;
    }
 
-   if (kind IS math_kind::POSITION) {
+   if ((kind IS math_kind::POSITION) or (expr and (expr->UsesU or expr->UsesV))) {
       // Scene pixel centre -> local bitmap coordinates -> client user coordinates -> normalised to the subregion.
 
       const auto &sub = Step.Subregion;
@@ -706,6 +714,10 @@ static bool math_draw_rows(const math_evaluator &Eval, const filter_render_conte
    return not failed.load(std::memory_order_relaxed);
 }
 
+//********************************************************************************************************************
+
+static ERR draw_math_expression(filter_render_context &, const filter_step &);
+
 /*********************************************************************************************************************
 
 -ACTION-
@@ -719,7 +731,8 @@ static ERR MATHFX_Draw(extMathFX *Self, struct acDraw *Args)
 
    const auto step = active_filter_step(Self);
    if (not step) return ERR::InvalidState;
-   const auto &render = *Self->Filter->Render;
+   auto &render = *Self->Filter->Render;
+   if (Self->ExprProgram) return draw_math_expression(render, *step);
 
    const auto kind = math_operator_kind(Self->Operator);
    if ((Self->OutputMode IS FOM::SCALAR) and
@@ -916,6 +929,76 @@ static ERR MATHFX_SET_DomainPolicy(extMathFX *Self, MDP Value)
 /*********************************************************************************************************************
 
 -FIELD-
+Expression: A componentwise formula that takes precedence over #Operator.
+
+The case-sensitive names `a`, `b` and `c` read the three operands, including their constant fallbacks.  The names
+`u` and `v` give the normalised pixel centre as for `POSITION`.  The name `time` reads @VectorScene.Time in seconds
+without scaling.  Constants include `pi`, `tau` and `e`.  Power (`^`) associates to the right and precedes unary
+negation.  Functions use GLSL argument order, including `step(edge, x)` and `smoothstep(low, high, x)`.
+
+Both branches of a conditional are evaluated.  With #DomainPolicy set to `ERROR`, any non-finite intermediate
+fails the draw.  With `ZERO`, intermediate values remain in double precision and invalid results become zero at
+the output.  For instance, `select(0, 1/0, 5)` returns 5 under `ZERO` and fails under `ERROR`.
+
+Assigning an empty or blank string restores #Operator.  Invalid assignments leave the previous formula in effect
+and set #ExpressionError.  See the XVG Reference Manual for the language and complexity limits.
+
+*********************************************************************************************************************/
+
+static ERR MATHFX_GET_Expression(extMathFX *Self, std::string_view &Value)
+{
+   Value = Self->ExpressionText;
+   return ERR::Okay;
+}
+
+static ERR MATHFX_SET_Expression(extMathFX *Self, const std::string_view &Value)
+{
+   std::shared_ptr<math_expr::program> program;
+   if ((Value.size() > math_expr::MAX_SOURCE) or (Value.find_first_not_of(" \t\r\n\f\v") != Value.npos)) {
+      program = std::make_shared<math_expr::program>();
+      std::string diagnostic;
+      if (auto error = math_expr::compile(Value, *program, diagnostic); error != ERR::Okay) {
+         Self->ExpressionError = std::move(diagnostic);
+         return error;
+      }
+   }
+
+   const auto previous = describe_mathfx(Self);
+   const bool third = math_input_active(Self, 0);
+   Self->ExpressionText = program ? Value : std::string_view{};
+   Self->ExprProgram = std::move(program);
+   Self->ExpressionError.clear();
+
+   const bool clock = (not Self->ExprProgram) and (Self->Operator IS MTH::TIME);
+   if (not Self->ValueASet) Self->ValueA[0] = clock ? 1.0 : 0.0;
+   if (not Self->ValueBSet) Self->ValueB[0] = clock ? 0.0 : 1.0;
+
+   const auto current = describe_mathfx(Self);
+   if (Self->Filter and ((previous.ActivePrimary != current.ActivePrimary) or
+       (previous.ActiveSecondary != current.ActiveSecondary) or (third != math_input_active(Self, 0)) or
+       (previous.TimeKey != current.TimeKey))) Self->Filter->GraphRevision++;
+   effect_modified(Self);
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+ExpressionError: The diagnostic from the last failed #Expression assignment, including a one-based byte position.
+
+A successful assignment clears this string.
+
+*********************************************************************************************************************/
+
+static ERR MATHFX_GET_ExpressionError(extMathFX *Self, std::string_view &Value)
+{
+   Value = Self->ExpressionError;
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
 Operator: Selects the mathematical operation evaluated per pixel.
 Lookup: MTH
 
@@ -928,10 +1011,12 @@ static ERR MATHFX_SET_Operator(extMathFX *Self, MTH Value)
    if (Self->Operator != Value) {
       const bool arity_changed = math_operator_arity(Self->Operator) != math_operator_arity(Value);
 
+      Self->Operator = Value;
+      if (Self->ExprProgram) return ERR::Okay;
+
       // Keep explicit constants even when they were assigned before Operator.
       if (not Self->ValueASet) Self->ValueA[0] = (Value IS MTH::TIME) ? 1.0 : 0.0;
       if (not Self->ValueBSet) Self->ValueB[0] = (Value IS MTH::TIME) ? 0.0 : 1.0;
-      Self->Operator = Value;
       if (arity_changed and Self->Filter) Self->Filter->GraphRevision++;
       effect_modified(Self);
    }
@@ -1104,7 +1189,9 @@ ERR math_xml(const extFilterEffect &Base, filter_xml_element &Element)
    const auto &Effect = (const extMathFX &)Base;
    Element.Name = "xvg:feMath";
 
-   if (Effect.Operator != MTH::ADD) Element.attribute("operator", glMathOperatorNames[int(Effect.Operator)]);
+   const auto expr = Effect.ExprProgram.get();
+   if (expr) Element.attribute("expression", Effect.ExpressionText);
+   else if (Effect.Operator != MTH::ADD) Element.attribute("operator", glMathOperatorNames[int(Effect.Operator)]);
 
    auto write_value = [&](std::string_view Name, const std::array<double, 4> &Value, uint8_t Count,
       double Default) {
@@ -1112,9 +1199,10 @@ ERR math_xml(const extFilterEffect &Base, filter_xml_element &Element)
       Element.list(Name, std::span<const double>(Value.data(), Count));
    };
 
-   write_value("valueA", Effect.ValueA, Effect.ValueACount, Effect.Operator IS MTH::TIME ? 1.0 : 0.0);
-   write_value("valueB", Effect.ValueB, Effect.ValueBCount, Effect.Operator IS MTH::TIME ? 0.0 : 1.0);
-   write_value("valueC", Effect.ValueC, Effect.ValueCCount, 0.5);
+   const bool clock = (not expr) and (Effect.Operator IS MTH::TIME);
+   if ((not expr) or expr->UsesA) write_value("valueA", Effect.ValueA, Effect.ValueACount, clock ? 1.0 : 0.0);
+   if ((not expr) or expr->UsesB) write_value("valueB", Effect.ValueB, Effect.ValueBCount, clock ? 0.0 : 1.0);
+   if ((not expr) or expr->UsesC) write_value("valueC", Effect.ValueC, Effect.ValueCCount, 0.5);
 
    if (Effect.OutputMode IS FOM::VECTOR) Element.attribute("xvg:outputMode", "vector");
    else if (Effect.OutputMode IS FOM::HDR) Element.attribute("xvg:outputMode", "hdr");
@@ -1140,12 +1228,16 @@ static const FieldArray clMathFXFields[] = {
    { "AlphaMode",    FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, MATHFX_SET_AlphaMode, &clMathFXMAM },
    { "DomainPolicy", FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, MATHFX_SET_DomainPolicy, &clMathFXMDP },
    // Virtual fields
-   { "Third",        FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, MATHFX_GET_Third, MATHFX_SET_Third, CLASSID::FILTEREFFECT },
-   { "ThirdType",    FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, MATHFX_GET_ThirdType, MATHFX_SET_ThirdType, &clMathFXVSF },
-   { "ValueA",       FDF_VIRTUAL|FDF_ARRAY|FDF_DOUBLE|FDF_RW|FDF_PURE, MATHFX_GET_ValueA, MATHFX_SET_ValueA },
-   { "ValueB",       FDF_VIRTUAL|FDF_ARRAY|FDF_DOUBLE|FDF_RW|FDF_PURE, MATHFX_GET_ValueB, MATHFX_SET_ValueB },
-   { "ValueC",       FDF_VIRTUAL|FDF_ARRAY|FDF_DOUBLE|FDF_RW|FDF_PURE, MATHFX_GET_ValueC, MATHFX_SET_ValueC },
-   { "XMLDef",       FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },
+   { "Expression",      FDF_VIRTUAL|FDF_CPPSTRING|FDF_RW, MATHFX_GET_Expression, MATHFX_SET_Expression },
+   { "ExpressionError", FDF_VIRTUAL|FDF_CPPSTRING|FDF_R, MATHFX_GET_ExpressionError },
+   { "Third",           FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, MATHFX_GET_Third, MATHFX_SET_Third,
+      CLASSID::FILTEREFFECT },
+   { "ThirdType",       FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW|FDF_PURE, MATHFX_GET_ThirdType, MATHFX_SET_ThirdType,
+      &clMathFXVSF },
+   { "ValueA",          FDF_VIRTUAL|FDF_ARRAY|FDF_DOUBLE|FDF_RW|FDF_PURE, MATHFX_GET_ValueA, MATHFX_SET_ValueA },
+   { "ValueB",          FDF_VIRTUAL|FDF_ARRAY|FDF_DOUBLE|FDF_RW|FDF_PURE, MATHFX_GET_ValueB, MATHFX_SET_ValueB },
+   { "ValueC",          FDF_VIRTUAL|FDF_ARRAY|FDF_DOUBLE|FDF_RW|FDF_PURE, MATHFX_GET_ValueC, MATHFX_SET_ValueC },
+   { "XMLDef",          FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },
    END_FIELD
 };
 
@@ -1172,16 +1264,22 @@ filter_operation describe_mathfx(const extFilterEffect *Effect)
 {
    const auto math = (const extMathFX *)Effect;
    const int arity = math_operator_arity(math->Operator);
+   const auto expr = math->ExprProgram.get();
+   const bool primary = expr ? expr->UsesA : arity >= 1;
+   const bool secondary = expr ? expr->UsesB : arity >= 2;
+   const bool clock = expr ? expr->UsesTime : math->Operator IS MTH::TIME;
    return {
-      .Inputs = (arity >= 2) ? filter_inputs::DUAL : ((arity IS 1) ? filter_inputs::SINGLE : filter_inputs::GENERATOR),
+      .Inputs = secondary ? filter_inputs::DUAL : (primary ? filter_inputs::SINGLE : filter_inputs::GENERATOR),
       .Primary = filter_input_kind::ANY,
       .Format = math_output_format(math->OutputMode),
       .SupportsHDR = true,
       .ExplicitColourFormat = math->OutputMode IS FOM::HDR,
       .Secondary = filter_input_kind::ANY,
+      .ActivePrimary = primary,
+      .ActiveSecondary = secondary,
       .PrimaryOptional = true,
       .SecondaryOptional = true,
-      .TimeKey = (math->Operator IS MTH::TIME) ? +[](const extFilterEffect *, double Time) { return Time; } : nullptr,
+      .TimeKey = clock ? +[](const extFilterEffect *, double Time) { return Time; } : nullptr,
       .LocalCoordinates = (math->DomainPolicy != MDP::ERROR),
       .WritesFullTarget = true,
       .StrictErrors = math->DomainPolicy IS MDP::ERROR
