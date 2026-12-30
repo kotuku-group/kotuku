@@ -140,7 +140,13 @@ transparent constraints are legal.  Degenerate (zero-length) curve segments are 
 `BlurStart` and `BlurEnd` specify non-negative Gaussian standard deviations at the curve endpoints.  Under
 `USERSPACE` they use user-space units.  Under `BOUNDING_BOX` they are fractions of the longest axis of the target
 bounds.  Both default to zero for a sharp transition.  A negative or non-finite value rejects the entire assignment
-and leaves the previous curves unchanged.  This beta version stores blur values but still renders sharp transitions.
+and leaves the previous curves unchanged.
+
+The standard deviation varies linearly with arc length between endpoints.  The renderer diffuses these values
+from the curve centres, including explicit zeros, and applies a spatially varying Gaussian blur to the sharp
+premultiplied colour field.  At crossings the centre samples are averaged by coverage.  The renderer reduces
+grid density to accommodate the filter support within 2048 texels per axis.  At minimum density it limits the
+rendered standard deviation to the largest value supported by both axes.  The stored endpoints are unchanged.
 
 -END-
 *********************************************************************************************************************/
@@ -162,10 +168,18 @@ static ERR GRADIENTDIFFUSION_SET_Curves(extGradientDiffusion *Self, std::span<co
    if ((not Array.data()) and (not Array.empty())) return kt::Log().warning(ERR::InvalidValue);
 
    // Validate all records before mutating state so malformed input leaves existing curves untouched.
+   double maximum = 0;
    for (auto &record : Array) {
       if (not diffusion_record_is_valid(record)) return kt::Log().warning(ERR::InvalidValue);
+
+      // A point cannot constrain the field. A closed cubic can still have non-zero length.
+      const auto &c = record.Curve;
+      if ((c.StartX IS c.X1) and (c.StartX IS c.X2) and (c.StartX IS c.EndX) and
+          (c.StartY IS c.Y1) and (c.StartY IS c.Y2) and (c.StartY IS c.EndY)) continue;
+      maximum = std::max({ maximum, record.BlurStart, record.BlurEnd });
    }
 
+   Self->MaximumBlur = maximum;
    Self->Curves.clear();
    Self->Curves.reserve(Array.size());
    for (auto &record : Array) Self->Curves.push_back(record_to_diffusion_curve(record));
@@ -204,20 +218,20 @@ static ERR GRADIENTDIFFUSION_GET_XMLDef(extGradientDiffusion *, std::string &Val
 //    Laplacian(u) = divergence(gradient)    on unconstrained texels (mask == 0)
 //    u            = local_constraint        on constrained texels   (mask == 255)
 //
-// using full-multigrid (FMG) error initialisation followed by residual V-cycles with in-place red-black Gauss-Seidel
+// using full-multigrid (FMG) error initialisation followed by residual W-cycles with in-place red-black Gauss-Seidel
 // smoothing and exact Galerkin coarse diagonal penalties.  Coarse levels never overwrite fine Dirichlet values or
 // average opposing curve colours, so wide single-colour regions converge without drift regardless of resolution.
 //
 // All state lives in locals or in the owning gradient object, so concurrent solves on different gradient objects
 // are safe.
 
-BS::thread_pool<> * vector_worker_pool();
+#include "gradient_diffusion_blur.h"
 
 namespace {
 
 constexpr uint64_t DIFFUSION_GEOMETRY_POLICY_VERSION = 1;
 constexpr uint64_t DIFFUSION_RASTER_POLICY_VERSION   = 4;
-constexpr uint64_t DIFFUSION_OUTPUT_FORMAT_VERSION   = 1;
+constexpr uint64_t DIFFUSION_OUTPUT_FORMAT_VERSION   = 2;
 
 // Allow two maximum-size fields (64 MiB total) or several smaller targets sharing the same gradient.
 constexpr size_t DIFFUSION_MAX_FIELDS = 8;
@@ -232,96 +246,13 @@ constexpr float  DIFFUSION_JOIN_COLOUR_EPS  = 1e-3f; // Endpoint colour toleranc
 constexpr double DIFFUSION_MITER_LIMIT      = 1.5;   // Clamps normal miter extension at sharp joins
 constexpr double DIFFUSION_GRADIENT_RADIUS  = 1.0;   // Integer hat-kernel radius for resolution-invariant gradient sum
 
-constexpr size_t DIFFUSION_PARALLEL_MIN_TEXELS = 65536; // Dispatch row-parallel sweeps at >= 256x256 texels
-constexpr int    DIFFUSION_PRE_SMOOTH          = 2;     // Red-black Gauss-Seidel pre-smoothing sweeps per W-cycle
-constexpr int    DIFFUSION_POST_SMOOTH         = 2;     // Red-black Gauss-Seidel post-smoothing sweeps per W-cycle
-constexpr int    DIFFUSION_COARSE_SMOOTH       = 32;    // Red-black Gauss-Seidel sweeps on the coarsest level (<= 4x4)
-constexpr float  DIFFUSION_PROLONG_OVERRELAX   = 1.5f;  // Braess over-relaxation (< 2.0) for piecewise-constant P
-constexpr int    DIFFUSION_MAX_CYCLES          = 24;    // Deterministic W-cycle cap after FMG initialisation
-constexpr float  DIFFUSION_CONVERGE_UPDATE     = 1.0e-5f; // Max coarse correction threshold (< 1 LSB of rgba16)
-constexpr float  DIFFUSION_CONVERGE_RESIDUAL   = 5.0e-5f; // Max fine-level residual threshold
-
-inline bool diffusion_checked_texels(int Width, int Height, size_t &OutTexels) noexcept
-{
-   if ((Width <= 0) or (Height <= 0) or (Width > DIFFUSION_MAX_AXIS) or (Height > DIFFUSION_MAX_AXIS)) {
-      OutTexels = 0;
-      return false;
-   }
-   const size_t w = size_t(Width);
-   const size_t h = size_t(Height);
-   if (w > (std::numeric_limits<size_t>::max() / h)) {
-      OutTexels = 0;
-      return false;
-   }
-   OutTexels = w * h;
-   return true;
-}
-
-template <typename Func>
-void diffusion_parallel_rows(int Height, int Width, Func &&Body)
-{
-   const size_t texels = size_t(Width) * size_t(Height);
-   if ((texels >= DIFFUSION_PARALLEL_MIN_TEXELS) and (Height >= 64)) {
-      if (auto pool = vector_worker_pool(); pool and (BS::this_thread::get_pool() != pool)) {
-         pool->submit_blocks(0, Height, [&](int StartY, int EndY) {
-            Body(StartY, EndY);
-         }).wait();
-         return;
-      }
-   }
-   Body(0, Height);
-}
-
-// Generalised multigrid level parameterised by channel count (4 for premultiplied RGBA colour, 1 for scalar blur).
-// Level 0 uses the uniform 5-point discrete Laplacian; coarse levels (CoarseWeights == true) store the exact
-// 5-point Galerkin operator A_H = P^T A_h P via per-face weights (wx, wy) and Dirichlet weight (wdir).  Buffers
-// are allocated once per solve and reused across FMG and all cycles with zero per-cycle allocations.
-
-template <int Channels>
-struct DiffusionSolverLevel {
-   int width = 0, height = 0;
-   bool is_coarse = false;
-   std::vector<float> solution; // Current solution (level 0) or error correction (coarse levels)
-   std::vector<float> rhs;      // Right-hand side: div(grad) on level 0, restricted residual on coarse levels
-   std::vector<uint8_t> mask;   // 255 = strictly fixed Dirichlet texel, 0 = unconstrained
-   std::vector<float> wx;       // Coarse Galerkin face weight between (x, y) and (x + 1, y)
-   std::vector<float> wy;       // Coarse Galerkin face weight between (x, y) and (x, y + 1)
-   std::vector<float> wdir;     // Coarse Galerkin Dirichlet boundary weight on (x, y)
-   std::vector<float> row_max;  // Finest level only, shared by the update and residual convergence checks
-
-   bool resize(int Width, int Height, bool CoarseWeights = false) {
-      size_t texels = 0;
-      if (not diffusion_checked_texels(Width, Height, texels)) return false;
-      if (texels > (std::numeric_limits<size_t>::max() / size_t(Channels))) return false;
-
-      width     = Width;
-      height    = Height;
-      is_coarse = CoarseWeights;
-      const size_t values = texels * size_t(Channels);
-      solution.assign(values, 0.0f);
-      rhs.assign(values, 0.0f);
-      mask.assign(texels, 0);
-      if (CoarseWeights) {
-         wx.assign(texels, 0.0f);
-         wy.assign(texels, 0.0f);
-         wdir.assign(texels, 0.0f);
-      }
-      else {
-         wx.clear();
-         wy.clear();
-         wdir.clear();
-         row_max.resize(height);
-      }
-      return true;
-   }
-};
-
 // Finest-level rasterised gradient and centre-line data.  Freed as soon as the Poisson RHS is computed so peak
 // memory at 2048x2048 does not retain both gradient fields and the multigrid hierarchy simultaneously.
 
 struct DiffusionGradientField {
    int width = 0, height = 0;
    #ifndef NDEBUG
+   size_t raster_bytes = 0;
    std::vector<uint8_t> centre_mask; // Centre-line coverage for diagnostic dumps only
    #endif
    std::vector<float> grad_x;        // Signed normal-gradient X field, 4 floats per texel
@@ -648,13 +579,11 @@ void diffusion_rasterise_colour_segment(const agg::point_d &S0, const agg::point
    }
 }
 
-// Rasterise a centre-line segment into the centre coverage mask and signed normal-gradient fields.  The gradient
-// contribution uses an integer-radius (1.0 texel) linear hat kernel so its discrete cross-curve sum equals
-// (left - right) independently of sub-texel offset and solve resolution.
+// The unit-radius hat kernel integrates to one across the centre line independently of sub-texel offset.
 
-void diffusion_rasterise_centre_segment(const agg::point_d &C0, const agg::point_d &C1,
-   const float (&Left0)[4], const float (&Left1)[4], const float (&Right0)[4], const float (&Right1)[4],
-   bool StartOpen, bool EndOpen, DiffusionGradientField &Grad)
+template <bool RoundShort = false, typename Sample>
+void diffusion_rasterise_centre_segment(const agg::point_d &C0, const agg::point_d &C1, bool StartOpen,
+   bool EndOpen, int Width, int Height, const Sample &Deposit)
 {
    const double dx = C1.x - C0.x;
    const double dy = C1.y - C0.y;
@@ -666,9 +595,11 @@ void diffusion_rasterise_centre_segment(const agg::point_d &C0, const agg::point
    const double nx = -ty;
    const double ny = tx;
 
-   const double r_grad   = DIFFUSION_GRADIENT_RADIUS;
-   const float inv_kernel_integral = float(1.0 / r_grad);
-   const auto bounds = diffusion_segment_bounds(C0, C1, r_grad, Grad.width, Grad.height);
+   const double r_grad = DIFFUSION_GRADIENT_RADIUS;
+   const auto bounds = diffusion_segment_bounds(C0, C1, r_grad, Width, Height);
+
+   // Match the short colour lanes for scalar coverage without extending the signed normal gradient.
+   const bool round_caps = RoundShort and StartOpen and EndOpen and (len < std::numbers::sqrt2);
 
    for (int iy = bounds.top; iy < bounds.bottom; iy++) {
       const double py = double(iy) + 0.5;
@@ -678,36 +609,24 @@ void diffusion_rasterise_centre_segment(const agg::point_d &C0, const agg::point
          const double ry = py - C0.y;
          const double u  = (rx * tx) + (ry * ty);
 
-         // Project from the endpoint directly so a sample at C1 lands exactly at zero even on a diagonal.
-         const double end_u = ((px - C1.x) * tx) + ((py - C1.y) * ty);
-         if (StartOpen and (u < 0.0)) continue;
-         if (EndOpen and (end_u > 0.0)) continue;
+         // The outgoing segment owns a shared vertex. Project from C1 to test exact diagonal joins.
+         if (not round_caps) {
+            const double end_u = ((px - C1.x) * tx) + ((py - C1.y) * ty);
+            if ((u < 0.0) or (EndOpen ? end_u > 0.0 : end_u >= 0.0)) continue;
+         }
 
          const double v = (rx * nx) + (ry * ny);
          const double u_clamped = std::clamp(u, 0.0, len);
          const double dist = std::hypot(u - u_clamped, v);
          if (dist >= r_grad) continue;
 
-         const size_t idx = (size_t(iy) * size_t(Grad.width)) + size_t(ix);
-         #ifndef NDEBUG
-         if ((not Grad.centre_mask.empty()) and (dist < DIFFUSION_LANE_RADIUS)) Grad.centre_mask[idx] = 1;
-         #endif
-
-         // The outgoing segment owns a shared vertex, including joins between cubics and closed-loop seams.
-         if ((u < 0.0) or ((not EndOpen) and (end_u >= 0.0))) continue;
+         const size_t idx = (size_t(iy) * size_t(Width)) + size_t(ix);
 
          const float cov = float(1.0 - (dist / r_grad));
          if (cov <= 0.0f) continue;
 
          const double alpha = u_clamped / len;
-         const float w_scale = cov * inv_kernel_integral;
-         for (int c = 0; c < 4; c++) {
-            const float left_c  = float(Left0[c]  + ((Left1[c]  - Left0[c])  * alpha));
-            const float right_c = float(Right0[c] + ((Right1[c] - Right0[c]) * alpha));
-            const float delta   = left_c - right_c;
-            Grad.grad_x[idx * 4 + c] += delta * float(nx) * w_scale;
-            Grad.grad_y[idx * 4 + c] += delta * float(ny) * w_scale;
-         }
+         Deposit(idx, alpha, cov, nx, ny);
       }
    }
 }
@@ -715,31 +634,112 @@ void diffusion_rasterise_centre_segment(const agg::point_d &C0, const agg::point
 // Continue an open curve through the guard band when it exits the unpadded domain.  Keep its endpoint normal and
 // arc fraction so both colour lanes reach the outer boundary without stretching the ramp on the original curve.
 
-bool diffusion_extend_endpoint(DiffusionVertex &Tip, double Direction, int Width, int Height)
+bool diffusion_extend_endpoint(DiffusionVertex &Tip, double Direction, const diffusion::Grid &Grid)
 {
-   constexpr double edge = DIFFUSION_GUARD_TEXELS + DIFFUSION_JOIN_POS_EPS;
+   const double edge_x = Grid.pad_x + DIFFUSION_JOIN_POS_EPS;
+   const double edge_y = Grid.pad_y + DIFFUSION_JOIN_POS_EPS;
    double dx = Direction * Tip.tangent.x;
    double dy = Direction * Tip.tangent.y;
-   const bool exits_x = ((Tip.pos.x <= edge) and (dx < -1e-9)) or ((Tip.pos.x >= Width - edge) and (dx > 1e-9));
-   const bool exits_y = ((Tip.pos.y <= edge) and (dy < -1e-9)) or ((Tip.pos.y >= Height - edge) and (dy > 1e-9));
+   const bool exits_x = ((Tip.pos.x <= edge_x) and (dx < -1e-9)) or
+      ((Tip.pos.x >= Grid.padded_width() - edge_x) and (dx > 1e-9));
+   const bool exits_y = ((Tip.pos.y <= edge_y) and (dy < -1e-9)) or
+      ((Tip.pos.y >= Grid.padded_height() - edge_y) and (dy > 1e-9));
    if (not (exits_x or exits_y)) return false;
 
    // Limit travel along the edge for grazing tangents. At a corner either exit seals the barrier.
    const double major = std::max(std::abs(dx), std::abs(dy));
    if (exits_x and not exits_y) dx = std::copysign(major, dx);
    if (exits_y and not exits_x) dy = std::copysign(major, dy);
+   const double edge = std::max(exits_x ? edge_x : 0.0, exits_y ? edge_y : 0.0);
    const double scale = (edge + DIFFUSION_SOURCE_DISTANCE + DIFFUSION_LANE_RADIUS) / major;
    Tip.pos.x += dx * scale;
    Tip.pos.y += dy * scale;
    return true;
 }
 
-// Rasterise all flattened curves into the finest level using three coverage-aware lanes (right, centre, left)
-// with joined chain tangents and deterministic collision handling.
+// Both passes use the same chain ownership, open tips and guard extensions.  Keep only per-curve
+// join metadata across the colour solve.
+
+struct DiffusionJoin {
+   uint32_t chain = 0;
+   bool joined_start = false, joined_end = false;
+   agg::point_d start_normal, end_normal;
+};
+
+std::vector<DiffusionJoin> diffusion_joins(const std::vector<DiffusionFlattenedCurve> &FlattenedCurves,
+   const std::vector<DiffusionCurve> &Curves)
+{
+   const size_t num_curves = FlattenedCurves.size();
+   std::vector<DiffusionJoin> joins(num_curves);
+   for (size_t i = 0; i < num_curves; i++) {
+      joins[i].start_normal = FlattenedCurves[i].vertices.front().normal;
+      joins[i].end_normal   = FlattenedCurves[i].vertices.back().normal;
+   }
+
+   uint32_t current_chain = 0;
+   size_t chain_begin = 0;
+   for (size_t i = 0; i < num_curves; i++) {
+      joins[i].chain = current_chain;
+      const bool next_joined = (i + 1 < num_curves) and
+         diffusion_can_join(FlattenedCurves[i], FlattenedCurves[i + 1], Curves);
+
+      if (next_joined) {
+         joins[i].joined_end = true;
+         joins[i + 1].joined_start = true;
+         const auto miter = diffusion_miter_normal(FlattenedCurves[i].vertices.back().normal,
+            FlattenedCurves[i + 1].vertices.front().normal);
+         joins[i].end_normal = miter;
+         joins[i + 1].start_normal = miter;
+      }
+      else {
+         // Check whether the chain closes back onto its first curve.
+         if (diffusion_can_join(FlattenedCurves[i], FlattenedCurves[chain_begin], Curves)) {
+            joins[i].joined_end = true;
+            joins[chain_begin].joined_start = true;
+            const auto miter = diffusion_miter_normal(FlattenedCurves[i].vertices.back().normal,
+               FlattenedCurves[chain_begin].vertices.front().normal);
+            joins[i].end_normal = miter;
+            joins[chain_begin].start_normal = miter;
+         }
+         current_chain++;
+         chain_begin = i + 1;
+      }
+   }
+
+   return joins;
+}
+
+template <typename Segment>
+void diffusion_visit_segments(const DiffusionFlattenedCurve &Flat, const DiffusionJoin &Join,
+   const diffusion::Grid &Grid, const Segment &Visit)
+{
+   // Extra segments exist only during rasterisation. Joined ends and interior tips retain their original caps.
+   auto start = Flat.vertices.front();
+   auto end = Flat.vertices.back();
+   const int last = int(Flat.vertices.size()) - 1;
+   const bool extend_start = (not Join.joined_start) and diffusion_extend_endpoint(start, -1.0, Grid);
+   const bool extend_end = (not Join.joined_end) and diffusion_extend_endpoint(end, 1.0, Grid);
+   const int first_seg = extend_start ? -1 : 0;
+   const int last_seg = extend_end ? last : last - 1;
+   for (int k = first_seg; k <= last_seg; k++) {
+      const auto &v0 = (k < 0) ? start : Flat.vertices[k];
+      const auto &v1 = (k IS last) ? end : Flat.vertices[k + 1];
+
+      const agg::point_d n0 = (k IS 0) ? Join.start_normal : v0.normal;
+      const agg::point_d n1 = (k + 1 IS last) ? Join.end_normal : v1.normal;
+
+      const bool seg_start_open = (k IS first_seg) and (not Join.joined_start);
+      const bool seg_end_open   = (k IS last_seg) and (not Join.joined_end);
+
+      Visit(v0, v1, n0, n1, seg_start_open, seg_end_open);
+   }
+}
+
+// Rasterise the three colour and normal-gradient lanes.
 
 void diffusion_rasterise_constraints(const std::vector<DiffusionFlattenedCurve> &FlattenedCurves,
-   const std::vector<DiffusionCurve> &Curves, VCS Space, GCI Interpolation,
-   DiffusionSolverLevel<4> &Level, DiffusionGradientField &Grad)
+   const std::vector<DiffusionCurve> &Curves, VCS Space, GCI Interpolation, const diffusion::Grid &Grid,
+   const std::vector<DiffusionJoin> &Joins, DiffusionSolverLevel<4> &Level, DiffusionGradientField &Grad)
 {
    const size_t num_curves = FlattenedCurves.size();
    if (num_curves IS 0) return;
@@ -752,48 +752,13 @@ void diffusion_rasterise_constraints(const std::vector<DiffusionFlattenedCurve> 
    std::vector<uint32_t> best_chain(texels, 0);
    std::vector<uint8_t> best_side(texels, 0);
 
-   // Identify continuous chains of curves whose endpoints and side colours match within tolerance, including
-   // closed loops where the last curve of a chain meets the first.
-   std::vector<uint32_t> chain_id(num_curves, 0);
-   std::vector<bool> joined_start(num_curves, false);
-   std::vector<bool> joined_end(num_curves, false);
-   std::vector<agg::point_d> start_normal(num_curves);
-   std::vector<agg::point_d> end_normal(num_curves);
-
-   for (size_t i = 0; i < num_curves; i++) {
-      start_normal[i] = FlattenedCurves[i].vertices.front().normal;
-      end_normal[i]   = FlattenedCurves[i].vertices.back().normal;
-   }
-
-   uint32_t current_chain = 0;
-   size_t chain_begin = 0;
-   for (size_t i = 0; i < num_curves; i++) {
-      chain_id[i] = current_chain;
-      const bool next_joined = (i + 1 < num_curves) and
-         diffusion_can_join(FlattenedCurves[i], FlattenedCurves[i + 1], Curves);
-
-      if (next_joined) {
-         joined_end[i] = true;
-         joined_start[i + 1] = true;
-         const auto miter = diffusion_miter_normal(FlattenedCurves[i].vertices.back().normal,
-            FlattenedCurves[i + 1].vertices.front().normal);
-         end_normal[i] = miter;
-         start_normal[i + 1] = miter;
-      }
-      else {
-         // Check whether the chain closes back onto its first curve.
-         if (diffusion_can_join(FlattenedCurves[i], FlattenedCurves[chain_begin], Curves)) {
-            joined_end[i] = true;
-            joined_start[chain_begin] = true;
-            const auto miter = diffusion_miter_normal(FlattenedCurves[i].vertices.back().normal,
-               FlattenedCurves[chain_begin].vertices.front().normal);
-            end_normal[i] = miter;
-            start_normal[chain_begin] = miter;
-         }
-         current_chain++;
-         chain_begin = i + 1;
-      }
-   }
+   #ifndef NDEBUG
+   // The live grid buffers peak here with diagnostic image dumps disabled.
+   Grad.raster_bytes = sizeof(float) * (Level.solution.capacity() + Level.rhs.capacity() +
+      Level.row_max.capacity() + Grad.grad_x.capacity() + Grad.grad_y.capacity() + weight.capacity() +
+      best_cov.capacity()) + sizeof(uint32_t) * best_chain.capacity() + Level.mask.capacity() +
+      best_side.capacity() + Grad.centre_mask.capacity();
+   #endif
 
    for (size_t i = 0; i < num_curves; i++) {
       const auto &flat = FlattenedCurves[i];
@@ -805,48 +770,43 @@ void diffusion_rasterise_constraints(const std::vector<DiffusionFlattenedCurve> 
       diffusion_prepare_colour(curve.right_start, Space, Interpolation, right_start);
       diffusion_prepare_colour(curve.right_end, Space, Interpolation, right_end);
 
-      // Extra segments exist only during rasterisation. Joined ends and interior tips retain their original caps.
-      auto start = flat.vertices.front();
-      auto end = flat.vertices.back();
-      const int last = int(flat.vertices.size()) - 1;
-      const bool extend_start = (not joined_start[i]) and
-         diffusion_extend_endpoint(start, -1.0, Level.width, Level.height);
-      const bool extend_end = (not joined_end[i]) and
-         diffusion_extend_endpoint(end, 1.0, Level.width, Level.height);
-      const int first_seg = extend_start ? -1 : 0;
-      const int last_seg = extend_end ? last : last - 1;
-      for (int k = first_seg; k <= last_seg; k++) {
-         const auto &v0 = (k < 0) ? start : flat.vertices[k];
-         const auto &v1 = (k IS last) ? end : flat.vertices[k + 1];
-
-         const agg::point_d n0 = (k IS 0) ? start_normal[i] : v0.normal;
-         const agg::point_d n1 = (k + 1 IS last) ? end_normal[i] : v1.normal;
-
-         const bool seg_start_open = (k IS first_seg) and (not joined_start[i]);
-         const bool seg_end_open   = (k IS last_seg) and (not joined_end[i]);
-
+      diffusion_visit_segments(flat, Joins[i], Grid, [&](const auto &V0, const auto &V1,
+         const auto &N0, const auto &N1, bool StartOpen, bool EndOpen) {
          float l0[4], l1[4], r0[4], r1[4];
-         diffusion::interpolate(left_start, left_end, v0.arc_fraction, l0);
-         diffusion::interpolate(left_start, left_end, v1.arc_fraction, l1);
-         diffusion::interpolate(right_start, right_end, v0.arc_fraction, r0);
-         diffusion::interpolate(right_start, right_end, v1.arc_fraction, r1);
+         diffusion::interpolate(left_start, left_end, V0.arc_fraction, l0);
+         diffusion::interpolate(left_start, left_end, V1.arc_fraction, l1);
+         diffusion::interpolate(right_start, right_end, V0.arc_fraction, r0);
+         diffusion::interpolate(right_start, right_end, V1.arc_fraction, r1);
 
-         const agg::point_d left_p0(v0.pos.x + (n0.x * DIFFUSION_SOURCE_DISTANCE),
-            v0.pos.y + (n0.y * DIFFUSION_SOURCE_DISTANCE));
-         const agg::point_d left_p1(v1.pos.x + (n1.x * DIFFUSION_SOURCE_DISTANCE),
-            v1.pos.y + (n1.y * DIFFUSION_SOURCE_DISTANCE));
+         const agg::point_d left_p0(V0.pos.x + (N0.x * DIFFUSION_SOURCE_DISTANCE),
+            V0.pos.y + (N0.y * DIFFUSION_SOURCE_DISTANCE));
+         const agg::point_d left_p1(V1.pos.x + (N1.x * DIFFUSION_SOURCE_DISTANCE),
+            V1.pos.y + (N1.y * DIFFUSION_SOURCE_DISTANCE));
 
-         const agg::point_d right_p0(v0.pos.x - (n0.x * DIFFUSION_SOURCE_DISTANCE),
-            v0.pos.y - (n0.y * DIFFUSION_SOURCE_DISTANCE));
-         const agg::point_d right_p1(v1.pos.x - (n1.x * DIFFUSION_SOURCE_DISTANCE),
-            v1.pos.y - (n1.y * DIFFUSION_SOURCE_DISTANCE));
+         const agg::point_d right_p0(V0.pos.x - (N0.x * DIFFUSION_SOURCE_DISTANCE),
+            V0.pos.y - (N0.y * DIFFUSION_SOURCE_DISTANCE));
+         const agg::point_d right_p1(V1.pos.x - (N1.x * DIFFUSION_SOURCE_DISTANCE),
+            V1.pos.y - (N1.y * DIFFUSION_SOURCE_DISTANCE));
 
-         diffusion_rasterise_colour_segment(left_p0, left_p1, l0, l1, seg_start_open, seg_end_open,
-            chain_id[i], 1, Level.width, Level.height, accum, weight, best_cov, best_chain, best_side);
-         diffusion_rasterise_colour_segment(right_p0, right_p1, r0, r1, seg_start_open, seg_end_open,
-            chain_id[i], 0, Level.width, Level.height, accum, weight, best_cov, best_chain, best_side);
-         diffusion_rasterise_centre_segment(v0.pos, v1.pos, l0, l1, r0, r1, seg_start_open, seg_end_open, Grad);
-      }
+         diffusion_rasterise_colour_segment(left_p0, left_p1, l0, l1, StartOpen, EndOpen,
+            Joins[i].chain, 1, Level.width, Level.height, accum, weight, best_cov, best_chain, best_side);
+         diffusion_rasterise_colour_segment(right_p0, right_p1, r0, r1, StartOpen, EndOpen,
+            Joins[i].chain, 0, Level.width, Level.height, accum, weight, best_cov, best_chain, best_side);
+         diffusion_rasterise_centre_segment(V0.pos, V1.pos, StartOpen, EndOpen, Level.width, Level.height,
+            [&](size_t Index, double Alpha, float Coverage, double NX, double NY) {
+               #ifndef NDEBUG
+               if ((not Grad.centre_mask.empty()) and (Coverage > 1.0 - DIFFUSION_LANE_RADIUS)) {
+                  Grad.centre_mask[Index] = 1;
+               }
+               #endif
+               for (int c = 0; c < 4; c++) {
+                  const float left  = float(l0[c] + ((l1[c] - l0[c]) * Alpha));
+                  const float right = float(r0[c] + ((r1[c] - r0[c]) * Alpha));
+                  Grad.grad_x[Index * 4 + c] += (left - right) * float(NX) * Coverage;
+                  Grad.grad_y[Index * 4 + c] += (left - right) * float(NY) * Coverage;
+               }
+            });
+      });
    }
 
    for (size_t i = 0; i < texels; i++) {
@@ -963,529 +923,93 @@ void diffusion_maybe_dump_debug(const DiffusionSolverLevel<4> &Finest, const Dif
    }
    diffusion_dump_ppm(base + "diffusion_solved.ppm", Finest.solution, Finest.width, Finest.height, false);
 }
+
+void diffusion_dump_scalar(const char *Name, const std::vector<float> &Values, const diffusion::Grid &Grid)
+{
+   if (not diffusion_debug_dump_enabled()) return;
+   std::string path = std::string(std::getenv("KOTUKU_DIFFUSION_DUMP_DIR")) + "/" + Name;
+   FILE *fp = std::fopen(path.c_str(), "wb");
+   if (not fp) return;
+
+   std::fprintf(fp, "P5\n# sigma scale %.17g\n%d %d\n255\n", Grid.cap, Grid.padded_width(), Grid.padded_height());
+   for (float value : Values) std::fputc(int(std::clamp(value, 0.0f, 1.0f) * 255 + 0.5f), fp);
+   std::fclose(fp);
+}
 #endif
 
-// Exact 2D Galerkin coarsening (A_H = P^T A_h P) for piecewise-constant aggregation over 2x2 blocks of
-// unconstrained fine cells.  Because A_h is a 5-point graph Laplacian with Dirichlet mask, A_H remains an exact
-// 5-point SPD operator with per-face weights (wx, wy) and Dirichlet weight (wdir).  This guarantees unconditional
-// convergence across all grid dimensions, curve positions and barrier geometries without ever averaging opposing
-// Dirichlet colours.
+// Constrain the scalar at the centre line only, independently of colour coverage and divergence.
 
-template <int Channels>
-bool diffusion_coarsen_galerkin(const DiffusionSolverLevel<Channels> &Fine, DiffusionSolverLevel<Channels> &Coarse)
+int diffusion_solve_blur(const std::vector<DiffusionFlattenedCurve> &FlattenedCurves,
+   const std::vector<DiffusionCurve> &Curves, const std::vector<DiffusionJoin> &Joins,
+   const diffusion::Grid &Grid, std::vector<float> &Solution)
 {
-   const int cw = std::max(1, (Fine.width + 1) / 2);
-   const int ch = std::max(1, (Fine.height + 1) / 2);
-   if (not Coarse.resize(cw, ch, true)) return false;
+   std::vector<DiffusionSolverLevel<1>> pyramid(1);
+   auto &level = pyramid.front();
+   if (not level.resize(Grid.padded_width(), Grid.padded_height())) return -1;
 
-   const int fw = Fine.width;
-   const int fh = Fine.height;
-   const uint8_t *fmask = Fine.mask.data();
-   const bool fine_coarse = Fine.is_coarse;
-
-   // Pass 1: coarse mask (fixed iff every fine child is fixed) and Dirichlet boundary weights.
-   for (int cy = 0; cy < ch; cy++) {
-      for (int cx = 0; cx < cw; cx++) {
-         int fixed_count = 0;
-         int count = 0;
-         float dir_sum = 0.0f;
-
-         for (int dy = 0; dy < 2; dy++) {
-            const int fy = (cy * 2) + dy;
-            if (fy >= fh) continue;
-            const size_t row = size_t(fy) * size_t(fw);
-
-            for (int dx = 0; dx < 2; dx++) {
-               const int fx = (cx * 2) + dx;
-               if (fx >= fw) continue;
-               const size_t fidx = row + size_t(fx);
-               count++;
-               if (fmask[fidx] IS 255) {
-                  fixed_count++;
-               }
-               else if (fine_coarse) {
-                  dir_sum += Fine.wdir[fidx];
-               }
-               else {
-                  if ((fx > 0) and (fmask[fidx - 1] IS 255)) dir_sum += 1.0f;
-                  if ((fx + 1 < fw) and (fmask[fidx + 1] IS 255)) dir_sum += 1.0f;
-                  if ((fy > 0) and (fmask[fidx - size_t(fw)] IS 255)) dir_sum += 1.0f;
-                  if ((fy + 1 < fh) and (fmask[fidx + size_t(fw)] IS 255)) dir_sum += 1.0f;
-               }
-            }
-         }
-
-         const size_t cidx = (size_t(cy) * size_t(cw)) + size_t(cx);
-         if ((count > 0) and (fixed_count IS count)) {
-            Coarse.mask[cidx] = 255;
-            Coarse.wdir[cidx] = 0.0f;
-         }
-         else {
-            Coarse.mask[cidx] = 0;
-            Coarse.wdir[cidx] = dir_sum;
-         }
-      }
-   }
-
-   // Pass 2: exact inter-block face weights (wx to right coarse neighbour, wy to bottom coarse neighbour).
-   for (int cy = 0; cy < ch; cy++) {
-      for (int cx = 0; cx < cw; cx++) {
-         const size_t cidx = (size_t(cy) * size_t(cw)) + size_t(cx);
-         if (Coarse.mask[cidx] IS 255) continue;
-
-         // Right face: fine edges from (2*cx + 1, fy) to (2*cx + 2, fy).
-         const int fx_r = (cx * 2) + 1;
-         if ((cx + 1 < cw) and (Coarse.mask[cidx + 1] != 255) and (fx_r + 1 < fw)) {
-            float w = 0.0f;
-            for (int dy = 0; dy < 2; dy++) {
-               const int fy = (cy * 2) + dy;
-               if (fy >= fh) continue;
-               const size_t fidx = (size_t(fy) * size_t(fw)) + size_t(fx_r);
-               if ((fmask[fidx] != 255) and (fmask[fidx + 1] != 255)) {
-                  w += fine_coarse ? Fine.wx[fidx] : 1.0f;
-               }
-            }
-            Coarse.wx[cidx] = w;
-         }
-
-         // Bottom face: fine edges from (fx, 2*cy + 1) to (fx, 2*cy + 2).
-         const int fy_b = (cy * 2) + 1;
-         if ((cy + 1 < ch) and (Coarse.mask[cidx + size_t(cw)] != 255) and (fy_b + 1 < fh)) {
-            float w = 0.0f;
-            const size_t row_b = size_t(fy_b) * size_t(fw);
-            const size_t row_n = size_t(fy_b + 1) * size_t(fw);
-            for (int dx = 0; dx < 2; dx++) {
-               const int fx = (cx * 2) + dx;
-               if (fx >= fw) continue;
-               const size_t fidx = row_b + size_t(fx);
-               if ((fmask[fidx] != 255) and (fmask[row_n + size_t(fx)] != 255)) {
-                  w += fine_coarse ? Fine.wy[fidx] : 1.0f;
-               }
-            }
-            Coarse.wy[cidx] = w;
-         }
-      }
-   }
-
-   return true;
-}
-
-// In-place red-black Gauss-Seidel smoother for (L u = Rhs) with Neumann outer boundaries and fixed Dirichlet
-// constraints where Mask == 255.  Level 0 uses the uniform 5-point stencil; coarse levels use the exact Galerkin
-// face/Dirichlet weights.  Each red or black pass updates only independent texels, so row-parallel execution is
-// bit-for-bit deterministic.
-
-template <int Channels>
-void diffusion_smooth_rbgs(DiffusionSolverLevel<Channels> &Level, int Iterations)
-{
-   const int width  = Level.width;
-   const int height = Level.height;
-   if ((width < 2) and (height < 2)) return;
-
-   float *sol = Level.solution.data();
-   const float *rhs = Level.rhs.data();
-   const uint8_t *mask = Level.mask.data();
-
-   if (not Level.is_coarse) {
-      for (int iter = 0; iter < Iterations; iter++) {
-         for (int parity = 0; parity < 2; parity++) {
-            diffusion_parallel_rows(height, width, [&](int StartY, int EndY) {
-               for (int y = StartY; y < EndY; y++) {
-                  const bool has_t = (y > 0);
-                  const bool has_b = (y + 1 < height);
-                  const size_t row  = size_t(y) * size_t(width);
-                  const size_t row0 = has_t ? (row - size_t(width)) : row;
-                  const size_t row1 = has_b ? (row + size_t(width)) : row;
-
-                  for (int x = (y + parity) & 1; x < width; x += 2) {
-                     const size_t idx = row + size_t(x);
-                     if (mask[idx] IS 255) continue;
-
-                     const bool has_l = (x > 0);
-                     const bool has_r = (x + 1 < width);
-                     const size_t out = idx * Channels;
-
-                     if (has_l and has_r and has_t and has_b) {
-                        const size_t left   = out - Channels;
-                        const size_t right  = out + Channels;
-                        const size_t top    = (row0 + size_t(x)) * Channels;
-                        const size_t bottom = (row1 + size_t(x)) * Channels;
-                        for (int c = 0; c < Channels; c++) {
-                           sol[out + c] = (sol[left + c] + sol[right + c] +
-                              sol[top + c] + sol[bottom + c] - rhs[out + c]) * 0.25f;
-                        }
-                     }
-                     else {
-                        const float inv_diag = 1.0f / float(int(has_l) + int(has_r) + int(has_t) + int(has_b));
-                        const size_t left   = has_l ? (out - Channels) : out;
-                        const size_t right  = has_r ? (out + Channels) : out;
-                        const size_t top    = has_t ? ((row0 + size_t(x)) * Channels) : out;
-                        const size_t bottom = has_b ? ((row1 + size_t(x)) * Channels) : out;
-                        for (int c = 0; c < Channels; c++) {
-                           float sum = -rhs[out + c];
-                           if (has_l) sum += sol[left + c];
-                           if (has_r) sum += sol[right + c];
-                           if (has_t) sum += sol[top + c];
-                           if (has_b) sum += sol[bottom + c];
-                           sol[out + c] = sum * inv_diag;
-                        }
-                     }
-                  }
-               }
+   for (size_t i = 0; i < FlattenedCurves.size(); i++) {
+      const auto &flat = FlattenedCurves[i];
+      const auto &curve = Curves[flat.source_index];
+      diffusion_visit_segments(flat, Joins[i], Grid, [&](const auto &V0, const auto &V1,
+         const auto &, const auto &, bool StartOpen, bool EndOpen) {
+         diffusion_rasterise_centre_segment<true>(V0.pos, V1.pos, StartOpen, EndOpen, level.width, level.height,
+            [&](size_t Index, double Alpha, float Coverage, double, double) {
+               const double fraction = std::lerp(V0.arc_fraction, V1.arc_fraction, Alpha);
+               diffusion::add_constraint(level, Index, Coverage, curve.blur_start, curve.blur_end, fraction, Grid.cap);
             });
-         }
-      }
-      return;
+      });
    }
 
-   const float *wx   = Level.wx.data();
-   const float *wy   = Level.wy.data();
-   const float *wdir = Level.wdir.data();
+   #ifndef NDEBUG
+   diffusion_dump_scalar("diffusion_blur_coverage.pgm", level.rhs, Grid);
+   #endif
+   float uniform;
+   const bool positive = diffusion::fix_constraints(level, &uniform);
+   #ifndef NDEBUG
+   diffusion_dump_scalar("diffusion_blur_fixed.pgm", level.solution, Grid);
+   #endif
+   if (not positive) {
+      #ifndef NDEBUG
+      diffusion_dump_scalar("diffusion_blur_solved.pgm", level.solution, Grid);
+      #endif
+      return 0;
+   }
 
-   for (int iter = 0; iter < Iterations; iter++) {
-      for (int parity = 0; parity < 2; parity++) {
-         diffusion_parallel_rows(height, width, [&](int StartY, int EndY) {
-            for (int y = StartY; y < EndY; y++) {
-               const size_t row  = size_t(y) * size_t(width);
-               const size_t row0 = (y > 0) ? (row - size_t(width)) : row;
-               const size_t row1 = (y + 1 < height) ? (row + size_t(width)) : row;
-
-               for (int x = (y + parity) & 1; x < width; x += 2) {
-                  const size_t idx = row + size_t(x);
-                  if (mask[idx] IS 255) continue;
-
-                  const float wl = (x > 0) ? wx[idx - 1] : 0.0f;
-                  const float wr = wx[idx];
-                  const float wt = (y > 0) ? wy[row0 + size_t(x)] : 0.0f;
-                  const float wb = wy[idx];
-                  const float diag = wl + wr + wt + wb + wdir[idx];
-                  if (diag <= 0.0f) continue;
-
-                  const float inv_diag = 1.0f / diag;
-                  const size_t out    = idx * Channels;
-                  const size_t left   = (x > 0) ? (out - Channels) : out;
-                  const size_t right  = (x + 1 < width) ? (out + Channels) : out;
-                  const size_t top    = (row0 + size_t(x)) * Channels;
-                  const size_t bottom = (row1 + size_t(x)) * Channels;
-
-                  for (int c = 0; c < Channels; c++) {
-                     sol[out + c] = ((wl * sol[left + c]) + (wr * sol[right + c]) +
-                        (wt * sol[top + c]) + (wb * sol[bottom + c]) - rhs[out + c]) * inv_diag;
-                  }
-               }
-            }
-         });
+   int cycles = 0;
+   if (uniform > 0) {
+      // Constant Dirichlet data and a zero RHS give a constant solution, including at the outer boundary.
+      std::fill(level.solution.begin(), level.solution.end(), uniform);
+   }
+   else {
+      cycles = diffusion_solve_multigrid(pyramid);
+      if (cycles < 0) return -1;
+      for (auto &value : pyramid.front().solution) {
+         if (not std::isfinite(value)) return -1;
+         value = std::clamp(value, 0.0f, 1.0f);
       }
    }
+   Solution = std::move(pyramid.front().solution);
+   #ifndef NDEBUG
+   diffusion_dump_scalar("diffusion_blur_solved.pgm", Solution, Grid);
+   #endif
+   return cycles;
 }
 
-// Compute fine residual (Rhs - L u) on unconstrained texels and restrict it via R = P^T (sum over unconstrained
-// children) directly into Coarse.rhs.  Zero heap allocations.
+// Convert straight OKLab to gamut-mapped linear RGB before filtering.  In every space, clamp
+// the solved colour to its premultiplied range and discard colour at zero alpha.
 
-template <int Channels>
-void diffusion_restrict_residual(const DiffusionSolverLevel<Channels> &Fine, DiffusionSolverLevel<Channels> &Coarse)
+inline void diffusion_prepare_output(float *Sample, bool OKLab)
 {
-   const int fw = Fine.width;
-   const int fh = Fine.height;
-   const int cw = Coarse.width;
-   const int ch = Coarse.height;
-   const float *fsol    = Fine.solution.data();
-   const float *frhs    = Fine.rhs.data();
-   const uint8_t *fmask = Fine.mask.data();
-   const uint8_t *cmask = Coarse.mask.data();
-   float *crhs          = Coarse.rhs.data();
-   const bool fine_coarse = Fine.is_coarse;
-   const float *fwx   = fine_coarse ? Fine.wx.data() : nullptr;
-   const float *fwy   = fine_coarse ? Fine.wy.data() : nullptr;
-   const float *fwdir = fine_coarse ? Fine.wdir.data() : nullptr;
-
-   diffusion_parallel_rows(ch, cw, [&](int StartY, int EndY) {
-      for (int cy = StartY; cy < EndY; cy++) {
-         for (int cx = 0; cx < cw; cx++) {
-            const size_t cidx = (size_t(cy) * size_t(cw)) + size_t(cx);
-            const size_t cout = cidx * Channels;
-            if (cmask[cidx] IS 255) {
-               for (int c = 0; c < Channels; c++) crhs[cout + c] = 0.0f;
-               continue;
-            }
-
-            float sum[Channels] = { };
-            for (int dy = 0; dy < 2; dy++) {
-               const int fy = (cy * 2) + dy;
-               if (fy >= fh) continue;
-               const bool has_t = (fy > 0);
-               const bool has_b = (fy + 1 < fh);
-               const size_t row  = size_t(fy) * size_t(fw);
-               const size_t row0 = has_t ? (row - size_t(fw)) : row;
-               const size_t row1 = has_b ? (row + size_t(fw)) : row;
-
-               for (int dx = 0; dx < 2; dx++) {
-                  const int fx = (cx * 2) + dx;
-                  if (fx >= fw) continue;
-                  const size_t fidx = row + size_t(fx);
-                  if (fmask[fidx] IS 255) continue;
-
-                  const size_t cur = fidx * Channels;
-                  if (not fine_coarse) {
-                     const bool has_l = (fx > 0);
-                     const bool has_r = (fx + 1 < fw);
-                     if (has_l and has_r and has_t and has_b) {
-                        const size_t left   = cur - Channels;
-                        const size_t right  = cur + Channels;
-                        const size_t top    = (row0 + size_t(fx)) * Channels;
-                        const size_t bottom = (row1 + size_t(fx)) * Channels;
-                        for (int c = 0; c < Channels; c++) {
-                           const float lap = fsol[left + c] + fsol[right + c] +
-                              fsol[top + c] + fsol[bottom + c] - (4.0f * fsol[cur + c]);
-                           sum[c] += frhs[cur + c] - lap;
-                        }
-                     }
-                     else {
-                        const float diag = float(int(has_l) + int(has_r) + int(has_t) + int(has_b));
-                        const size_t left   = has_l ? (cur - Channels) : cur;
-                        const size_t right  = has_r ? (cur + Channels) : cur;
-                        const size_t top    = has_t ? ((row0 + size_t(fx)) * Channels) : cur;
-                        const size_t bottom = has_b ? ((row1 + size_t(fx)) * Channels) : cur;
-                        for (int c = 0; c < Channels; c++) {
-                           float nbrs = 0.0f;
-                           if (has_l) nbrs += fsol[left + c];
-                           if (has_r) nbrs += fsol[right + c];
-                           if (has_t) nbrs += fsol[top + c];
-                           if (has_b) nbrs += fsol[bottom + c];
-                           sum[c] += frhs[cur + c] - (nbrs - (diag * fsol[cur + c]));
-                        }
-                     }
-                  }
-                  else {
-                     const float wl = (fx > 0) ? fwx[fidx - 1] : 0.0f;
-                     const float wr = fwx[fidx];
-                     const float wt = has_t ? fwy[row0 + size_t(fx)] : 0.0f;
-                     const float wb = fwy[fidx];
-                     const float diag = wl + wr + wt + wb + fwdir[fidx];
-                     const size_t left   = (fx > 0) ? (cur - Channels) : cur;
-                     const size_t right  = (fx + 1 < fw) ? (cur + Channels) : cur;
-                     const size_t top    = (row0 + size_t(fx)) * Channels;
-                     const size_t bottom = (row1 + size_t(fx)) * Channels;
-                     for (int c = 0; c < Channels; c++) {
-                        const float lap = (wl * fsol[left + c]) + (wr * fsol[right + c]) +
-                           (wt * fsol[top + c]) + (wb * fsol[bottom + c]) - (diag * fsol[cur + c]);
-                        sum[c] += frhs[cur + c] - lap;
-                     }
-                  }
-               }
-            }
-
-            for (int c = 0; c < Channels; c++) crhs[cout + c] = sum[c];
-         }
-      }
-   });
-}
-
-// Restrict a level's RHS directly to the next coarser level via R = P^T (used during FMG initialisation where
-// coarse solutions are still zero, so residual == rhs).
-
-template <int Channels>
-void diffusion_restrict_rhs(const DiffusionSolverLevel<Channels> &Fine, DiffusionSolverLevel<Channels> &Coarse)
-{
-   for (int cy = 0; cy < Coarse.height; cy++) {
-      for (int cx = 0; cx < Coarse.width; cx++) {
-         const size_t cidx = (size_t(cy) * size_t(Coarse.width)) + size_t(cx);
-         const size_t cout = cidx * Channels;
-         if (Coarse.mask[cidx] IS 255) {
-            for (int c = 0; c < Channels; c++) Coarse.rhs[cout + c] = 0.0f;
-            continue;
-         }
-
-         float sum[Channels] = { };
-         for (int dy = 0; dy < 2; dy++) {
-            const int fy = (cy * 2) + dy;
-            if (fy >= Fine.height) continue;
-            for (int dx = 0; dx < 2; dx++) {
-               const int fx = (cx * 2) + dx;
-               if (fx >= Fine.width) continue;
-               const size_t fidx = (size_t(fy) * size_t(Fine.width)) + size_t(fx);
-               if (Fine.mask[fidx] IS 255) continue;
-               for (int c = 0; c < Channels; c++) sum[c] += Fine.rhs[fidx * Channels + c];
-            }
-         }
-
-         for (int c = 0; c < Channels; c++) Coarse.rhs[cout + c] = sum[c];
-      }
+   const float alpha = std::clamp(Sample[3], 0.0f, 1.0f);
+   if (OKLab and (alpha > 0.0f)) {
+      const double scale = (Sample[3] IS 1.0f) ? 1.0 : (1.0 / Sample[3]);
+      const auto rgb = map_oklab_to_linear_rgb({ Sample[0] * scale, Sample[1] * scale, Sample[2] * scale }, alpha);
+      Sample[0] = float(rgb.r * alpha);
+      Sample[1] = float(rgb.g * alpha);
+      Sample[2] = float(rgb.b * alpha);
    }
-}
-
-// Piecewise-constant prolongation P (exact transpose of R = P^T). FMG initialises coarse error levels by
-// assignment. Only the outer W-cycle needs the L-infinity norm of the correction added to the solution.
-
-enum class DiffusionProlongation { ASSIGN, ADD, ADD_AND_MEASURE };
-
-template <DiffusionProlongation Mode, int Channels>
-float diffusion_prolongate(const DiffusionSolverLevel<Channels> &Coarse, DiffusionSolverLevel<Channels> &Fine,
-   float Scale = 1.0f)
-{
-   constexpr bool measure = Mode IS DiffusionProlongation::ADD_AND_MEASURE;
-   const int cw = Coarse.width;
-   const int fw = Fine.width;
-   const int fh = Fine.height;
-   const float *csol    = Coarse.solution.data();
-   float *fsol          = Fine.solution.data();
-   const uint8_t *fmask = Fine.mask.data();
-
-   diffusion_parallel_rows(fh, fw, [&](int StartY, int EndY) {
-      for (int y = StartY; y < EndY; y++) {
-         const size_t crow = size_t(y >> 1) * size_t(cw);
-         const size_t frow = size_t(y) * size_t(fw);
-         float local_max = 0.0f;
-
-         for (int x = 0; x < fw; x++) {
-            const size_t idx = frow + size_t(x);
-            const size_t out = idx * Channels;
-            if (fmask[idx] IS 255) {
-               if constexpr (Mode IS DiffusionProlongation::ASSIGN) {
-                  for (int c = 0; c < Channels; c++) fsol[out + c] = 0.0f;
-               }
-               continue;
-            }
-
-            const size_t cin = (crow + size_t(x >> 1)) * Channels;
-            for (int c = 0; c < Channels; c++) {
-               const float delta = csol[cin + c] * Scale;
-               if constexpr (Mode IS DiffusionProlongation::ASSIGN) {
-                  fsol[out + c] = delta;
-               }
-               else {
-                  fsol[out + c] += delta;
-                  if constexpr (measure) local_max = std::max(local_max, std::abs(delta));
-               }
-            }
-         }
-         if constexpr (measure) Fine.row_max[size_t(y)] = local_max;
-      }
-   });
-
-   if constexpr (measure) return *std::max_element(Fine.row_max.begin(), Fine.row_max.end());
-   return 0.0f;
-}
-
-// Compute the L-infinity residual norm on unconstrained texels of the finest level.  Deterministic across thread
-// counts because std::max is associative and commutative.
-
-template <int Channels>
-float diffusion_max_residual(DiffusionSolverLevel<Channels> &Level)
-{
-   const int width  = Level.width;
-   const int height = Level.height;
-   const float *sol    = Level.solution.data();
-   const float *rhs    = Level.rhs.data();
-   const uint8_t *mask = Level.mask.data();
-
-   diffusion_parallel_rows(height, width, [&](int StartY, int EndY) {
-      for (int y = StartY; y < EndY; y++) {
-         const bool has_t = (y > 0);
-         const bool has_b = (y + 1 < height);
-         const size_t row  = size_t(y) * size_t(width);
-         const size_t row0 = has_t ? (row - size_t(width)) : row;
-         const size_t row1 = has_b ? (row + size_t(width)) : row;
-         float local_max = 0.0f;
-
-         for (int x = 0; x < width; x++) {
-            const size_t idx = row + size_t(x);
-            if (mask[idx] IS 255) continue;
-
-            const bool has_l = (x > 0);
-            const bool has_r = (x + 1 < width);
-            const size_t cur = idx * Channels;
-            const float diag = float(int(has_l) + int(has_r) + int(has_t) + int(has_b));
-            const size_t left   = has_l ? (cur - Channels) : cur;
-            const size_t right  = has_r ? (cur + Channels) : cur;
-            const size_t top    = has_t ? ((row0 + size_t(x)) * Channels) : cur;
-            const size_t bottom = has_b ? ((row1 + size_t(x)) * Channels) : cur;
-
-            for (int c = 0; c < Channels; c++) {
-               float nbrs = 0.0f;
-               if (has_l) nbrs += sol[left + c];
-               if (has_r) nbrs += sol[right + c];
-               if (has_t) nbrs += sol[top + c];
-               if (has_b) nbrs += sol[bottom + c];
-               const float lap = nbrs - (diag * sol[cur + c]);
-               local_max = std::max(local_max, std::abs(rhs[cur + c] - lap));
-            }
-         }
-         Level.row_max[size_t(y)] = local_max;
-      }
-   });
-
-   return *std::max_element(Level.row_max.begin(), Level.row_max.end());
-}
-
-// Galerkin W-cycle with Braess over-relaxation (1.5x) on piecewise-constant prolongation, achieving mesh-independent
-// convergence in 5-10 cycles even on 2048x2048 grids with thin barriers aligned to coarse block boundaries.
-
-template <int Channels>
-float diffusion_wcycle(size_t LevelIdx, std::vector<DiffusionSolverLevel<Channels>> &Pyramid)
-{
-   auto &lvl = Pyramid[LevelIdx];
-   if (LevelIdx + 1 >= Pyramid.size()) {
-      diffusion_smooth_rbgs(lvl, DIFFUSION_COARSE_SMOOTH);
-      return 0.0f;
-   }
-
-   diffusion_smooth_rbgs(lvl, DIFFUSION_PRE_SMOOTH);
-
-   auto &coarse = Pyramid[LevelIdx + 1];
-   diffusion_restrict_residual(lvl, coarse);
-   std::fill(coarse.solution.begin(), coarse.solution.end(), 0.0f);
-
-   diffusion_wcycle(LevelIdx + 1, Pyramid);
-   diffusion_wcycle(LevelIdx + 1, Pyramid);
-
-   const float max_update = (LevelIdx IS 0) ?
-      diffusion_prolongate<DiffusionProlongation::ADD_AND_MEASURE>(coarse, lvl, DIFFUSION_PROLONG_OVERRELAX) :
-      diffusion_prolongate<DiffusionProlongation::ADD>(coarse, lvl, DIFFUSION_PROLONG_OVERRELAX);
-   diffusion_smooth_rbgs(lvl, DIFFUSION_POST_SMOOTH);
-   return max_update;
-}
-
-// Full-multigrid (FMG) error initialisation followed by convergent Galerkin W-cycles.  Coarse levels solve only
-// for the homogeneous-Dirichlet error equation so fine-level constraints are never overwritten or averaged.
-
-template <int Channels>
-void diffusion_solve_multigrid(std::vector<DiffusionSolverLevel<Channels>> &Pyramid)
-{
-   if (Pyramid.empty()) return;
-
-   if (Pyramid.size() IS 1) {
-      diffusion_smooth_rbgs(Pyramid[0], DIFFUSION_COARSE_SMOOTH * 2);
-      return;
-   }
-
-   // Stage A: FMG initialisation of the global error field from the coarsest level up to level 0.
-   diffusion_restrict_residual(Pyramid[0], Pyramid[1]);
-   for (size_t l = 1; l + 1 < Pyramid.size(); l++) {
-      diffusion_restrict_rhs(Pyramid[l], Pyramid[l + 1]);
-   }
-
-   auto &coarsest = Pyramid.back();
-   std::fill(coarsest.solution.begin(), coarsest.solution.end(), 0.0f);
-   diffusion_smooth_rbgs(coarsest, DIFFUSION_COARSE_SMOOTH);
-
-   for (size_t l = Pyramid.size() - 1; l > 1; l--) {
-      diffusion_prolongate<DiffusionProlongation::ASSIGN>(Pyramid[l], Pyramid[l - 1]);
-      diffusion_wcycle(l - 1, Pyramid);
-   }
-
-   diffusion_prolongate<DiffusionProlongation::ADD>(Pyramid[1], Pyramid[0]);
-   diffusion_smooth_rbgs(Pyramid[0], DIFFUSION_POST_SMOOTH);
-
-   // Stage B: Galerkin W-cycles on level 0 until both the coarse error correction and fine residual meet
-   // tolerance, bounded by a deterministic cycle cap.
-   for (int cycle = 0; cycle < DIFFUSION_MAX_CYCLES; cycle++) {
-      const float max_update = diffusion_wcycle(0, Pyramid);
-      if (max_update <= DIFFUSION_CONVERGE_UPDATE) {
-         const float max_res = diffusion_max_residual(Pyramid[0]);
-         if (max_res <= DIFFUSION_CONVERGE_RESIDUAL) break;
-      }
-   }
+   for (int c = 0; c < 3; c++) Sample[c] = std::clamp(Sample[c], 0.0f, alpha);
+   Sample[3] = alpha;
 }
 
 // Stage fingerprints: geometry key is independent of endpoint colours and colour space, so palette-only edits
@@ -1549,10 +1073,12 @@ uint64_t diffusion_colour_fingerprint(uint64_t GeometryHash, const std::vector<D
    return hash;
 }
 
-uint64_t diffusion_output_fingerprint(uint64_t ColourHash)
+uint64_t diffusion_output_fingerprint(uint64_t ColourHash, uint64_t BlurHash)
 {
    uint64_t hash = 0xcbf29ce484222325ULL;
    hash ^= DIFFUSION_OUTPUT_FORMAT_VERSION;
+   hash *= 0x100000001b3ULL;
+   hash ^= BlurHash;
    hash *= 0x100000001b3ULL;
    hash ^= ColourHash;
    hash *= 0x100000001b3ULL;
@@ -1565,11 +1091,12 @@ uint64_t diffusion_output_fingerprint(uint64_t ColourHash)
 // Reuse exact solves across targets with different pixel footprints or user-space bounds.  Only the most recent
 // solve needs flattened geometry, as cache hits go straight to bilinear sampling of the premultiplied rgba16 field.
 
-std::span<agg::rgba16> extGradientDiffusion::get_field(int GridWidth, int GridHeight,
+std::span<agg::rgba16> extGradientDiffusion::get_field(const diffusion::Grid &Grid,
    const TClipRectangle<double> &SolveRect)
 {
+   const int width = Grid.padded_width(), height = Grid.padded_height();
    size_t texels = 0;
-   if (not diffusion_checked_texels(GridWidth, GridHeight, texels)) return {};
+   if (not diffusion_checked_texels(width, height, texels)) return {};
 
    const double rect_w = SolveRect.width();
    const double rect_h = SolveRect.height();
@@ -1577,14 +1104,31 @@ std::span<agg::rgba16> extGradientDiffusion::get_field(int GridWidth, int GridHe
        (not std::isfinite(rect_w)) or (not std::isfinite(rect_h)) or
        (rect_w <= 0.0) or (rect_h <= 0.0)) return {};
 
-   const uint64_t geom_hash   = diffusion_geometry_fingerprint(Curves, Units, GridWidth, GridHeight, SolveRect);
+   const uint64_t geom_hash   = diffusion_geometry_fingerprint(Curves, Units, width, height, SolveRect);
    const uint64_t colour_hash = diffusion_colour_fingerprint(geom_hash, Curves, ColourSpace, Interpolation);
-   const uint64_t output_hash = diffusion_output_fingerprint(colour_hash);
+   const uint64_t blur_hash   = Grid.cap > 0 ? diffusion::blur_fingerprint(geom_hash, Grid, Curves) : 0;
+   const uint64_t output_hash = diffusion_output_fingerprint(colour_hash, blur_hash);
+
+   #ifndef NDEBUG
+   const bool profile = std::getenv("KOTUKU_DIFFUSION_PROFILE") != nullptr;
+   using Clock = std::chrono::steady_clock;
+   auto start = profile ? Clock::now() : Clock::time_point{};
+   auto elapsed = [&]() {
+      if (not profile) return 0.0;
+      const auto now = Clock::now();
+      const auto ms = std::chrono::duration<double, std::milli>(now - start).count();
+      start = now;
+      return ms;
+   };
+   #endif
 
    size_t total_texels = texels;
    for (auto it = Fields.begin(); it != Fields.end(); ++it) {
-      if ((it->hash IS output_hash) and (it->width IS GridWidth) and (it->height IS GridHeight)) {
+      if ((it->hash IS output_hash) and (it->width IS width) and (it->height IS height)) {
          Fields.splice(Fields.begin(), Fields, it);
+         #ifndef NDEBUG
+         if (profile) std::fprintf(stderr, "diffusion %dx%d hit fields=%zu\n", width, height, Fields.size());
+         #endif
          return it->pixels;
       }
       total_texels += it->pixels.size();
@@ -1596,110 +1140,103 @@ std::span<agg::rgba16> extGradientDiffusion::get_field(int GridWidth, int GridHe
       Fields.pop_back();
    }
 
-   // Stage 1: flatten curves once per geometry/grid configuration.  Palette-only changes reuse FlattenedCurves.
-
-   if (geom_hash != GeometryHash) {
-      diffusion_flatten_curves(Curves, SolveRect, GridWidth, GridHeight, FlattenedCurves);
+   const bool flatten = geom_hash != GeometryHash;
+   if (flatten) {
+      diffusion_flatten_curves(Curves, SolveRect, width, height, FlattenedCurves);
       GeometryHash = geom_hash;
    }
+   const auto joins = diffusion_joins(FlattenedCurves, Curves);
 
-   // Stage 2: rasterise the colour constraints and centre-line normal gradients into the finest level.
-
-   std::vector<DiffusionSolverLevel<4>> pyramid;
-   pyramid.emplace_back();
-   DiffusionGradientField grad_field;
-   if ((not pyramid[0].resize(GridWidth, GridHeight, false)) or
-       (not grad_field.resize(GridWidth, GridHeight))) return {};
+   // Move only the finest solution out of this scope.  The scalar hierarchy never overlaps colour scratch.
+   std::vector<float> sharp;
+   int colour_cycles = 0;
    #ifndef NDEBUG
-   const bool dump = diffusion_debug_dump_enabled();
-   if (dump) grad_field.centre_mask.resize(pyramid[0].mask.size());
+   const double geometry_ms = elapsed();
+   double raster_ms;
+   size_t peak;
    #endif
-
-   diffusion_rasterise_constraints(FlattenedCurves, Curves, ColourSpace, Interpolation, pyramid[0], grad_field);
-
-   #ifndef NDEBUG
-   std::vector<float> debug_constraints;
-   if (dump) debug_constraints = pyramid[0].solution;
-   #endif
-
-   // Stage 3: compute the Poisson right-hand side div(grad), release gradient scratch buffers (unless dumping),
-   // and solve via FMG + convergent V-cycles.
-
-   bool has_constraints = false;
-   for (uint8_t m : pyramid[0].mask) {
-      if (m) { has_constraints = true; break; }
-   }
-
-   if (has_constraints) {
-      diffusion_compute_divergence(grad_field, pyramid[0]);
+   {
+      std::vector<DiffusionSolverLevel<4>> pyramid(1);
+      DiffusionGradientField grad;
+      if ((not pyramid[0].resize(width, height)) or (not grad.resize(width, height))) return {};
+      #ifndef NDEBUG
+      const bool dump = diffusion_debug_dump_enabled();
+      if (dump) grad.centre_mask.resize(texels);
+      #endif
+      diffusion_rasterise_constraints(FlattenedCurves, Curves, ColourSpace, Interpolation, Grid, joins,
+         pyramid[0], grad);
 
       #ifndef NDEBUG
-      if (not dump) grad_field.clear();
-      #else
-      grad_field.clear();
+      std::vector<float> constraints;
+      if (dump) constraints = pyramid[0].solution;
       #endif
+      const auto &mask = pyramid[0].mask;
+      const bool constrained = std::find(mask.begin(), mask.end(), 255) != mask.end();
+      if (constrained) diffusion_compute_divergence(grad, pyramid[0]);
 
-      while ((pyramid.back().width > 4) or (pyramid.back().height > 4)) {
-         DiffusionSolverLevel<4> coarse;
-         if (not diffusion_coarsen_galerkin(pyramid.back(), coarse)) break;
-         pyramid.push_back(std::move(coarse));
+      #ifndef NDEBUG
+      peak = grad.raster_bytes;
+      raster_ms = elapsed();
+      if (not dump) grad.clear();
+      #else
+      grad.clear();
+      #endif
+      if (constrained) {
+         colour_cycles = diffusion_solve_multigrid(pyramid);
+         if (colour_cycles < 0) return {};
       }
-
-      diffusion_solve_multigrid(pyramid);
+      #ifndef NDEBUG
+      if (dump) diffusion_maybe_dump_debug(pyramid[0], grad, constraints);
+      #endif
+      sharp = std::move(pyramid[0].solution);
    }
 
    #ifndef NDEBUG
-   if (dump) diffusion_maybe_dump_debug(pyramid[0], grad_field, debug_constraints);
+   const double colour_ms = elapsed();
    #endif
+   std::vector<float> blur;
+   int scalar_cycles = 0;
+   if (Grid.cap > 0) {
+      scalar_cycles = diffusion_solve_blur(FlattenedCurves, Curves, joins, Grid, blur);
+      if (scalar_cycles < 0) return {};
+   }
 
-   // Stage 6: quantise the premultiplied float field.  Sampling remains premultiplied; the renderer converts each
-   // filtered span to straight alpha afterwards so translucent boundaries do not develop dark fringes.
-
-   const auto &solution = pyramid[0].solution;
-   auto &field = Fields.emplace_front(DiffusionField { output_hash, GridWidth, GridHeight, {} });
+   // Preserve the single conversion and quantisation pass for sharp fields.  For a blurred field,
+   // prepare the same floats in place and quantise only after variance interpolation.
+   #ifndef NDEBUG
+   const double scalar_ms = elapsed();
+   #endif
+   DiffusionField field { output_hash, width, height, {} };
    field.pixels.resize(texels);
-   auto *pixels = field.pixels.data();
-   const float *sol = solution.data();
+   auto write = [&](size_t Index, const float *Sample) {
+      field.pixels[Index] = agg::rgba16(agg::uround(Sample[0] * 65535.0), agg::uround(Sample[1] * 65535.0),
+         agg::uround(Sample[2] * 65535.0), agg::uround(Sample[3] * 65535.0));
+   };
+   const bool oklab = Interpolation IS GCI::OKLAB;
+   diffusion_parallel_rows(height, width, [&](int StartY, int EndY) {
+      for (size_t i = size_t(StartY) * width; i < size_t(EndY) * width; i++) {
+         float *sample = sharp.data() + 4 * i;
+         diffusion_prepare_output(sample, oklab);
+         if (blur.empty()) write(i, sample);
+      }
+   });
 
-   if (Interpolation IS GCI::OKLAB) {
-      diffusion_parallel_rows(GridHeight, GridWidth, [&](int StartY, int EndY) {
-         const size_t start = size_t(StartY) * size_t(GridWidth);
-         const size_t end   = size_t(EndY) * size_t(GridWidth);
-         for (size_t i = start; i < end; i++) {
-            const float *sample = sol + (i * 4);
-            const float alpha = std::clamp(sample[3], 0.0f, 1.0f);
-            float red = 0.0f, green = 0.0f, blue = 0.0f;
-            if (alpha > 0.0f) {
-               // Gamut mapping operates on straight OKLab.  Cache premultiplied linear RGB for the bilinear span filter.
-               const double scale = (sample[3] IS 1.0f) ? 1.0 : (1.0 / sample[3]);
-               const auto rgb = map_oklab_to_linear_rgb(
-                  { sample[0] * scale, sample[1] * scale, sample[2] * scale }, alpha);
-               red   = std::clamp(float(rgb.r * alpha), 0.0f, alpha);
-               green = std::clamp(float(rgb.g * alpha), 0.0f, alpha);
-               blue  = std::clamp(float(rgb.b * alpha), 0.0f, alpha);
-            }
-            pixels[i] = agg::rgba16(agg::uround(red * 65535.0), agg::uround(green * 65535.0),
-               agg::uround(blue * 65535.0), agg::uround(alpha * 65535.0));
-         }
-      });
-   }
-   else {
-      diffusion_parallel_rows(GridHeight, GridWidth, [&](int StartY, int EndY) {
-         const size_t start = size_t(StartY) * size_t(GridWidth);
-         const size_t end   = size_t(EndY) * size_t(GridWidth);
-         for (size_t i = start; i < end; i++) {
-            const float *sample = sol + (i * 4);
-            const float alpha = std::clamp(sample[3], 0.0f, 1.0f);
-            const float red   = std::clamp(sample[0], 0.0f, alpha);
-            const float green = std::clamp(sample[1], 0.0f, alpha);
-            const float blue  = std::clamp(sample[2], 0.0f, alpha);
-            pixels[i] = agg::rgba16(agg::uround(red * 65535.0), agg::uround(green * 65535.0),
-               agg::uround(blue * 65535.0), agg::uround(alpha * 65535.0));
-         }
-      });
+   int passes = 0;
+   if (not blur.empty()) {
+      passes = diffusion::reblur({ width, height, 1, 1, std::move(sharp) }, blur, Grid, write);
+      if (passes < 0) return {};
    }
 
-   return field.pixels;
+   Fields.push_front(std::move(field));
+   #ifndef NDEBUG
+   if (profile) {
+      std::fprintf(stderr, "diffusion %dx%d flatten=%d stages(ms)=%.2f/%.2f/%.2f/%.2f/%.2f "
+         "cycles=%d/%d scalar=%d passes=%d peak_grid=%zu retained=%zu cap=%.12g\n",
+         width, height, int(flatten), geometry_ms, raster_ms, colour_ms, scalar_ms, elapsed(),
+         colour_cycles, scalar_cycles, int(Grid.cap > 0), passes, peak, total_texels * sizeof(agg::rgba16), Grid.cap);
+   }
+   #endif
+   return Fields.front().pixels;
 }
 
 //********************************************************************************************************************

@@ -960,3 +960,235 @@ end
          f"Resolution 0.5 vs 1.0 diverged at ({pt[0]},{pt[1]}): half=({a.red},{a.green},{a.blue}) full=({b.red},{b.green},{b.blue})")
    end
 end
+
+-- Spatially varying reblur.  Interpolate threshold crossings to separate width changes from pixel rounding.
+
+BLACK = { 0, 0, 0 }
+WHITE = { 1, 1, 1 }
+
+function stepCurve(X, Height, Start, End)
+   return lineCurve(X, 0, X, Height, BLACK, BLACK, WHITE, WHITE, Start, End)
+end
+
+function stepWidth(Bitmap, Centre, Along, Horizontal, Reflected)
+   local function crossing(Target)
+      local last = 0
+      for i in {-32 into 32} do
+         local value:num = Horizontal ? readPixel(Bitmap, Along, Centre+i).red : readPixel(Bitmap, Centre+i, Along).red
+         if Reflected then value = 255 - value end
+         if value >= Target then return i - 1 + (Target - last) / (value - last) end
+         last = value
+      end
+      raise f'Missing intensity {Target} near {Centre} at {Along}'
+   end
+   return crossing(229.5) - crossing(25.5)
+end
+
+@Test function DegenerateBlurLeavesGridUnchanged()
+   -- Extra padding would bring this otherwise invisible white curve into the solve.
+   local outside = lineCurve(-12, 0, -12, 64, WHITE, WHITE, WHITE, WHITE)
+   local scene, gradient = newSizedDiffusionScene(128, 64, { outside }, { resolution=1 })
+   local bmp = newBitmap(128, 64)
+   local original = drawHash(scene, bmp)
+   assert(readPixel(bmp, 64, 32).red is 0, 'Expected the white curve to be outside the grid')
+
+   gradient.curves = { outside, lineCurve(64, 32, 64, 32, BLACK, BLACK, WHITE, WHITE, 4, 4) }
+   assert(drawHash(scene, bmp) is original, 'A zero-length curve changed the solve domain')
+   assert(gradient.curves[1].blurEnd is 4, 'The skipped curve must still round-trip')
+end
+
+@Test function ShortCurveBlurBetweenTexelCentres()
+   local bmp = newBitmap(128, 64)
+   for y in values({ 32, 32.5 }) do
+      local function curve(Sigma)
+         return lineCurve(64, y-0.25, 64, y+0.25, BLACK, BLACK, WHITE, WHITE, Sigma, Sigma)
+      end
+      local scene, gradient = newSizedDiffusionScene(128, 64, { curve(0) }, { resolution=1, colourSpace=VCS_SRGB })
+      drawScene(scene, bmp)
+      local sharp = readPixel(bmp, 65, 32).red
+      gradient.curves = { curve(4) }
+      drawScene(scene, bmp)
+      local blurred = readPixel(bmp, 65, 32).red
+      assert(blurred > 100 and blurred < sharp - 30, f'Missing blur at y={y}, sharp={sharp}, blurred={blurred}')
+   end
+end
+
+@Test function ZeroAndPositiveBlurConstraints()
+   local curves = { stepCurve(32, 64, 0, 0), lineCurve(96, 0, 96, 64, WHITE, WHITE, BLACK, BLACK, 4, 4) }
+   local scene = newSizedDiffusionScene(128, 64, curves, { resolution=1, colourSpace=VCS_SRGB })
+   local bmp = newBitmap(128, 64)
+   drawScene(scene, bmp)
+   local sharp = readPixel(bmp, 33, 32).red
+   local blurred = readPixel(bmp, 94, 32).red
+   assert(sharp > 245 and blurred > 130 and blurred < 200, f'Expected distinct blur widths, got {sharp}, {blurred}')
+end
+
+@Test function GaussianEdgeProfile()
+   local bmp = newBitmap(256, 80)
+   local scene, gradient = newSizedDiffusionScene(256, 80, { stepCurve(128, 80) },
+      { resolution=1, colourSpace=VCS_SRGB })
+   local original = drawHash(scene, bmp)
+   local sharp = array<double, 256>
+   for x in {0 to 256} do sharp[x] = readPixel(bmp, x, 40).red end
+   local width:num = stepWidth(bmp, 128, 40)
+   local contrast:num = sharp[130] - sharp[125]
+
+   for sigma in values({ 2, 4, 8 }) do
+      gradient.curves = { stepCurve(128, 80, sigma, sigma) }
+      drawScene(scene, bmp)
+      local blurred = stepWidth(bmp, 128, 40)
+      local difference = readPixel(bmp, 130, 40).red - readPixel(bmp, 125, 40).red
+      assert(blurred > width and difference < contrast, f'Expected a softer transition at sigma {sigma}')
+      width = blurred
+      contrast = difference
+      for x in {104 into 152} do
+         local sum, weight = 0, 0
+         for offset in {-4*sigma into 4*sigma} do
+            local w = math.exp(-0.5 * (offset / sigma)**2)
+            sum += sharp[x+offset] * w
+            weight += w
+         end
+         local actual = readPixel(bmp, x, 40).red
+         assert(math.abs(actual - sum / weight) <= 4, f'Sigma {sigma} at {x} gave {actual}, expected {sum / weight}')
+      end
+   end
+   gradient.curves = { stepCurve(128, 80, 0, 0) }
+   assert(drawHash(scene, bmp) is original, 'Zero blur after an edit must restore the sharp field')
+end
+
+@Test function VaryingBlurAndJoins()
+   local scene, gradient = newSizedDiffusionScene(128, 256, { stepCurve(64, 256, 0, 8) },
+      { resolution=1, colourSpace=VCS_SRGB })
+   local bmp = newBitmap(128, 256)
+   local first = drawHash(scene, bmp)
+   local low = stepWidth(bmp, 64, 24)
+   local mid = stepWidth(bmp, 64, 128)
+   local high = stepWidth(bmp, 64, 231)
+   assert(low + 4 < mid and mid + 4 < high, f'Blur should follow arc length, got {low}, {mid}, {high}')
+
+   gradient.curves = { stepCurve(64, 256, 8, 0) }
+   assert(drawHash(scene, bmp) != first, 'Reversing equal-maximum blur must invalidate the output')
+   assert(math.abs(stepWidth(bmp, 64, 24) - high) < 1 and math.abs(stepWidth(bmp, 64, 231) - low) < 1,
+      'Reversing blur should move the soft end')
+   gradient.curves = { lineCurve(64, 256, 64, 0, WHITE, WHITE, BLACK, BLACK, 8, 0) }
+   drawScene(scene, bmp)
+   assert(math.abs(stepWidth(bmp, 64, 24) - low) < 1 and math.abs(stepWidth(bmp, 64, 231) - high) < 1,
+      'Swapping direction, sides and endpoints must preserve blur')
+   gradient.curves = { stepCurve(64, 128, 0, 4), lineCurve(64, 128, 64, 256, BLACK, BLACK, WHITE, WHITE, 4, 8) }
+   drawScene(scene, bmp)
+   for y in {126 into 130} do
+      assert(math.abs(stepWidth(bmp, 64, y) - mid) < 1, 'Joined ramp must be continuous')
+   end
+end
+
+@Test function BlurUnitsAndResolution()
+   local bmp = newBitmap(400, 200)
+   for horizontal in values({ false, true }) do
+      local reference = 0
+      for density in values({ 1, 0.5 }) do
+         for box in values({ false, true }) do
+            local sigma = box ? 0.01 : 4
+            local w, h = box ? 1 : 400, box ? 1 : 200
+            local curve = horizontal ? lineCurve(0, h/2, w, h/2, WHITE, WHITE, BLACK, BLACK, sigma, sigma) :
+               stepCurve(w/2, h, sigma, sigma)
+            local scene = newSizedDiffusionScene(400, 200, { curve }, { resolution=density, colourSpace=VCS_SRGB,
+               units=box ? VUNIT_BOUNDING_BOX : VUNIT_USERSPACE })
+            drawScene(scene, bmp)
+            local width:num = stepWidth(bmp, horizontal ? 100 : 200, horizontal ? 200 : 100, horizontal)
+            if reference is 0 then reference = width end
+            assert(math.abs(width - 10.25) <= 1.03 and math.abs(width - reference) <= 1.03,
+               f'Unexpected width {width} at resolution {density}, box={box}, horizontal={horizontal}')
+         end
+      end
+   end
+end
+
+@Test function BlurTransformAndSharedViewport()
+   local bmp = newBitmap(256, 80)
+   local scene, gradient, rect = newSizedDiffusionScene(256, 80, { stepCurve(128, 80, 4, 4) },
+      { resolution=1, colourSpace=VCS_SRGB, transform='matrix(-1 0 0 1 256 0)' })
+   local whole = drawHash(scene, bmp)
+   local width:num = stepWidth(bmp, 128, 40, false, true)
+   assert(math.abs(width - 10.25) < 1.03, f'Reflection changed the width to {width}')
+   rect.width = 126
+   scene.viewport.new('VectorRectangle', { x=126, y=0, width=130, height=80, fill='url(#diffusion)' })
+   assert(drawHash(scene, bmp) is whole, 'A path boundary within the blur must leave no seam')
+   gradient.transform = 'matrix(2 0 0 1 -128 0)'
+   drawScene(scene, bmp)
+   local zoomed = stepWidth(bmp, 128, 40)
+   assert(math.abs(zoomed - 2 * width) <= 2, f'Expected twice the width after zoom, got {zoomed}')
+end
+
+@Test function BlurPremultipliedAlpha()
+   local clear = { 1, 1, 1, 0 }
+   local curves = { lineCurve(64, 0, 64, 96, WHITE, WHITE, clear, clear, 4, 4) }
+   local black = newBitmap(128, 96)
+   local white = obj.new('bitmap', { width=128, height=96, bitsPerPixel=32, bkgd='255,255,255,255' })
+   for settings in values({ { colourSpace=VCS_SRGB }, { colourSpace=VCS_LINEAR_RGB }, { interpolation=GCI_OKLAB } }) do
+      local scene, gradient, rect = newSizedDiffusionScene(128, 96, curves, settings)
+      drawScene(scene, white)
+      for x in {42 into 86} do
+         local p = readPixel(white, x, 48)
+         assert(p.red >= 253 and p.green >= 253 and p.blue >= 253, f'Blur introduced a fringe at x={x}')
+      end
+      drawScene(scene, black)
+      local mid = readPixel(black, 64, 48).red
+      assert(readPixel(black, 61, 48).red > mid and mid > readPixel(black, 67, 48).red and mid > 80,
+         'A visible alpha ramp should remain over black')
+      rect.{ fillOpacity=0.5, x=24, width=88 }
+      drawScene(scene, black)
+      local half = readPixel(black, 34, 48).red
+      assert(half > 165 and half < 200, f'Expected opacity once, got {half}')
+      assert(readPixel(black, 23, 48).red is 0, 'Blur escaped the path clip')
+   end
+end
+
+@Test function BlurLimitsAndRecovery()
+   local bmp = newBitmap(192, 64)
+   local scene, gradient, rect = newSizedDiffusionScene(192, 64, { stepCurve(2, 64, 4, 4) },
+      { resolution=1, colourSpace=VCS_SRGB })
+   local edge = drawHash(scene, bmp)
+   assert(readPixel(bmp, 0, 32).red > 40 and readPixel(bmp, 0, 32).red < 125, 'Missing blur at the viewport edge')
+   local larger = newSizedDiffusionScene(256, 64, { stepCurve(34, 64, 4, 4) }, { resolution=1, colourSpace=VCS_SRGB })
+   local reference = newBitmap(256, 64)
+   drawScene(larger, reference)
+   for x in {0 to 14} do
+      assert(math.abs(readPixel(bmp, x, 32).red - readPixel(reference, x+32, 32).red) <= 2,
+         f'Edge profile at {x} differs from a larger domain')
+   end
+   try
+      gradient.curves = { stepCurve(96, 64, 1e300, 1e300), stepCurve(96, 64, -1, 0) }
+   except ex
+      assert(ex.code is ERR_InvalidValue)
+   success
+      raise 'Invalid blur accepted'
+   end
+   assert(drawHash(scene, bmp) is edge, 'Rejected curves changed the rendered field')
+
+   gradient.curves = { lineCurve(96, 18, 96, 46, BLACK, BLACK, WHITE, WHITE, 3, 3) }
+   drawScene(scene, bmp)
+   assert(readPixel(bmp, 90, 2).red > 35, 'Blur padding extended an interior tip')
+   gradient.curves = { stepCurve(-1000, 64, 4, 4), stepCurve(96, 0, 4, 4) }
+   local blank = drawHash(scene, bmp)
+   gradient.curves = { }
+   assert(drawHash(scene, bmp) is blank, 'Off-grid and degenerate blur constraints should paint nothing')
+
+   gradient.units = VUNIT_BOUNDING_BOX
+   gradient.curves = { stepCurve(0.5, 1, 0, 0.02) }
+   local full = drawHash(scene, bmp)
+   rect.width = 120
+   assert(drawHash(scene, bmp) != full, 'Changed target size should change the field')
+   rect.width = 192
+   assert(drawHash(scene, bmp) is full, 'Alternating target sizes should be repeatable')
+end
+
+@Test function SaturatedBlurOnThinTarget()
+   local scene, gradient = newSizedDiffusionScene(512, 2, { stepCurve(256, 2, 1e300, 1e300) },
+      { resolution=1, colourSpace=VCS_SRGB })
+   local bmp = newBitmap(512, 2)
+   local first = drawHash(scene, bmp)
+   assert(readPixel(bmp, 200, 1).red < 10 and readPixel(bmp, 312, 1).red > 245,
+      'Saturating the short axis should preserve both sides of the curve')
+   assert(drawHash(scene, bmp) is first, 'A saturated field must be repeatable')
+   assert(gradient.curves[0].blurStart is 1e300, 'Saturation changed the stored endpoint')
+end

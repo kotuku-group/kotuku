@@ -1,0 +1,59 @@
+-- Run one scene per process with size=512, 1024 or 2048 and blur=0 or 8.
+-- Set KOTUKU_DIFFUSION_PROFILE=1 in Debug builds for solver statistics.
+
+   module display as mGfx
+   module vector as mVec
+
+   size = tonumber(arg('size', '512'))
+   blur = tonumber(arg('blur', '0'))
+   assert(size is 512 or size is 1024 or size is 2048, 'Expected size=512, 1024 or 2048')
+   assert(blur is 0 or blur is 8, 'Expected blur=0 or 8')
+   count = size is 512 ? 100 : (size is 1024 ? 500 : 1500)
+   columns = math.ceil(math.sqrt(count))
+   step = size / columns
+   curves = array<struct<DiffusionCurveRecord>, count>
+   for i in {0 to count} do
+      local x = (i % columns) * step
+      local y = math.floor(i / columns) * step
+      local rec = struct.new('DiffusionCurveRecord')
+      rec.curve.{ startX=x+step*0.1, startY=y+step*0.2, x1=x+step*0.8, y1=y, x2=x+step*0.2, y2=y+step,
+         endX=x+step*0.9, endY=y+step*0.8 }
+      rec.leftStart.{ red=1, alpha=1 }
+      rec.leftEnd.{ green=1, alpha=1 }
+      rec.rightStart.{ blue=1, alpha=1 }
+      rec.rightEnd.{ green=1, blue=1, alpha=1 }
+      rec.blurEnd = blur
+      curves[i] = rec
+   end
+
+   bmp = obj.new('bitmap', { width=size, height=size, bitsPerPixel=32, bkgd='0,0,0,255' })
+   scene = obj.new('VectorScene', { pageWidth=size, pageHeight=size, bitmap=bmp })
+   viewport = scene.new('VectorViewport', { x=0, y=0, width='100%', height='100%' })
+   gradient = scene.new('GradientDiffusion', { units=VUNIT_USERSPACE, resolution=1, curves=curves })
+   check scene.mtAddDef('diffusion', gradient)
+   rect = viewport.new('VectorRectangle', { x=0, y=0, width='100%', height='100%', fill='url(#diffusion)' })
+
+function measure(Stage)
+   bmp.acClear()
+   local start = mSys.PreciseTime()
+   check scene.acDraw()
+   local elapsed = (mSys.PreciseTime() - start) / 1000
+   print(f"{size} {blur} {Stage} {elapsed} ms")
+   local pixels <view> = bmp.data
+   return mSys.GenCRC32(0, pixels, bmp.size)
+end
+
+   local cold = measure('cold')
+   assert(measure('hit') is cold, 'Redraw changed the cold result')
+   curves[0].leftStart.green = 1
+   gradient.curves = curves
+   local colour = measure('colour')
+   assert(colour != cold, 'Colour edit had no effect')
+   for i in {0 to count} do
+      curves[i].blurStart = blur
+      curves[i].blurEnd = 0
+   end
+   gradient.curves = curves
+   local ramp = measure('ramp')
+   assert((ramp is colour) is (blur is 0), 'Unexpected result after reversing the ramp')
+   assert(measure('hit2') is ramp, 'Redraw changed the edited result')
