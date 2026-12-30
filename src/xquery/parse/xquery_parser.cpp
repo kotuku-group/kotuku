@@ -150,6 +150,26 @@ static bool same_variable_name(const XQueryProlog &Prolog, std::string_view Left
 }
 
 //********************************************************************************************************************
+// An alias in a nearer scope takes precedence over the same spelling in an outer scope.
+
+static const XQueryVariable * find_variable_declaration(const XQueryProlog &Prolog, const VariableName &Name)
+{
+   if (Name.spelling.find(':') IS Name.spelling.npos) return Prolog.find_variable(Name.spelling);
+
+   for (auto owner = &Prolog; owner; owner = owner->parent_prolog.get()) {
+      auto exact = owner->variables.find(Name.spelling);
+      if ((exact != owner->variables.end()) and Name.matches(variable_name(*owner, exact->first))) {
+         return &exact->second;
+      }
+      if (not Name.uri) continue;
+      for (const auto &[key, candidate] : owner->variables) {
+         if (Name.matches(variable_name(*owner, key))) return &candidate;
+      }
+   }
+   return nullptr;
+}
+
+//********************************************************************************************************************
 // Resolve references to the nearest lexical declaration. Keep the spelling used by the binding for runtime
 // lookup, even when the reference used another prefix for the same namespace. SetKey and ResolveVariable can
 // supply names after compilation, so record unresolved references for checking before evaluation.
@@ -178,19 +198,8 @@ static void collect_variable_references(CompiledXQuery &Query, XPathNode &Expres
          return;
       }
 
-      auto variable = declarations->find_variable(Name);
-      if (variable and not reference.matches(variable_name(*declarations, Name))) variable = nullptr;
-      if (not variable and (Name.find(':') != Name.npos)) {
-         for (auto owner = declarations; owner and not variable; owner = owner->parent_prolog.get()) {
-            for (const auto &[name, candidate] : owner->variables) {
-               if (reference.matches(variable_name(*owner, name))) {
-                  variable = &candidate;
-                  if (not Shared) Name = name;
-                  break;
-               }
-            }
-         }
-      }
+      auto variable = find_variable_declaration(*declarations, reference);
+      if (variable and not Shared and (Name != variable->qname)) Name = variable->qname;
       if (not variable or (variable IS initialising)) Query.free_variables.emplace_back(Name, clause);
    };
 
@@ -1200,6 +1209,12 @@ bool XPathParser::parse_variable_decl(XQueryProlog &prolog, bool Private)
          return false;
       }
    }
+
+   // Bind the shared declaration once, resolving each prefix in its own scope.
+   if (variable.is_external and prolog.parent_prolog) {
+      variable.shared_parameter = find_variable_declaration(*prolog.parent_prolog, variable_name(prolog, *name));
+   }
+
    if (not prolog.declare_variable(*name, std::move(variable))) {
       report_error("XQST0049: Duplicate variable declaration");
       return false;

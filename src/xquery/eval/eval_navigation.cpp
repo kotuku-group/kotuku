@@ -217,15 +217,14 @@ bool XPathEvaluator::match_node_test(const XPathNode *NodeTest, AxisType Axis, X
 
    // Match the declaration as the document node without losing the storage tag from the axis result.
    if (is_xml_declaration(Candidate)) Candidate = nullptr;
+   if ((NodeTest->type != XQueryNodeType::NODE_TYPE_TEST) and is_document_wrapper(Candidate)) return false;
 
    if (NodeTest->type IS XQueryNodeType::NODE_TYPE_TEST) {
       std::string_view test = NodeTest->value;
       constexpr std::string_view document_test = "document-node(";
       if (test.starts_with(document_test) and test.ends_with(')')) {
          if (attribute_axis) return false;
-         if (Candidate and (Candidate->Attribs.empty() or (Candidate->Attribs.front().Name != "#document"))) {
-            return false;
-         }
+         if (Candidate and not is_document_wrapper(Candidate)) return false;
          if (test IS "document-node()") return true;
          if (not Candidate and not xml) return false;
          auto &children = Candidate ? Candidate->Children : xml->Tags;
@@ -245,7 +244,7 @@ bool XPathEvaluator::match_node_test(const XPathNode *NodeTest, AxisType Axis, X
          if (attribute_axis != test.starts_with("attribute(")) return false;
          if (not test.ends_with(')') or not Candidate or Candidate->Attribs.empty()) return false;
          if (attribute_axis and not Attribute) return false;
-         if (not attribute_axis and (not Candidate->isTag() or (Candidate->Attribs[0].Name IS "#document") or
+         if (not attribute_axis and (not Candidate->isTag() or is_document_wrapper(Candidate) or
              ((Candidate->Flags & (XTF::INSTRUCTION | XTF::COMMENT)) != XTF::NIL))) return false;
 
          test.remove_prefix(test.find('(') + 1);

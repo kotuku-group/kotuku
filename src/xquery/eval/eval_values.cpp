@@ -858,9 +858,17 @@ bool XPathEvaluator::append_constructor_sequence(XTag &Parent, const XPathVal &V
          return true;
       }
 
-      auto clone = clone_node_subtree(*node, Parent.ID);
-      if (not clone) return false;
-      Parent.Children.push_back(std::move(*clone));
+      // A document contributes its children, never an extra element around them.
+      auto append_node = [&](const XTag &Source) {
+         auto clone = clone_node_subtree(Source, Parent.ID);
+         if (not clone) return false;
+         Parent.Children.push_back(std::move(*clone));
+         return true;
+      };
+      if (node->Attribs.empty() or (node->Attribs[0].Name != "#document")) return append_node(*node);
+      for (auto &child : node->Children) {
+         if (not append_node(child)) return false;
+      }
       return true;
    };
 

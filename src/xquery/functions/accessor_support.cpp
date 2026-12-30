@@ -317,19 +317,22 @@ std::optional<std::string> resolve_document_uri(const XPathContext &Context, XTa
 
    extXML *document = locate_node_document(Context, Node);
    if (not document) return std::nullopt;
-   if (not document->Path.empty()) return xml::uri::normalise_uri_separators(document->Path);
 
-   // Perform a reverse lookup in the XML cache to find the document URI.
-
-   if (Context.eval and Context.eval->parse_context) {
-      for (auto &entry : Context.eval->parse_context->XMLCache) {
-         if (entry.second IS document) {
-            // Keep cached and path-backed document URIs in the same canonical form.
-            return xml::uri::normalise_uri_separators(entry.first);
+   // A mapped document's public URI is the cache key. Its local file path is only used to load it.
+   auto query = Context.eval ? Context.eval->query : nullptr;
+   if (Context.eval and Context.eval->parse_context and
+       (document->Path.empty() or (query and not query->DocumentLocations.empty()))) {
+      for (auto &[key, cached] : Context.eval->parse_context->XMLCache) {
+         if (cached IS document) {
+            const auto &[uri, source] = key;
+            if (source IS CompiledXQuery::DocumentSource::Mapped) return uri;
+            if (document->Path.empty()) return xml::uri::normalise_uri_separators(uri);
+            break;
          }
       }
    }
 
+   if (not document->Path.empty()) return xml::uri::normalise_uri_separators(document->Path);
    return std::nullopt;
 }
 

@@ -41,6 +41,7 @@ static const struct FieldDef clXQueryXPVT[] = {
 static const struct FieldDef clXQueryXEF[] = {
    { "LimitScope", 0x00000001 },
    { "Sandbox", 0x00000002 },
+   { "PrologParameters", 0x00000004 },
    { nullptr, 0 }
 };
 

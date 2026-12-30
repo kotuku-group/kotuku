@@ -804,9 +804,13 @@ SetKey: Set XQuery variable values.
 Use SetKey to store key-value pairs that can be referenced in XQuery expressions using the variable syntax
 `$variableName`.
 
-A key of the form `module{URI}` supplies a file location for imports of that namespace without an explicit
-location, including transitive imports. Changing a location clears the compiled module cache. An empty value
-removes the hint. The sandbox still prohibits module imports.
+A key of the form `module{URI}` supplies file locations for imports of that namespace without an explicit
+location, including transitive imports. Supply one path per line when several libraries share a namespace.
+Changing the locations clears the compiled module cache. An empty value removes the hints. The sandbox still
+prohibits module imports.
+
+A key of the form `document{URI}` maps a document URI to a local path for `doc()` and `doc-available()`.
+An empty value removes the mapping.  Document access remains subject to sandbox restrictions.
 
 -ERRORS-
 Okay:
@@ -824,11 +828,13 @@ static ERR XQUERY_SetKey(extXQuery *Self, struct acSetKey *Args)
    log.trace("Setting variable '%.*s' = '%.*s'", int(Args->Key.size()), Args->Key.data(), int(Args->Value.size()), Args->Value.data());
 
    std::string_view key(Args->Key);
-   if (key.starts_with("module{") and key.ends_with('}')) {
-      std::string uri(key.substr(7, key.size() - 8));
+   if (key.ends_with('}') and (key.starts_with("module{") or key.starts_with("document{"))) {
+      auto &locations = key.starts_with("module{") ? Self->ModuleLocations : Self->DocumentLocations;
+      auto start = key.find('{') + 1;
+      std::string uri(key.substr(start, key.size() - start - 1));
       if (uri.empty()) return ERR::NullArgs;
-      if (Args->Value.empty()) Self->ModuleLocations.erase(uri);
-      else Self->ModuleLocations[uri] = Args->Value;
+      if (Args->Value.empty()) locations.erase(uri);
+      else locations[uri] = Args->Value;
       return XQUERY_Clear(Self);
    }
    Self->Variables[Args->Key] = Args->Value;
@@ -952,6 +958,10 @@ returns `NULL` once the source no longer exists.
 The object's own #Statement can declare a prolog in addition to the shared one.  When the names conflict, local
 declarations take precedence over the shared declarations.  Module imports in the shared prolog are inherited and
 are therefore blocked when an evaluation uses the `SANDBOX` flag.
+
+With the `PROLOG_PARAMETERS` flag, a local external variable takes its value from the matching variable in the
+shared prolog before falling back to its default.  This preserves the type and cardinality of the supplied value.
+Bindings supplied by #SetKey() still take precedence.
 
 Setting the field has the same effect as calling #Clear(): existing results are discarded and the #Statement is
 recompiled on its next use.  Set the field to `NULL` to remove the shared declarations.  An object cannot use itself

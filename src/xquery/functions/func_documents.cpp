@@ -77,14 +77,18 @@ static bool resolve_resource_location(const std::string &URI, std::string &Resol
 // Note: For the time being, cached XML documents are considered read-only (modifying the tags would upset cached
 // tag references).
 
-static extXML * load_document(CompiledXQuery *State, const std::string &URI)
+static extXML * load_document(CompiledXQuery *State, std::string URI, const std::string *Path = nullptr)
 {
-   auto existing = State->XMLCache.find(URI);
+   using Source = CompiledXQuery::DocumentSource;
+   auto key = std::pair(std::move(URI), Path ? Source::Mapped : Source::File);
+   auto existing = State->XMLCache.find(key);
    if (existing != State->XMLCache.end()) return existing->second;
 
    // TODO: Loading from URI's needs to be supported by the File class.
 
-   auto document = kt::Create<extXML>::global({ fl::Path(URI), fl::Flags(XMF::WELL_FORMED | XMF::NAMESPACE_AWARE) });
+   auto flags = XMF::WELL_FORMED | XMF::NAMESPACE_AWARE;
+   if (Path) flags |= XMF::INCLUDE_WHITESPACE | XMF::INCLUDE_COMMENTS;
+   auto document = kt::Create<extXML>::global({ fl::Path(Path ? *Path : key.first), fl::Flags(flags) });
 
    if (!document) return nullptr;
    if (document->Tags.empty()) {
@@ -92,8 +96,26 @@ static extXML * load_document(CompiledXQuery *State, const std::string &URI)
       return nullptr;
    }
 
-   (void)document->getMap(); // Build ID map now
-   State->XMLCache[URI] = document;
+   // A mapped URI identifies one document node, including any comments and processing instructions.
+   // Filter the top level before indexing. Moving the whole vector preserves the indexed tag addresses.
+   if (Path) {
+      auto &tags = document->Tags;
+      tags.erase(std::remove_if(tags.begin(), tags.end(), [](const XTag &Tag) {
+         return not is_document_child(Tag) or (Tag.isContent() and ((Tag.Flags & XTF::COMMENT) IS XTF::NIL));
+      }), tags.end());
+      document->modified();
+      auto &index = document->getMap();
+      int id = std::numeric_limits<int>::max();
+      while (index.contains(id)) --id;
+      XTag root(id, 0, { { "#document", "" } });
+      root.Children = std::move(tags);
+      for (auto &child : root.Children) child.ParentID = id;
+      tags.push_back(std::move(root));
+      index.emplace(id, &tags.front());
+   }
+   else (void)document->getMap();
+
+   State->XMLCache.emplace(std::move(key), document);
    return document;
 }
 
@@ -293,7 +315,18 @@ static bool allow_external_resource(const XPathContext &Context)
 }
 
 //********************************************************************************************************************
-// The doc() function loads an XML document from a given URI and returns its top-level element nodes.
+// The host can provide a local file for an otherwise unresolvable document URI.
+
+static const std::string * document_location(const XPathContext &Context, const std::string &URI)
+{
+   if (not Context.eval->query) return nullptr;
+   const auto &locations = Context.eval->query->DocumentLocations;
+   auto entry = locations.find(URI);
+   return entry IS locations.end() ? nullptr : &entry->second;
+}
+
+//********************************************************************************************************************
+// Load the mapped document node or the top-level elements of a path-backed XML file.
 
 XPathVal XPathFunctionLibrary::function_doc(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
@@ -302,11 +335,14 @@ XPathVal XPathFunctionLibrary::function_doc(const std::vector<XPathVal> &Args, c
    std::string uri = Args[0].to_string();
    if (uri.empty()) return XPathVal(kt::vector<XTag *>());
 
+   auto path = document_location(Context, uri);
    std::string resolved;
-   if (!resolve_resource_location(uri, resolved)) return XPathVal(kt::vector<XTag *>());
-
-   auto document = load_document(Context.eval->parse_context, resolved);
-   if (!document) return XPathVal(kt::vector<XTag *>());
+   if (not path) resolve_resource_location(uri, resolved);
+   auto document = load_document(Context.eval->parse_context, std::move(path ? uri : resolved), path);
+   if (not document) {
+      if (path) Context.eval->record_error("FODC0002: Cannot load document " + Args[0].to_string(), true);
+      return XPathVal(kt::vector<XTag *>());
+   }
 
    kt::vector<XTag *> nodes;
    for (auto &tag : document->Tags) {
@@ -324,22 +360,26 @@ XPathVal XPathFunctionLibrary::function_doc_available(const std::vector<XPathVal
 {
    if (Context.eval->sandboxed()) return XPathVal(false);
 
-   if (!Context.xml) return XPathVal(false);
-
    std::string uri = Args[0].to_string();
    if (uri.empty()) return XPathVal(false);
+
+   if (auto path = document_location(Context, uri)) {
+      return XPathVal(load_document(Context.eval->parse_context, std::move(uri), path) != nullptr);
+   }
+   if (not Context.xml) return XPathVal(false);
 
    std::string resolved;
    if (!resolve_resource_location(uri, resolved)) return XPathVal(false);
 
    if (is_string_uri(resolved)) return XPathVal(true);
 
-   if (Context.eval->parse_context->XMLCache.find(resolved) != Context.eval->parse_context->XMLCache.end()) return XPathVal(true);
+   auto key = std::pair(std::move(resolved), CompiledXQuery::DocumentSource::File);
+   if (Context.eval->parse_context->XMLCache.contains(key)) return XPathVal(true);
 
    // TODO: Testing validity of URI's needs to be supported by the File class.
 
    LOC file_type;
-   if (!AnalysePath(resolved, &file_type)) {
+   if (!AnalysePath(key.first, &file_type)) {
       return XPathVal(true);
    }
 
@@ -373,8 +413,8 @@ XPathVal XPathFunctionLibrary::function_collection(const std::vector<XPathVal> &
    auto entries = collection_entries(Args, Context);
    kt::vector<XTag *> nodes;
 
-   for (const auto &entry : entries) {
-      auto document = load_document(Context.eval->parse_context, entry);
+   for (auto &entry : entries) {
+      auto document = load_document(Context.eval->parse_context, std::move(entry));
       if (!document) continue;
 
       for (auto &tag : document->Tags) {

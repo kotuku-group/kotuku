@@ -1170,12 +1170,29 @@ ERR XPathEvaluator::resolve_variable_value(std::string_view QName, uint32_t Curr
       }
    }
 
+   // A host can supply typed parameters in its shared prolog. Resolve the initialiser in that scope and
+   // check the local external declaration's type without changing the cached value of the shared variable.
+   const XQueryVariable *external = nullptr;
+   if (variable->shared_parameter and variable->shared_parameter->initializer and
+       ((eval_flags & XEF::PROLOG_PARAMETERS) != XEF::NIL) and query->SharedProlog and
+       (owner_prolog->parent_prolog IS query->SharedProlog) and owner_prolog->variables.contains(name)) {
+      external = variable;
+      variable = external->shared_parameter;
+      owner_prolog = query->SharedProlog;
+   }
+
+   auto bind_value = [&](const XPathVal &Value) {
+      OutValue = Value;
+      if (external and external->declared_type and
+          not convert_function_value(*this, OutValue, *external->declared_type, ReferenceNode)) {
+         return ERR::InvalidType;
+      }
+      return ERR::Okay;
+   };
+
    // Aliases resolve to the same declaration. Private globals in sibling libraries may have identical QNames.
    auto cached_value = prolog_variable_cache.find(variable);
-   if (cached_value != prolog_variable_cache.end()) {
-      OutValue = cached_value->second;
-      return ERR::Okay;
-   }
+   if (cached_value != prolog_variable_cache.end()) return bind_value(cached_value->second);
 
    if (variable->is_external and not variable->initializer) {
       auto message = std::format("XPDY0002: No value was supplied for external variable ${}.", name);
@@ -1241,8 +1258,7 @@ ERR XPathEvaluator::resolve_variable_value(std::string_view QName, uint32_t Curr
    // The first use can be inside a constructor that discards its temporary nodes, so keep those in the cached value.
    retained_constructed_nodes = constructed_nodes.size();
 
-   OutValue = prolog_variable_cache.emplace(variable, std::move(computed_value)).first->second;
-   return ERR::Okay;
+   return bind_value(prolog_variable_cache.emplace(variable, std::move(computed_value)).first->second);
 }
 
 //********************************************************************************************************************

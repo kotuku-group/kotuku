@@ -15,7 +15,8 @@ module({ name='XQuery', src='xquery.cpp', copyright='Paul Manias © 2025-2026', 
 
   flags("XEF", { comment="Options for XQuery evaluation flags." },
     "LIMIT_SCOPE: For tag specific queries, limit the scope to the specified element.",
-    "SANDBOX: Block external I/O and module imports. Limit evaluation steps, depth, range size and constructed nodes.")
+    "SANDBOX: Block external I/O and module imports. Limit evaluation steps, depth, range size and constructed nodes.",
+    "PROLOG_PARAMETERS: Supply typed values for external variables from the shared prolog.")
 
   methods('xquery', 'XQ', {
     { id=1, name='Evaluate' },

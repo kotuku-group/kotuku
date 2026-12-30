@@ -596,7 +596,7 @@ struct filter_render_context : filter_render_frame {
    TClipRectangle<double> FilterRegion = { 0.0 };  // Default primitive region in client user coordinates.
    double BoundWidth = 0, BoundHeight = 0;         // Rounded subtree dimensions used by legacy distance scaling.
    double ViewportWidth = 0, ViewportHeight = 0;   // Viewport dimensions in its user coordinates (viewBox if set).
-   double ContainerWidth = 0, ContainerHeight = 0; // Fixed viewport dimensions used by legacy filter region lengths.
+   double ContainerWidth = 0, ContainerHeight = 0; // Fixed viewport dimensions for rejecting degenerate areas.
    VUNIT FilterUnits, PrimitiveUnits; // Filter settings captured at the start of the draw
    VFA AspectRatio;                // Filter setting captured at the start of the draw
    filter_surface *WorkingSurfaces = nullptr;     // Scratch and converted inputs, released after each step

@@ -18,7 +18,8 @@ XPathVal XPathFunctionLibrary::function_count(const std::vector<XPathVal> &Args,
 static std::string_view target_name(NodeTarget Target)
 {
    if (Target.attribute) return Target.attribute->Name;
-   if (not Target.node or Target.node->Attribs.empty() or is_xml_declaration(Target.node)) return {};
+   if (not Target.node or Target.node->Attribs.empty() or is_xml_declaration(Target.node) or
+       is_document_wrapper(Target.node)) return {};
    std::string_view name = Target.node->Attribs.front().Name;
    if (name.starts_with('?')) name.remove_prefix(1);
    return name;
@@ -108,7 +109,7 @@ XPathVal XPathFunctionLibrary::function_path(const std::vector<XPathVal> &Args, 
       path = "/" + path_name(Context, node, attribute);
    }
    auto &axis = Context.eval->axis_evaluator;
-   while (node and not is_xml_declaration(node) and (node->Attribs.front().Name != "#document")) {
+   while (node and not is_xml_declaration(node) and not is_document_wrapper(node)) {
       auto parent = axis.find_parent(node);
       if ((node->Flags & XTF::NAMESPACE) != XTF::NIL) {
          const auto &prefix = node->Attribs.front().Name;
