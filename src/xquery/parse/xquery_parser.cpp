@@ -175,7 +175,7 @@ static const XQueryVariable * find_variable_declaration(const XQueryProlog &Prol
 // lookup, even when the reference used another prefix for the same namespace. SetKey and ResolveVariable can
 // supply names after compilation, so record unresolved references for checking before evaluation.
 
-void XPathParser::collect_variable_references(CompiledXQuery &Query, XPathNode &Expression,
+void XPathParser::collect_variable_references(CompiledXQuery &Query, XPathNode *Expression,
    const XQueryProlog *Base, bool ResultExpression)
 {
    using Node = XQueryNodeType;
@@ -284,7 +284,7 @@ void XPathParser::collect_variable_references(CompiledXQuery &Query, XPathNode &
 
    // The statement already collected references from the prolog. Only the helper body can see $result.
    if (ResultExpression) bind("result");
-   visit(visit, &Expression, false);
+   visit(visit, Expression, false);
    if (ResultExpression) return;
    for (auto owner = &prolog; owner; owner = owner->parent_prolog.get()) {
       declarations = owner;
@@ -379,7 +379,10 @@ CompiledXQuery XPathParser::parse(TokenBlock TokenList, const std::shared_ptr<XQ
    }
    const bool local_prolog = not is_xpath(language) and (module_declaration or
       check(XPathTokenType::SEMICOLON) or check_keyword("declare") or check_keyword("import"));
-   if (BaseProlog and not local_prolog and not BaseProlog->is_library_module) result.prolog = BaseProlog;
+   // A result expression shares the statement's declarations even when the statement is a library.
+   if (BaseProlog and not local_prolog and (ResultExpression or not BaseProlog->is_library_module)) {
+      result.prolog = BaseProlog;
+   }
    else {
       result.prolog = std::make_shared<XQueryProlog>();
       result.prolog->parent_prolog = BaseProlog;
@@ -395,7 +398,7 @@ CompiledXQuery XPathParser::parse(TokenBlock TokenList, const std::shared_ptr<XQ
    if (local_prolog) parse_prolog(*result.prolog);
    if (has_errors()) return result;
 
-   if (result.prolog->is_library_module) {
+   if (module_declaration) {
       if (not result.prolog->validate_library_exports()) {
          report_error("XQST0048: Library module exports must use the declared namespace");
       }
@@ -409,12 +412,8 @@ CompiledXQuery XPathParser::parse(TokenBlock TokenList, const std::shared_ptr<XQ
          report_error("XPST0003: Library module must not contain a query body (unexpected token '" + token_text + "')");
       }
 
-      if (has_errors()) {
-         result.expression.reset();
-         return result;
-      }
-
-      result.expression.reset();
+      // A library has declarations to resolve even though it has no query body.
+      if (not has_errors()) collect_variable_references(result, nullptr, BaseProlog.get(), false);
       return result;
    }
 
@@ -434,7 +433,7 @@ CompiledXQuery XPathParser::parse(TokenBlock TokenList, const std::shared_ptr<XQ
       return result;
    }
 
-   collect_variable_references(result, *expression, BaseProlog.get(), ResultExpression);
+   collect_variable_references(result, expression.get(), BaseProlog.get(), ResultExpression);
    if (has_errors()) return result;
    if (expression->type IS XQueryNodeType::LOCATION_PATH) {
       result.expression = std::move(expression);
@@ -835,10 +834,14 @@ std::optional<std::string> XPathParser::collect_sequence_type(TypeContext Contex
          return std::nullopt;
       }
 
-      if ((collected.empty() or (Context IS TypeContext::Declaration)) and kind_test_ahead()) {
-         auto kind = parse_kind_test();
-         if (not kind) return std::nullopt;
-         collected += *kind;
+      // Reuse axis tests so PI targets are validated as NCNames instead of schema types.
+      bool pi_test = (token.text IS "processing-instruction") and (current_token + 1 < tokens.size()) and
+         (tokens[current_token + 1].type IS XPathTokenType::LPAREN);
+      if ((collected.empty() or (Context IS TypeContext::Declaration)) and (pi_test or kind_test_ahead())) {
+         auto test = parse_node_test();
+         if (not test) return std::nullopt;
+         if (pi_test) collected += "processing-instruction(" + test->value + ")";
+         else collected += test->value;
          previous_type = XPathTokenType::RPAREN;
          if (not paren_depth) {
             has_base_name = true;
@@ -1060,6 +1063,7 @@ bool XPathParser::parse_context_decl(XQueryProlog &Prolog)
    }
 
    auto &item = Prolog.context_item.emplace();
+   item.language = language;
    if (match_keyword("as")) {
       item.declared_type = parse_declared_type();
       if (not item.declared_type) return false;
@@ -1204,6 +1208,7 @@ bool XPathParser::parse_variable_decl(XQueryProlog &prolog, bool Private)
    if (not name) return false;
 
    XQueryVariable variable;
+   variable.language = language;
    variable.is_private = Private;
    variable.qname = *name;
 
@@ -1363,6 +1368,7 @@ bool XPathParser::parse_function_decl(XQueryProlog &prolog, bool Private)
 
 bool XPathParser::parse_function_body(XQueryFunction &function)
 {
+   function.language = language;
    if (not consume_token(XPathTokenType::LPAREN, "XPST0003: Expected '(' after function name")) return false;
 
    std::vector<std::string> parameter_names;
@@ -2108,25 +2114,35 @@ std::unique_ptr<XPathNode> XPathParser::parse_expr()
 }
 
 //********************************************************************************************************************
-// Parse one for or let binding. Only a for binding can introduce a positional variable.
+// For, let and quantified bindings share the optional XQuery type declaration. Only a for binding
+// can preserve empty inputs or introduce a positional variable.
 
-std::unique_ptr<XPathNode> XPathParser::parse_flwor_binding(bool IsFor)
+std::unique_ptr<XPathNode> XPathParser::parse_binding(XQueryNodeType Kind)
 {
+   bool is_for = Kind IS XQueryNodeType::FOR_BINDING;
+   bool is_let = Kind IS XQueryNodeType::LET_BINDING;
    if (not match(XPathTokenType::DOLLAR)) {
-      report_error(IsFor ? "XPST0003: Expected '$' after 'for'" : "XPST0003: Expected '$' after 'let'");
+      if (not is_for and not is_let) report_error("XPST0003: Expected '$' after quantified expression keyword");
+      else report_error(is_for ? "XPST0003: Expected '$' after 'for'" : "XPST0003: Expected '$' after 'let'");
       return nullptr;
    }
 
    auto name = parse_qname_string();
    if (not name) return nullptr;
-   auto kind = IsFor ? XQueryNodeType::FOR_BINDING : XQueryNodeType::LET_BINDING;
-   auto binding = std::make_unique<XPathNode>(kind, *name);
+   auto binding = std::make_unique<XPathNode>(Kind, *name);
    if (not is_xpath(language) and match_keyword("as")) {
       auto type = parse_declared_type();
       if (not type) return nullptr;
       binding->binding_type = std::make_unique<SequenceTypeInfo>(*parse_sequence_type_literal(*type));
    }
-   if (IsFor and not is_xpath(language) and match_keyword("at")) {
+   if (is_for and (language IS XQL::XQ30) and match_keyword("allowing")) {
+      if (not match_keyword("empty")) {
+         report_error("XPST0003: Expected 'empty' after 'allowing'");
+         return nullptr;
+      }
+      binding->allowing_empty = true;
+   }
+   if (is_for and not is_xpath(language) and match_keyword("at")) {
       if (not consume_token(XPathTokenType::DOLLAR, "XPST0003: Expected '$' after 'at'")) return nullptr;
       auto position = parse_qname_string();
       if (not position) return nullptr;
@@ -2137,14 +2153,16 @@ std::unique_ptr<XPathNode> XPathParser::parse_flwor_binding(bool IsFor)
       binding->positional_variable = std::move(*position);
    }
 
-   if (not match(IsFor ? XPathTokenType::IN : XPathTokenType::ASSIGN)) {
-      report_error(IsFor ? "XPST0003: Expected 'in' in for expression" : "XPST0003: Expected ':=' in let binding");
+   if (not match(is_let ? XPathTokenType::ASSIGN : XPathTokenType::IN)) {
+      if (is_let) report_error("XPST0003: Expected ':=' in let binding");
+      else if (is_for) report_error("XPST0003: Expected 'in' in for expression");
+      else report_error("XPST0003: Expected 'in' in quantified expression");
       return nullptr;
    }
 
    auto start = current_token;
    auto expression = parse_expr_single();
-   if (not IsFor and (language IS XQL::AUTO)) {
+   if (is_let and (language IS XQL::AUTO)) {
       // A lone clause keyword can otherwise be mistaken for an element name.
       if (expression and (current_token IS start + 1) and (start < tokens.size())) {
          auto keyword = keyword_from_token_type(tokens[start].type);
@@ -2179,9 +2197,10 @@ std::unique_ptr<XPathNode> XPathParser::parse_flwor_expr()
             return nullptr;
          }
          do {
-            auto binding = parse_flwor_binding(is_for);
+            auto binding = parse_binding(is_for ? Node::FOR_BINDING : Node::LET_BINDING);
             if (not binding) return nullptr;
-            if (binding->binding_type or (flwor->child_count() and (flwor->get_child(0)->type != binding->type))) {
+            if (binding->binding_type or binding->allowing_empty or
+                (flwor->child_count() and (flwor->get_child(0)->type != binding->type))) {
                simple = false;
             }
             flwor->add_child(std::move(binding));
@@ -3192,32 +3211,11 @@ std::unique_ptr<XPathNode> XPathParser::parse_quantified_expr()
 
    auto quant_node = std::make_unique<XPathNode>(XQueryNodeType::QUANTIFIED_EXPRESSION, is_some ? "some" : "every");
 
-   bool expect_binding = true;
-   while (expect_binding) {
-      if (not match(XPathTokenType::DOLLAR)) {
-         report_error("XPST0003: Expected '$' after quantified expression keyword");
-         return nullptr;
-      }
-
-      auto variable_name_opt = parse_qname_string();
-      if (not variable_name_opt) return nullptr;
-      std::string variable_name = *variable_name_opt;
-
-      if (not match(XPathTokenType::IN)) {
-         report_error("XPST0003: Expected 'in' in quantified expression");
-         return nullptr;
-      }
-
-      auto sequence_expr = parse_expr_single();
-      if (not sequence_expr) return nullptr;
-
-      auto binding_node = std::make_unique<XPathNode>(XQueryNodeType::QUANTIFIED_BINDING, variable_name);
-      binding_node->add_child(std::move(sequence_expr));
-      quant_node->add_child(std::move(binding_node));
-
-      if (match(XPathTokenType::COMMA)) expect_binding = true;
-      else expect_binding = false;
-   }
+   do {
+      auto binding = parse_binding(XQueryNodeType::QUANTIFIED_BINDING);
+      if (not binding) return nullptr;
+      quant_node->add_child(std::move(binding));
+   } while (match(XPathTokenType::COMMA));
 
    if (not match(XPathTokenType::SATISFIES)) {
       report_error("XPST0003: Expected 'satisfies' in quantified expression");

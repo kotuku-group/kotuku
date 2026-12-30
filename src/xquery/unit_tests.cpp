@@ -1364,6 +1364,40 @@ static void test_flwor_clauses()
 
 //********************************************************************************************************************
 
+static void test_typed_bindings()
+{
+   extXQuery query;
+   query.Language = XQL::XQ30;
+   auto source = "some $x as xs:integer in $x, $y as xs:integer in $x satisfies $y eq $x";
+   bool ok = compile_query_for_test(query, source);
+   auto &free = query.ParseResult.free_variables;
+   test_assert(ok and (free.size() IS 1) and (free.front().first IS "x"), "Quantified binding scope", source);
+
+   XPathVal result;
+   source = "for $x as xs:integer allowing empty in () return 1";
+   test_assert(not evaluate_query_text(query, source, result) and query.ParseResult.error_msg.starts_with("XPTY0004"),
+      "Required item on empty input", source);
+
+   source = "for $x as xs:integer? allowing empty at $p in () count $n return ($p, $n)";
+   ok = evaluate_query_text(query, source, result);
+   test_assert(ok and (for_sequence_length(result) IS 2) and is_single_integer(atomise_sequence_item(result, 0)) and
+      (atomise_sequence_item(result, 0).to_number() IS 0) and (atomise_sequence_item(result, 1).to_number() IS 1),
+      "Position and count on empty input", source);
+
+   source = "every $x in (1, '2'), $y as xs:integer in $x satisfies true()";
+   test_assert(not evaluate_query_text(query, source, result) and query.ParseResult.error_msg.starts_with("XPTY0004"),
+      "Later quantified item type", source);
+
+   source = "some $x as xs:integer in (1, '2') satisfies $x eq 1";
+   test_assert(evaluate_query_text(query, source, result) and result.to_boolean(), "Quantified early exit", source);
+
+   query.Language = XQL::XP30;
+   test_assert(not compile_query_for_test(query, source) and query.ErrorMsg.starts_with("XPST0003"),
+      "XPath quantified grammar", source);
+}
+
+//********************************************************************************************************************
+
 static void test_range_length()
 {
    constexpr auto minimum = std::numeric_limits<int64_t>::min();
@@ -1404,6 +1438,7 @@ static void run_unit_tests(std::string_view Options, int &Passed, int &Total)
       test_sequence_cardinality();
       test_atomic_numbers();
       test_flwor_clauses();
+      test_typed_bindings();
       test_range_length();
       test_registered_documents();
       test_prolog_in_xpath();

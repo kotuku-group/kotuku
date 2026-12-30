@@ -91,13 +91,14 @@ bool apply_binding(XPathEvaluator &Evaluator, TupleSchema &Schema, std::vector<F
       }
 
       size_t count = for_sequence_length(value);
-      if (count and not Evaluator.charge_sandbox_steps(count)) return false;
-      for (size_t index = 0; index < count; ++index) {
+      size_t output_count = (not count and Binding.allowing_empty) ? 1 : count;
+      if (output_count and not Evaluator.charge_sandbox_steps(output_count)) return false;
+      for (size_t index = 0; index < output_count; ++index) {
          auto &next = expanded.emplace_back(tuple);
-         auto item = for_sequence_item(value, index);
+         auto item = count ? for_sequence_item(value, index) : XPathVal(NODES{});
          if (not valid_type(item)) return false;
          next.set_binding(variable, std::move(item));
-         if (position) next.set_binding(*position, integer_result(double(index + 1)));
+         if (position) next.set_binding(*position, integer_result(double(count ? index + 1 : 0)));
       }
    }
    if (is_for) Tuples = std::move(expanded);

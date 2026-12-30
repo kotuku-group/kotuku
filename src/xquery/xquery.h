@@ -224,6 +224,7 @@ enum class SequenceItemKind {
    Element,
    Attribute,
    Text,
+   ProcessingInstruction,
    Node,
    Item,
    Map,
@@ -285,6 +286,7 @@ struct XQueryFunction {
    std::vector<std::string> parameter_types;
    std::optional<std::string> return_type;
    std::unique_ptr<XPathNode> body;
+   XQL language = XQL::AUTO;
    bool is_private = false;
    bool is_external = false;
    mutable std::string cached_signature;
@@ -346,6 +348,7 @@ struct XQueryVariable {
    std::unique_ptr<XPathNode> initializer;
    std::optional<std::string> declared_type;
    const XQueryVariable *shared_parameter = nullptr; // Owned by the immutable parent prolog.
+   XQL language = XQL::AUTO;
    bool is_private = false;
    bool is_external = false;
 };
@@ -437,6 +440,7 @@ struct XPathNode {
    std::vector<std::unique_ptr<XPathNode>> children;
    std::optional<XPathConstructorInfo> constructor_info;
    std::unique_ptr<XPathNode> name_expression;
+   bool allowing_empty = false;
    bool order_clause_is_stable = false;
    bool contains_cdata = false;
    std::optional<XPathOrderSpecOptions> order_spec_options;
@@ -735,13 +739,13 @@ class XPathParser {
    int xml_edition = 0;
    bool xquery_literals = false;
    void prepare_tokens(TokenBlock TokenList);
-   void collect_variable_references(CompiledXQuery &Query, XPathNode &Expression, const XQueryProlog *Base,
+   void collect_variable_references(CompiledXQuery &Query, XPathNode *Expression, const XQueryProlog *Base,
       bool ResultExpression);
 
    // Grammar rule methods
    std::unique_ptr<XPathNode> parse_expr();
    std::unique_ptr<XPathNode> parse_expr_single();
-   std::unique_ptr<XPathNode> parse_flwor_binding(bool IsFor);
+   std::unique_ptr<XPathNode> parse_binding(XQueryNodeType Kind);
    std::unique_ptr<XPathNode> parse_flwor_expr();
    std::unique_ptr<XPathNode> parse_where_clause();
    std::unique_ptr<XPathNode> parse_group_clause();
@@ -1264,6 +1268,7 @@ class XPathEvaluator : public XPathErrorReporter {
    const XPathNode * query_root = nullptr;
    const XQueryFunction *active_function = nullptr;
    CompiledXQuery * parse_context = nullptr;
+   XQL language = XQL::AUTO;
    XTag * absolute_root_node = nullptr;
    XTag * initial_context_node = nullptr;
    const XMLAttrib *initial_attribute = nullptr;
@@ -1514,11 +1519,6 @@ struct ForBindingDefinition {
    std::string name;
    const XPathNode * sequence = nullptr;
    std::string positional_name;
-};
-
-struct QuantifiedBindingDefinition {
-   std::string name;
-   const XPathNode * sequence = nullptr;
 };
 
 struct CastTargetInfo {

@@ -205,8 +205,12 @@ std::optional<SequenceTypeInfo> parse_sequence_type_literal(std::string_view Lit
       else info.kind = SequenceItemKind::Node;
       info.type_name = std::move(core_compact);
    }
-   else if ((core_compact IS "namespace-node()") or (core_compact IS "comment()") or
-            (core_compact IS "processing-instruction()")) {
+   else if (core_compact.starts_with("processing-instruction(") and core_compact.ends_with(')')) {
+      info.kind = SequenceItemKind::ProcessingInstruction;
+      auto start = core_compact.find('(') + 1;
+      info.type_name = core_compact.substr(start, core_compact.size() - start - 1);
+   }
+   else if ((core_compact IS "namespace-node()") or (core_compact IS "comment()")) {
       info.kind = SequenceItemKind::Node;
       info.type_name = core_compact.substr(0, core_compact.size() - 2);
    }
@@ -1050,47 +1054,35 @@ static bool evaluate_for_bindings_recursive(XPathEvaluator &Self, XPathContext &
 //********************************************************************************************************************
 // Recursively evaluates nested quantified expression bindings for 'some' and 'every' expressions.
 
-static bool evaluate_quantified_binding_recursive(XPathEvaluator &Self, XPathContext &Context,
-   const std::vector<QuantifiedBindingDefinition> &Bindings, size_t BindingIndex,
-   bool IsSome, bool IsEvery, const XPathNode *ConditionNode, uint32_t CurrentPrefix,
-   bool &ExpressionUnsupported)
+static bool evaluate_quantified_binding_recursive(XPathEvaluator &Self, const XPathNode &Expression,
+   size_t BindingIndex, bool IsSome, uint32_t CurrentPrefix)
 {
-   if (BindingIndex >= Bindings.size()) {
-      auto condition_value = Self.evaluate_expression(ConditionNode, CurrentPrefix);
-      if (ExpressionUnsupported) return false;
-      return effective_boolean_value(condition_value, Context);
+   auto binding = Expression.get_child(BindingIndex);
+   if (BindingIndex + 1 IS Expression.child_count()) {
+      auto condition = Self.evaluate_expression(binding, CurrentPrefix);
+      if (Self.expression_unsupported) return false;
+      return effective_boolean_value(condition, Self.context);
    }
 
-   const auto &binding = Bindings[BindingIndex];
-   if (not binding.sequence) {
-      ExpressionUnsupported = true;
-      return false;
-   }
+   auto sequence = Self.evaluate_expression(binding->get_child(0), CurrentPrefix);
+   if (Self.expression_unsupported) return false;
 
-   const std::string variable_name = binding.name;
-
-   auto sequence_value = Self.evaluate_expression(binding.sequence, CurrentPrefix);
-   if (ExpressionUnsupported) return false;
-
-   size_t sequence_size = for_sequence_length(sequence_value);
-   if (sequence_size IS 0) return IsEvery;
-
-   for (size_t index = 0; index < sequence_size; ++index) {
-      auto bound_value = for_sequence_item(sequence_value, index);
-      VariableBindingGuard iteration_guard(Context, variable_name, std::move(bound_value));
-
-      bool branch_result = evaluate_quantified_binding_recursive(Self, Context, Bindings, BindingIndex + 1,
-         IsSome, IsEvery, ConditionNode, CurrentPrefix, ExpressionUnsupported);
-
-      if (ExpressionUnsupported) return false;
-
-      if (branch_result) {
-         if (IsSome) return true;
+   size_t count = for_sequence_length(sequence);
+   for (size_t index = 0; index < count; ++index) {
+      auto item = for_sequence_item(sequence, index);
+      if (binding->binding_type and
+          not Self.matches_sequence_type(item, *binding->binding_type, binding).value_or(false)) {
+         Self.record_error("XPTY0004: Quantified binding does not match its declared type", binding, true);
+         return false;
       }
-      else if (IsEvery) return false;
+
+      VariableBindingGuard guard(Self.context, binding->value, std::move(item));
+      bool result = evaluate_quantified_binding_recursive(Self, Expression, BindingIndex + 1, IsSome, CurrentPrefix);
+      if (Self.expression_unsupported) return false;
+      if (result IS IsSome) return result;
    }
 
-   return IsEvery;
+   return not IsSome;
 }
 
 //********************************************************************************************************************
@@ -1229,6 +1221,8 @@ ERR XPathEvaluator::resolve_variable_value(std::string_view QName, uint32_t Curr
 
    variables_in_evaluation.insert(variable);
    // A global initialiser cannot see local bindings from its first use.
+   auto caller_language = std::exchange(language, variable->language);
+   auto restore_language = kt::Defer([&] { language = caller_language; });
    decltype(variable_storage) locals;
    auto caller = std::exchange(context.variables, &locals);
    auto caller_scope = std::exchange(constructor_scope, nullptr);
@@ -1267,15 +1261,33 @@ ERR XPathEvaluator::resolve_variable_value(std::string_view QName, uint32_t Curr
 }
 
 //********************************************************************************************************************
+// Map unannotated XPath values to their XQuery types before checking declarations.
+
+static xml::schema::SchemaType declared_value_type(const XPathVal &Value)
+{
+   using Type = xml::schema::SchemaType;
+   auto type = Value.get_schema_type();
+   if (type IS Type::XPathNumber) return Value.is_integer ? Type::XSInteger : Type::XSDouble;
+   if (type IS Type::XPathBoolean) return Type::XSBoolean;
+   if (type IS Type::XPathString) return Type::XSString;
+   return type;
+}
+
+//********************************************************************************************************************
 // Apply the same dynamic type check to scalar results and atomic items stored in a sequence.
 
 static bool matches_atomic_type(const XPathVal &Value, const xml::schema::SchemaTypeDescriptor &Target,
-   const xml::schema::TypeChecker &Checker)
+   const xml::schema::TypeChecker &Checker, bool IsBinding)
 {
    if ((Value.Type IS XPVT::Array) or (Value.Type IS XPVT::Map)) return false;
    auto target_schema = Target.schema_type;
-   auto value_schema = Value.get_schema_type();
    if (target_schema IS xml::schema::SchemaType::XSAnyAtomicType) return true;
+   if (IsBinding) {
+      // Binding declarations require a subtype match without casts or numeric promotion.
+      auto type = xml::schema::registry().find_descriptor(declared_value_type(Value));
+      return type and type->is_derived_from(target_schema);
+   }
+   auto value_schema = Value.get_schema_type();
    if (value_schema IS xml::schema::SchemaType::XPathString) value_schema = xml::schema::SchemaType::XSString;
    auto value_descriptor = xml::schema::registry().find_descriptor(value_schema);
 
@@ -1294,7 +1306,7 @@ static bool matches_atomic_type(const XPathVal &Value, const xml::schema::Schema
       if (not is_boolean_schema(value_schema)) return false;
    }
    else if (xml::schema::is_string_like(target_schema)) {
-      // XML data() has historically satisfied xs:string for untyped text and attribute nodes.
+      // Preserve the XML data() compatibility rule outside declared bindings.
       if ((target_schema IS xml::schema::SchemaType::XSString) and
           (value_schema IS xml::schema::SchemaType::XSUntypedAtomic)) return true;
       return value_descriptor and value_descriptor->is_derived_from(target_schema);
@@ -1340,13 +1352,14 @@ std::optional<bool> XPathEvaluator::matches_sequence_type(const XPathVal &Value,
       return function_sequence_matches_type(Value);
    }
 
-   if ((SequenceInfo.kind IS SequenceItemKind::Node) or (SequenceInfo.kind IS SequenceItemKind::Element) or
+   bool pi = SequenceInfo.kind IS SequenceItemKind::ProcessingInstruction;
+   if (pi or (SequenceInfo.kind IS SequenceItemKind::Node) or (SequenceInfo.kind IS SequenceItemKind::Element) or
        (SequenceInfo.kind IS SequenceItemKind::Attribute) or (SequenceInfo.kind IS SequenceItemKind::Text)) {
-      XPathNode test(XQueryNodeType::NODE_TYPE_TEST,
+      XPathNode test(pi ? XQueryNodeType::PROCESSING_INSTRUCTION_TEST : XQueryNodeType::NODE_TYPE_TEST,
          SequenceInfo.kind IS SequenceItemKind::Text ? "text" : SequenceInfo.type_name);
       for (size_t i = 0; i < item_count; ++i) {
          if (not is_node_item(Value, i)) return false;
-         if (test.value.empty()) continue;
+         if (not pi and test.value.empty()) continue;
          auto attribute = i < Value.node_set_attributes.size() ? Value.node_set_attributes[i] : nullptr;
          if (not match_node_test(&test, AxisType::SELF, Value.node_set[i], attribute)) return false;
       }
@@ -1362,12 +1375,13 @@ std::optional<bool> XPathEvaluator::matches_sequence_type(const XPathVal &Value,
    }
 
    xml::schema::TypeChecker checker(registry);
+   bool binding = ContextNode and ContextNode->binding_type;
 
    if (Value.Type IS XPVT::NodeSet) {
       for (size_t index = 0; index < item_count; ++index) {
          if ((index < Value.node_set_composite_values.size()) and Value.node_set_composite_values[index]) {
             auto item = atomise_sequence_item(Value, index);
-            if (not matches_atomic_type(item, *target_descriptor, checker)) return false;
+            if (not matches_atomic_type(item, *target_descriptor, checker, binding)) return false;
             continue;
          }
 
@@ -1375,17 +1389,15 @@ std::optional<bool> XPathEvaluator::matches_sequence_type(const XPathVal &Value,
 
          std::string lexical = nodeset_item_string(Value, index);
          XPathVal item_value(lexical);
-         if (not checker.validate_value(item_value, *target_descriptor)) return false;
+         if (binding) {
+            if (not matches_atomic_type(item_value, *target_descriptor, checker, true)) return false;
+         }
+         else if (not checker.validate_value(item_value, *target_descriptor)) return false;
       }
       return true;
    }
 
-   // A grouping declaration checks the atomised key before any string conversion for comparison.
-   if (ContextNode and (ContextNode->type IS XQueryNodeType::GROUP_KEY) and
-       (Value.get_schema_type() IS xml::schema::SchemaType::XSUntypedAtomic)) {
-      return Value.schema_type_info->is_derived_from(target_descriptor->schema_type);
-   }
-   return matches_atomic_type(Value, *target_descriptor, checker);
+   return matches_atomic_type(Value, *target_descriptor, checker, binding);
 }
 
 //********************************************************************************************************************
@@ -1992,12 +2004,7 @@ bool convert_function_value(XPathEvaluator &Evaluator, XPathVal &Value, std::str
    for (size_t i = 0; i < count; ++i) {
       auto item = atomise_sequence_item(Value, i);
       if ((item.Type IS XPVT::Map) or (item.Type IS XPVT::Array)) return mismatch();
-      auto source = item.get_schema_type();
-      if (source IS Type::XPathNumber) {
-         source = item.is_integer ? Type::XSInteger : Type::XSDouble;
-      }
-      if (source IS Type::XPathBoolean) source = Type::XSBoolean;
-      if (source IS Type::XPathString) source = Type::XSString;
+      auto source = declared_value_type(item);
       auto descriptor = registry.find_descriptor(source);
       if ((required != Type::XSAnyAtomicType) and (source != required) and
           (not descriptor or not descriptor->is_derived_from(required))) {
@@ -2604,37 +2611,16 @@ XPathVal XPathEvaluator::handle_quantified_expression(const XPathNode *Node, uin
       return XPathVal();
    }
 
-   std::vector<QuantifiedBindingDefinition> bindings;
-   bindings.reserve(Node->child_count() - 1);
-
    for (size_t index = 0; index + 1 < Node->child_count(); ++index) {
-      const XPathNode *binding_node = Node->get_child(index);
-      if ((not binding_node) or !(binding_node->type IS XQueryNodeType::QUANTIFIED_BINDING)) {
-         expression_unsupported = true;
+      auto binding = Node->get_child(index);
+      if (not binding or (binding->type != XQueryNodeType::QUANTIFIED_BINDING) or
+          binding->value.empty() or not binding->get_child(0)) {
+         record_error("Quantified binding requires a variable name and sequence.", Node, true);
          return XPathVal();
       }
-
-      if ((binding_node->get_value_view().empty()) or (binding_node->child_count() IS 0)) {
-         expression_unsupported = true;
-         return XPathVal();
-      }
-
-      const XPathNode *sequence_expr = binding_node->get_child(0);
-      if (!sequence_expr) {
-         expression_unsupported = true;
-         return XPathVal();
-      }
-
-      bindings.push_back({ std::string(binding_node->get_value_view()), sequence_expr });
    }
 
-   if (bindings.empty()) {
-      expression_unsupported = true;
-      return XPathVal();
-   }
-
-   bool quant_result = evaluate_quantified_binding_recursive(*this, context, bindings, 0,
-      is_some, is_every, condition_node, CurrentPrefix, expression_unsupported);
+   bool quant_result = evaluate_quantified_binding_recursive(*this, *Node, 0, is_some, CurrentPrefix);
    if (expression_unsupported) return XPathVal();
    return XPathVal(quant_result);
 }
