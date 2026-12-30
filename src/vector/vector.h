@@ -15,6 +15,7 @@ template<class... Args> void DBG_TRANSFORM(Args...) {
 #include <array>
 #include <deque>
 #include <list>
+#include <map>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -978,6 +979,7 @@ class extVectorFilter : public objVectorFilter {
    std::unique_ptr<filter_step_cache> StepCache; // Intermediate results retained between draws; created on demand
    std::unique_ptr<filter_image_sources> ImageSources; // Only during SVG filter construction
    filter_map_bindings SurfaceMaps;
+   std::map<OBJECTID, ERR> DrawErrors; // Clients whose last draw of this filter failed, for error reports
    filter_final_frame LastFinalFrame; // Geometry of the last completed FINAL draw, for cache reuse by map exports
    double PadTop = 0;
    double PadRight = 0;

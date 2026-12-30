@@ -7,7 +7,7 @@
 #if defined(DEBUG)
 [[maybe_unused]] static void debug_branch(CSTRING Header, OBJECTPTR Vector, int &Level)
 {
-   kt::Log log(Header);
+   svg_log log(Header);
 
    auto spacing = std::string(Level + 1, ' ');
    Level++;
@@ -159,7 +159,7 @@ static void parse_input_source(extSVG *Self, objFilterEffect *Effect, const std:
          Effect->setInput(it->second);
          return;
       }
-      kt::Log().warning("Unrecognised input '%s'", Input.c_str());
+      svg_log().warning("Unrecognised input '%s'", Input.c_str());
    }
    Effect->setSourceType(type);
 }
@@ -176,7 +176,7 @@ static void parse_input_mix(extSVG *Self, objFilterEffect *Effect, const std::st
       default:  {
          if (Self->Effects.contains(Input)) Effect->setMix(Self->Effects[Input]);
          else {
-            kt::Log().warning("Unrecognised mix input '%s'", Input.c_str());
+            svg_log().warning("Unrecognised mix input '%s'", Input.c_str());
             Effect->setMixType(VSF::REFERENCE);
          }
          break;
@@ -189,7 +189,7 @@ static void parse_input_mix(extSVG *Self, objFilterEffect *Effect, const std::st
 
 static std::vector<Transition> process_transition_stops(extSVG *Self, const objXML::TAGS &Tags)
 {
-   kt::Log log("process_stops");
+   svg_log log("process_stops");
 
    log.traceBranch();
 
@@ -261,7 +261,7 @@ static void parse_transform(objVector *Vector, std::string_view Value, int Tag)
          vec::ParseTransform(matrix, Value);
          matrix->Tag = Tag;
       }
-      else kt::Log(__FUNCTION__).warning("Failed to create vector transform matrix.");
+      else svg_log(__FUNCTION__).warning("Failed to create vector transform matrix.");
    }
 }
 
@@ -604,6 +604,21 @@ static const std::string * find_kotuku_attrib(extSVG *Self, const XTag &Tag, std
 }
 
 //********************************************************************************************************************
+// True for attributes that any element can carry and that have no effect on how it is drawn, so are not reported if
+// they aren't processed.  This includes attributes from the namespaces of other applications, e.g. 'inkscape:label'.
+// The xvg prefix is never ignored because it could be missing its namespace declaration.
+
+static bool is_general_attrib(extSVG *Self, const XTag &Tag, std::string_view Name) noexcept
+{
+   if (Name.find(':') != std::string_view::npos) {
+      return (not Name.starts_with("xvg:")) and kotuku_attrib(Self, Tag, Name).empty();
+   }
+
+   return (Name IS "class") or (Name IS "xmlns") or (Name IS "lang") or (Name IS "role") or (Name IS "tabindex") or
+      (Name IS "focusable") or Name.starts_with("data-") or Name.starts_with("aria-");
+}
+
+//********************************************************************************************************************
 
 static bool is_required_params_attrib(std::string_view Name) noexcept
 {
@@ -777,7 +792,7 @@ static bool parse_param_bool(std::string_view Value, bool &Result) noexcept
 
 static void collect_document_params(extSVG *Self, const XTag &Block, std::string_view Group)
 {
-   kt::Log log("XVG");
+   svg_log log("XVG");
    for (auto &tag : Block.Children) {
       if (svg_tag_is(tag, SVF_kotuku_group)) {
          auto label = tag.attrib("label");
@@ -1575,12 +1590,12 @@ static void apply_document_params(extSVG *Self, objXML::TAGS &Tags)
                   for (auto &test : tests) Self->ConditionParamNames.emplace_back(test.name);
                }
                else if (not warned) {
-                  kt::Log(__FUNCTION__).warning("Malformed requiredParams @ line %d: %.60s", tag.LineNo,
+                  svg_log(__FUNCTION__).warning("Malformed requiredParams @ line %d: %.60s", tag.LineNo,
                      attrib.Value.c_str());
                   warned = true;
                }
             }
-            else kt::Log(__FUNCTION__).trace("Ignoring '%s' outside a Kotuku namespace @ line %d.",
+            else svg_log(__FUNCTION__).trace("Ignoring '%s' outside a Kotuku namespace @ line %d.",
                attrib.Name.c_str(), tag.LineNo);
             continue;
          }
@@ -1611,7 +1626,7 @@ static void apply_document_params(extSVG *Self, objXML::TAGS &Tags)
                }
             }
             else {
-               kt::Log("XVG").warning("Malformed AVT in '%s' @ line %d: %.60s", attrib.Name.c_str(),
+               svg_log("XVG").warning("Malformed AVT in '%s' @ line %d: %.60s", attrib.Name.c_str(),
                   tag.LineNo, attrib.Value.c_str());
                erase(a);
                a--;
@@ -1620,7 +1635,7 @@ static void apply_document_params(extSVG *Self, objXML::TAGS &Tags)
          }
 
          if (supports_inline_params(attrib.Name) and (not apply_inline_params(attrib.Value))) {
-            kt::Log(__FUNCTION__).warning("Malformed param() in '%s' @ line %d: %.60s", attrib.Name.c_str(),
+            svg_log(__FUNCTION__).warning("Malformed param() in '%s' @ line %d: %.60s", attrib.Name.c_str(),
                tag.LineNo, attrib.Value.c_str());
             erase(a);
             a--;
@@ -1841,7 +1856,7 @@ static bool read_param_element(extSVG *Self, const XTag &Tag, const ParamScope *
       if (resolved) Name = param_key(xvg ? trim_ws(*resolved) : std::string_view(*resolved));
    }
    if (Name.empty() or (not value and (not xvg or not expr))) {
-      if (xvg) kt::Log("XVG").warning("<xvg:param> requires name and expr or value @ line %d.", Tag.LineNo);
+      if (xvg) svg_log("XVG").warning("<xvg:param> requires name and expr or value @ line %d.", Tag.LineNo);
       return false;
    }
    if (xvg and expr) {
@@ -1936,7 +1951,7 @@ static std::string apply_image_params(extSVG *Self, const XTag &Tag, const std::
    std::string_view file, query;
    if (not split_svg_query(Href, file, query)) {
       if (not wildcmp("*.svg|*.svgz", Href)) {
-         kt::Log(__FUNCTION__).warning("<param> ignored for non-SVG image '%s' @ line %d", Href.c_str(), Tag.LineNo);
+         svg_log(__FUNCTION__).warning("<param> ignored for non-SVG image '%s' @ line %d", Href.c_str(), Tag.LineNo);
          return Href;
       }
       file = Href;
@@ -2031,10 +2046,10 @@ static void collect_document_lets(extSVG *Self, const objXML::TAGS &Tags, bool D
          const auto expr = tag.attrib("expr");
          const auto key = name ? param_key(trim_ws(*name)) : std::string_view();
          if (not DocumentScope) {
-            kt::Log("XVG").warning("<xvg:let> requires document scope @ line %d.", tag.LineNo);
+            svg_log("XVG").warning("<xvg:let> requires document scope @ line %d.", tag.LineNo);
          }
          else if (key.empty() or not expr or trim_ws(*expr).empty()) {
-            kt::Log("XVG").warning("<xvg:let> requires name and expr @ line %d.", tag.LineNo);
+            svg_log("XVG").warning("<xvg:let> requires name and expr @ line %d.", tag.LineNo);
          }
          else Self->LetDecls.push_back({ std::string(key), *expr, tag.LineNo });
       }
@@ -2467,7 +2482,7 @@ static std::vector<std::string> find_effect_filters(extSVG *Self, const objXML::
 
    if (filters.size() IS 1) return filters;
 
-   if (not filters.empty()) kt::Log(__FUNCTION__).msg("The document does not identify a public filter.");
+   if (not filters.empty()) svg_log(__FUNCTION__).msg("The document does not identify a public filter.");
    return {};
 }
 
@@ -2525,7 +2540,7 @@ static ERR create_effect_scene(extSVG *Self, VSC Compliance)
 
 static ERR apply_effect(extSVG *Self, const std::vector<std::string> &FilterIDs)
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
 
    auto target = (objVector *)Self->Target;
    const auto prefix = "svg_effect_" + std::to_string(Self->Scene->UID);
@@ -2559,11 +2574,19 @@ static ERR apply_effect(extSVG *Self, const std::vector<std::string> &FilterIDs)
 }
 
 //********************************************************************************************************************
+// Returns the prefix that identifies the source of a nested document's errors.
+
+static std::string error_source(extSVG *Self)
+{
+   return Self->Path.empty() ? std::string() : Self->Path + ": ";
+}
+
+//********************************************************************************************************************
 // Parse SVG from a file or string buffer.
 
 static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffer)
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
 
    if ((Path.empty()) and (Buffer.empty())) return ERR::NullArgs;
    if (not Self->Scene) return log.warning(ERR::DoesNotExist); // The target scene has been freed
@@ -2596,6 +2619,20 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
    } pop_active_path{ glActivePaths };
 
    auto materials = cache_material_docs(Self);
+
+   Self->ParseErrors.clear();
+   Self->CopyErrors.clear();
+   Self->FilterSources.clear();
+   Self->ErrorTag = nullptr;
+
+   svg_error_scope errors(Self);
+   auto report = kt::Defer([&]() {
+      // A document that is loaded by another, e.g. for an <image>, also reports its errors to the referrer.
+      if (errors.Previous and (errors.Previous != Self)) {
+         const auto source = error_source(Self);
+         for (const auto &message : Self->ParseErrors) add_parse_error(errors.Previous, source + message);
+      }
+   });
 
 #ifndef DEBUG
    AdjustLogLevel(1);

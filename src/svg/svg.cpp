@@ -54,6 +54,71 @@ static OBJECTPTR modDisplay = nullptr, modVector = nullptr, modImage = nullptr, 
 static objCompression *glEnvironmentArchive = nullptr;
 
 //********************************************************************************************************************
+// Error recording for the document being parsed on this thread.  Parsing is re-entrant because images can load other
+// documents, so each scope restores the previous document.
+
+constexpr size_t MAX_SVG_ERRORS = 256;
+
+static thread_local extSVG *glErrorDocument = nullptr;
+
+struct svg_error_scope {
+   extSVG *Previous;
+
+   svg_error_scope(extSVG *Self) : Previous(std::exchange(glErrorDocument, Self)) { }
+   ~svg_error_scope() { glErrorDocument = Previous; }
+   svg_error_scope(const svg_error_scope &) = delete;
+   svg_error_scope & operator=(const svg_error_scope &) = delete;
+};
+
+// Names the element that messages refer to when they do not state a line.
+
+struct svg_error_tag {
+   extSVG *SVG;
+   const XTag *Previous;
+
+   svg_error_tag(extSVG *Self, const XTag &Tag) : SVG(Self), Previous(std::exchange(Self->ErrorTag, &Tag)) { }
+   ~svg_error_tag() { SVG->ErrorTag = Previous; }
+   svg_error_tag(const svg_error_tag &) = delete;
+   svg_error_tag & operator=(const svg_error_tag &) = delete;
+};
+
+static void add_parse_error(extSVG *Self, std::string Message)
+{
+   auto &errors = Self->ParseErrors;
+   if ((errors.size() < MAX_SVG_ERRORS) and (std::ranges::find(errors, Message) IS errors.end())) {
+      errors.push_back(std::move(Message));
+   }
+}
+
+void record_svg_error(std::string Message)
+{
+   auto self = glErrorDocument;
+   if (not self) return;
+
+   if (self->ErrorTag and (Message.find(" line ") IS std::string::npos)) {
+      while (Message.ends_with('.')) Message.pop_back();
+      Message += std::format(" (<{}> at line {})", self->ErrorTag->name(), self->ErrorTag->LineNo);
+   }
+   add_parse_error(self, std::move(Message));
+}
+
+void svg_log::warning(CSTRING Message, ...)
+{
+   va_list args;
+   va_start(args, Message);
+   if (glErrorDocument) {
+      va_list copy;
+      va_copy(copy, args);
+      char buffer[512];
+      vsnprintf(buffer, sizeof(buffer), Message, copy);
+      va_end(copy);
+      record_svg_error(buffer);
+   }
+   VLogF(VLF::WARNING, label, Message, args);
+   va_end(args);
+}
+
+//********************************************************************************************************************
 
 #include "xvg_xquery.cpp"
 

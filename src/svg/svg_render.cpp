@@ -95,6 +95,17 @@ bool svg_uses_dynamic_filter(objVector *Root, const std::set<OBJECTID> &Dynamic)
 }
 
 //********************************************************************************************************************
+// Returns the reason that a filter could not be drawn for one of its clients, or Okay.
+
+ERR filter_draw_error(OBJECTID FilterID)
+{
+   ScopedObjectLock<extVectorFilter> filter(FilterID);
+   if (not filter.granted()) return ERR::Okay;
+   std::erase_if(filter->DrawErrors, [](const auto &Entry) { return CheckResourceExists(Entry.first) != ERR::Okay; });
+   return filter->DrawErrors.empty() ? ERR::Okay : filter->DrawErrors.begin()->second;
+}
+
+//********************************************************************************************************************
 
 bool svg_filter_hdr(objVectorFilter *Filter)
 {

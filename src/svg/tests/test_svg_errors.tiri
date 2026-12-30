@@ -1,0 +1,285 @@
+-- $TIRI
+-- Flute tests for SVG.Errors, which lists the problems found while parsing and drawing a document.
+
+   include 'svg', 'vector', 'filter', 'display'
+
+NESTED_FILE <const> = 'temp:svg-errors-nested.svg'
+
+HEADER <const> = '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" ' ..
+   'width="32" height="32">\n'
+
+PIXEL <const> = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADU' ..
+   'lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+
+-- The first filter primitive reads a result that does not exist, so the filter cannot be drawn.
+
+BROKEN_FILTER <const> = [[<filter id="broken"><xvg:feMath in="gone" operator="add" valueB="1" outputMode="image"/>
+   </filter><rect width="16" height="16" fill="red" filter="url(#broken)"/>]]
+
+@BeforeAll function setup()
+   io.writeAll(NESTED_FILE, HEADER .. BROKEN_FILTER .. '<rect width="4" height="4" visibility="sometimes"/></svg>')
+end
+
+@AfterAll function cleanup()
+   mSys.DeleteFile(NESTED_FILE)
+end
+
+function openSVG(Body:str!, Target:obj):obj
+   local svg = obj.new('svg')
+   if Target then svg.target = Target end
+   svg.statement = HEADER .. Body .. '\n</svg>'
+   check svg.init()
+   return svg
+end
+
+function render(SVG:obj!)
+   local bmp <close> = obj.new('bitmap', { width=32, height=32, bitsPerPixel=32 })
+   check SVG.mtRender(bmp, 0, 0, 32, 32)
+end
+
+-- Return the errors as one string for each problem, in the order that they were reported.
+
+function errorList(SVG:obj!):array<str>
+   local list = array<str>
+   for message in values(SVG.errors) do list.push(message) end
+   return list
+end
+
+-- Verify that a document reports one problem, which mentions all of Terms.
+
+function expectError(Body:str!, Terms:array<str>!)
+   local svg <close> = openSVG(Body)
+   local list = errorList(svg)
+   assert(#list is 1, f'Expected one error for {Body} but found {#list}: {list.concat(" | ")}')
+   for term in values(Terms) do
+      assert(term in list[0], f'Expected "{term}" in "{list[0]}"')
+   end
+end
+
+@Test function ValidDocumentHasNoErrors()
+   local body:str = [[
+      <xvg:let name="size" expr="4 * 2"/>
+      <xvg:query>for $i in 1 to 3 return &lt;circle r="{$i}"/&gt;</xvg:query>
+      <filter id="later-user" class="named"><feGaussianBlur stdDeviation="1"/></filter>
+      <rect width="{$size}" height="8" fill="url(#later)" filter="url(#later-user)"/>
+      <rect width="8" height="8" fill="url(#absent) red" stroke="url(#absent) none"/>
+      <linearGradient id="later"><stop offset="0" stop-color="red"/>
+         <stop offset="1" stop-color="blue"/></linearGradient>
+      <image href="@pixel"
+         width="8" height="8" preserveAspectRatio="none"/>
+   ]].replace('@pixel', PIXEL)
+   local svg <close> = openSVG(body)
+   render(svg)
+   local list = errorList(svg)
+   assert(#list is 0, f'Expected no errors but found: {list.concat(" | ")}')
+end
+
+-- Attributes that carry metadata, or belong to other applications, are valid on any element.
+
+@Test function MetadataIsNotAnError()
+   local attribs = 'class="k" lang="en" xml:lang="en" role="img" aria-label="x" data-name="Layer 1" tabindex="0" ' ..
+      'ink:label="Layer" xmlns:foo="http://example.com/foo"'
+   local path = 'temp:svg-errors-metadata.svg'
+   defer mSys.DeleteFile(path) end
+   io.writeAll(path, '<svg xmlns="http://www.w3.org/2000/svg" xmlns:ink="http://example.com/ink" width="32" ' ..
+      'height="32" fill="red" stroke="blue" stroke-width="2" ' .. attribs .. [[>
+      <title>Title</title><desc>Description</desc><metadata><ink:info/></metadata>
+      <defs>
+         <clipPath id="a" @><rect width="8" height="8"/></clipPath>
+         <mask id="b" @><rect width="8" height="8"/></mask>
+         <pattern id="c" width="8" height="8" @><rect width="8" height="8"/></pattern>
+         <linearGradient id="d" @><stop offset="0" stop-color="red" @/><stop offset="1"/></linearGradient>
+         <symbol id="e" @><rect width="8" height="8"/></symbol>
+         <filter id="f" @><feDiffuseLighting @><feDistantLight azimuth="9" @/></feDiffuseLighting></filter>
+      </defs>
+      <use href="#e" @/>
+      <g @><rect width="8" height="8" @><title>Tip</title></rect><path d="M0 0h8" @/><text @>x</text></g>
+      <svg width="8" height="8" @/>
+   </svg>]].replace('@', attribs))
+   local svg <close> = obj.new('svg', { path=path })
+   local list = errorList(svg)
+   assert(#list is 0, f'Expected no errors but found: {list.concat(" | ")}')
+end
+
+-- An extension that has no namespace declaration is ignored by the parser, and so must be reported.
+
+@Test function ReportsUndeclaredNamespace()
+   local path = 'temp:svg-errors-namespace.svg'
+   defer mSys.DeleteFile(path) end
+   io.writeAll(path, '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><filter id="f">\n' ..
+      '<feDiffuseLighting xvg:ambient="1"><feDistantLight/></feDiffuseLighting></filter></svg>')
+   local svg <close> = obj.new('svg', { path=path })
+   local list = errorList(svg)
+   assert(#list is 1 and ('xvg:ambient' in list[0]), f'Unexpected errors: {list.concat(" | ")}')
+end
+
+@Test function ReportsParsingProblems()
+   expectError('<rect width="8" height="8" wibble="3"/>', array<str> { 'wibble', 'line 2' })
+   expectError('<g>\n<sparkle/>\n</g>', array<str> { 'sparkle', 'line 3' })
+   expectError('<use href="#nobody"/>', array<str> { '#nobody', 'line 2' })
+   expectError('<defs><linearGradient id="g">\n<stop offset="0" wibble="1"/></linearGradient></defs>',
+      array<str> { 'wibble', 'line 3' })
+   expectError('<symbol id="s" wibble="1"/>\n<use href="#s"/><use href="#s"/>', array<str> { 'wibble', 'line 2' })
+   expectError('<image href="temp:no-such-image.png" width="8" height="8"/>',
+      array<str> { 'no-such-image.png', 'line 2' })
+   expectError('<rect width="8" height="8" fill="url(#nopaint)"/>', array<str> { '#nopaint', 'fill', 'line 2' })
+   expectError('<rect width="8" height="8" filter="url(#nofilter)"/>', array<str> { '#nofilter', 'filter' })
+end
+
+@Test function ReferencesMustHaveTheRightType()
+   local defs = [[<defs><linearGradient id="paint"><stop offset="0"/><stop offset="1"/></linearGradient>
+      <filter id="f"><feFlood/></filter></defs>]]
+   for attrib in values(array<str> { 'filter="url(#missing)"', 'filter="url(#paint)"',
+      'filter="url(#f) url(#paint)"', 'fill="url(#f)"', 'stroke="url(#missing)"' }) do
+      for statement in values(array<str> {
+         f'<svg width="32" height="32" {attrib}>{defs}<rect width="8" height="8"/></svg>',
+         f'{HEADER}{defs}<rect width="8" height="8" {attrib}/></svg>'
+      }) do
+         local svg <close> = obj<SVG> { statement=statement }
+         local list = errorList(svg)
+         assert(#list is 1 and (attrib.split('=')[0] in list[0]),
+            f'Expected one error for {attrib}, got {list.concat(" | ")}')
+      end
+   end
+end
+
+@Test function ForwardFilterReferencesResolveAfterParsing()
+   local svg <close> = openSVG([[<g><rect width="16" height="16" filter="url(#later)"/></g>
+      <filter id="later"><feFlood flood-color="red"/></filter>]])
+   assert(#svg.errors is 0, f'Unexpected errors: {errorList(svg).concat(" | ")}')
+   assert(svg.viewport.child.child.filter is 'url(#later)', 'The filter must be applied to the earlier rectangle')
+end
+
+@Test function NoneIsNotAMaskReference()
+   local svg <close> = obj<SVG> { statement=[[<svg width="32" height="32" mask="none" clip-path="none">
+      <defs><clipPath id="c"><rect width="8" height="8"/></clipPath></defs>
+      <rect width="16" height="16" clip-path="url(#c)" mask="none"/>
+      <rect width="16" height="16" clip-path="none" mask="none"/></svg>]] }
+   assert(#svg.errors is 0, f'Unexpected errors: {errorList(svg).concat(" | ")}')
+   assert(svg.viewport.child.mask != nil, 'mask="none" must preserve the clip path')
+end
+
+@Test function ReportsExpressionProblems()
+   expectError([[<xvg:let name="a" expr="1 + 'x'"/>]], array<str> { "1 + 'x'", 'XPTY0004', 'line 2' })
+   expectError('<xvg:query>nosuch(2)</xvg:query>', array<str> { 'nosuch', 'XPST0017', 'line 2' })
+   expectError('<rect height="8" width="{1 +}"/>', array<str> { 'XPST0003', 'line 2' })
+end
+
+@Test function ReportsFilterProblems()
+   expectError('<filter id="f">\n<feSparkle/><feFlood/></filter>', array<str> { 'feSparkle', 'line 3' })
+   expectError('<filter id="f">\n<xvg:feCellular jitter="wrong"/></filter>', array<str> { 'jitter', 'wrong', 'line 3' })
+
+   -- An ignored primitive names the cause and the consequence.
+
+   local svg <close> = openSVG('<filter id="f">\n<feComposite operator="arithmetic" xvg:amount="many"/></filter>')
+   local list = errorList(svg)
+   assert(#list > 0, 'An invalid primitive must be reported')
+   assert('feComposite> at line 3 was ignored' in list.concat('|'), f'Unexpected errors: {list.concat(" | ")}')
+end
+
+@Test function ReportsFiltersThatWereNotDrawn()
+   local svg <close> = openSVG(BROKEN_FILTER)
+   local parsed = #svg.errors
+   assert(parsed is 1, 'The unknown input is reported by the parser')
+
+   render(svg)
+   local list = errorList(svg)
+   assert(#list is 2, f'Expected the skipped filter to be reported: {list.concat(" | ")}')
+   assert("Filter 'broken' at line 2 was not drawn" in list[1], list[1])
+
+   render(svg)
+   assert(#svg.errors is 2, 'Drawing again does not repeat the report')
+end
+
+-- The client can draw the scene without the SVG object being involved.
+
+@Test function ReportsSceneDraws()
+   local svg <close> = openSVG(BROKEN_FILTER)
+   local bmp <close> = obj.new('bitmap', { width=32, height=32, bitsPerPixel=32 })
+   svg.scene.pageWidth  = 32
+   svg.scene.pageHeight = 32
+   svg.scene.bitmap = bmp
+   check svg.scene.acDraw()
+   assert('was not drawn' in errorList(svg).concat('|'), 'The filter skipped by the scene is reported')
+end
+
+@Test function RecoveredFilterIsRemoved()
+   local svg <close> = openSVG([[<filter id="f"><feFlood id="flood" flood-color="red"/>
+      <feOffset dx="1"/></filter><rect id="shape" width="16" height="16" fill="red" filter="url(#f)"/>]])
+   render(svg)
+   assert(#svg.errors is 0, 'The filter is valid to begin with')
+
+   local err, filter = svg.scene.mtFindDef('f')
+   assert(err is ERR_Okay, 'Expected to find the filter')
+   local effect = filter.new('MathFX', { sourceType=VSF_REFERENCE, valueB={1} })
+   render(svg)
+   assert('was not drawn' in errorList(svg).concat('|'), 'An invalid effect prevents the filter from being drawn')
+
+   effect.free()
+   render(svg)
+   assert(#svg.errors is 0, 'The entry is removed once the filter is drawn')
+end
+
+@Test function DetachedClientsDoNotKeepFilterErrors()
+   for filters in values(array<str> { 'url(#f)', 'url(#other) url(#f)' }) do
+      local svg <close> = openSVG([[<filter id="other"><feFlood/></filter>
+         <filter id="f"><feFlood/><feOffset dx="1"/></filter>]] ..
+         f'<rect width="8" height="8" filter="{filters}"/>' ..
+         '<rect x="12" width="8" height="8" filter="url(#f)"/>')
+      local _, filter = check svg.scene.mtFindDef('f')
+      local effect = filter.new('MathFX', { sourceType=VSF_REFERENCE, valueB={1} })
+      render(svg)
+      assert('was not drawn' in errorList(svg).concat('|'), 'Both clients should fail to draw')
+
+      svg.viewport.child.filter = 'none'
+      assert(#svg.errors is 1, 'The second client still has an error')
+      effect.free()
+      render(svg)
+      assert(#svg.errors is 0, f'Detached client retained a draw error for {filters}')
+   end
+end
+
+-- An SVG with a target is rendered from a private copy.
+
+@Test function ReportsPrivateCopy()
+   local scene <close> = obj.new('VectorScene', { pageWidth=32, pageHeight=32 })
+   local view = scene.new('VectorViewport', { x=0, y=0, width=32, height=32 })
+   local svg <close> = openSVG(BROKEN_FILTER, view)
+   render(svg)
+   local list = errorList(svg)
+   assert(#list is 2 and ('was not drawn' in list[1]), f'Unexpected errors: {list.concat(" | ")}')
+end
+
+@Test function ReportsNestedDocuments()
+   for body in values(array<str> {
+      f'<image href="{NESTED_FILE}" width="8" height="8"/>',
+      f'<filter id="f"><feImage href="svg-errors-nested.svg"/></filter><rect width="8" height="8" filter="url(#f)"/>'
+   }) do
+      local path = 'temp:svg-errors-parent.svg'
+      defer mSys.DeleteFile(path) end
+      io.writeAll(path, HEADER .. body .. '</svg>')
+      local svg <close> = obj.new('svg', { path=path })
+      local list = errorList(svg)
+      assert(#list is 3, f'Expected three errors but found {#list}: {list.concat(" | ")}')
+      for message in values(list) do
+         assert('svg-errors-nested.svg: ' in message, f'The nested document is not named in "{message}"')
+      end
+      assert('was not drawn' in list.concat('|'), 'The filter skipped in the nested document is reported')
+   end
+end
+
+@Test function ErrorsBelongToTheCurrentDocument()
+   local svg <close> = openSVG('<sparkle/>')
+   local other <close> = openSVG('<rect width="8" height="8"/>')
+   assert(#svg.errors is 1 and #other.errors is 0, 'Documents do not share errors')
+
+   check svg.acDataFeed(nil, DATA_XML, HEADER .. '<rect width="8" height="8"/></svg>')
+   assert(#svg.errors is 0, 'Parsing a new document discards the earlier errors')
+end
+
+@Test function LimitsTheNumberOfErrors()
+   local body = ''
+   for i in {0 to 300} do body ..= f'<sparkle{i}/>' end
+   local svg <close> = openSVG(body)
+   assert(#svg.errors is 256, f'Expected 256 errors but found {#svg.errors}')
+end

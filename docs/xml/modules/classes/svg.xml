@@ -309,6 +309,26 @@
     </field>
 
     <field>
+      <name>Errors</name>
+      <comment>Lists the problems found while parsing and drawing the document.</comment>
+      <access read="G">Get</access>
+      <type>kt::vector&lt;std::string&gt;</type>
+      <description>
+<p>An SVG document can load and draw successfully even though part of it was ignored.  Errors describes each such problem so that authoring tools and tests can detect them.  The list is empty if none were found.  It includes:</p>
+<list type="bullet">
+<li>Elements, attributes and values that are unrecognised, invalid or unsupported.</li>
+<li>References and files that could not be resolved.</li>
+<li>XVG expressions that could not be compiled or evaluated.</li>
+<li>Filters that were not drawn because one of their primitives failed, or because a processing limit was
+exceeded.</li>
+</list>
+<p>Each entry is a sentence for display to the author of the document, and in most cases states the line number of the element concerned.  The wording is not fixed and should not be interpreted by the client.  Problems in other SVG documents that are loaded as images are included, and start with the path of the document.  If such a document is drawn again at a higher resolution, filters that only fail in the later draw are not reported.</p>
+<p>Filters are only checked when they are drawn, so read this field after drawing the document.  The entry for a filter is removed once it has been drawn successfully.  All other entries are discarded when a new document is parsed.  No more than 256 parsing problems are recorded.</p>
+<p>Entries reflect the level of support in this SVG implementation, and don't necessarily mean that the document is invalid.</p>
+      </description>
+    </field>
+
+    <field>
       <name>Flags</name>
       <comment>SVG processing options and document status.</comment>
       <access read="G" write="S">Get/Set</access>

@@ -490,7 +490,7 @@ static ERR xvg_math_function(objXQuery *, std::string_view Name, const std::vect
 
 static void warn_xvg_expression(int Line, std::string_view Expr, std::string_view Message)
 {
-   kt::Log("XVG").warning("Expression @ line %d: %.*s (%.*s)", Line, int(std::min<size_t>(60, Expr.size())),
+   svg_log("XVG").warning("Expression @ line %d: %.*s (%.*s)", Line, int(std::min<size_t>(60, Expr.size())),
       Expr.empty() ? "" : Expr.data(), int(std::min<size_t>(160, Message.size())), Message.data());
 }
 
@@ -742,7 +742,7 @@ static std::optional<std::string> eval_xvg_avt(extSVG *Self, const ParamScope *S
 {
    std::vector<XvgAvtSegment> segments;
    if (not parse_xvg_avt(Attrib.Value, segments)) {
-      kt::Log("XVG").warning("Malformed AVT in '%s' @ line %d: %.60s", Attrib.Name.c_str(), Line, Attrib.Value.c_str());
+      svg_log("XVG").warning("Malformed AVT in '%s' @ line %d: %.60s", Attrib.Name.c_str(), Line, Attrib.Value.c_str());
       return std::nullopt;
    }
 

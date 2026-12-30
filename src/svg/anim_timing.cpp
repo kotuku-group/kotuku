@@ -16,7 +16,7 @@ static void resolve_animations(extSVG *SVG)
 
    SVG->AnimResolvedUntil = resolve_animation_times(timelines, SVG->LastAnimTime);
    SVG->AnimationDuration = 0;
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    for (auto anim : timelines) {
       if (anim->cyclic) log.warning("Cyclic animation timing for '%s'; begin remains unresolved.", anim->id.c_str());
       const double end = anim->starts.empty() ? std::numeric_limits<double>::infinity() :
@@ -128,7 +128,7 @@ static void prepare_value_animations(extSVG *SVG)
          }
          if (not Anim.has_valid_splines()) {
             Anim.no_effect = true;
-            kt::Log log("prepare_value_animations");
+            svg_log log("prepare_value_animations");
             log.warning("Animation of '%s' has no effect; calcMode 'spline' requires %d keySplines, not %d.",
                Anim.target_attrib.c_str(), int(Anim.spline_intervals()), int(Anim.spline_paths.size()));
          }
@@ -676,7 +676,7 @@ static void render_frame(extSVG *SVG, double Time)
 
 static ERR animation_timer(extSVG *SVG, int64_t TimeElapsed, int64_t CurrentTime)
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
 
    if (not SVG->has_playback()) {
       log.msg("All animations processed, timer suspended.");

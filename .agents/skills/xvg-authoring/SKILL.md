@@ -61,6 +61,7 @@ Prefix rules, which are a common source of silent failures:
 | Shapes or text that follow and morph along a path | `xvg:guidePath`, `xvg:transition` |
 | Physically based lighting and materials | `xvg:feLighting`, `xvg:` lighting attributes, normal/roughness/occlusion maps |
 | Procedural textures | `xvg:feCellular`, `xvg:feFractalNoise`, `xvg:feGabor`, `xvg:feFlow`, `xvg:fePaving`, `xvg:feWeave`, `xvg:feScatter`, `xvg:feCellStructure` |
+| Thick, raised brush strokes | `xvg:feFlow` strands lit by `xvg:feLighting` (see [Thick Brushwork](#thick-brushwork)) |
 | Colour grading and tone | `xvg:feGrade`, `xvg:feGradientMap`, `xvg:feChannel`, `xvg:feHalftone`, extended `feColorMatrix` types |
 | Highlights above white, bloom and display curves | `xvg:precision="hdr"`, `xvg:feToneMap`, light `xvg:intensity` (see [HDR Filters](#hdr-filters)) |
 | Numerical field processing | `xvg:outputMode="height"/"vector"`, `xvg:feMath`, `xvg:feLookup`, `xvg:fePercentile` |
@@ -90,6 +91,9 @@ Values are supplied by the client with `SVG.SetKey()` before initialisation, or 
   `requiredExtensions="http://www.kotuku.dev/TR/Kotuku/1.0"` to reserve a branch for Kōtuku.
 - Definitions (gradients, filters, clip paths, masks, patterns, symbols) are not gated.  To choose between filters,
   switch the element that uses the filter.
+- Direct children of a `<filter>` (primitives, `xvg:maps`, `xvg:curve`) do honour both conditions.  A failed child is
+  treated as absent, so two primitives with opposite conditions can share a `result`.  Children of a primitive, such as
+  `feMergeNode`, are not tested.  Builds before 2026-12-30 ignore these conditions silently.
 
 ## XVG Expressions (XQuery)
 
@@ -192,7 +196,8 @@ Attributes are unprefixed.  They accept the usual `x`, `y`, `width`, `height`, `
 - `xvg:feCellStructure` – point process texture basis function.
 - `xvg:feFractalNoise` – `feTurbulence` with all Kōtuku noise types and controls enabled.
 - `xvg:feGabor` – oriented grain and stripes.
-- `xvg:feFlow` – fibres along a direction field: hair, fur, wood grain, brushed metal.
+- `xvg:feFlow` – fibres along a direction field: hair, fur, wood grain, brushed metal.  Also separate brush strokes
+  (see [Thick Brushwork](#thick-brushwork)).
 - `xvg:fePaving` – brickwork, paving, tiles and checkers.
 - `xvg:feWeave` – woven cloth: linen, denim, satin, tartan.
 - `xvg:feScatter` – scatters `xvg:particle` motifs: terrazzo, foliage, confetti, debris.
@@ -345,6 +350,38 @@ Rendering to PNG (see [Workflow](#workflow)) shows only the tone-mapped result. 
 - Compare against the sheets in `src/filter/tests/svgs/hdr_tonemap.svg` and `hdr_bloom_lighting.svg`.  The
   calibration graphs in `src/svg/tests/test_filter_lighting_xml.tiri` isolate direct and reflected light.
 
+## Thick Brushwork
+
+Use `data/patterns/Stylise/OilPaint.svg` as the model for impasto, palette-knife work and other thick paint.  It
+repaints an image with thousands of overlapping strokes.  For a few dozen large strokes of plaster or paste, use
+`data/patterns/Surfaces/Stucco.svg`, which lays each one in `xvg:feMath`.
+
+Paint looks thick when each stroke is a separate object with its own colour, edges and shadow.  Dragging noise along a
+direction field over the whole picture only combs the surface.  The model works as follows:
+
+- **One stroke, many properties.**  `xvg:feFlow` in `streamlines` mode reads its parameter maps once per strand, at
+  the seed.  Repeat the element with the same seed and geometry to draw each property of the same strokes: colour
+  (`peakHeight` mapped from red, green and blue in turn, with `transfer="stored"`), `coverage`, cross-section,
+  `direction` and `distance`.  Use `combineMode="over"` throughout.
+- **Direction.**  Map `angle` from the outlines of the image.  Smooth the slope at twice its angle, so that opposite
+  sides of a line agree, and then halve it.
+- **Raised lips.**  Draw the cross-section with `profile="linear"` and shape it in `xvg:feMath`.  A profile that dips
+  in the middle leaves ladder marks at every step of the strand.  Pile paint up at the end of the stroke and thin it at
+  the start, using the `distance` vector.
+- **Rough outlines.**  Clean edges look like plastic ribbon and round caps like sausages.  Use `lineCap="butt"`, then
+  read the colour and height through one `xvg:feLookup` map that adds noise and a slip along the stroke for each
+  bristle.
+- **Bristles.**  Drag fine noise along the `direction` output with `xvg:feSlopeBlur`, so that grooves follow each
+  stroke.
+- **Detail.**  Add a second set of smaller strokes and map `density` from the strength of the outlines.  Thin out the
+  large strokes in the same places.
+- **Light.**  Use a low distant light and request `shadows` in `features`, which is not on by default.
+
+Keep these limits in mind.  `xvg:feFlow` draws at most 100,000 strands, so widen its cells on large pages.
+`xvg:feSlopeBlur` allows 2^30 reads at 8 per sample, so reduce `samples` as the page grows.  `feGaussianBlur` clamps
+height fields to 0 to 1, so store relief as a fraction of its highest point.  The model peaks at 228 MB of filter
+storage at 2560 × 1440, which leaves little room for more full-size fields.
+
 ## Performance and Filter Design
 
 Complex procedural documents and filter graphs are usually bottlenecked by memory traffic, broken `xvg:feMath`
@@ -437,8 +474,26 @@ fuse with other HDR steps.  Check the profiling log to see which steps fused.
    scratchpad, not the repository.  Before reading large or repeated PNG renders back for visual inspection,
    downscale/convert them in scratch to compact JPEGs (~80–250 KB) so repeated iterations do not exceed the
    24 MiB inline media budget.
+
+   Vuepoint renders from the command line too, and is the better choice for comparing settings or checking an edit:
+
+   ```bash
+   # Contact sheet of several parameter sets, labelled and limited to 512 pixels each (change with max-size=N)
+   build/agents-install/origo apps/vuepoint.tiri file=doc.svg output=/path/to/sheet.jpg variant= \
+     "variant=material=wood" "variant=material=metal&glass=true" --gfx-driver=headless --log-warning
+
+   # Exit with an error and report the area that differs if doc.svg no longer matches a render or an older copy
+   build/agents-install/origo apps/vuepoint.tiri file=doc.svg compare=/path/to/before.png --gfx-driver=headless \
+     --log-warning
+   ```
+
+   Other options are `map=normal` (or another surface map), `background=checkerboard` (or a colour), `columns`,
+   `no-labels` and `tolerance`.  Vuepoint also lists the problems recorded in the `Errors` field of the SVG object:
+   invalid attributes, failed expressions, missing references and filters that could not be drawn.  Add `strict` to exit
+   with an error if there are any.
 5. Check stderr.  Invalid values are usually ignored with a warning and the default kept, so a document can render
-   plausibly while ignoring an attribute.  Some SVG attribute warnings are only shown with `--log-api`.
+   plausibly while ignoring an attribute.  Some SVG attribute warnings are only shown with `--log-api`, but Vuepoint
+   lists them at any log level, as does the `Errors` field of the SVG object.
 6. Test parameterised documents with and without each parameter so that the fallbacks are exercised.
 7. Test large sizes up to 2560 × 1440 and no larger.  Render a copy with the root `width` and `height` changed to fit
    within that size, e.g. 1440 × 1440 for a square tile, because scaling with `<image>` can hide failures.  A filter
@@ -467,7 +522,7 @@ seconds (`duration=8`) or a frame count (`frames=192` at 24 fps).  Omit both to 
   attributes of standard elements (`<feTile repeatMode="mirror">`).
 - Using `var()` in a presentation attribute; use a `style` attribute or stylesheet instead.
 - Placing the default branch of a `<switch>` first.
-- Expecting `xvg:if` or `xvg:requiredParams` to gate a gradient, filter or other definition.
+- Expecting `xvg:if` or `xvg:requiredParams` to gate a whole gradient, filter or other definition.
 - Passing 8-bit images between primitives where heights are intended; use `xvg:outputMode="height"` throughout a
   lighting chain.
 - Binding a surface map through `xvg:param` without `channel="red" transfer="stored"`, which decodes the data as sRGB.

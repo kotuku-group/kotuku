@@ -76,14 +76,14 @@ static ERR gradient_defaults(extSVG *Self, objGradient *Gradient, uint32_t Attri
             case SVF_circleIn:    Gradient->setEasing(GEZ::CIRCLE_IN); break;
             case SVF_circleOut:   Gradient->setEasing(GEZ::CIRCLE_OUT); break;
             case SVF_circleInOut: Gradient->setEasing(GEZ::CIRCLE_IN_OUT); break;
-            default: kt::Log().warning("Unrecognised gradient easing '%s'", Value.c_str());
+            default: svg_log().warning("Unrecognised gradient easing '%s'", Value.c_str());
          }
          return ERR::Okay;
 
       case SVF_gamma: {
          const auto gamma = kt::font_traits::parse_number(Value);
          if ((not gamma) or (Gradient->setGamma(*gamma) != ERR::Okay)) {
-            kt::Log().warning("Invalid gradient gamma '%s'", Value.c_str());
+            svg_log().warning("Invalid gradient gamma '%s'", Value.c_str());
          }
          return ERR::Okay;
       }
@@ -151,9 +151,10 @@ static void set_gradient_spread_method(objGradient *Gradient, const std::string 
 
 //********************************************************************************************************************
 
-static void warn_unknown_gradient_attribute(kt::Log &Log, const XTag &Tag, const std::string &Name) noexcept
+static void warn_unknown_gradient_attribute(extSVG *Self, svg_log &Log, const XTag &Tag,
+   const std::string &Name) noexcept
 {
-   if (Name.find(':') != std::string::npos) return;
+   if ((Name.find(':') != std::string::npos) or is_general_attrib(Self, Tag, Name)) return;
    Log.warning("%s attribute '%s' unrecognised @ line %d", Tag.name(), Name.c_str(), Tag.LineNo);
 }
 
@@ -214,7 +215,7 @@ FRGB svgState::resolve_stop_colour(const XTag &Tag, double *Opacity) noexcept
 
 std::vector<svgGradientStop> svgState::parse_gradient_stops(const XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
 
    log.traceBranch();
 
@@ -222,6 +223,7 @@ std::vector<svgGradientStop> svgState::parse_gradient_stops(const XTag &Tag) noe
    for (auto &scan : Tag.Children) {
       if (svg_tag_hash(scan) IS kt::strhash("stop")) {
          if (not passes_xvg_condition(Self, scan, m_param_scope)) continue;
+         svg_error_tag error_tag(Self, scan);
          auto &entry = stops.emplace_back();
          entry.stop.Offset = 0;
          entry.stop.RGB = resolve_stop_colour(scan, &entry.opacity);
@@ -242,10 +244,13 @@ std::vector<svgGradientStop> svgState::parse_gradient_stops(const XTag &Tag) noe
             else if (iequals("id", name)) {
                log.trace("Use of id attribute in <stop/> ignored.");
             }
-            else log.warning("Unable to process stop attribute '%s'", name.c_str());
+            else if (not is_general_attrib(Self, scan, name)) {
+               log.warning("Unable to process stop attribute '%s'", name.c_str());
+            }
          }
       }
       else if (scan.isTag() and not is_value_animation(svg_tag_hash(scan)) and
+          (svg_tag_hash(scan) != SVF_kotuku_param) and // Filter primitives can have both stops and parameter maps
           not svg_tag_is(scan, SVF_animateTransform)) log.warning("Unknown element in gradient, '%s'", scan.name());
    }
 
@@ -374,7 +379,7 @@ ERR svgState::parse_gradient_hrefs(const XTag &Tag, objGradient *Gradient, bool 
 
 //********************************************************************************************************************
 
-void svgState::parse_gradient_defaults(kt::Log &Log, const XTag &Tag, objGradient *Gradient, uint32_t Attrib,
+void svgState::parse_gradient_defaults(svg_log &Log, const XTag &Tag, objGradient *Gradient, uint32_t Attrib,
    const std::string &Name, const std::string &Value, std::string &ID) noexcept
 {
    switch (Attrib) {
@@ -399,7 +404,7 @@ void svgState::parse_gradient_defaults(kt::Log &Log, const XTag &Tag, objGradien
 
       default:
          if (gradient_defaults(Self, Gradient, Attrib, Value) != ERR::Okay) {
-            warn_unknown_gradient_attribute(Log, Tag, Name);
+            warn_unknown_gradient_attribute(Self, Log, Tag, Name);
          }
          break;
    }
@@ -564,7 +569,7 @@ static MeshPatchRecord mesh_patch_record_from_patch(const SVGMeshPatch &Patch) n
 // files cannot leave the patch unclosed.  Warn when the gap is large relative to the patch extent, as that
 // suggests an authoring error rather than rounding drift.
 
-static void close_mesh_patch(kt::Log &Log, SVGMeshPatch &Patch) noexcept
+static void close_mesh_patch(svg_log &Log, SVGMeshPatch &Patch) noexcept
 {
    auto &closing = Patch.edge[3];
    const auto &origin = Patch.edge[0].p0;
@@ -609,7 +614,7 @@ static bool read_mesh_patch_origin(const XTag &Tag, SVGMeshPoint &Origin) noexce
 
 void svgState::parse_meshgradient(const XTag &Tag, objGradientMesh *Gradient, std::string &ID) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
 
    bool process_stops = false;
    parse_gradient_hrefs(Tag, Gradient, process_stops);
@@ -932,7 +937,7 @@ static const char * parse_diffusion_curve_path(const std::string &Path, MeshCont
 
 ERR svgState::parse_diffusiongradient(const XTag &Tag, objGradientDiffusion *Gradient, std::string &ID) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
 
    bool process_stops = false;
    auto error = parse_gradient_hrefs(Tag, Gradient, process_stops);
@@ -1067,7 +1072,7 @@ ERR svgState::proc_diffusiongradient(XTag &Tag) noexcept
 
 void svgState::parse_lineargradient(const XTag &Tag, objGradientLinear *Gradient, std::string &ID) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
 
    bool process_stops = true;
    parse_gradient_hrefs(Tag, Gradient, process_stops);
@@ -1097,7 +1102,7 @@ void svgState::parse_lineargradient(const XTag &Tag, objGradientLinear *Gradient
 
 void svgState::parse_radialgradient(const XTag &Tag, objGradientRadial *Gradient, std::string &ID) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
 
    bool process_stops = true;
    parse_gradient_hrefs(Tag, Gradient, process_stops);
@@ -1134,7 +1139,7 @@ void svgState::parse_radialgradient(const XTag &Tag, objGradientRadial *Gradient
 
 void svgState::parse_diamondgradient(const XTag &Tag, objGradientDiamond *Gradient, std::string &ID) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
 
    bool process_stops = true;
    parse_gradient_hrefs(Tag, Gradient, process_stops);
@@ -1165,7 +1170,7 @@ void svgState::parse_diamondgradient(const XTag &Tag, objGradientDiamond *Gradie
 
 void svgState::parse_contourgradient(const XTag &Tag, objGradientContour *Gradient, std::string &ID) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
 
    bool process_stops = true;
    parse_gradient_hrefs(Tag, Gradient, process_stops);
@@ -1337,7 +1342,7 @@ ERR svgState::proc_contourgradient(XTag &Tag) noexcept
 
 void svgState::parse_distalgradient(const XTag &Tag, objGradientDistal *Gradient, std::string &ID) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
 
    bool process_stops = true;
    parse_gradient_hrefs(Tag, Gradient, process_stops);
@@ -1404,7 +1409,7 @@ ERR svgState::proc_distalgradient(XTag &Tag) noexcept
 
 void svgState::parse_conicgradient(const XTag &Tag, objGradientConic *Gradient, std::string &ID) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
 
    bool process_stops = true;
    parse_gradient_hrefs(Tag, Gradient, process_stops);
