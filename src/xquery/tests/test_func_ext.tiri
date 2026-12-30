@@ -1,6 +1,6 @@
 -- XPath 2.0 function extensions smoke tests
 
-   include 'xml'
+   include 'xml', 'xquery'
 
 -----------------------------------------------------------------------------------------------------------------------
 -- Check fixed, optional, disjoint and variadic built-in signatures through the public evaluator.
@@ -362,6 +362,128 @@ end
    message = xml.errorMsg ?? ''
    assert(message is 'XPath error err:TEST0001: Forced failure [A]',
       'error() should populate the XML error message with detail, got ' .. message)
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+-- Catch variables use the standard error namespace even when a different prefix names it.
+
+@Test function CatchErrorDetails()
+   local query <close> = obj.new('xquery', { language=XQL_XQ30, statement=[[
+      declare namespace e = "http://www.w3.org/2005/xqt-errors";
+      declare namespace err = "urn:other";
+      declare namespace alias = "urn:test";
+      let $err:code := "outer", $node := <n/>
+      return try { error(QName("urn:test", "p:failure"), "detail", (3, $node, true())) }
+         catch err:* { false() }
+         catch alias:other | alias:failure {
+            $err:code eq "outer" and $e:code instance of xs:QName and prefix-from-QName($e:code) eq "p"
+            and $e:description eq "detail" and $e:value[1] instance of xs:integer
+            and $e:value[2] is $node and $e:value[3] instance of xs:boolean
+            and empty($e:module) and $e:line-number instance of xs:integer
+            and $e:column-number gt 0 and empty($e:additional)
+         }
+         catch * { error() }
+   ]] })
+   check query.acActivate()
+   assert(query.resultString is 'true', 'The selected handler should retain names, types and node identity')
+end
+
+@Test function CatchAutomaticMode()
+   for source in values(array<str> {
+      'declare function local:f() { 1 div 0 }; try { local:f() } catch err:FOAR0001 { 42 }',
+      'declare function local:f() { try { 1 div 0 } catch err:FOAR0001 { 42 } }; local:f()',
+      'declare variable $n := try { 1 div 0 } catch err:FOAR0001 { 42 }; $n'
+   }) do
+      local query <close> = obj.new('xquery', { statement=source })
+      check query.acActivate()
+      assert(query.resultString is '42', f'Automatic mode missed the handler in {source}')
+   end
+
+   local parent <close> = obj.new('xquery', { statement='declare function local:f() { 1 div 0 }; ()' })
+   local query <close> = obj.new('xquery', { prolog=parent, statement='try { 1 div 0 } catch * { 42 }' })
+   check query.acActivate()
+   query.statement = 'local:f()'
+   check query.acActivate()
+   assert(query.resultString is 'INF', 'A child query must leave the shared prolog in its original mode')
+end
+
+@Test function CatchBuiltinErrors()
+   for source in values(array<str> {
+      'try { serialize(attribute a {"hi"}) } catch err:SENR0001 { 42 }',
+      'try { error(()) } catch err:XPTY0004 { 42 }',
+      'try { error((), "detail") } catch err:FOER0000 { 42 }'
+   }) do
+      local query <close> = obj.new('xquery', { language=XQL_XQ30, statement=source })
+      check query.acActivate()
+      assert(query.resultString is '42', f'Unexpected error code in {source}')
+   end
+end
+
+@Test function CatchTemplateLocation()
+   local handler = ' catch * { concat($err:line-number, ",", $err:column-number) }'
+   for source, expected in pairs({
+      ['try { <e a="{error()}"/> }'] = '1,14',
+      ['try {\n  <e a="{1} {1 div 0}"/> }'] = '2,16',
+      ['try {\n  <e a="{\n    error()}"/> }'] = '3,5'
+   }) do
+      local query <close> = obj.new('xquery', { language=XQL_XQ30, statement=source .. handler })
+      check query.acActivate()
+      assert(query.resultString is expected, f'Expected {expected} for {source}, got {query.resultString}')
+   end
+end
+
+@Test function CatchConstructorPayload()
+   local query <close> = obj.new('xquery', { language=XQL_XQ30, statement=[[
+      try { <output a="{ error((), 'detail', <item>saved</item>) }"/> }
+      catch err:* { string($err:value/self::item) }
+   ]] })
+   check query.acActivate()
+   assert(query.resultString is 'saved', 'An unwound constructor must retain the error payload')
+end
+
+@Test function CatchRethrow()
+   local query <close> = obj.new('xquery', { language=XQL_XQ30, statement=[[
+      try {
+         try { error(QName("urn:test", "stop"), "detail", (1, 2)) }
+         catch * { error($err:code, $err:description, $err:value) }
+         catch * { false() }
+      } catch Q{urn:test}* {
+         $err:description eq "detail" and sum($err:value) eq 3 and
+         (try { error() } catch * { empty($err:value) and empty($err:description) })
+         and local-name-from-QName($err:code) eq "stop"
+      }
+   ]] })
+   check query.acActivate()
+   assert(query.resultString is 'true', 'Rethrow should reach the outer handler and restore its bindings')
+end
+
+@Test function CatchQueryReuse()
+   local xml <close> = obj.new('xml', { statement='<root/>' })
+   local query <close> = obj.new('xquery', { language=XQL_XQ30, statement=[[
+      try { if ($mode eq "fail") then error() else if ($mode eq "catch") then 1 div 0 else 9 }
+      catch err:FOAR0001 { 7 }
+   ]] })
+   check query.acSetKey('mode', 'fail')
+   assert(query.mtEvaluate(xml) != ERR_Okay and query.errorMsg.find('FOER0000') != nil,
+      'Unmatched errors should reach the caller')
+   for mode, expected in pairs({ ['catch']='7', ok='9' }) do
+      check query.acSetKey('mode', mode)
+      check query.mtEvaluate(xml)
+      assert(query.resultString is expected and (query.errorMsg ?? '') is '', 'Query retained an earlier failure')
+   end
+end
+
+@Test function CatchStaticScope()
+   for source in values(array<str> {
+      'try { 1 } catch * { $missing }',
+      'try { 1 } catch * { $err:code }, $err:code',
+      'try { $err:value } catch * { 1 }',
+      'try { error() } catch * { 1 } catch * { $err:other }'
+   }) do
+      local query <close> = obj.new('xquery', { language=XQL_XQ30, statement=source })
+      assert(query.acActivate() != ERR_Okay and query.errorMsg.find('XPST0008') != nil,
+         f'Expected a static scope failure for {source}')
+   end
 end
 
 -----------------------------------------------------------------------------------------------------------------------

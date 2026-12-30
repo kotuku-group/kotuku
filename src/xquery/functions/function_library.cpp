@@ -94,7 +94,7 @@ XPathFunctionLibrary::XPathFunctionLibrary()
    register_function("format-integer", function_format_integer, {2, 3}); // XP3.0
 
    // Diagnostics Functions
-   register_function("error", function_error, {0, 3}); // XP2.0
+   register_function("error", function_error, {0, 3}, {QNameOpt, String, Any}); // XP2.0
    register_function("trace", function_trace, {1, 2}); // XP3.1
 
    // Boolean Functions
@@ -265,7 +265,7 @@ bool XPathFunctionLibrary::accepts_argument(Parameter Expected, XPathVal &Value,
    if (Value.Type IS XPVT::NodeSet) Value = atomise_sequence_item(Value, 0);
    if ((Value.Type IS XPVT::Map) or (Value.Type IS XPVT::Array)) return false;
    if ((Expected IS Atomic) or (Expected IS AtomicOpt)) return true;
-   if (Expected IS QNameOpt) return Value.get_schema_type() IS Type::XSQName;
+   if ((Expected IS QName) or (Expected IS QNameOpt)) return Value.get_schema_type() IS Type::XSQName;
    if ((Expected IS String) or (Expected IS StringOpt)) return xml::schema::is_string_like(Value.get_schema_type());
 
    if (Value.get_schema_type() IS Type::XSUntypedAtomic) {
@@ -286,7 +286,7 @@ bool XPathFunctionLibrary::accepts_argument(Parameter Expected, XPathVal &Value,
 // Check the signature before dispatch so individual functions cannot turn an invalid call into a default value.
 
 XPathVal XPathFunctionLibrary::call_function(std::string_view Name, std::vector<XPathVal> &Args,
-   const XPathContext &Context, const XPathNode *FuncNode, uint32_t CurrentPrefix) const
+   const XPathContext &Context, const XPathNode *FuncNode, uint32_t CurrentPrefix, bool CheckOnly) const
 {
    auto signature = find_function(Name);
    auto arity = FuncNode ? FuncNode->child_count() : Args.size();
@@ -295,6 +295,7 @@ XPathVal XPathFunctionLibrary::call_function(std::string_view Name, std::vector<
       message = std::format("XPST0017: Unknown function signature '{}#{}'.", Name, arity);
    }
    else {
+      if (CheckOnly) return XPathVal();
       if (FuncNode and not Context.eval->evaluate_arguments(FuncNode, CurrentPrefix, Args)) return XPathVal();
       const auto &parameters = signature->parameters;
       bool variadic = not parameters.empty() and (signature->arity.maximum IS std::numeric_limits<size_t>::max());
@@ -311,6 +312,13 @@ XPathVal XPathFunctionLibrary::call_function(std::string_view Name, std::vector<
       for (size_t i = 0; i < Args.size(); ++i) {
          if ((i >= parameters.size()) and not variadic) break;
          auto expected = variadic ? parameters.back() : parameters[i];
+         // Only the overloads with a description allow an empty error code.
+         if (not i and (Name IS "error")) {
+            if (arity IS 1) expected = Parameter::QName;
+            // Legacy XML queries also supply lexical codes, including codes selected from attributes.
+            if (Context.eval and (Context.eval->language IS XQL::AUTO) and
+                ((arity != 1) or for_sequence_length(Args[i]))) continue;
+         }
          if (accepts_argument(expected, Args[i], message)) continue;
          if (message.empty()) {
             message = std::format("XPTY0004: Invalid type or count for argument {} of {}.", i + 1, Name);
@@ -318,7 +326,9 @@ XPathVal XPathFunctionLibrary::call_function(std::string_view Name, std::vector<
          break;
       }
       if (message.empty()) {
+         if (Context.eval) Context.eval->calling_function = FuncNode;
          auto result = signature->invoke(Args, Context);
+         if (Context.eval) Context.eval->calling_function = nullptr;
          if ((result.Type IS XPVT::String) and ((Name IS "static-base-uri") or (Name IS "resolve-uri") or
              (Name IS "base-uri") or (Name IS "document-uri") or (Name IS "namespace-uri") or
              (Name IS "namespace-uri-from-QName") or (Name IS "namespace-uri-for-prefix"))) {

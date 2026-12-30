@@ -342,7 +342,9 @@ XPathVal XPathFunctionLibrary::function_doc(const std::vector<XPathVal> &Args, c
    if (not path) resolve_resource_location(uri, resolved);
    auto document = load_document(Context.eval->parse_context, std::move(path ? uri : resolved), path);
    if (not document) {
-      if (path) Context.eval->record_error("FODC0002: Cannot load document " + Args[0].to_string(), true);
+      if (path or (Context.eval->language != XQL::AUTO)) {
+         Context.eval->record_error("FODC0002: Cannot load document " + Args[0].to_string(), true);
+      }
       return XPathVal(kt::vector<XTag *>());
    }
 

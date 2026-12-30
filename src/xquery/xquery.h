@@ -9,6 +9,7 @@
 #include <string_view>
 #include <cstring>
 #include <kotuku/modules/xquery.h>
+#include <algorithm>
 #include <array>
 #include <unordered_set>
 #include <unordered_map>
@@ -378,6 +379,7 @@ struct XPathAttributeValuePart {
    bool is_expression = false;
    std::string_view text;
    TokenTextKind text_kind = TokenTextKind::BorrowedInput;
+   size_t position = 0;
 };
 
 struct XPathConstructorAttribute {
@@ -431,7 +433,26 @@ struct XPathTypeswitchCaseInfo {
 
 struct SequenceTypeInfo;
 
+inline constexpr std::string_view glErrorNamespace = "http://www.w3.org/2005/xqt-errors";
+
+// Use expanded keys so that rebinding the prefix err cannot hide a different variable with the same spelling.
+inline constexpr std::array<std::string_view, 7> glErrorVariables = {
+   "Q{http://www.w3.org/2005/xqt-errors}code",
+   "Q{http://www.w3.org/2005/xqt-errors}description",
+   "Q{http://www.w3.org/2005/xqt-errors}value",
+   "Q{http://www.w3.org/2005/xqt-errors}module",
+   "Q{http://www.w3.org/2005/xqt-errors}line-number",
+   "Q{http://www.w3.org/2005/xqt-errors}column-number",
+   "Q{http://www.w3.org/2005/xqt-errors}additional"
+};
+
+struct XPathSourceLocation {
+   uint32_t line = 0;
+   uint32_t column = 0;
+};
+
 struct XPathNode {
+   XPathSourceLocation location;
    XQueryNodeType type;
    std::string value;
    std::string positional_variable;
@@ -521,6 +542,15 @@ struct XPathNode {
 // XPath Tokenization Infrastructure
 
 struct TokenBuffer {
+   std::vector<size_t> line_breaks;
+   XPathSourceLocation origin { 1, 1 };
+
+   XPathSourceLocation location(size_t Position) const {
+      auto line = std::lower_bound(line_breaks.begin(), line_breaks.end(), Position);
+      if (line IS line_breaks.begin()) return { origin.line, origin.column + uint32_t(Position) };
+      return { origin.line + uint32_t(line - line_breaks.begin()), uint32_t(Position - line[-1]) };
+   }
+
    std::string_view write_copy(std::string_view Text) {
       if (Text.empty()) return std::string_view();
       ensure_capacity(Text.size());
@@ -532,6 +562,7 @@ struct TokenBuffer {
    }
 
    void reset() {
+      origin = { 1, 1 };
       chunks.clear();
       next_chunk_capacity = initial_reserve_bytes;
    }
@@ -658,6 +689,8 @@ struct XQueryModuleCache;
 struct CompiledXQuery {
    XQL language = XQL::AUTO;
    std::unique_ptr<XPathNode> result_expression;
+   // Non-owning references into the statement, helper and prolog, checked after host registration and imports.
+   std::vector<const XPathNode *> try_calls;
    std::vector<std::pair<std::string, XQueryNodeType>> free_variables;
    std::vector<std::pair<std::string, XQueryNodeType>> result_free_variables;
    std::unique_ptr<XPathNode> expression;
@@ -678,6 +711,7 @@ struct CompiledXQuery {
 
       language = Source.language;
       result_expression = std::move(Source.result_expression);
+      try_calls = std::move(Source.try_calls);
       free_variables = std::move(Source.free_variables);
       result_free_variables = std::move(Source.result_free_variables);
       expression     = std::move(Source.expression);
@@ -738,6 +772,7 @@ class XPathParser {
    XQL language = XQL::AUTO;
    int xml_edition = 0;
    bool xquery_literals = false;
+   bool parsing_try = false;
    void prepare_tokens(TokenBlock TokenList);
    void collect_variable_references(CompiledXQuery &Query, XPathNode *Expression, const XQueryProlog *Base,
       bool ResultExpression);
@@ -769,6 +804,7 @@ class XPathParser {
    std::unique_ptr<XPathNode> parse_path_expr();
    std::unique_ptr<XPathNode> parse_filter_expr();
    std::unique_ptr<XPathNode> parse_if_expr();
+   std::unique_ptr<XPathNode> parse_try_catch_expr();
    std::unique_ptr<XPathNode> parse_typeswitch_expr();
    std::unique_ptr<XPathNode> parse_quantified_expr();
    std::unique_ptr<XPathNode> parse_step_expr();
@@ -787,7 +823,7 @@ class XPathParser {
    std::unique_ptr<XPathNode> parse_array_constructor();
    std::unique_ptr<XPathNode> parse_lookup_expression(std::unique_ptr<XPathNode> Base);
    std::unique_ptr<XPathNode> parse_enclosed_expr(bool AllowEmpty = false);
-   std::unique_ptr<XPathNode> parse_embedded_expr(std::string_view Source);
+   std::unique_ptr<XPathNode> parse_embedded_expr(const XPathAttributeValuePart &Part);
 
    // Prolog parsing helpers
    bool parse_version_decl();
@@ -837,9 +873,11 @@ class XPathParser {
    }
 
    enum class TypeContext { Expression, Declaration, Typeswitch };
-   std::optional<std::string> collect_sequence_type(TypeContext Context = TypeContext::Expression);
+   std::optional<std::string> collect_sequence_type(TypeContext Context = TypeContext::Expression,
+      bool ItemOnly = false);
    std::optional<std::string> parse_declared_type();
    std::optional<std::string> type_namespace_uri(std::string_view Name);
+   std::optional<std::string> resolve_atomic_type(std::string_view Name);
 
    // Utility methods
    [[nodiscard]] inline bool check(XPathTokenType type) const {
@@ -1016,6 +1054,7 @@ struct XQueryProlog {
    std::optional<uint32_t> default_function_namespace;
    std::optional<std::string> default_element_namespace_uri;
    std::optional<std::string> default_function_namespace_uri;
+   std::string module_location;
    std::optional<std::string> module_namespace_uri;
    std::optional<std::string> module_namespace_prefix;
 
@@ -1254,6 +1293,15 @@ struct XPathContext {
 
 struct SequenceTypeInfo;
 
+struct XPathDynamicError {
+   std::string code;
+   std::optional<std::string> description;
+   XPathVal value = XPathVal(NODES{});
+   std::string module;
+   XPathSourceLocation location;
+   XPathVal additional = XPathVal(NODES{});
+};
+
 class XPathEvaluator : public XPathErrorReporter {
    public:
 
@@ -1284,6 +1332,8 @@ class XPathEvaluator : public XPathErrorReporter {
    AxisEvaluator axis_evaluator;
    ankerl::unordered_dense::map<std::pair<XTag *, const XMLAttrib *>, size_t> generated_ids;
    bool expression_unsupported = false;
+   std::unique_ptr<XPathDynamicError> *error_target = nullptr;
+   const XPathNode *calling_function = nullptr;
    bool trace_xpath_enabled = false;
 
    XEF eval_flags = XEF::NIL;
@@ -1412,6 +1462,7 @@ class XPathEvaluator : public XPathErrorReporter {
    XPathVal handle_cast_expression(const XPathNode *Node, uint32_t CurrentPrefix);
    XPathVal handle_treat_as_expression(const XPathNode *Node, uint32_t CurrentPrefix);
    XPathVal handle_instance_of_expression(const XPathNode *Node, uint32_t CurrentPrefix);
+   XPathVal handle_try_catch(const XPathNode *Node, uint32_t CurrentPrefix);
    XPathVal handle_typeswitch_expression(const XPathNode *Node, uint32_t CurrentPrefix);
    XPathVal handle_union_node(const XPathNode *Node, uint32_t CurrentPrefix);
    XPathVal handle_conditional(const XPathNode *Node, uint32_t CurrentPrefix);
@@ -1465,11 +1516,12 @@ class XPathEvaluator : public XPathErrorReporter {
    bool charge_sandbox_constructed_node();
    bool prepare_imports();
 
+   void capture_error(std::string_view Message, const XPathNode *Node);
    void record_error(std::string_view Message, bool Force = false) override;
    void record_error(std::string_view Message, const XPathNode *Node, bool Force = false) override;
    bool evaluate_arguments(const XPathNode *FuncNode, uint32_t CurrentPrefix, std::vector<XPathVal> &Args);
    std::optional<XPathVal> resolve_user_defined_function(std::string_view FunctionName,
-      uint32_t CurrentPrefix, const XPathNode *FuncNode);
+      uint32_t CurrentPrefix, const XPathNode *FuncNode, bool CheckOnly);
    XPathVal evaluate_user_defined_function(const XQueryFunction &Function,
       const std::vector<XPathVal> &Args, uint32_t CurrentPrefix, const XPathNode *FuncNode);
    ERR resolve_variable_value(std::string_view QName, uint32_t CurrentPrefix,
@@ -1487,7 +1539,7 @@ class XPathEvaluator : public XPathErrorReporter {
    PredicateResult evaluate_predicate(const XPathNode *PredicateNode, uint32_t CurrentPrefix);
 
    XPathVal evaluate_expression(const XPathNode *ExprNode, uint32_t CurrentPrefix);
-   XPathVal evaluate_function_call(const XPathNode *FuncNode, uint32_t CurrentPrefix);
+   XPathVal evaluate_function_call(const XPathNode *FuncNode, uint32_t CurrentPrefix, bool CheckOnly = false);
    XPathVal evaluate_type_constructor(const std::shared_ptr<xml::schema::SchemaTypeDescriptor> &TargetDescriptor,
       const XPathNode *CallSite, uint32_t CurrentPrefix);
 

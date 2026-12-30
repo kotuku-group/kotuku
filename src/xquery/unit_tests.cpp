@@ -1398,6 +1398,75 @@ static void test_typed_bindings()
 
 //********************************************************************************************************************
 
+static void test_try_catch()
+{
+   extXQuery query;
+   query.Language = XQL::XQ30;
+   auto source = "try { $err:code } catch * { $err:code }, $err:code";
+   bool ok = compile_query_for_test(query, source);
+   auto &free = query.ParseResult.free_variables;
+   test_assert(ok and (free.size() IS 2) and (free.front().first IS "err:code") and
+      (free.back().first IS "err:code"), "Catch variable scope", source);
+
+   XPathVal result;
+   source = "try { 1 } catch * { count() }";
+   test_assert(not evaluate_query_text(query, source, result) and query.ParseResult.error_msg.starts_with("XPST0017"),
+      "Check skipped handler signatures", source);
+
+   source = "try { 1 div 0 } catch * { error() } catch * { 2 }";
+   test_assert(not evaluate_query_text(query, source, result) and
+      (query.ParseResult.error_msg.find("FOER0000") != std::string::npos), "Handler failure escapes", source);
+
+   source = "try { (1, 2, 1 div 0) } catch err:FOAR0001 { 7 }";
+   ok = evaluate_query_text(query, source, result);
+   test_assert(ok and query.ParseResult.error_msg.empty() and (for_sequence_length(result) IS 1) and
+      (result.to_number() IS 7), "Discard partial results and caught diagnostics", source);
+
+   source = "try { try { error() } catch err:FOAR0001 { 1 } } catch * { $err:code }";
+   ok = evaluate_query_text(query, source, result);
+   test_assert(ok and (result.get_schema_type() IS xml::schema::SchemaType::XSQName) and
+      (parse_qname(result.to_string(), true).local IS "FOER0000"), "Unmatched error propagation", source);
+
+   source = "declare variable $x := try { 1 div 0 } catch err:OTHER { 0 }; try { $x } catch * { 1 }";
+   test_assert(not evaluate_query_text(query, source, result) and query.ParseResult.error_msg.starts_with("FOAR0001"),
+      "A lazy global retains its own handlers", source);
+
+   for (auto invalid : { "try { 1 }", "try {} catch * { 1 }", "try { 1 } catch * | { 2 }",
+         "try { 1 } catch * ($x) { 2 }", "try { 1 } catch * {}" }) {
+      test_assert(not compile_query_for_test(query, invalid) and query.ErrorMsg.starts_with("XPST0003"),
+         "Malformed try/catch", invalid);
+   }
+
+   source = "try { 1 } catch * { 'x' cast as xs:missing }";
+   test_assert(not compile_query_for_test(query, source) and query.ErrorMsg.starts_with("XPST0051"),
+      "Check skipped cast targets", source);
+
+   source = "try { 1 } catch * { 1 instance of (xs:missing) }";
+   test_assert(not compile_query_for_test(query, source) and query.ErrorMsg.starts_with("XPST0051"),
+      "Check parenthesised types in skipped handlers", source);
+
+   source = "try { 1 } catch * { 1 instance of function(xs:missing) as xs:integer }";
+   test_assert(not compile_query_for_test(query, source) and query.ErrorMsg.starts_with("XPST0051"),
+      "Check nested function parameter types in skipped handlers", source);
+
+   source = "try { error() } catch * { 1 instance of ((xs:integer))? }";
+   test_assert(evaluate_query_text(query, source, result) and result.to_boolean(),
+      "Resolve parenthesised item types before applying cardinality", source);
+
+   source = "try { 1 } catch missing:* { 2 }";
+   test_assert(not compile_query_for_test(query, source) and query.ErrorMsg.starts_with("XPST0081"),
+      "Unbound catch prefix", source);
+
+   source = "try { 1 } catch * { 2 }";
+   for (auto language : { XQL::XP20, XQL::XP30, XQL::XQ10 }) {
+      query.Language = language;
+      test_assert(not compile_query_for_test(query, source) and query.ErrorMsg.starts_with("XPST0003"),
+         "Try/catch requires XQuery 3.0", source);
+   }
+}
+
+//********************************************************************************************************************
+
 static void test_range_length()
 {
    constexpr auto minimum = std::numeric_limits<int64_t>::min();
@@ -1439,6 +1508,7 @@ static void run_unit_tests(std::string_view Options, int &Passed, int &Total)
       test_atomic_numbers();
       test_flwor_clauses();
       test_typed_bindings();
+      test_try_catch();
       test_range_length();
       test_registered_documents();
       test_prolog_in_xpath();

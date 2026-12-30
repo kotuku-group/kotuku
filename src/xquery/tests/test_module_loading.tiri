@@ -34,6 +34,19 @@ end
 
 -----------------------------------------------------------------------------------------------------------------------
 
+@Test function ImportedCatchSignatures()
+   local query <close> = obj.new('xquery', { language=XQL_XQ30, path=glScriptFolder, statement=[[
+      import module namespace m = "urn:catch" at "modules/catch_invalid_call.xq";
+      m:answer()
+   ]] })
+   for i in {0 to 2} do
+      assert(query.acActivate() is ERR_Syntax and query.errorMsg.find('XPST0017') != nil and
+         query.errorMsg.find('count') != nil, f'Expected an invalid count signature, got {query.errorMsg}')
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
 @Test function DuplicateModuleImports()
    local xq <close> = obj.new('xquery', { statement='1' })
    local imports = [[

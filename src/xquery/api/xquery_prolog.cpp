@@ -292,6 +292,7 @@ CompiledXQuery * XQueryModuleCache::load_library(const std::string &URI, const s
    // The static_base_uri will initially be set to the XML object's path, change it to the actual folder that the
    // file was loaded from.
 
+   module_prolog->module_location = Location;
    if (not module_prolog->static_base_uri_declared) {
       module_prolog->static_base_uri = xml::uri::extract_directory_path(Location);
       log.msg("static-base-uri updated to %s", module_prolog->static_base_uri.c_str());

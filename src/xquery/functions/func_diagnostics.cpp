@@ -114,6 +114,17 @@ XPathVal XPathFunctionLibrary::function_error(const std::vector<XPathVal> &Args,
       ? std::format("XPath error {}: {}", error_code, description)
       : std::format("XPath error {}: {} [{}]", error_code, description, detail);
 
+   // Retain the actual items for a handler. The formatted diagnostic is only for external callers.
+   if (Context.eval and Context.eval->error_target) {
+      auto error = std::make_unique<XPathDynamicError>();
+      error->code = error_code IS "err:FOER0000" ?
+         canonicalise_qname_value(glErrorNamespace, "err", "FOER0000") : error_code;
+      if (Args.size() > 1) error->description = description;
+      if (Args.size() > 2) error->value = Args[2];
+      if (Context.prolog) error->module = Context.prolog->module_location;
+      if (auto call = Context.eval->calling_function) error->location = call->location;
+      *Context.eval->error_target = std::move(error);
+   }
    record_function_error(Context, formatted);
 
    if (Context.xml) {

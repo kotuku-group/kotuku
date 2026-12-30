@@ -44,6 +44,7 @@ end
       assert(query.resultString is 'false', f'{name} must report false in sandbox mode')
    end
 
+   assertBlocked('try { doc("temp:blocked.xml") } catch * { 1 }', 'External resource access')
    assertBlocked('import module namespace ext = "urn:external" at "temp:external.xq"; 1', 'Module imports')
 end
 
