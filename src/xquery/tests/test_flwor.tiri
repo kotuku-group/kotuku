@@ -1,6 +1,6 @@
 -- FLWOR and LET tests
 
-   include 'xml'
+   include 'xml', 'xquery'
 
 ----------------------------------------------------------------------------------------------------------------------
 -- Basic LET expressions should evaluate arithmetic results
@@ -344,10 +344,22 @@ end
 @Test function InvalidOrdering()
    local xml = obj.new('xml', { statement = '<root><value/></root>' })
 
-   local err = xml.mtSearch('for $node in /root/value order by $node where $node return $node')
+   local statement = 'for $node in /root/value order by $node where $node return $node'
+   local err = xml.mtSearch(statement)
    assert(err is ERR_Syntax, 'ORDER BY followed by WHERE should be rejected as syntax error, got ' .. mSys.GetErrorMsg(err))
    local message = tostring(xml.errorMsg)
    assert(message.find('where clause must precede order by', 0, true), 'Error message should describe WHERE/ORDER BY ordering requirement, got ' .. message)
+
+   local query <close> = obj.new('xquery', { language=XQL_XQ30, statement=statement })
+   local matches = 0
+   check query.mtSearch(xml, function() matches++ end)
+   assert(matches is 1, 'Explicit XQuery 3.0 should allow filtering after ordering')
+
+   for _, mode in array<int> { XQL_XQ10, XQL_XP20, XQL_XP30 } do
+      query.language = mode
+      assert(query.mtEvaluate(xml) is ERR_Syntax and query.errorMsg.find('XPST0003') != nil,
+         f'Unexpected ordering accepted in mode {mode}')
+   end
 end
 
 -----------------------------------------------------------------------------------------------------------------------
@@ -407,4 +419,182 @@ end
    ]] })
    check query.acActivate()
    assert(query.resultString is 'NaN=true|10=true|2=true', query.resultString)
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function ClauseOrderAndFocus()
+   local query <close> = obj.new('xquery', { language=XQL_XQ30, statement=[[
+      string-join((10, 20) ! (
+         for $x in 1 to 5 count $before where $x gt 1 where $x lt 4
+         order by $x descending count $after
+         let $x := $x + . return concat(position(), ":", $x, ":", $before, ":", $after)
+      ), "|")
+   ]] })
+   check query.acActivate()
+   assert(query.resultString is '1:13:3:1|1:12:2:2|2:23:3:1|2:22:2:2', query.resultString)
+end
+
+@Test function RepeatedGroupingAndOrdering()
+   local query <close> = obj.new('xquery', { language=XQL_XQ30, statement=[[
+      string-join((for $x in 1 to 4 order by $x descending
+         stable order by (if ($x mod 2 eq 0) then () else 1) empty greatest
+         count $i group by $odd as xs:integer := $x mod 2
+         for $y in $x group by $odd count $n
+         return concat($n, ":", string-join($y ! string(), ","))), "|")
+   ]] })
+   check query.acActivate()
+   assert(query.resultString is '1:3,1|2:4,2', query.resultString)
+end
+
+@Test function StableEmptyAndNaNKeys()
+   local query <close> = obj.new('xquery', { language=XQL_XQ30, statement=[[
+      for $x at $i in (1, 0, 3, 0, 1, 2)
+      stable order by (if ($x eq 0) then () else if ($x eq 1) then xs:double("NaN") else $x) empty least
+      count $n where $n le 5 return $i
+   ]] })
+   query.resultExpression = 'deep-equal($result, (2, 4, 1, 5, 6))'
+   check query.acActivate()
+   assert(query.resultString is 'true', 'Empty keys precede NaN keys, with each set of ties in input order')
+end
+
+@Test function GroupKeyScope()
+   local query <close> = obj.new('xquery', { language=XQL_XQ30, statement=[[
+      declare namespace a = "urn:group";
+      declare namespace b = "urn:group";
+      declare base-uri "http://www.w3.org/2005/xpath-functions/";
+      let $a:k := 10 return
+         (for $x in 1 to 4
+          group by $b:k := $x + $a:k, $a:k := $b:k mod 2 collation "collation/codepoint",
+                   $v := $b:k + 1
+          order by $v return count($x) + $v, $a:k)
+   ]] })
+   query.resultExpression = 'deep-equal($result, (3, 4, 10))'
+   check query.acActivate()
+   assert(query.resultString is 'true', 'Later keys should see earlier bindings and restore outer variables')
+end
+
+@Test function GroupKeyEquivalence()
+   local query <close> = obj.new('xquery', { language=XQL_XQ30, statement=[[
+      for $x at $i in (1, 1.0, xs:float(1), 1e0, "1", xs:untypedAtomic("1"), true(),
+                       xs:double("NaN"), xs:float("NaN"), "", 2, 3)
+      group by $k := if ($i gt 10) then () else $x
+      order by min($i)
+      return count($x)
+   ]] })
+   query.resultExpression = 'deep-equal($result, (4, 2, 1, 2, 1, 2))'
+   check query.acActivate()
+   assert(query.resultString is 'true', 'Grouping should distinguish empty keys, strings, booleans and numbers')
+end
+
+@Test function GroupMemberIdentity()
+   local query <close> = obj.new('xquery', { language=XQL_XQ30, statement=[[
+      let $node := <item key="a"/> return
+         for $x in (2, 1) let $pair := ($node, $x)
+         group by $key as xs:untypedAtomic := $node/@key
+         return $key eq "a" and count($pair) eq 4 and $pair[1] is $pair[3]
+            and $pair[2] instance of xs:integer and $pair[2] eq 2 and $pair[4] eq 1
+   ]] })
+   check query.acActivate()
+   assert(query.resultString is 'true', 'Grouping must retain identity, duplicates, item types and input order')
+end
+
+@Test function KeyErrorsAndRecovery()
+   local query <close> = obj.new('xquery', { language=XQL_XQ30, statement='()' })
+   for statement, code in {
+      ['for $x in 1 where true()'] = 'XPST0003',
+      ['for $x in 1 group by $x as xs:integer return $x'] = 'XPST0003',
+      ['for $x in () group by $x collation "urn:unknown" return $x'] = 'XQST0076',
+      ['for $x in () order by $x collation "bad%ZZ" return $x'] = 'XQST0046',
+      ['for $x in 1 group by $g as xs:integer := "1" return $g'] = 'XPTY0004',
+      ['for $x in 1 group by $g as xs:string := <a/> return $g'] = 'XPTY0004',
+      ['for $x in 1 group by $g := (1, 2) return $g'] = 'XPTY0004',
+      ['for $x in (1, "2") order by $x return $x'] = 'XPTY0004',
+      ['for $x in 1 where false() let $y := $y return $y'] = 'XPST0008'
+   } do
+      query.statement = statement
+      local err = query.acActivate()
+      assert(err != ERR_Okay and query.errorMsg.find(code), f'{statement} expected {code}, got {query.errorMsg}')
+      query.statement = 'for $x in 2 count $i return $x + $i'
+      check query.acActivate()
+      assert(query.resultString is '3', query.resultString)
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Test function ArrayKeys()
+   local query <close> = obj.new('xquery', { statement=[=[
+      string-join((for $x in (2, 1, 3) order by [[], [$x]] return string($x)), ",")
+   ]=] })
+   check query.acActivate()
+   assert(query.resultString is '1,2,3', 'Sort keys must expand nested array members')
+
+   query.statement = 'for $x in (2, 1) group by $k := [] return empty($k) and count($x) eq 2'
+   check query.acActivate()
+   assert(query.resultString is 'true', 'An empty array should give an empty grouping key')
+
+   query.statement = 'for $x in (2, 1) group by $k := ([], [1]) return $k eq 1 and count($x) eq 2'
+   check query.acActivate()
+   assert(query.resultString is 'true', 'Check cardinality after expanding the entire key')
+
+   for statement, code in {
+      ['for $x in 1 order by [1, 2] return $x'] = 'XPTY0004',
+      ['for $x in 1 group by $k := [[map{}]] return $x'] = 'FOTY0013'
+   } do
+      query.statement = statement
+      assert(query.acActivate() != ERR_Okay and query.errorMsg.find(code), f'{statement} expected {code}')
+   end
+end
+
+@Test function StringNodeKeys()
+   local query <close> = obj.new('xquery', { language=XQL_XQ30, statement=[[
+      for $n in (comment {"key"}, processing-instruction p {"key"})
+      group by $k as xs:string := $n
+      return $k eq "key" and not($k instance of xs:untypedAtomic) and count($n) eq 2
+   ]] })
+   check query.acActivate()
+   assert(query.resultString is 'true', 'Comment and processing instruction keys must atomise to strings')
+end
+
+@Test function GroupHashEquivalence()
+   local query <close> = obj.new('xquery', { language=XQL_XQ30, statement=[[
+      for $x in (QName("urn:test", "a:k"), QName("urn:test", "b:k"),
+                 xs:dateTime("2025-01-01T00:00:00.125Z"), xs:dateTime("2024-12-31T19:00:00.1250-05:00"),
+                 xs:duration("P1D"), xs:dayTimeDuration("PT24H"),
+                 16777217, xs:float(16777216), xs:float(33554432), 33554433)
+      group by $k := $x
+      return count($x)
+   ]] })
+   query.resultExpression = 'deep-equal($result, (2, 2, 2, 2, 2))'
+   check query.acActivate()
+   assert(query.resultString is 'true', 'Equivalent atomic keys should share a group')
+end
+
+@Test function GroupHashBudget()
+   local query <close> = obj.new('xquery', { language=XQL_XQ30, statement='()' })
+   for _, key in array<str> {
+      '1700000000000 + $i',
+      'if ($i eq 1) then xs:float(1) else 1700000000000 + $i',
+      '9007199254740992 + $i',
+      'QName("urn:test", concat("k", $i))',
+      'xs:date("2000-01-01") + xs:dayTimeDuration("P1D") * $i',
+      'xs:dayTimeDuration("PT1S") * $i'
+   } do
+      query.statement = f'count(for $i in 1 to 500 group by $k := {key} return $k)'
+      check query.mtEvaluate(nil, 0, XEF_SANDBOX)
+      assert(query.resultString is '500', f'Expected 500 distinct groups for {key}, got {query.resultString}')
+   end
+end
+
+@Test function MultipleSortColumns()
+   local query <close> = obj.new('xquery', { language=XQL_XQ30, statement=[[
+      for $x at $i in (3, 4, 2, 1, 4)
+      stable order by (if ($i eq 1) then () else $x mod 2) empty greatest,
+         $x descending, $i descending
+      return $i
+   ]] })
+   query.resultExpression = 'deep-equal($result, (5, 2, 3, 4, 1))'
+   check query.acActivate()
+   assert(query.resultString is 'true', 'Each sort column must retain its own empty mode and direction')
 end

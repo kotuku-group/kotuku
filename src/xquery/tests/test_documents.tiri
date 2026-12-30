@@ -91,6 +91,16 @@ end
    assert(value is 'inline', 'doc() should parse inline XML via string: URIs, got ' .. tostring(value))
 end
 
+@Test function XQueryFileDocumentRoot()
+   local query <close> = obj.new('xquery', { language=XQL_XQ30, statement=[[
+      let $d := doc($file)
+      return $d instance of document-node() and count($d/*/item) eq 2 and $d/secondary/.. is $d
+   ]] })
+   check query.acSetKey('file', glBaseFolder .. 'secondary.xml')
+   check query.acActivate()
+   assert(query.resultString is 'true', 'File-backed XQuery inputs must expose the document node')
+end
+
 @Test function MappedDocumentRoot()
    local query <close> = obj.new('xquery', { statement=[[
       let $d := doc("urn:secondary")

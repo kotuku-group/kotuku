@@ -2,6 +2,7 @@
 #include "../eval/eval_detail.h"
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <optional>
 #include <span>
 #include <kotuku/strings.hpp>
@@ -174,8 +175,8 @@ static const XQueryVariable * find_variable_declaration(const XQueryProlog &Prol
 // lookup, even when the reference used another prefix for the same namespace. SetKey and ResolveVariable can
 // supply names after compilation, so record unresolved references for checking before evaluation.
 
-static void collect_variable_references(CompiledXQuery &Query, XPathNode &Expression, const XQueryProlog *Base,
-   bool ResultExpression)
+void XPathParser::collect_variable_references(CompiledXQuery &Query, XPathNode &Expression,
+   const XQueryProlog *Base, bool ResultExpression)
 {
    using Node = XQueryNodeType;
    std::vector<VariableName> scope;
@@ -239,22 +240,39 @@ static void collect_variable_references(CompiledXQuery &Query, XPathNode &Expres
       for (const auto &member : Current->array_constructor_members) Self(Self, member.get(), Shared);
       for (const auto &lookup : Current->lookup_specifiers) Self(Self, lookup.expression.get(), Shared);
 
+      // Rebinding a tuple variable through a namespace alias must replace the same runtime slot.
+      auto bind_tuple = [&](std::string &Name, bool RequireExisting = false) {
+         auto reference = variable_name(*declarations, Name, namespaces);
+         for (size_t i = scope.size(); i > outer; --i) {
+            auto &binding = scope[i - 1];
+            if (not binding.matches(reference)) continue;
+            if (not Shared and (Name != binding.spelling)) Name.assign(binding.spelling);
+            return;
+         }
+         if (RequireExisting) {
+            report_error("XQST0094: Grouping variable $" + Name + " is absent from the input tuple");
+         }
+         else bind(Name);
+      };
+
       // A binding only becomes visible after its own source, and ends with the enclosing expression.
       for (const auto &child : Current->children) {
          if (not child) continue;
+         if (child->type IS Node::GROUP_CLAUSE) {
+            for (const auto &key : child->children) {
+               Self(Self, key.get(), Shared);
+               bind_tuple(key->value, not key->get_child(0));
+            }
+            continue;
+         }
          Self(Self, child.get(), Shared);
          switch (child->type) {
             case Node::FOR_BINDING:
             case Node::LET_BINDING:
             case Node::QUANTIFIED_BINDING:
             case Node::COUNT_CLAUSE:
-               bind(child->value);
-               if (not child->positional_variable.empty()) bind(child->positional_variable);
-               break;
-            case Node::GROUP_CLAUSE:
-               for (const auto &key : child->children) {
-                  if (auto info = key->get_group_key_info()) bind(info->variable_name);
-               }
+               bind_tuple(child->value);
+               if (not child->positional_variable.empty()) bind_tuple(child->positional_variable);
                break;
             default: break;
          }
@@ -417,6 +435,7 @@ CompiledXQuery XPathParser::parse(TokenBlock TokenList, const std::shared_ptr<XQ
    }
 
    collect_variable_references(result, *expression, BaseProlog.get(), ResultExpression);
+   if (has_errors()) return result;
    if (expression->type IS XQueryNodeType::LOCATION_PATH) {
       result.expression = std::move(expression);
       return result;
@@ -2125,7 +2144,7 @@ std::unique_ptr<XPathNode> XPathParser::parse_flwor_binding(bool IsFor)
 
    auto start = current_token;
    auto expression = parse_expr_single();
-   if (not IsFor) {
+   if (not IsFor and (language IS XQL::AUTO)) {
       // A lone clause keyword can otherwise be mistaken for an element name.
       if (expression and (current_token IS start + 1) and (start < tokens.size())) {
          auto keyword = keyword_from_token_type(tokens[start].type);
@@ -2140,155 +2159,69 @@ std::unique_ptr<XPathNode> XPathParser::parse_flwor_binding(bool IsFor)
 }
 
 //********************************************************************************************************************
-// Parses FLWOR (For, Let, Where, Order by, Return) expressions with ordered optional clauses.
+// XQuery 3.0 permits any intermediate clause after the initial binding. Automatic XML searches retain
+// the original clause order, and XPath only allows a single comma-separated binding clause.
 
 std::unique_ptr<XPathNode> XPathParser::parse_flwor_expr()
 {
-   std::vector<std::unique_ptr<XPathNode>> binding_nodes;
-   std::vector<std::unique_ptr<XPathNode>> clause_nodes;
-   bool saw_for = false;
-   bool saw_let = false;
+   using Node = XQueryNodeType;
+   auto flwor = std::make_unique<XPathNode>(Node::FLWOR_EXPRESSION);
+   enum class Clause { Binding, Where, Group, Order, Count };
+   auto previous = Clause::Binding;
+   bool simple = true;
 
    while (true) {
       bool is_for = match(XPathTokenType::FOR);
-      if (is_for) saw_for = true;
-      else if (match_keyword("let")) saw_let = true;
-      else break;
+      if (is_for or match_keyword("let")) {
+         if ((is_xpath(language) and flwor->child_count()) or (not is_for and (language IS XQL::XP20)) or
+             ((language != XQL::XQ30) and (previous != Clause::Binding))) {
+            report_error("XPST0003: Unexpected binding clause");
+            return nullptr;
+         }
+         do {
+            auto binding = parse_flwor_binding(is_for);
+            if (not binding) return nullptr;
+            if (binding->binding_type or (flwor->child_count() and (flwor->get_child(0)->type != binding->type))) {
+               simple = false;
+            }
+            flwor->add_child(std::move(binding));
+         } while (match(XPathTokenType::COMMA));
+         continue;
+      }
 
-      if (is_xpath(language) and not binding_nodes.empty()) {
-         report_error("XPST0003: Separate XPath bindings with a comma");
+      if (not flwor->child_count()) {
+         report_error("XPST0003: Expected 'for' or 'let' expression");
          return nullptr;
       }
-      do {
-         auto binding = parse_flwor_binding(is_for);
-         if (not binding) return nullptr;
-         binding_nodes.push_back(std::move(binding));
-      } while (match(XPathTokenType::COMMA));
-   }
+      if (is_xpath(language) or check_keyword("return")) break;
 
-   if (binding_nodes.empty()) {
-      report_error("XPST0003: Expected 'for' or 'let' expression");
-      return nullptr;
-   }
+      Clause next;
+      if (check_keyword("where")) next = Clause::Where;
+      else if (check_keyword("group") and (language != XQL::XQ10)) next = Clause::Group;
+      else if (check_keyword("stable") or check_keyword("order")) next = Clause::Order;
+      else if (check_keyword("count") and (language != XQL::XQ10)) next = Clause::Count;
+      else break;
 
-   if (is_xpath(language) and (not check_keyword("return") or (saw_let and (language IS XQL::XP20)))) {
-      report_error("XPST0003: Expected an XPath binding followed by return");
-      return nullptr;
-   }
-
-   bool saw_where = false;
-   bool saw_group = false;
-   bool saw_order = false;
-   bool saw_count_clause = false;
-   bool has_non_binding_clause = false;
-
-   while (true) {
-      if (check_keyword("where")) {
-         if (saw_where) {
-            report_error("XPST0003: Multiple where clauses are not permitted in FLWOR expression");
-            return nullptr;
-         }
-
-         if (saw_group) {
-            report_error("XPST0003: where clause must precede group by clause");
-            return nullptr;
-         }
-
-         if (saw_order) {
+      if ((language != XQL::XQ30) and (next <= previous)) {
+         if ((next IS Clause::Where) and (previous IS Clause::Order)) {
             report_error("XPST0003: where clause must precede order by clause");
-            return nullptr;
          }
-
-         if (saw_count_clause) {
-            report_error("XPST0003: where clause must precede count clause");
-            return nullptr;
-         }
-
-         auto where_clause = parse_where_clause();
-         if (not where_clause) return nullptr;
-         clause_nodes.push_back(std::move(where_clause));
-         saw_where = true;
-         has_non_binding_clause = true;
-         continue;
+         else report_error("XPST0003: Repeated or misplaced FLWOR clause");
+         return nullptr;
       }
 
-      if (check_keyword("group")) {
-         if (saw_group) {
-            report_error("XPST0003: Multiple group by clauses are not permitted in FLWOR expression");
-            return nullptr;
-         }
-
-         if (saw_order) {
-            report_error("XPST0003: group by clause must precede order by clause");
-            return nullptr;
-         }
-
-         if (saw_count_clause) {
-            report_error("XPST0003: group by clause must precede count clause");
-            return nullptr;
-         }
-
-         auto group_clause = parse_group_clause();
-         if (not group_clause) return nullptr;
-         clause_nodes.push_back(std::move(group_clause));
-         saw_group = true;
-         has_non_binding_clause = true;
-         continue;
+      std::unique_ptr<XPathNode> clause;
+      switch (next) {
+         case Clause::Where: clause = parse_where_clause(); break;
+         case Clause::Group: clause = parse_group_clause(); break;
+         case Clause::Order: clause = parse_order_clause(check_keyword("stable")); break;
+         case Clause::Count: clause = parse_count_clause(); break;
+         default: break;
       }
-
-      if (check_keyword("stable")) {
-         if (saw_order) {
-            report_error("XPST0003: Multiple order by clauses are not permitted in FLWOR expression");
-            return nullptr;
-         }
-
-         if (saw_count_clause) {
-            report_error("XPST0003: order by clause must precede count clause");
-            return nullptr;
-         }
-
-         auto order_clause = parse_order_clause(true);
-         if (not order_clause) return nullptr;
-         clause_nodes.push_back(std::move(order_clause));
-         saw_order = true;
-         has_non_binding_clause = true;
-         continue;
-      }
-
-      if (check_keyword("order")) {
-         if (saw_order) {
-            report_error("XPST0003: Multiple order by clauses are not permitted in FLWOR expression");
-            return nullptr;
-         }
-
-         if (saw_count_clause) {
-            report_error("XPST0003: order by clause must precede count clause");
-            return nullptr;
-         }
-
-         auto order_clause = parse_order_clause(false);
-         if (not order_clause) return nullptr;
-         clause_nodes.push_back(std::move(order_clause));
-         saw_order = true;
-         has_non_binding_clause = true;
-         continue;
-      }
-
-      if (check_keyword("count")) {
-         if (saw_count_clause) {
-            report_error("XPST0003: Multiple count clauses are not permitted in FLWOR expression");
-            return nullptr;
-         }
-
-         auto count_clause = parse_count_clause();
-         if (not count_clause) return nullptr;
-         clause_nodes.push_back(std::move(count_clause));
-         saw_count_clause = true;
-         has_non_binding_clause = true;
-         continue;
-      }
-
-      break;
+      if (not clause) return nullptr;
+      flwor->add_child(std::move(clause));
+      previous = next;
+      simple = false;
    }
 
    if (not match_keyword("return")) {
@@ -2302,52 +2235,11 @@ std::unique_ptr<XPathNode> XPathParser::parse_flwor_expr()
       return nullptr;
    }
 
-   // Typed bindings use the tuple evaluator, which checks the item or sequence at each binding.
-   bool typed = std::ranges::any_of(binding_nodes, [](const auto &Binding) { return bool(Binding->binding_type); });
-   if (not typed and not has_non_binding_clause and saw_for and not saw_let) {
-      auto for_node = std::make_unique<XPathNode>(XQueryNodeType::FOR_EXPRESSION);
-      for (auto &binding : binding_nodes) {
-         if ((not binding) or !(binding->type IS XQueryNodeType::FOR_BINDING)) {
-            report_error("XPST0003: Invalid for binding in FLWOR expression");
-            return nullptr;
-         }
-         for_node->add_child(std::move(binding));
-      }
-      for_node->add_child(std::move(return_expr));
-      return for_node;
+   if (simple) {
+      flwor->type = flwor->get_child(0)->type IS Node::FOR_BINDING ? Node::FOR_EXPRESSION : Node::LET_EXPRESSION;
    }
-
-   if (not typed and not has_non_binding_clause and saw_let and not saw_for) {
-      auto let_node = std::make_unique<XPathNode>(XQueryNodeType::LET_EXPRESSION);
-      for (auto &binding : binding_nodes) {
-         if ((not binding) or !(binding->type IS XQueryNodeType::LET_BINDING)) {
-            report_error("XPST0003: Invalid let binding in FLWOR expression");
-            return nullptr;
-         }
-         let_node->add_child(std::move(binding));
-      }
-      let_node->add_child(std::move(return_expr));
-      return let_node;
-   }
-
-   auto flwor_node = std::make_unique<XPathNode>(XQueryNodeType::FLWOR_EXPRESSION);
-   for (auto &binding : binding_nodes) {
-      if (not binding) {
-         report_error("XPST0003: Invalid clause in FLWOR expression");
-         return nullptr;
-      }
-      flwor_node->add_child(std::move(binding));
-   }
-
-   for (auto &clause : clause_nodes) {
-      if (not clause) {
-         report_error("XPST0003: Invalid clause in FLWOR expression");
-         return nullptr;
-      }
-      flwor_node->add_child(std::move(clause));
-   }
-   flwor_node->add_child(std::move(return_expr));
-   return flwor_node;
+   flwor->add_child(std::move(return_expr));
+   return flwor;
 }
 
 //********************************************************************************************************************
@@ -2372,53 +2264,117 @@ std::unique_ptr<XPathNode> XPathParser::parse_where_clause()
 }
 
 //********************************************************************************************************************
-// Parses a group by clause with comma-separated variable bindings and key expressions for grouping.
+// Check the URI reference before resolution can normalise malformed characters away.
+
+static bool valid_collation_uri(std::string_view URI)
+{
+   constexpr std::string_view forbidden = "<>\"{}|\\^`";
+   for (size_t i = 0; i < URI.size(); ++i) {
+      auto ch = (unsigned char)URI[i];
+      if ((ch <= 0x20) or (ch IS 0x7f) or (forbidden.find(char(ch)) != forbidden.npos)) return false;
+      if ((ch IS '%') and ((i + 2 >= URI.size()) or not std::isxdigit((unsigned char)URI[i + 1]) or
+          not std::isxdigit((unsigned char)URI[i + 2]))) return false;
+   }
+   auto end = URI.find_first_of(":/?#");
+   if ((end != URI.npos) and (URI[end] IS ':')) {
+      if (not end or not std::isalpha((unsigned char)URI.front())) return false;
+      for (auto ch : URI.substr(1, end - 1)) {
+         if (not std::isalnum((unsigned char)ch) and (ch != '+') and (ch != '-') and (ch != '.')) return false;
+      }
+      URI.remove_prefix(end + 1);
+   }
+   if (URI.starts_with("//")) {
+      URI.remove_prefix(2);
+      auto authority = URI.substr(0, URI.find_first_of("/?#"));
+      URI.remove_prefix(authority.size());
+      auto host = authority.substr(authority.rfind('@') + 1);
+      if (host.starts_with('[')) {
+         auto close = host.find(']');
+         if ((close IS host.npos) or (close < 2)) return false;
+         host.remove_prefix(close + 1);
+         if (not host.empty() and not host.starts_with(':')) return false;
+      }
+      if (host.find_first_of("[]") != host.npos) return false;
+      auto port = host.find(':');
+      if ((port != host.npos) and (host.find_first_not_of("0123456789", port + 1) != host.npos)) return false;
+   }
+   return (URI.find_first_of("[]") IS URI.npos) and (URI.find('#') IS URI.rfind('#'));
+}
+
+//********************************************************************************************************************
+// Codepoint is the only supported collation. Resolve and check it statically, even for an empty tuple stream.
+
+bool XPathParser::parse_key_collation()
+{
+   auto prolog = active_prolog.get();
+   bool explicit_uri = match_keyword("collation");
+   std::string uri;
+   if (explicit_uri) {
+      auto literal = parse_uri_literal();
+      if (not literal) return false;
+      uri = std::move(*literal);
+   }
+   else {
+      while (prolog and not prolog->default_collation_declared) prolog = prolog->parent_prolog.get();
+      if (not prolog) return true;
+      uri = prolog->default_collation;
+   }
+
+   if (not valid_collation_uri(uri)) {
+      report_error("XQST0046: Invalid collation URI '" + uri + "'");
+      return false;
+   }
+
+   if (not xml::uri::is_absolute_uri(uri)) {
+      while (prolog and prolog->static_base_uri.empty()) prolog = prolog->parent_prolog.get();
+      if (prolog) {
+         const auto &base = prolog->static_base_uri;
+         if (uri.starts_with("//")) uri = base.substr(0, base.find(':') + 1) + uri;
+         else uri = xml::uri::resolve_relative_uri(uri, base);
+      }
+   }
+   if (not uri.empty() and xpath_collation_supported(uri)) return true;
+   report_error(std::string(explicit_uri ? "XQST0076" : "XQST0038") + ": Unknown collation '" + uri + "'");
+   return false;
+}
+
+//********************************************************************************************************************
+// A bare key names a variable in this tuple stream. A computed key introduces a binding for subsequent keys.
 
 std::unique_ptr<XPathNode> XPathParser::parse_group_clause()
 {
-   if (not match_keyword("group")) {
-      report_error("XPST0003: Expected 'group' clause");
-      return nullptr;
-   }
-
+   advance();
    if (not match_keyword("by")) {
       report_error("XPST0003: Expected 'by' after 'group'");
       return nullptr;
    }
 
    auto clause = std::make_unique<XPathNode>(XQueryNodeType::GROUP_CLAUSE);
-
-   bool expect_key = true;
-   while (expect_key) {
-      if (not match(XPathTokenType::DOLLAR)) {
-         report_error("XPST0003: Expected '$' to begin group by key binding");
-         return nullptr;
+   do {
+      if (not consume_token(XPathTokenType::DOLLAR, "XPST0003: Expected '$' in group by clause")) return nullptr;
+      auto name = parse_qname_string();
+      if (not name) return nullptr;
+      auto key = std::make_unique<XPathNode>(XQueryNodeType::GROUP_KEY, std::move(*name));
+      if (match_keyword("as")) {
+         auto type = parse_declared_type();
+         if (not type) return nullptr;
+         key->binding_type = std::make_unique<SequenceTypeInfo>(*parse_sequence_type_literal(*type));
       }
-
-      auto variable_name_opt = parse_qname_string();
-      if (not variable_name_opt) return nullptr;
-      std::string variable_name = *variable_name_opt;
-
-      if (not match(XPathTokenType::ASSIGN)) {
+      if (match(XPathTokenType::ASSIGN)) {
+         auto expression = parse_expr_single();
+         if (not expression) {
+            report_error("XPST0003: Expected expression after ':=' in group by clause");
+            return nullptr;
+         }
+         key->add_child(std::move(expression));
+      }
+      else if (key->binding_type or (language IS XQL::AUTO)) {
          report_error("XPST0003: Expected ':=' after group by variable name");
          return nullptr;
       }
-
-      auto key_expr = parse_expr_single();
-      if (not key_expr) {
-         report_error("XPST0003: Expected expression after ':=' in group by clause");
-         return nullptr;
-      }
-
-      auto key_node = std::make_unique<XPathNode>(XQueryNodeType::GROUP_KEY);
-      XPathGroupKeyInfo info;
-      info.variable_name = std::move(variable_name);
-      key_node->set_group_key_info(std::move(info));
-      key_node->add_child(std::move(key_expr));
-      clause->add_child(std::move(key_node));
-
-      expect_key = match(XPathTokenType::COMMA);
-   }
+      if (not parse_key_collation()) return nullptr;
+      clause->add_child(std::move(key));
+   } while (match(XPathTokenType::COMMA));
 
    return clause;
 }
@@ -2505,13 +2461,7 @@ std::unique_ptr<XPathNode> XPathParser::parse_order_spec()
       }
    }
 
-   if (match_keyword("collation")) {
-      has_options = true;
-      auto collation = parse_string_literal_value();
-      if (not collation) return nullptr;
-      options.collation_uri = std::move(*collation);
-   }
-
+   if (not parse_key_collation()) return nullptr;
    if (has_options) spec_node->set_order_spec_options(std::move(options));
    return spec_node;
 }

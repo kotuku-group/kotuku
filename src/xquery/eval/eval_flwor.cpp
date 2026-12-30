@@ -1,34 +1,10 @@
-// XPath FLWOR Expression Evaluation
-//
-// FLWOR (For, Let, Where, Order by, Return) expressions provide powerful iteration and transformation
-// capabilities in XPath 2.0. This translation unit implements the complete evaluation pipeline for FLWOR
-// clauses, including variable binding, filtering, grouping, sorting, and final result construction.
-//
-// The evaluation strategy uses a tuple-based approach where each tuple represents a binding context
-// containing variable assignments and positional information. Clauses are applied sequentially, with
-// each clause potentially expanding or filtering the tuple stream. The implementation maintains precise
-// control over variable scoping, context node position tracking, and document order semantics to ensure
-// correct XPath semantics for complex expressions.
-//
-// Key responsibilities:
-//   - For bindings: iterate sequences and create tuple expansions
-//   - Let bindings: introduce immutable variable assignments
-//   - Where clauses: filter tuples based on predicate expressions
-//   - Group by clauses: partition tuples into groups with aggregate bindings
-//   - Order by clauses: sort tuples with collation and empty-value handling
-//   - Count clauses: assign position counters to tuples
-//   - Return expressions: evaluate results for each tuple and combine into final node-set
+// FLWOR clauses transform a stream of tuples without changing the enclosing focus.
 
 #include "eval_detail.h"
+#include "../functions/func_map_array_common.h"
 #include "../../xml/schema/schema_types.h"
 
 namespace {
-
-static size_t hash_xpath_group_value(const XPathVal &Value);
-
-// Combines two hash values into a single hash using a common mixing technique.
-// 0x9e3779b97f4a7c15ull is the 64-bit golden ratio constant commonly used to decorrelate values when mixing hashes.
-// Incorporating it here improves the distribution of combined group hashes.
 
 inline size_t combine_group_hash(size_t Seed, size_t Value)
 {
@@ -41,13 +17,10 @@ struct TupleSchema {
    ankerl::unordered_dense::map<std::string, size_t> variable_indices;
    std::vector<std::string> variable_names;
 
-   size_t register_variable(const std::string &name) {
-      auto it = variable_indices.find(name);
-      if (it != variable_indices.end()) return it->second;
-      size_t id = variable_names.size();
-      variable_indices.emplace(name, id);
-      variable_names.push_back(name);
-      return id;
+   size_t register_variable(const std::string &Name) {
+      auto [entry, added] = variable_indices.try_emplace(Name, variable_names.size());
+      if (added) variable_names.push_back(Name);
+      return entry->second;
    }
 
    size_t size() const { return variable_names.size(); }
@@ -55,22 +28,11 @@ struct TupleSchema {
 
 struct FlworTuple {
    std::vector<XPathVal> bindings;           // Indexed by TupleSchema
-   std::vector<uint8_t> binding_set;         // Flags for presence
    std::vector<XPathVal> order_keys;
-   std::vector<bool> order_key_empty;
-   size_t original_index = 0;
 
-   inline void set_binding(size_t var_id, XPathVal value) {
-      if (var_id >= bindings.size()) {
-         bindings.resize(var_id + 1);
-         binding_set.resize(var_id + 1, 0);
-      }
-      bindings[var_id] = std::move(value);
-      binding_set[var_id] = 1;
-   }
-
-   [[nodiscard]] inline bool has_binding(size_t var_id) const {
-      return (var_id < binding_set.size()) and (binding_set[var_id] != 0);
+   void set_binding(size_t ID, XPathVal Value) {
+      if (ID IS bindings.size()) bindings.push_back(std::move(Value));
+      else bindings[ID] = std::move(Value);
    }
 };
 
@@ -79,107 +41,13 @@ struct TupleScope {
 
    TupleScope(XPathEvaluator &Evaluator, const TupleSchema &Schema, const FlworTuple &Tuple)
    {
-      guards.reserve(Schema.size());
-      for (size_t var_id = 0; var_id < Schema.size(); ++var_id) {
-         if (Tuple.has_binding(var_id)) {
-            guards.emplace_back(Evaluator.context, Schema.variable_names[var_id], Tuple.bindings[var_id]);
-         }
+      // A new variable is registered before its source is evaluated but has no slot in the tuple yet.
+      guards.reserve(Tuple.bindings.size());
+      for (size_t id = 0; id < Tuple.bindings.size(); ++id) {
+         guards.emplace_back(Evaluator.context, Schema.variable_names[id], Tuple.bindings[id]);
       }
    }
 };
-
-struct GroupKey {
-   kt::vector<XPathVal> values;
-};
-
-struct GroupKeyHasher {
-   size_t operator()(const GroupKey &Key) const noexcept {
-      size_t seed = Key.values.size();
-      for (const auto &value : Key.values) seed = combine_group_hash(seed, hash_xpath_group_value(value));
-      return seed;
-   }
-};
-
-struct GroupKeyEqual {
-   bool operator()(const GroupKey &Left, const GroupKey &Right) const noexcept {
-      if (Left.values.size() != Right.values.size()) return false;
-      for (size_t index = 0; index < Left.values.size(); ++index) {
-         if (!compare_xpath_values(Left.values[index], Right.values[index])) return false;
-      }
-      return true;
-   }
-};
-
-//*********************************************************************************************************************
-// Retrieves the string value for a node in a group key value at the specified index.
-
-static std::string group_nodeset_string(const XPathVal &Value, size_t Index)
-{
-   if (Index < Value.node_set_string_values.size()) return Value.node_set_string_values[Index];
-
-   bool use_override = Value.node_set_string_override.has_value() and Value.node_set_string_values.empty() and (Index IS 0);
-   if (use_override) return *Value.node_set_string_override;
-
-   if (Index < Value.node_set_attributes.size()) {
-      const XMLAttrib *attribute = Value.node_set_attributes[Index];
-      if (attribute) return attribute->Value;
-   }
-
-   if (Index < Value.node_set.size()) {
-      XTag *node = Value.node_set[Index];
-      if (node) return XPathVal::node_string_value(node);
-   }
-
-   return std::string();
-}
-
-//*********************************************************************************************************************
-// Computes a stable hash for an XPath value, suitable for use in unordered_map/set.
-
-static size_t hash_xpath_group_value(const XPathVal &Value)
-{
-   size_t seed = size_t(Value.Type);
-
-   switch (Value.Type) {
-      case XPVT::Boolean:
-      case XPVT::Number: {
-         double number = Value.to_number();
-         if (std::isnan(number)) return combine_group_hash(seed, 0x7ff8000000000000ull);
-         size_t hashed = std::hash<double>{}(number);
-         return combine_group_hash(seed, hashed);
-      }
-
-      case XPVT::String:
-      case XPVT::Date:
-      case XPVT::Time:
-      case XPVT::DateTime: {
-         std::string string_value = Value.to_string();
-         size_t hashed = std::hash<std::string>{}(string_value);
-         return combine_group_hash(seed, hashed);
-      }
-
-      case XPVT::NodeSet: {
-         size_t combined = seed;
-         size_t length = for_sequence_length(Value);
-         for (size_t index = 0; index < length; ++index) {
-            std::string string_value = group_nodeset_string(Value, index);
-            size_t hashed = std::hash<std::string>{}(string_value);
-            combined = combine_group_hash(combined, hashed);
-         }
-
-         return combined;
-      }
-
-      case XPVT::Map:
-      case XPVT::Array: {
-         std::string summary = Value.to_string();
-         size_t hashed = std::hash<std::string>{}(summary);
-         return combine_group_hash(seed, hashed);
-      }
-   }
-
-   return seed;
-}
 
 //********************************************************************************************************************
 // A let adds one binding to each tuple. A for expands each tuple once per item in its input sequence.
@@ -266,16 +134,282 @@ bool filter_tuples(XPathEvaluator &Evaluator, const TupleSchema &Schema, std::ve
 }
 
 //********************************************************************************************************************
-// Grouping variables retain one key value, even after other bindings have been merged.
+// Both grouping and ordering require zero or one atomic value. Keep the type on grouping variables,
+// including xs:untypedAtomic, even though their comparison uses the codepoint collation.
 
-void bind_group_keys(TupleSchema &Schema, FlworTuple &Tuple, const XPathNode &Clause, const GroupKey &Key)
+bool atomise_key(XPathEvaluator &Evaluator, XPathVal &Value, const XPathNode &Spec)
 {
-   for (size_t index = 0; index < Clause.child_count(); ++index) {
-      auto info = Clause.get_child(index)->get_group_key_info();
-      if (info and info->has_variable()) {
-         Tuple.set_binding(Schema.register_variable(info->variable_name), Key.values[index]);
+   if ((Value.Type != XPVT::NodeSet) and (Value.Type != XPVT::Array) and (Value.Type != XPVT::Map)) return true;
+
+   std::optional<XPathVal> key;
+   auto collect = [&](const XPathVal &Sequence, size_t Index) {
+      if (key) {
+         Evaluator.record_error("XPTY0004: A FLWOR key contains more than one item", &Spec, true);
+         return false;
+      }
+      key = atomise_sequence_item(Sequence, Index);
+      return true;
+   };
+   if (not visit_expanded_items(Value, Evaluator.context, collect)) return false;
+   Value = key ? std::move(*key) : XPathVal(NODES{});
+   return true;
+}
+
+//********************************************************************************************************************
+// Numeric promotion is pairwise. Retain exact integer magnitudes unless a decimal or double can match them.
+// Only a column mixing floats with integers or decimals needs a second lookup at float precision.
+
+struct GroupColumn {
+   size_t id;
+   bool exact_integers = true;
+   bool has_float = false;
+   bool has_decimal = false;
+
+   bool mixed_precision() const { return has_float and has_decimal; }
+};
+
+size_t group_hash(const XPathVal &Value, const GroupColumn &Column, int Offset)
+{
+   using Type = xml::schema::SchemaType;
+   if (Value.Type IS XPVT::NodeSet) return 0;
+   auto type = atomic_type(Value);
+   if (type IS Type::XSDouble) {
+      if (std::isnan(Value.NumberValue)) return size_t(type);
+      if (Column.exact_integers and (std::abs(Value.NumberValue) >= 0x1p53) and
+          (Value.get_schema_type() != Type::XSFloat)) {
+         if (auto integer = exact_integer(Value)) return combine_group_hash(integer->magnitude, integer->negative);
+      }
+      return std::hash<double>{}(Value.NumberValue);
+   }
+   if (type IS Type::XSBoolean) return size_t(Value.to_boolean());
+   if (type IS Type::XSQName) {
+      auto [uri, local] = qname_key(Value.StringValue);
+      return combine_group_hash(std::hash<std::string_view>{}(uri), std::hash<std::string_view>{}(local));
+   }
+   if (xml::schema::is_duration(type)) {
+      auto [months, seconds] = duration_magnitude(Value.StringValue);
+      return combine_group_hash(std::hash<int64_t>{}(months), std::hash<double>{}(seconds));
+   }
+   if (xml::schema::is_date_or_time(type)) {
+      if (auto instant = calendar_key(Value, Offset)) {
+         auto fraction = std::hash<std::string_view>{}(instant->second);
+         return combine_group_hash(std::hash<int64_t>{}(instant->first), fraction);
       }
    }
+   return std::hash<std::string>{}(Value.StringValue);
+}
+
+bool equal_group_keys(const XPathVal &Left, const XPathVal &Right, int Offset)
+{
+   if ((Left.Type IS XPVT::NodeSet) or (Right.Type IS XPVT::NodeSet)) return Left.Type IS Right.Type;
+   if (xml::schema::is_string_like(Left.get_schema_type()) and xml::schema::is_string_like(Right.get_schema_type())) {
+      return Left.StringValue IS Right.StringValue;
+   }
+   if ((Left.Type IS XPVT::Number) and (Right.Type IS XPVT::Number)) {
+      if (std::isnan(Left.NumberValue)) return std::isnan(Right.NumberValue);
+      return compare_atomic_values(Left, Right, false, Offset) IS std::partial_ordering::equivalent;
+   }
+   return compare_atomic_values(Left, Right, true, Offset) IS std::partial_ordering::equivalent;
+}
+
+//********************************************************************************************************************
+// Each computed key acts as a let before partitioning. Later expressions see the original items, and only
+// the last binding of a name participates in the grouping key.
+
+bool group_tuples(XPathEvaluator &Evaluator, TupleSchema &Schema, std::vector<FlworTuple> &Tuples,
+   const XPathNode &Clause, uint32_t CurrentPrefix)
+{
+   using Type = xml::schema::SchemaType;
+   std::vector<GroupColumn> keys;
+   for (const auto &spec : Clause.children) {
+      if (not spec->get_child(0) and not Schema.variable_indices.contains(spec->value)) {
+         Evaluator.record_error("XQST0094: Missing grouping variable $" + spec->value, spec.get(), true);
+         return false;
+      }
+      auto id = Schema.register_variable(spec->value);
+      if (auto expression = spec->get_child(0)) {
+         for (auto &tuple : Tuples) {
+            TupleScope scope(Evaluator, Schema, tuple);
+            auto value = Evaluator.evaluate_expression(expression, CurrentPrefix);
+            if (Evaluator.expression_unsupported) {
+               Evaluator.record_error("Group key expression could not be evaluated.", expression);
+               return false;
+            }
+            if (spec->binding_type) {
+               auto key = value;
+               if (not atomise_key(Evaluator, key, *spec)) return false;
+               if (not Evaluator.matches_sequence_type(key, *spec->binding_type, spec.get()).value_or(false)) {
+                  Evaluator.record_error("XPTY0004: Grouping key does not match its declared type", spec.get(), true);
+                  return false;
+               }
+            }
+            tuple.set_binding(id, std::move(value));
+         }
+      }
+      if (std::ranges::find(keys, id, &GroupColumn::id) IS keys.end()) keys.push_back({ id });
+   }
+
+   bool mixed_precision = false;
+   std::vector<bool> grouping(Schema.size());
+   for (auto &column : keys) {
+      grouping[column.id] = true;
+      for (auto &tuple : Tuples) {
+         auto &key = tuple.bindings[column.id];
+         if (not atomise_key(Evaluator, key, Clause)) return false;
+         if (key.Type != XPVT::Number) continue;
+         auto type = promoted_numeric_type(Type::XSInteger, key.get_schema_type());
+         if (type IS Type::XSFloat) column.has_float = true;
+         if ((type IS Type::XSInteger) or (type IS Type::XSDecimal)) column.has_decimal = true;
+         if ((type IS Type::XSDecimal) or (type IS Type::XSDouble)) column.exact_integers = false;
+      }
+      if (column.mixed_precision()) mixed_precision = true;
+   }
+
+   std::vector<FlworTuple> groups;
+   using Buckets = ankerl::unordered_dense::map<size_t, std::vector<size_t>>;
+   Buckets buckets, float_groups, rounded_groups;
+   int offset = Evaluator.current_date_time().timezone_offset_minutes;
+   for (auto &tuple : Tuples) {
+      size_t hash = 0, rounded = 0;
+      bool has_float = false;
+      for (const auto &column : keys) {
+         const auto &key = tuple.bindings[column.id];
+         auto part = group_hash(key, column, offset);
+         hash = combine_group_hash(hash, part);
+         if (not mixed_precision) continue;
+         if (column.mixed_precision() and (key.Type IS XPVT::Number)) {
+            if (key.get_schema_type() IS Type::XSFloat) has_float = true;
+            if (not std::isnan(key.NumberValue)) part = std::hash<float>{}(float(key.NumberValue));
+         }
+         rounded = combine_group_hash(rounded, part);
+      }
+
+      // Never scan a bucket of rounded integers to find another integer. Only a float can match a
+      // differently valued integer in that bucket. Keep the earliest matching representative.
+      size_t index = groups.size();
+      auto search = [&](const Buckets &Table, size_t Hash) {
+         auto entry = Table.find(Hash);
+         if (entry IS Table.end()) return true;
+         for (auto candidate : entry->second) {
+            if (candidate >= index) break;
+            if (not Evaluator.charge_sandbox_steps(1)) return false;
+            if (std::ranges::all_of(keys, [&](const GroupColumn &Column) {
+               const auto &other = groups[candidate].bindings[Column.id];
+               return equal_group_keys(tuple.bindings[Column.id], other, offset);
+            })) {
+               index = candidate;
+               break;
+            }
+         }
+         return true;
+      };
+      if (has_float) {
+         if (not search(rounded_groups, rounded)) return false;
+      }
+      else if (not search(buckets, hash)) return false;
+      if (mixed_precision and not search(float_groups, rounded)) return false;
+      if (index IS groups.size()) {
+         if (has_float) float_groups[rounded].push_back(index);
+         else {
+            buckets[hash].push_back(index);
+            if (mixed_precision) rounded_groups[rounded].push_back(index);
+         }
+         auto &group = groups.emplace_back();
+         group.bindings.reserve(Schema.size());
+         for (size_t id = 0; id < Schema.size(); ++id) {
+            group.set_binding(id, grouping[id] ? std::move(tuple.bindings[id]) : XPathVal(NODES{}));
+         }
+      }
+      for (size_t id = 0; id < Schema.size(); ++id) {
+         if (not grouping[id]) append_for_result(groups[index].bindings[id], tuple.bindings[id]);
+      }
+   }
+
+   for (auto &group : groups) {
+      for (size_t id = 0; id < Schema.size(); ++id) {
+         if (not grouping[id]) group.bindings[id] = finish_for_result(std::move(group.bindings[id]));
+      }
+   }
+   Tuples = std::move(groups);
+   return true;
+}
+
+//********************************************************************************************************************
+// Empty sequences sort beyond NaN, and NaN sorts beyond all ordinary keys at the same end of the column.
+
+int order_rank(const XPathVal &Key)
+{
+   if (Key.Type IS XPVT::NodeSet) return 2;
+   if ((Key.Type IS XPVT::Number) and std::isnan(Key.NumberValue)) return 1;
+   return 0;
+}
+
+//********************************************************************************************************************
+// Validate every column before sorting. Promote the entire numeric column to keep the comparator transitive.
+
+bool order_tuples(XPathEvaluator &Evaluator, const TupleSchema &Schema, std::vector<FlworTuple> &Tuples,
+   const XPathNode &Clause, uint32_t CurrentPrefix)
+{
+   using Type = xml::schema::SchemaType;
+   int offset = Evaluator.current_date_time().timezone_offset_minutes;
+   for (auto &tuple : Tuples) {
+      TupleScope scope(Evaluator, Schema, tuple);
+      tuple.order_keys.reserve(Clause.child_count());
+      for (const auto &spec : Clause.children) {
+         auto &key = tuple.order_keys.emplace_back(Evaluator.evaluate_expression(spec->get_child(0), CurrentPrefix));
+         if (Evaluator.expression_unsupported or not atomise_key(Evaluator, key, *spec)) return false;
+         if (key.get_schema_type() IS Type::XSUntypedAtomic) key.set_schema_type(nullptr);
+      }
+   }
+
+   std::vector<XPathOrderSpecOptions> options;
+   options.reserve(Clause.child_count());
+   for (size_t i = 0; i < Clause.child_count(); ++i) {
+      auto spec = Clause.get_child(i);
+      auto &option = options.emplace_back();
+      if (auto overrides = spec->get_order_spec_options()) option = *overrides;
+      if (not option.has_empty_mode) option.empty_is_greatest = Evaluator.prolog_empty_is_greatest();
+
+      auto numeric_type = Type::XSInteger;
+      const XPathVal *first = nullptr;
+      for (const auto &tuple : Tuples) {
+         const auto &key = tuple.order_keys[i];
+         if (key.Type IS XPVT::NodeSet) continue;
+         if (not first) first = &key;
+         if (not compare_atomic_values(*first, key, false, offset)) {
+            Evaluator.record_error("XPTY0004: Incomparable order by keys", spec, true);
+            return false;
+         }
+         if (key.Type IS XPVT::Number) numeric_type = promoted_numeric_type(numeric_type, key.get_schema_type());
+      }
+
+      if ((numeric_type IS Type::XSFloat) or (numeric_type IS Type::XSDouble)) {
+         auto descriptor = xml::schema::registry().find_descriptor(numeric_type);
+         for (auto &tuple : Tuples) {
+            auto &key = tuple.order_keys[i];
+            if (key.Type IS XPVT::Number) key.set_schema_type(descriptor);
+         }
+      }
+   }
+
+   // Stable ties are also permitted for ordinary order by. Each sort starts from the preceding clause's order.
+   std::stable_sort(Tuples.begin(), Tuples.end(), [&](const FlworTuple &Left, const FlworTuple &Right) {
+      for (size_t i = 0; i < options.size(); ++i) {
+         const auto &left = Left.order_keys[i];
+         const auto &right = Right.order_keys[i];
+         auto a = order_rank(left);
+         auto b = order_rank(right);
+         if (a or b) {
+            if (a IS b) continue;
+            return options[i].empty_is_greatest != options[i].is_descending ? a < b : a > b;
+         }
+         auto order = *compare_atomic_values(left, right, false, offset);
+         if (order != 0) return options[i].is_descending ? order > 0 : order < 0;
+      }
+      return false;
+   });
+   for (auto &tuple : Tuples) tuple.order_keys.clear();
+   return true;
 }
 
 } // namespace
@@ -284,561 +418,59 @@ void bind_group_keys(TupleSchema &Schema, FlworTuple &Tuple, const XPathNode &Cl
 
 XPathVal XPathEvaluator::evaluate_flwor_pipeline(const XPathNode *Node, uint32_t CurrentPrefix)
 {
-   if (!Node) {
-      record_error("FLWOR expression is missing its AST node.", Node, true);
-      return XPathVal();
-   }
-
-   if (Node->child_count() < 2) {
-      record_error("FLWOR expression requires at least one clause and a return expression.", Node, true);
-      return XPathVal();
-   }
-
-   const XPathNode *return_node = Node->get_child(Node->child_count() - 1);
-   if (!return_node) {
-      record_error("FLWOR expression is missing its return clause.", Node, true);
-      return XPathVal();
-   }
-
-   bool tracing_flwor = is_trace_enabled();
-
-   // Note these log messages will only be compiled in debug builds.  You can include them temporarily in a release build
-   // by switching to kt::Log.msg(VLF::TRACE, ...) in the lines below.
-
-   auto trace_detail = [&](const char *Format, auto ...Args) {
-      if (tracing_flwor) kt::Log("XPath").trace(Format, Args...);
-   };
-
-   auto describe_value_for_trace = [&](const XPathVal &value) -> std::string {
-      switch (value.Type) {
-         case XPVT::Boolean:
-            return value.to_boolean() ? std::string("true") : std::string("false");
-
-         case XPVT::Number:
-            return value.to_string();
-
-         case XPVT::String:
-         case XPVT::Date:
-         case XPVT::Time:
-         case XPVT::DateTime:
-            return value.to_string();
-
-         case XPVT::NodeSet: {
-            size_t length = for_sequence_length(value);
-            std::string preview;
-            if (length > 0) preview = group_nodeset_string(value, 0);
-            if (preview.empty()) return std::format("node-set[{}]", length);
-            else return std::format("node-set[{}]: {}", length, preview);
-         }
-
-         default:
-            break;
-      }
-
-      return value.to_string();
-   };
-
-   auto describe_tuple_bindings = [&](const TupleSchema &schema, const FlworTuple &tuple) -> std::string {
-      if (schema.size() IS 0) return std::string();
-
-      std::vector<std::string> entries;
-      entries.reserve(schema.size());
-
-      for (size_t var_id = 0; var_id < schema.size(); ++var_id) {
-         if (!tuple.has_binding(var_id)) continue;
-         entries.push_back(std::format("{}={}", schema.variable_names[var_id], describe_value_for_trace(tuple.bindings[var_id])));
-      }
-
-      if (entries.empty()) return std::string();
-      std::sort(entries.begin(), entries.end());
-      std::string summary = entries[0];
-      for (size_t index = 1; index < entries.size(); ++index) { summary.append(", "); summary.append(entries[index]); }
-      return summary;
-   };
-
-   auto describe_value_sequence = [&](const auto &values) -> std::string {
-      if (values.empty()) return std::string();
-
-      std::string summary = describe_value_for_trace(values[0]);
-      for (size_t index = 1; index < values.size(); ++index) {
-         summary.append(" | ");
-         summary.append(describe_value_for_trace(values[index]));
-      }
-
-      return summary;
-   };
-
-   // Grouped variables retain atomic items (including empty strings), attributes and composite values.
-   auto merge_binding_values = [](XPathVal &Target, const XPathVal &Source) {
-      auto count = for_sequence_length(Target);
-      if ((Target.Type != XPVT::NodeSet) or (Target.node_set.size() != count) or
-          (Target.node_set_attributes.size() != count) or (Target.node_set_string_values.size() != count)) {
-         XPathVal sequence(NODES{});
-         append_for_result(sequence, Target);
-         Target = std::move(sequence);
-      }
-      Target.preserve_node_order = false;
-      append_for_result(Target, Source);
-      Target.node_set_string_override.reset();
-   };
-
-   auto merge_binding_vectors = [&](FlworTuple &target_tuple, const FlworTuple &source_tuple) {
-      size_t max_size = source_tuple.bindings.size();
-      if (max_size > target_tuple.bindings.size()) {
-         target_tuple.bindings.resize(max_size);
-         target_tuple.binding_set.resize(max_size, 0);
-      }
-      for (size_t var_id = 0; var_id < max_size; ++var_id) {
-         if (!source_tuple.has_binding(var_id)) continue;
-         if (!target_tuple.has_binding(var_id)) {
-            target_tuple.bindings[var_id] = source_tuple.bindings[var_id];
-            target_tuple.binding_set[var_id] = 1;
-         }
-         else {
-            merge_binding_values(target_tuple.bindings[var_id], source_tuple.bindings[var_id]);
-         }
-      }
-
-      if (target_tuple.original_index > source_tuple.original_index) {
-         target_tuple.original_index = source_tuple.original_index;
-      }
-   };
-
-   std::vector<const XPathNode *> binding_nodes;
-   binding_nodes.reserve(Node->child_count());
-
-   const XPathNode *where_clause = nullptr;
-   const XPathNode *group_clause = nullptr;
-   const XPathNode *order_clause = nullptr;
-   const XPathNode *count_clause = nullptr;
-
-   for (size_t index = 0; index + 1 < Node->child_count(); ++index) {
-      const XPathNode *child = Node->get_child(index);
-      if (!child) {
-         record_error("FLWOR expression contains an invalid clause.", Node, true);
-         return XPathVal();
-      }
-      else if ((child->type IS XQueryNodeType::FOR_BINDING) or (child->type IS XQueryNodeType::LET_BINDING)) {
-         binding_nodes.push_back(child);
-      }
-      else if (child->type IS XQueryNodeType::WHERE_CLAUSE) where_clause = child;
-      else if (child->type IS XQueryNodeType::GROUP_CLAUSE) group_clause = child;
-      else if (child->type IS XQueryNodeType::ORDER_CLAUSE) order_clause = child;
-      else if (child->type IS XQueryNodeType::COUNT_CLAUSE) count_clause = child;
-      else {
-         record_error("FLWOR expression contains an unsupported clause type.", child, true);
-         return XPathVal();
-      }
-   }
-
-   if (binding_nodes.empty()) {
-      record_error("FLWOR expression is missing binding clauses.", Node, true);
+   using Kind = XQueryNodeType;
+   if (not Node or (Node->child_count() < 2)) {
+      record_error("FLWOR expression requires a binding and a return expression.", Node, true);
       return XPathVal();
    }
 
    TupleSchema schema;
-   // Pre-register variables from FOR/LET bindings
-   for (const auto *bn : binding_nodes) if (bn and not bn->value.empty()) schema.register_variable(bn->value);
-
-   std::vector<FlworTuple> tuples;
-   tuples.reserve(8);
-
-   // FLWOR clauses bind variables without changing the enclosing focus.
-   tuples.emplace_back();
-
-   for (auto *binding : binding_nodes) {
-      if (not apply_binding(*this, schema, tuples, *binding, CurrentPrefix)) return XPathVal();
-   }
-   if (tuples.empty()) return XPathVal(NODES{});
-
-   if (where_clause) {
-      if (not filter_tuples(*this, schema, tuples, *where_clause, CurrentPrefix)) return XPathVal();
+   std::vector<FlworTuple> tuples(1);
+   bool sorted = false;
+   for (size_t i = 0; i + 1 < Node->child_count(); ++i) {
+      auto clause = Node->get_child(i);
+      if (is_trace_enabled()) {
+         kt::Log("XPath").trace("FLWOR clause[%zu] type=%d tuples=%zu", i, int(clause->type), tuples.size());
+      }
+      switch (clause->type) {
+         case Kind::FOR_BINDING:
+         case Kind::LET_BINDING:
+            if (not apply_binding(*this, schema, tuples, *clause, CurrentPrefix)) return XPathVal();
+            break;
+         case Kind::WHERE_CLAUSE:
+            if (not filter_tuples(*this, schema, tuples, *clause, CurrentPrefix)) return XPathVal();
+            break;
+         case Kind::GROUP_CLAUSE:
+            if (not group_tuples(*this, schema, tuples, *clause, CurrentPrefix)) return XPathVal();
+            break;
+         case Kind::ORDER_CLAUSE:
+            if (not order_tuples(*this, schema, tuples, *clause, CurrentPrefix)) return XPathVal();
+            sorted = true;
+            break;
+         case Kind::COUNT_CLAUSE: {
+            auto id = schema.register_variable(clause->value);
+            for (size_t j = 0; j < tuples.size(); ++j) tuples[j].set_binding(id, integer_result(double(j + 1)));
+            break;
+         }
+         default:
+            record_error("Unsupported FLWOR clause.", clause, true);
+            return XPathVal();
+      }
       if (tuples.empty()) return XPathVal(NODES{});
    }
 
-   // Binding and filtering can change positions. Only grouping and sorting need the final input order.
-   for (size_t index = 0; index < tuples.size(); ++index) tuples[index].original_index = index;
-
-   if (group_clause) {
-      if (group_clause->child_count() IS 0) {
-         record_error("Group clause requires at least one key definition.", group_clause, true);
-         return XPathVal();
-      }
-
-      ankerl::unordered_dense::map<GroupKey, size_t, GroupKeyHasher, GroupKeyEqual> group_lookup;
-      group_lookup.reserve(tuples.size());
-      std::vector<FlworTuple> grouped;
-      grouped.reserve(tuples.size());
-
-      if (tracing_flwor) {
-         trace_detail("FLWOR group-by: tuple-count=%d, key-count=%d", int(std::ssize(tuples)), int(group_clause->child_count()));
-      }
-
-      const auto tuples_size = int(std::ssize(tuples));
-      for (int tuple_index = 0; tuple_index < tuples_size; ++tuple_index) {
-         const FlworTuple &tuple = tuples[tuple_index];
-         GroupKey key;
-         key.values.reserve(group_clause->child_count());
-
-         std::string tuple_binding_summary;
-         if (tracing_flwor) tuple_binding_summary = describe_tuple_bindings(schema, tuple);
-
-         {
-            TupleScope scope(*this, schema, tuple);
-            for (int key_index = 0; key_index < int(group_clause->child_count()); ++key_index) {
-               const XPathNode *key_node = group_clause->get_child(key_index);
-               if (!key_node) {
-                  record_error("Group clause contains an invalid key.", group_clause, true);
-                  return XPathVal();
-               }
-
-               const XPathNode *key_expr = key_node->get_child(0);
-               if (!key_expr) {
-                  record_error("Group key requires an expression.", key_node, true);
-                  return XPathVal();
-               }
-
-               XPathVal key_value = evaluate_expression(key_expr, CurrentPrefix);
-               if (expression_unsupported) {
-                  record_error("Group key expression could not be evaluated.", key_expr);
-                  return XPathVal();
-               }
-
-               key.values.push_back(std::move(key_value));
-
-               if (tracing_flwor) {
-                  const XPathVal &evaluated_value = key.values.back();
-                  std::string value_summary = describe_value_for_trace(evaluated_value);
-                  trace_detail("FLWOR group key[%d,%d]: %s", tuple_index, key_index, value_summary.c_str());
-               }
-            }
-         }
-
-         std::string key_summary;
-         if (tracing_flwor) key_summary = describe_value_sequence(key.values);
-
-         auto lookup = group_lookup.find(key);
-         if (lookup IS group_lookup.end()) {
-            size_t group_index = grouped.size();
-
-            FlworTuple grouped_tuple = tuple;
-            bind_group_keys(schema, grouped_tuple, *group_clause, key);
-            grouped.push_back(std::move(grouped_tuple));
-
-            if (tracing_flwor) {
-               if (tuple_binding_summary.empty()) {
-                  trace_detail("FLWOR group create tuple[%d] -> group %zu, keys: %s", tuple_index, group_index,
-                     key_summary.c_str());
-               }
-               else {
-                  trace_detail("FLWOR group create tuple[%d] -> group %zu, keys: %s, bindings: %s", tuple_index,
-                     group_index, key_summary.c_str(), tuple_binding_summary.c_str());
-               }
-            }
-
-            group_lookup.emplace(std::move(key), group_index);
-            continue;
-         }
-
-         FlworTuple &existing_group = grouped[lookup->second];
-         merge_binding_vectors(existing_group, tuple);
-         bind_group_keys(schema, existing_group, *group_clause, key);
-
-         if (tracing_flwor) {
-            std::string merged_summary = describe_tuple_bindings(schema, existing_group);
-            trace_detail("FLWOR group merge tuple[%d] into group %zu, keys: %s", tuple_index, lookup->second,
-               key_summary.c_str());
-            if (!merged_summary.empty()) {
-               trace_detail("FLWOR group[%zu] bindings: %s", lookup->second, merged_summary.c_str());
-            }
-         }
-      }
-
-      tuples = std::move(grouped);
-
-      if (tuples.empty()) {
-         NODES empty_nodes;
-         return XPathVal(empty_nodes);
-      }
-   }
-
-   if (order_clause) {
-      if (order_clause->child_count() IS 0) {
-         record_error("Order by clause requires at least one sort specification.", order_clause, true);
-         return XPathVal();
-      }
-
-      using Type = xml::schema::SchemaType;
-      struct OrderSpecMetadata {
-         Type numeric_type = Type::XSInteger;
-         const XPathNode *node = nullptr;
-         XPathOrderSpecOptions options{};
-         bool has_options = false;
-         XPathOrderComparatorOptions comparator_options{};
-      };
-
-      std::vector<OrderSpecMetadata> order_specs;
-      order_specs.reserve(order_clause->child_count());
-
-      for (size_t spec_index = 0; spec_index < order_clause->child_count(); ++spec_index) {
-         const XPathNode *spec_node = order_clause->get_child(spec_index);
-         if (!spec_node) {
-            record_error("Order by clause contains an invalid specification.", order_clause, true);
-            return XPathVal();
-         }
-
-         OrderSpecMetadata metadata;
-         metadata.node = spec_node;
-         if (spec_node->has_order_spec_options()) {
-            metadata.options = *spec_node->get_order_spec_options();
-            metadata.has_options = true;
-         }
-
-         if (metadata.has_options and metadata.options.has_collation()) {
-            const std::string &uri = metadata.options.collation_uri;
-            if (!xpath_collation_supported(uri)) {
-               record_error("FLWOR order by clause collation '" + uri + "' is not supported.", spec_node, true);
-               return XPathVal();
-            }
-            metadata.comparator_options.has_collation = true;
-            metadata.comparator_options.collation_uri = uri;
-         }
-
-         if (metadata.has_options) {
-            metadata.comparator_options.descending = metadata.options.is_descending;
-            metadata.comparator_options.has_empty_mode = metadata.options.has_empty_mode;
-            metadata.comparator_options.empty_is_greatest = metadata.options.empty_is_greatest;
-         }
-
-         if (not metadata.comparator_options.has_empty_mode) {
-            metadata.comparator_options.has_empty_mode = true;
-            metadata.comparator_options.empty_is_greatest = prolog_empty_is_greatest();
-         }
-
-         order_specs.push_back(metadata);
-      }
-
-      if (tracing_flwor) {
-         trace_detail("FLWOR order-by: tuple-count=%d, spec-count=%d", int(std::ssize(tuples)), int(std::ssize(order_specs)));
-         for (int spec_index = 0; spec_index < std::ssize(order_specs); ++spec_index) {
-            const auto &spec = order_specs[spec_index];
-            const XPathNode *spec_expr = spec.node ? spec.node->get_child(0) : nullptr;
-            std::string expression_signature;
-            if (spec_expr) expression_signature = build_ast_signature(spec_expr);
-            else expression_signature = std::string("<missing>");
-
-            std::string collation = spec.comparator_options.has_collation ? spec.comparator_options.collation_uri :
-               std::string("(default)");
-            const char *direction = spec.comparator_options.descending ? "descending" : "ascending";
-            const char *empty_mode = "no-empty-order";
-            if (spec.comparator_options.has_empty_mode) {
-               empty_mode = spec.comparator_options.empty_is_greatest ? "empty-greatest" : "empty-least";
-            }
-
-            trace_detail("FLWOR order spec[%d]: expr=%s, collation=%s, direction=%s, empty=%s", spec_index,
-               expression_signature.c_str(), collation.c_str(), direction, empty_mode);
-         }
-      }
-
-      for (size_t tuple_index = 0; tuple_index < tuples.size(); ++tuple_index) {
-         FlworTuple &tuple = tuples[tuple_index];
-         tuple.order_keys.clear();
-         tuple.order_key_empty.clear();
-         tuple.order_keys.reserve(order_specs.size());
-         tuple.order_key_empty.reserve(order_specs.size());
-
-         if (tracing_flwor) {
-            std::string binding_summary = describe_tuple_bindings(schema, tuple);
-            if (binding_summary.empty()) {
-               trace_detail("FLWOR order tuple[%zu] original=%zu has no bindings", tuple_index, tuple.original_index);
-            }
-            else {
-               trace_detail("FLWOR order tuple[%zu] original=%zu bindings: %s", tuple_index, tuple.original_index,
-                  binding_summary.c_str());
-            }
-         }
-
-         TupleScope scope(*this, schema, tuple);
-         for (size_t spec_index = 0; spec_index < order_specs.size(); ++spec_index) {
-            auto &spec = order_specs[spec_index];
-            const XPathNode *spec_expr = spec.node ? spec.node->get_child(0) : nullptr;
-            if (!spec_expr) {
-               record_error("Order by clause requires an expression.", spec.node ? spec.node : order_clause, true);
-               return XPathVal();
-            }
-
-            XPathVal key_value = evaluate_expression(spec_expr, CurrentPrefix);
-            if (expression_unsupported) {
-               record_error("Order by expression could not be evaluated.", spec_expr);
-               return XPathVal();
-            }
-
-            if ((key_value.Type IS XPVT::NodeSet) and (for_sequence_length(key_value) IS 1) and
-                not key_value.node_set_composite_values.empty() and key_value.node_set_composite_values.front()) {
-               key_value = atomise_sequence_item(key_value, 0);
-            }
-            if (key_value.Type IS XPVT::Number) {
-               spec.numeric_type = promoted_numeric_type(spec.numeric_type, key_value.get_schema_type());
-            }
-            bool is_empty_key = xpath_order_key_is_empty(key_value);
-
-            tuple.order_keys.push_back(std::move(key_value));
-            tuple.order_key_empty.push_back(is_empty_key);
-
-            if (tracing_flwor) {
-               const XPathVal &stored_value = tuple.order_keys.back();
-               std::string value_summary = describe_value_for_trace(stored_value);
-               trace_detail("FLWOR order key[%zu,%zu]: %s%s", tuple_index, spec_index,
-                  value_summary.c_str(), is_empty_key ? " (empty)" : "");
-            }
-         }
-
-         if (tracing_flwor) {
-            std::string key_summary = describe_value_sequence(tuple.order_keys);
-            trace_detail("FLWOR order tuple[%zu] generated %zu key(s): %s", tuple_index, tuple.order_keys.size(),
-               key_summary.c_str());
-         }
-      }
-
-      // Pairwise promotion can make two distinct integers compare equal to the same float.
-      // Promote the whole column before sorting so that the comparator remains transitive.
-      for (size_t i = 0; i < order_specs.size(); ++i) {
-         auto type = order_specs[i].numeric_type;
-         if ((type != Type::XSFloat) and (type != Type::XSDouble)) continue;
-         auto descriptor = xml::schema::registry().find_descriptor(type);
-         for (auto &tuple : tuples) {
-            auto &key = tuple.order_keys[i];
-            if (key.Type IS XPVT::Number) key.set_schema_type(descriptor);
-         }
-      }
-
-      auto comparator = [&](const FlworTuple &lhs, const FlworTuple &rhs) -> bool
-      {
-         for (size_t spec_index = 0; spec_index < order_specs.size(); ++spec_index) {
-            const auto &spec = order_specs[spec_index];
-            const XPathVal *left_ptr = spec_index < lhs.order_keys.size() ? &lhs.order_keys[spec_index] : nullptr;
-            const XPathVal *right_ptr = spec_index < rhs.order_keys.size() ? &rhs.order_keys[spec_index] : nullptr;
-
-            XPathVal left_placeholder;
-            XPathVal right_placeholder;
-
-            const XPathVal &left_value = left_ptr ? *left_ptr : left_placeholder;
-            const XPathVal &right_value = right_ptr ? *right_ptr : right_placeholder;
-
-            bool left_empty = left_ptr ? (spec_index < lhs.order_key_empty.size() ? lhs.order_key_empty[spec_index] :
-               xpath_order_key_is_empty(left_value)) : true;
-            bool right_empty = right_ptr ? (spec_index < rhs.order_key_empty.size() ? rhs.order_key_empty[spec_index] :
-               xpath_order_key_is_empty(right_value)) : true;
-
-            int comparison = xpath_compare_order_keys(left_value, left_empty, right_value, right_empty,
-               spec.comparator_options);
-            if (comparison != 0) return comparison < 0;
-         }
-
-         return lhs.original_index < rhs.original_index;
-      };
-
-      if (order_clause->order_clause_is_stable) std::stable_sort(tuples.begin(), tuples.end(), comparator);
-      else std::sort(tuples.begin(), tuples.end(), comparator);
-
-      if (tracing_flwor) {
-         std::string index_summary;
-         if (!tuples.empty()) {
-            index_summary = std::to_string(tuples[0].original_index);
-            for (size_t tuple_index = 1; tuple_index < tuples.size(); ++tuple_index) {
-               index_summary.append(", ");
-               index_summary.append(std::to_string(tuples[tuple_index].original_index));
-            }
-         }
-
-         const char *sort_mode = order_clause->order_clause_is_stable ? "stable" : "unstable";
-         trace_detail("FLWOR order-by sorted (%s), original indices: %s", sort_mode, index_summary.c_str());
-      }
-   }
-
-   if (count_clause) {
-      if (count_clause->value.empty()) {
-         record_error("Count clause requires a variable name.", count_clause, true);
-         return XPathVal();
-      }
-
-      if (tracing_flwor) {
-         trace_detail("FLWOR count clause applying to %zu sorted tuple(s)", tuples.size());
-      }
-
-      for (size_t tuple_index = 0; tuple_index < tuples.size(); ++tuple_index) {
-         auto counter = integer_result(double(tuple_index + 1));
-         size_t var_id = schema.register_variable(count_clause->value);
-         tuples[tuple_index].set_binding(var_id, std::move(counter));
-
-         if (tracing_flwor) {
-            trace_detail("FLWOR count tuple[%zu] original=%zu -> %zu", tuple_index,
-               tuples[tuple_index].original_index, tuple_index + 1);
-         }
-      }
-   }
-
    XPathVal result(NODES{});
-
-   for (size_t tuple_index = 0; tuple_index < tuples.size(); ++tuple_index) {
-      const auto &tuple = tuples[tuple_index];
-      if (tracing_flwor) {
-         std::string binding_summary = describe_tuple_bindings(schema, tuple);
-         if (binding_summary.empty()) {
-            trace_detail("FLWOR return tuple[%zu] original=%zu context=%zu/%zu evaluating", tuple_index,
-               tuple.original_index, context.position, context.size);
-         }
-         else {
-            trace_detail("FLWOR return tuple[%zu] original=%zu context=%zu/%zu bindings: %s", tuple_index,
-               tuple.original_index, context.position, context.size, binding_summary.c_str());
-         }
-      }
-
+   auto return_node = Node->get_child(Node->child_count() - 1);
+   for (const auto &tuple : tuples) {
       TupleScope scope(*this, schema, tuple);
-      XPathVal iteration_value = evaluate_expression(return_node, CurrentPrefix);
-
+      auto value = evaluate_expression(return_node, CurrentPrefix);
       if (expression_unsupported) {
-         if (tracing_flwor) {
-            const char *error_msg = xml ? xml->ErrorMsg.c_str() : "<no-xml>";
-            trace_detail("FLWOR return tuple[%zu] evaluation failed: %s", tuple_index, error_msg);
-         }
          record_error("FLWOR return expression could not be evaluated.", return_node);
-         if (xml and xml->ErrorMsg.empty()) xml->ErrorMsg.assign("FLWOR return expression could not be evaluated.");
          return XPathVal();
       }
-
-      if (iteration_value.Type IS XPVT::NodeSet) {
-         const auto length = for_sequence_length(iteration_value);
-         if (tracing_flwor) {
-            trace_detail("FLWOR return tuple[%zu] produced node-set length=%zu", tuple_index, length);
-            if (length > 0) {
-               for (size_t value_index = 0; value_index < length; ++value_index) {
-                  auto node = value_index < iteration_value.node_set.size() ?
-                     iteration_value.node_set[value_index] : nullptr;
-                  int node_id = node ? node->ID : -1;
-                  const XMLAttrib *attribute = value_index < iteration_value.node_set_attributes.size() ?
-                     iteration_value.node_set_attributes[value_index] : nullptr;
-                  const char *attribute_name = (attribute and not attribute->Name.empty()) ?
-                     attribute->Name.c_str() : "<node>";
-                  trace_detail("FLWOR return tuple[%zu] value[%zu]: node-id=%d attribute=%s", tuple_index,
-                     value_index, node_id, attribute_name);
-               }
-            }
-            else {
-               trace_detail("FLWOR return tuple[%zu] produced empty node-set", tuple_index);
-            }
-         }
-         if (not charge_sandbox_steps(length)) return XPathVal();
-      }
-      else if (tracing_flwor) {
-         trace_detail("FLWOR return tuple[%zu] produced %zu items of type %d",
-            tuple_index, for_sequence_length(iteration_value), int(iteration_value.Type));
-      }
-      append_for_result(result, iteration_value);
+      if ((value.Type IS XPVT::NodeSet) and not charge_sandbox_steps(for_sequence_length(value))) return XPathVal();
+      append_for_result(result, value);
    }
-
-   bool preserve_order = (order_clause != nullptr);
-   if (not prolog_ordering_is_ordered()) preserve_order = true;
-   result.preserve_node_order = preserve_order;
+   result.preserve_node_order = sorted or not prolog_ordering_is_ordered();
    return finish_for_result(std::move(result));
 }

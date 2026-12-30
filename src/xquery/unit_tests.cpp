@@ -1327,6 +1327,43 @@ static void test_atomic_numbers()
 
 //********************************************************************************************************************
 
+static void test_flwor_clauses()
+{
+   using Node = XQueryNodeType;
+   extXQuery query;
+   query.Language = XQL::XQ30;
+   auto source = "for $x in 1 to 4 count $i where $i gt 1 group by $g := $x mod 2 "
+      "let $n := count($x) order by $n count $r return $r";
+   bool ok = compile_query_for_test(query, source);
+   auto body = expression_body(query.ParseResult.expression);
+   constexpr Node expected[] = { Node::FOR_BINDING, Node::COUNT_CLAUSE, Node::WHERE_CLAUSE, Node::GROUP_CLAUSE,
+      Node::LET_BINDING, Node::ORDER_CLAUSE, Node::COUNT_CLAUSE, Node::VARIABLE_REFERENCE };
+   ok = ok and body and (body->type IS Node::FLWOR_EXPRESSION) and (body->child_count() IS std::size(expected));
+   for (size_t i = 0; ok and (i < std::size(expected)); ++i) ok = body->get_child(i)->type IS expected[i];
+   test_assert(ok and query.ParseResult.free_variables.empty(), "FLWOR clause order", source);
+
+   source = "for $x in () where $later count $later return $later";
+   ok = compile_query_for_test(query, source);
+   auto &free = query.ParseResult.free_variables;
+   test_assert(ok and (free.size() IS 1) and (free.front().first IS "later"), "Count variable scope", source);
+
+   source = "let $x := 1 return for $y in () group by $x return $y";
+   test_assert(not compile_query_for_test(query, source) and query.ErrorMsg.starts_with("XQST0094"),
+      "Grouping scope", source);
+
+   XPathVal result;
+   source = "for $x in (1, 2) order by (1 to $x) return $x";
+   test_assert(not evaluate_query_text(query, source, result) and query.ParseResult.error_msg.starts_with("XPTY0004"),
+      "Sort key cardinality", source);
+
+   source = "for $x in 1 to 4 group by $y := $x, $y := $y mod 2 count $x return $x";
+   ok = evaluate_query_text(query, source, result);
+   test_assert(ok and (for_sequence_length(result) IS 2) and (atomise_sequence_item(result, 1).to_number() IS 2),
+      "Grouping after a failed sort", source);
+}
+
+//********************************************************************************************************************
+
 static void test_range_length()
 {
    constexpr auto minimum = std::numeric_limits<int64_t>::min();
@@ -1366,6 +1403,7 @@ static void run_unit_tests(std::string_view Options, int &Passed, int &Total)
       test_query_date_time();
       test_sequence_cardinality();
       test_atomic_numbers();
+      test_flwor_clauses();
       test_range_length();
       test_registered_documents();
       test_prolog_in_xpath();

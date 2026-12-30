@@ -227,30 +227,20 @@ std::optional<std::string> canonicalise_xs_datetime(std::string_view Value)
    return canonical_calendar(Value, XPVT::DateTime, XPVT::DateTime);
 }
 
-// Compare instants without rounding fractional seconds or serialising through the timezone adjustment functions.
+// Keep fractional digits from the input so comparison and grouping use the same exact instant.
 
-std::optional<int> compare_xs_datetimes(std::string_view Left, std::string_view Right, XPVT Type,
+std::optional<std::pair<int64_t, std::string_view>> calendar_instant(std::string_view Value, XPVT Type,
    int ImplicitOffset)
 {
-   auto parse_instant = [ImplicitOffset, Type](std::string_view Value)
-      -> std::optional<std::pair<int64_t, std::string_view>> {
-      auto result = parse_calendar(Value, Type);
-      if (not result or result->year_overflow) return std::nullopt;
-      const auto &parts = result->parts;
-      if ((parts.year < -9999) or (parts.year > 9999)) return std::nullopt;
-      int offset = parts.has_timezone ? parts.timezone_offset_minutes : ImplicitOffset;
-      auto date = std::chrono::year(parts.year) / parts.month / parts.day;
-      int64_t days = std::chrono::sys_days(date).time_since_epoch().count();
-      int64_t seconds = ((days * 24 + parts.hour) * 60 + parts.minute - offset) * 60 + result->seconds;
-      return std::pair(seconds, result->fraction);
-   };
-
-
-   auto left = parse_instant(Left);
-   auto right = parse_instant(Right);
-   if (not left or not right) return std::nullopt;
-   if (left->first != right->first) return left->first < right->first ? -1 : 1;
-   return left->second.compare(right->second);
+   auto result = parse_calendar(Value, Type);
+   if (not result or result->year_overflow) return std::nullopt;
+   const auto &parts = result->parts;
+   if ((parts.year < -9999) or (parts.year > 9999)) return std::nullopt;
+   int offset = parts.has_timezone ? parts.timezone_offset_minutes : ImplicitOffset;
+   auto date = std::chrono::year(parts.year) / parts.month / parts.day;
+   int64_t days = std::chrono::sys_days(date).time_since_epoch().count();
+   int64_t seconds = ((days * 24 + parts.hour) * 60 + parts.minute - offset) * 60 + result->seconds;
+   return std::pair(seconds, result->fraction);
 }
 
 namespace
