@@ -404,6 +404,7 @@ static std::string token_type_name(XPathTokenType Type)
       case XPathTokenType::CLOSE_TAG_OPEN: return "CLOSE_TAG_OPEN";
       case XPathTokenType::TAG_CLOSE: return "TAG_CLOSE";
       case XPathTokenType::EMPTY_TAG_CLOSE: return "EMPTY_TAG_CLOSE";
+      case XPathTokenType::PRAGMA: return "PRAGMA";
       case XPathTokenType::DIRECT_PI: return "DIRECT_PI";
       case XPathTokenType::DIRECT_COMMENT: return "DIRECT_COMMENT";
       case XPathTokenType::CDATA: return "CDATA";
@@ -1398,6 +1399,76 @@ static void test_typed_bindings()
 
 //********************************************************************************************************************
 
+static void test_extension_expressions()
+{
+   XPathTokeniser scanner(XQL::XQ30);
+   std::string_view source = "(# Q{urn:hint}for (: ' } <x> #)(#xs:if#){()}";
+   auto block = scanner.tokenize(source);
+   const auto &tokens = block.tokens;
+   test_assert((tokens.size() IS 7) and (tokens[0].type IS XPathTokenType::PRAGMA) and
+      (tokens[0].text IS "Q{urn:hint}for") and (tokens[0].length IS source.find("(#xs")) and
+      (tokens[1].type IS XPathTokenType::PRAGMA) and (tokens[1].text IS "xs:if") and
+      (tokens[2].position IS source.find("{()")), "Opaque pragma contents and token positions", source.data());
+
+   extXQuery query;
+   query.Language = XQL::XQ30;
+   registered_function_test_context context;
+   query.RegisteredFunctions["ext:double"] = C_FUNCTION(registered_function_test_callback, &context);
+   query.RegisteredFunctions["ext:double"].pin();
+   XPathVal result;
+   source = "declare namespace ext = 'urn:test'; (#ext:first ext:double(0)#)(#local:second#){ext:double(21)}";
+   bool ok = evaluate_query_text(query, source, result);
+   test_assert(ok and (context.call_count IS 1) and (result.to_number() IS 42),
+      "Single fallback evaluation", source.data());
+
+   source = "if (false()) then (#local:a#)(#missing:b#){0} else 1";
+   test_assert(not compile_query_for_test(query, source) and query.ErrorMsg.starts_with("XPST0081"),
+      "Static pragma prefix check", source.data());
+   source = "try { (#xs:ignored#){(: no fallback :)} } catch * { 1 }";
+   test_assert(not compile_query_for_test(query, source) and query.ErrorMsg.starts_with("XQST0079"),
+      "Missing pragma fallback is a static error", source.data());
+}
+
+//********************************************************************************************************************
+
+static void test_window_clauses()
+{
+   extXQuery query;
+   query.Language = XQL::XQ30;
+   auto source = "for $i in 1 where true() for sliding window $w as xs:integer+ in 1 to 3 "
+      "start $s at $p when $s ge $i only end $e at $q when $q gt $p count $n return ($w, $n)";
+   bool ok = compile_query_for_test(query, source);
+   auto body = expression_body(query.ParseResult.expression);
+   auto clause = body ? body->get_child(2) : nullptr;
+   test_assert(ok and clause and (clause->type IS XQueryNodeType::WINDOW_CLAUSE) and clause->binding_type and
+      clause->window and clause->window->sliding and clause->window->only and (clause->child_count() IS 3) and
+      query.ParseResult.free_variables.empty(), "Sliding window between clauses", source);
+
+   source = "for tumbling window $w in $s start $s when $e end $e when $w return ($s, $e, $w)";
+   ok = compile_query_for_test(query, source);
+   auto &free = query.ParseResult.free_variables;
+   test_assert(ok and (free.size() IS 3) and (free[0].first IS "s") and (free[1].first IS "e") and
+      (free[2].first IS "w"), "Window binding scope", source);
+
+   source = "declare namespace a='urn:w'; declare namespace b='urn:w'; "
+      "for tumbling window $a:w in () start at $b:w when true() return 1";
+   test_assert(not compile_query_for_test(query, source) and query.ErrorMsg.starts_with("XQST0103"),
+      "Duplicate expanded window name", source);
+
+   XPathVal result;
+   source = "for tumbling window $w as xs:integer in 1 to 2 start at $i when $i eq 1 "
+      "return try { $w } catch * { 0 }";
+   test_assert(not evaluate_query_text(query, source, result) and query.ParseResult.error_msg.starts_with("XPTY0004"),
+      "Window cardinality before return", source);
+
+   source = "try { for sliding window $w in 1 start when true() end when error() return 1 } catch * { 42 }";
+   ok = evaluate_query_text(query, source, result);
+   test_assert(ok and query.ParseResult.error_msg.empty() and (result.to_number() IS 42),
+      "Recover from failed window condition", source);
+}
+
+//********************************************************************************************************************
+
 static void test_try_catch()
 {
    extXQuery query;
@@ -1508,6 +1579,8 @@ static void run_unit_tests(std::string_view Options, int &Passed, int &Total)
       test_atomic_numbers();
       test_flwor_clauses();
       test_typed_bindings();
+      test_extension_expressions();
+      test_window_clauses();
       test_try_catch();
       test_range_length();
       test_registered_documents();

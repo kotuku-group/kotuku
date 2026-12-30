@@ -142,14 +142,13 @@ static VariableName variable_name(const XQueryProlog &Prolog, std::string_view N
 {
    if (auto expanded = split_expanded_name(Name)) return { Name, expanded->uri };
    auto colon = Name.find(':');
-   if (colon IS Name.npos) return { Name };
+   if (colon IS Name.npos) return { Name, std::string_view{} };
    auto prefix = Name.substr(0, colon);
    for (auto it = Namespaces.rbegin(); it != Namespaces.rend(); ++it) {
       if ((*it)->name IS prefix) return { Name, (*it)->namespace_uri };
    }
    if (auto uri = Prolog.find_namespace_uri(prefix)) return { Name, *uri };
-   if (prefix IS "err") return { Name, glErrorNamespace };
-   return { Name };
+   return { Name, predefined_namespace_uri(prefix) };
 }
 
 static bool same_variable_name(const XQueryProlog &Prolog, std::string_view Left, std::string_view Right)
@@ -278,6 +277,42 @@ void XPathParser::collect_variable_references(CompiledXQuery &Query, XPathNode *
       // A binding only becomes visible after its own source, and ends with the enclosing expression.
       for (const auto &child : Current->children) {
          if (not child) continue;
+         if (auto &window = child->window) {
+            // Check the original names before bind_tuple normalises aliases of an earlier tuple variable.
+            std::vector<VariableName> names;
+            auto check_name = [&](const std::string &Name) {
+               if (Name.empty()) return;
+               auto name = variable_name(*declarations, Name, namespaces);
+               if (not name.uri or Name.starts_with("xmlns:") or
+                   (name.uri->empty() and (Name.find(':') != Name.npos))) {
+                  report_error("XPST0081: Unbound namespace in window variable $" + Name);
+                  return;
+               }
+               for (const auto &existing : names) {
+                  if (existing.matches(name)) {
+                     report_error("XQST0103: Duplicate window variable $" + Name);
+                     return;
+                  }
+               }
+               names.push_back(name);
+            };
+            check_name(child->value);
+            for (auto vars : { &window->start, &window->end }) {
+               for (auto name : { &vars->current, &vars->position, &vars->previous, &vars->next }) check_name(*name);
+            }
+
+            Self(Self, child->get_child(0), Shared);
+            auto condition = [&](XPathWindowClause::Variables &Vars, XPathNode *Test) {
+               for (auto name : { &Vars.current, &Vars.position, &Vars.previous, &Vars.next }) {
+                  if (not name->empty()) bind_tuple(*name);
+               }
+               Self(Self, Test, Shared);
+            };
+            condition(window->start, child->get_child(1));
+            condition(window->end, child->get_child(2));
+            bind_tuple(child->value);
+            continue;
+         }
          if (child->type IS Node::GROUP_CLAUSE) {
             for (const auto &key : child->children) {
                Self(Self, key.get(), Shared);
@@ -653,6 +688,27 @@ std::optional<std::string> XPathParser::parse_ncname()
 }
 
 //********************************************************************************************************************
+// Decode character references before collapsing whitespace in the namespace part of an EQName.
+
+static std::optional<std::string> braced_uri(std::string_view Text)
+{
+   std::string uri;
+   if (decode_references(XMF::WELL_FORMED, Text, uri) != ERR::Okay) return std::nullopt;
+   size_t length = 0;
+   bool space = false;
+   for (char ch : uri) {
+      if (is_space_character(ch)) space = length != 0;
+      else {
+         if (space) uri[length++] = ' ';
+         uri[length++] = ch;
+         space = false;
+      }
+   }
+   uri.resize(length);
+   return uri;
+}
+
+//********************************************************************************************************************
 // Whitespace and comments can separate tokens, but a QName or wildcard name test is a single lexical unit.
 
 std::optional<std::string> XPathParser::parse_qname_string(bool AllowWildcard)
@@ -665,6 +721,21 @@ std::optional<std::string> XPathParser::parse_qname_string(bool AllowWildcard)
    }
 
    std::string name(first.text);
+   if (current_token and (previous().type IS XPathTokenType::DOLLAR)) {
+      if (auto expanded = split_expanded_name(first.text)) {
+         auto uri = braced_uri(expanded->uri);
+         if (not uri) {
+            report_error("XPST0003: Invalid reference in variable URI");
+            return std::nullopt;
+         }
+         if (*uri IS "http://www.w3.org/2000/xmlns/") {
+            report_error("XQST0070: Reserved namespace in variable name");
+            return std::nullopt;
+         }
+         if (uri->empty()) name = expanded->lexical;
+         else name = std::format("Q{{{}}}{}", *uri, expanded->lexical);
+      }
+   }
    if (has_qname_suffix(current_token, AllowWildcard and not wildcard)) {
       current_token += 2;
       name.append(":");
@@ -1318,7 +1389,6 @@ static std::optional<std::string> declared_function_namespace(std::string_view N
    auto colon = Name.find(':');
    if (colon IS Name.npos) return "http://www.w3.org/2005/xpath-functions";
    auto prefix = Name.substr(0, colon);
-   if (prefix IS "xsi") return "http://www.w3.org/2001/XMLSchema-instance";
    return resolve_namespace_uri(XPathContext{}, prefix);
 }
 
@@ -2157,9 +2227,11 @@ std::unique_ptr<XPathNode> XPathParser::parse_expr_single()
 
    if (check_keyword("typeswitch") and not is_xpath(language)) return parse_typeswitch_expr();
 
-   if ((check(XPathTokenType::FOR) or check_keyword("let")) and (current_token + 1 < tokens.size()) and
-       (tokens[current_token + 1].type IS XPathTokenType::DOLLAR)) {
-      return parse_flwor_expr();
+   if ((check(XPathTokenType::FOR) or check_keyword("let")) and (current_token + 1 < tokens.size())) {
+      const auto &next = tokens[current_token + 1];
+      if (next.type IS XPathTokenType::DOLLAR) return parse_flwor_expr();
+      if ((language IS XQL::XQ30) and check(XPathTokenType::FOR) and
+          ((next.text IS "tumbling") or (next.text IS "sliding"))) return parse_flwor_expr();
    }
 
    if (check(XPathTokenType::SOME) or check(XPathTokenType::EVERY)) {
@@ -2241,10 +2313,12 @@ std::unique_ptr<XPathNode> XPathParser::parse_expr()
 
 std::unique_ptr<XPathNode> XPathParser::parse_binding(XQueryNodeType Kind)
 {
+   bool is_window = Kind IS XQueryNodeType::WINDOW_CLAUSE;
    bool is_for = Kind IS XQueryNodeType::FOR_BINDING;
    bool is_let = Kind IS XQueryNodeType::LET_BINDING;
    if (not match(XPathTokenType::DOLLAR)) {
-      if (not is_for and not is_let) report_error("XPST0003: Expected '$' after quantified expression keyword");
+      if (is_window) report_error("XPST0003: Expected '$' after 'window'");
+      else if (not is_for and not is_let) report_error("XPST0003: Expected '$' after quantified expression keyword");
       else report_error(is_for ? "XPST0003: Expected '$' after 'for'" : "XPST0003: Expected '$' after 'let'");
       return nullptr;
    }
@@ -2277,7 +2351,7 @@ std::unique_ptr<XPathNode> XPathParser::parse_binding(XQueryNodeType Kind)
 
    if (not match(is_let ? XPathTokenType::ASSIGN : XPathTokenType::IN)) {
       if (is_let) report_error("XPST0003: Expected ':=' in let binding");
-      else if (is_for) report_error("XPST0003: Expected 'in' in for expression");
+      else if (is_for or is_window) report_error("XPST0003: Expected 'in' in for expression");
       else report_error("XPST0003: Expected 'in' in quantified expression");
       return nullptr;
    }
@@ -2299,6 +2373,63 @@ std::unique_ptr<XPathNode> XPathParser::parse_binding(XQueryNodeType Kind)
 }
 
 //********************************************************************************************************************
+// The caller consumed 'for'. Window keywords remain ordinary names outside this production.
+
+std::unique_ptr<XPathNode> XPathParser::parse_window_clause()
+{
+   auto location = token_storage->location(peek().position);
+   bool sliding = check_keyword("sliding");
+   advance();
+   if (not match_keyword("window")) {
+      report_error("XPST0003: Expected 'window' after 'tumbling' or 'sliding'");
+      return nullptr;
+   }
+   auto clause = parse_binding(XQueryNodeType::WINDOW_CLAUSE);
+   if (not clause) return nullptr;
+   clause->location = location;
+   clause->window = std::make_unique<XPathWindowClause>();
+   auto &window = *clause->window;
+   window.sliding = sliding;
+
+   auto variable = [&](std::string &Name) {
+      if (not consume_token(XPathTokenType::DOLLAR, "XPST0003: Expected a window variable")) return false;
+      auto name = parse_qname_string();
+      if (not name) return false;
+      Name = std::move(*name);
+      return true;
+   };
+   auto condition = [&](XPathWindowClause::Variables &Vars) {
+      if (check(XPathTokenType::DOLLAR) and not variable(Vars.current)) return false;
+      if (match_keyword("at") and not variable(Vars.position)) return false;
+      if (match_keyword("previous") and not variable(Vars.previous)) return false;
+      if (match_keyword("next") and not variable(Vars.next)) return false;
+      if (not match_keyword("when")) {
+         report_error("XPST0003: Expected 'when' in window condition");
+         return false;
+      }
+      auto test = parse_expr_single();
+      if (not test) return false;
+      clause->add_child(std::move(test));
+      return true;
+   };
+
+   if (not match_keyword("start")) {
+      report_error("XPST0003: Expected 'start' in window clause");
+      return nullptr;
+   }
+   if (not condition(window.start)) return nullptr;
+   window.only = match_keyword("only");
+   if (match_keyword("end")) {
+      if (not condition(window.end)) return nullptr;
+   }
+   else if (sliding or window.only) {
+      report_error("XPST0003: Expected 'end' in window clause");
+      return nullptr;
+   }
+   return clause;
+}
+
+//********************************************************************************************************************
 // XQuery 3.0 permits any intermediate clause after the initial binding. Automatic XML searches retain
 // the original clause order, and XPath only allows a single comma-separated binding clause.
 
@@ -2317,6 +2448,13 @@ std::unique_ptr<XPathNode> XPathParser::parse_flwor_expr()
              ((language != XQL::XQ30) and (previous != Clause::Binding))) {
             report_error("XPST0003: Unexpected binding clause");
             return nullptr;
+         }
+         if (is_for and (language IS XQL::XQ30) and (check_keyword("tumbling") or check_keyword("sliding"))) {
+            auto window = parse_window_clause();
+            if (not window) return nullptr;
+            flwor->add_child(std::move(window));
+            simple = false;
+            continue;
          }
          do {
             auto binding = parse_binding(is_for ? Node::FOR_BINDING : Node::LET_BINDING);
@@ -2936,10 +3074,53 @@ std::unique_ptr<XPathNode> XPathParser::parse_union_expr()
 }
 
 //********************************************************************************************************************
+// No pragma namespaces are implemented. Check every name and retain just the fallback in the expression tree.
+
+std::unique_ptr<XPathNode> XPathParser::parse_extension_expr()
+{
+   while (match(XPathTokenType::PRAGMA)) {
+      auto name = previous().text;
+      if (auto expanded = split_expanded_name(name)) {
+         if (language IS XQL::XQ10) {
+            report_error("XPST0003: URI-qualified pragma names require XQuery 3.0");
+            return nullptr;
+         }
+         auto uri = braced_uri(expanded->uri);
+         if (not uri) {
+            report_error("XPST0003: Invalid reference in pragma URI");
+            return nullptr;
+         }
+         if (*uri IS "http://www.w3.org/2000/xmlns/") {
+            report_error("XQST0070: Reserved namespace in pragma name");
+            return nullptr;
+         }
+         continue;
+      }
+
+      // A pragma has no default namespace. An explicit empty binding also hides a predefined prefix.
+      auto colon = name.find(':');
+      auto prefix = name.substr(0, colon);
+      auto uri = active_prolog->find_namespace_uri(prefix);
+      if ((colon IS name.npos) or (prefix IS "xmlns") or (uri ? uri->empty() : not declared_function_namespace(name))) {
+         report_error(std::format("XPST0081: Unbound namespace in pragma '{}'", name));
+         return nullptr;
+      }
+   }
+
+   if (check(XPathTokenType::LBRACE) and (current_token + 1 < tokens.size()) and
+       (tokens[current_token + 1].type IS XPathTokenType::RBRACE)) {
+      report_error("XQST0079: Ignored pragmas require a fallback expression");
+      return nullptr;
+   }
+   return parse_enclosed_expr();
+}
+
+//********************************************************************************************************************
 // A map operand is an entire path. Unary signs and set operators apply outside the map chain.
 
 std::unique_ptr<XPathNode> XPathParser::parse_simple_map_expr()
 {
+   if (check(XPathTokenType::PRAGMA)) return parse_extension_expr();
    auto left = parse_path_expr();
    if ((language IS XQL::XQ10) or (language IS XQL::XP20)) return left;
    while (left and match(XPathTokenType::BANG)) {
@@ -3656,7 +3837,7 @@ std::unique_ptr<XPathNode> XPathParser::parse_direct_constructor()
          return nullptr;
       }
 
-      XPathToken attribute_token = peek();
+      auto &attribute_token = tokens[current_token];
       advance();
 
       auto parts = std::move(attribute_token.attribute_value_parts);
@@ -3699,7 +3880,7 @@ std::unique_ptr<XPathNode> XPathParser::parse_direct_constructor()
    // A template can refer to a prefix declared later on the same start tag.
    for (auto &attribute : attributes) {
       for (size_t index = 0; index < attribute.value_parts.size(); ++index) {
-         const auto &part = attribute.value_parts[index];
+         auto &part = attribute.value_parts[index];
          if (not part.is_expression) continue;
          auto expr = parse_embedded_expr(part);
          if (not expr) return nullptr;
@@ -3836,12 +4017,10 @@ std::unique_ptr<XPathNode> XPathParser::parse_enclosed_expr(bool AllowEmpty)
 //********************************************************************************************************************
 // Bind variables once in the outer tree, where the enclosing function parameters and local bindings are visible.
 
-std::unique_ptr<XPathNode> XPathParser::parse_embedded_expr(const XPathAttributeValuePart &Part)
+std::unique_ptr<XPathNode> XPathParser::parse_embedded_expr(XPathAttributeValuePart &Part)
 {
-   XPathTokeniser embedded_tokeniser(language, xml_edition);
    XPathParser embedded_parser;
-   embedded_parser.prepare_tokens(embedded_tokeniser.tokenize(Part.text));
-   embedded_parser.token_storage->origin = token_storage->location(Part.position);
+   embedded_parser.prepare_tokens({ language, xml_edition, token_storage, std::move(Part.expression) });
    embedded_parser.xquery_literals = true;
    embedded_parser.parsing_try = parsing_try;
    embedded_parser.active_prolog = active_prolog;

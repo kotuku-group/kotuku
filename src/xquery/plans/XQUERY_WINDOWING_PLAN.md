@@ -1,111 +1,42 @@
 # XQuery 3.0 window clauses
 
-Ordinary `for` bindings already support [`allowing empty`](https://www.w3.org/TR/xquery-30/#id-for-clause). The [FLWOR tests](../tests/test_flwor.tiri) cover position zero and type checks for empty inputs. Tumbling and sliding windows remain [outstanding](XQUERY_30_REQUIREMENTS.md#flwor-windowing-and-allowing-empty).
+Implemented on 30 December 2026 in Wave 4, Stage 4. The [window clause grammar](https://www.w3.org/TR/xquery-30/#id-windows) applies in XQuery 3.0. XPath, XQuery 1.0 and automatic XML searches retain their existing grammar.
 
-## Objectives
-1. Extend the XQuery parser and evaluator to support tumbling and sliding windows in FLWOR expressions.
-2. Support `start`, `end` and `only end` with optional current item, position, previous and next variables.
-3. Provide robust error handling, variable scoping, and sequence materialisation so windowing interacts correctly with existing `for`/`let` clauses, grouping, and order by clauses.
+## Grammar and scope
 
-## References and Constraints
-- [XQuery 3.0 window clauses](https://www.w3.org/TR/xquery-30/#id-windows), productions 50–55.
-- Current implementation touch points (from previous investigations):
-  - Tokeniser: `src/xquery/parse/xquery_tokeniser.cpp`
-  - Parser: `src/xquery/parse/xquery_parser.cpp`
-  - AST definitions: `src/xquery/xquery.h`
-  - Evaluator: `src/xquery/eval/eval_flwor.cpp`
-  - Tests: `src/xquery/tests/test_flwor.tiri` (and related files)
-- Follow repository guidelines in `AGENTS.md` (British English, tab width, no `static_cast`, etc.).
+[The parser](../parse/xquery_parser.cpp) recognises `for tumbling window` and `for sliding window` as initial or intermediate FLWOR clauses. The keywords keep their ordinary meanings as names elsewhere. Both forms require `start`. Sliding windows also require `end`. Each condition can bind the current item, its one-based position, the previous item and the next item, in that order. A missing neighbour binds to `()`.
 
-## Step-by-step Implementation Plan
+```xquery
+for sliding window $pair as xs:integer+ in 1 to 4
+   start at $i when true()
+   only end at $j when $j eq $i + 1
+return sum($pair)
+```
 
-### Phase 1 – Lexical support
-1. **Introduce windowing keywords**
-   - Recognise `window`, `tumbling`, `sliding`, `start`, `end`, `when`, `previous`, `next` and `only` in context. Follow the contextual keyword handling in `parse_binding()`.
-   - Ensure legacy behaviour (these words treated as QNames) remains available when they appear in positions other than the FLWOR grammar, using context-sensitive token types or fallback to identifier tokens if the parser does not expect the keyword.
-   - Test the keywords as element names, path steps and variables.
+This returns `(3, 5, 7)`. Removing `only` also returns 4 for the last, incomplete pair.
 
-### Phase 2 – AST and parser modelling
-2. **Define data structures**
-   - Extend `enum XQueryNodeType` with entries for `FLWOR_TUMBLING_WINDOW` and `FLWOR_SLIDING_WINDOW` (or a single `FLWOR_WINDOW` node carrying a mode flag).
-   - Create a `struct XQueryWindowClause` in `xquery.h` containing:
-     - Window type (`Tumbling`/`Sliding`).
-     - Window variable name and optional sequence type.
-     - Required start and optional end conditions with their bindings. Store `only` on the end condition.
-     - Child expressions for the input sequence and conditions.
+A single [WINDOW_CLAUSE node](../xquery.h) carries the window variable and its optional sequence type. Its children hold the input expression, start test and optional end test. `XPathWindowClause` records the mode, `only` and both sets of names. The parser reuses the ordinary binding grammar for the variable, type and input. Only ordinary `for` bindings accept `allowing empty`.
 
-3. **Parse window clauses**
-   - Extend the initial clause lookahead and `parse_flwor_expr()` to recognise `for tumbling window` and `for sliding window`, including after intermediate clauses.
-   - Parse the window variable, optional type and `in ExprSingle`. Require `start` for both kinds and `end` for sliding windows.
-     - Each condition can bind a current item, position, previous item and next item in that order before `when ExprSingle`.
-     - Only the end condition accepts a leading `only`.
-   - Record source locations for diagnostic messages.
-   - Maintain compatibility with the existing `for` clause AST so downstream evaluator logic can iterate over a single representation for FLWOR clauses.
+The input sees the incoming tuple. Start bindings enter scope before the start condition and remain visible in the end condition. End bindings enter scope before the end condition. The window variable itself enters scope afterwards. Later clauses see all declared bindings. Duplicate expanded names in one window raise `XQST0103`. Unknown variable references raise `XPST0008`.
 
-4. **Update variable scoping**
-   - Ensure the parser registers all declared windowing variables (main, positional, start/end, previous, next) in the FLWOR variable environment so later clauses and return expression can resolve them.
-   - Start bindings are visible in both conditions. End bindings enter scope in the end condition. All bindings are visible downstream.
+## Evaluation
 
-### Phase 3 – Evaluator groundwork
-5. **Extend the tuple evaluator**
-   - Add a window clause handler to `evaluate_flwor_pipeline()` in `eval_flwor.cpp`.
-   - Evaluate the input sequence for each incoming tuple and reset all window state between tuples.
-   - Track start and end indices, buffered items and boundary variable bindings.
+[The FLWOR evaluator](../eval/eval_flwor.cpp) evaluates the input once per incoming tuple, retaining the enclosing focus. It tests starts in input order. For each successful start it searches for the first matching end from that item onwards, keeping the start bindings fixed.
 
-6. **Implement tumbling windows**
-   - Evaluate the input sequence eagerly enough to determine window boundaries, but avoid materialising the entire sequence unless necessary.
-   - For each window:
-     - Bind the main window variable to a sequence representing the items in the window.
-     - Bind requested positions to the one-based indices of the boundary items in the input sequence.
-     - Find the first item that satisfies the start condition. After an explicit end, resume the search at the following item.
-     - Evaluate the `end when` expression. If `end` is omitted, treat the window as running until the next `start` satisfies or the input is exhausted.
-     - Emit no windows if the input is empty or no start condition succeeds.
+- Tumbling windows with an explicit end resume at the item after the end. With an implicit end, the next successful start closes the pending window immediately before the new start.
+- Sliding windows resume the start search at the next item. This allows overlaps and preserves start order even when later windows close first.
+- At the end of input, `only end` discards unmatched windows. Other windows close on the final item and bind any end variables there. Empty input produces no windows.
 
-7. **Implement sliding windows**
-   - Allow overlapping windows where the window starts at each item that satisfies the `start when` expression while previous windows may still be active until their `end when` condition is met.
-   - Maintain a deque of active windows with metadata (start index, bound variables, state) and update them as each input item is processed.
-   - Close windows when their `end when` expression succeeds; emit them in order, binding the window variable accordingly.
-   - With `only end`, discard unfinished windows at the end of input. Otherwise close them at the last item.
+Each emitted tuple preserves item types, duplicates and node identity. The evaluator checks the whole window against its declared sequence type before running later clauses. A mismatch raises `XPTY0004`. A handler enclosing the window can catch it. A handler inside the return expression cannot.
 
-8. **Variable binding semantics**
-   - Within `start when` and `end when` expressions, bind the `start/end` variables to the item being examined, the `previous` variable to the preceding item, and the `next` variable to the following item if available (empty sequence otherwise).
-   - Ensure these bindings are updated per iteration without leaking into other windows.
-   - Keep start bindings stable while looking for the end of each window.
+For sliding windows, the evaluator can reuse a matching end or an exhausted search within the same input tuple. It does so for simple expressions built from constants, end variables and pure operators when no callbacks are registered. A later start inside the searched interval has the same first matching end. Tests that depend on start variables still run separately for each start.
 
-9. **Check the window type**
-   - Check each completed window against the declared sequence type before evaluating downstream clauses.
-   - Report `XPTY0004` for a mismatch, including in `try-catch-variable-binding-outside-5`.
+The evaluator materialises the input and charges sandbox steps for emitted items. Copying overlapping windows can still require quadratic work when many starts share a late end.
 
-10. **Integrate with downstream clauses**
-    - Feed output tuples to the next clause in window start order.
-    - Reuse existing tuple/variable frame infrastructure so `window` behaves like `for`/`let` in evaluation order.
+## Verification
 
-### Phase 4 – Error handling and diagnostics
-11. **Static errors**
-    - Report `XPST0003` for malformed window syntax, including a misplaced `allowing empty`.
-    - Report `XQST0103` for duplicate names within one window clause.
+The [compiled checks](../unit_tests.cpp) cover clause order, scope, namespace aliases, cardinality and error recovery. The [FLWOR tests](../tests/test_flwor.tiri) cover boundaries, ordering, grouping, counting, nested windows, copied whitespace, language selection and errors. Separate tests cover [contextual names](../tests/test_reserved_words.tiri) and [document focus](../tests/test_accessor.tiri).
 
-12. **Dynamic errors**
-    - Evaluate the effective boolean value of each condition and propagate errors.
+The QT3 window suite passes 97 of 98 cases. Both window cases in the try/catch suites pass. The remaining `WindowingUseCase19` assertion strips indentation from the expected XML.
 
-### Phase 5 – Testing
-13. **Unit tests**
-    - Extend `src/xquery/tests/test_flwor.tiri` (or create `test_windowing.tiri`) with coverage for:
-      - Tumbling windows with explicit and implicit ends and empty input.
-      - Sliding windows with overlapping boundaries.
-      - Incomplete windows with and without `only end`, including `previous` and `next` at sequence boundaries.
-      - Duplicate names, invalid `allowing empty` placement and type errors.
-    - Include sequences of nodes and atomics to ensure both are supported.
-
-14. **Interop tests**
-    - Run `prod_windowclause` and `try-catch-variable-binding-outside-5` from the generated QT3 suites.
-    - Add regression tests ensuring legacy FLWOR expressions still evaluate identically (no performance regressions).
-
-### Phase 6 – Documentation and follow-up
-15. **Update planning documents**
-    - Amend `XQUERY_30_REQUIREMENTS.md` to mark the windowing gap as targeted once this implementation begins.
-    - Cross-reference this plan from future higher-level XQuery roadmap documents.
-
-17. **Future considerations**
-    - Evaluate whether higher-order windowing (interaction with `group by`, `count`, or streaming) requires additional optimisations.
-    - Consider how maps/arrays and lookup operator support integrate with windowing variables once both feature sets land.
+The review fixes cover equivalent expanded variable names, document identity and copying, and a 600-item sliding window with no matching end. The latter finishes within the sandbox evaluation budget.

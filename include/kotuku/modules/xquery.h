@@ -85,6 +85,7 @@ enum class XQueryNodeType : int {
    TYPESWITCH_DEFAULT_CASE = 56,
    TRY_CATCH_EXPRESSION = 57,
    CATCH_CLAUSE = 58,
+   WINDOW_CLAUSE = 59,
 };
 
 // Language and version for query compilation.

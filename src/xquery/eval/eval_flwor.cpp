@@ -107,6 +107,152 @@ bool apply_binding(XPathEvaluator &Evaluator, TupleSchema &Schema, std::vector<F
 
 //********************************************************************************************************************
 
+// Resolve slots once per clause. Use the same boundary values during testing and in the emitted tuple.
+
+struct WindowBoundary {
+   std::optional<size_t> current, position, previous, next;
+
+   WindowBoundary(TupleSchema &Schema, const XPathWindowClause::Variables &Vars)
+   {
+      if (not Vars.current.empty()) current = Schema.register_variable(Vars.current);
+      if (not Vars.position.empty()) position = Schema.register_variable(Vars.position);
+      if (not Vars.previous.empty()) previous = Schema.register_variable(Vars.previous);
+      if (not Vars.next.empty()) next = Schema.register_variable(Vars.next);
+   }
+
+   void bind(const XPathVal &Input, size_t Index, size_t Count, auto Bind) const {
+      if (current) Bind(*current, for_sequence_item(Input, Index));
+      if (position) Bind(*position, integer_result(double(Index + 1)));
+      if (previous) Bind(*previous, Index ? for_sequence_item(Input, Index - 1) : XPathVal(NODES{}));
+      if (next) Bind(*next, Index + 1 < Count ? for_sequence_item(Input, Index + 1) : XPathVal(NODES{}));
+   }
+};
+
+//********************************************************************************************************************
+// Only reuse tests built from constants, end variables and pure operators. Other functions may invoke
+// callbacks, and a reference to a start variable can change the answer at the same end position.
+
+bool reusable_window_end(const XPathNode &Test, const XPathWindowClause::Variables &End)
+{
+   using Kind = XQueryNodeType;
+   switch (Test.type) {
+      case Kind::NUMBER:
+      case Kind::LITERAL:
+      case Kind::EMPTY_SEQUENCE:
+         return true;
+      case Kind::VARIABLE_REFERENCE:
+         return (Test.value IS End.current) or (Test.value IS End.position) or
+            (Test.value IS End.previous) or (Test.value IS End.next);
+      case Kind::FUNCTION_CALL:
+         return not Test.inline_function and not Test.child_count() and
+            ((Test.value IS "true") or (Test.value IS "false") or
+             (Test.value IS "Q{http://www.w3.org/2005/xpath-functions}true") or
+             (Test.value IS "Q{http://www.w3.org/2005/xpath-functions}false"));
+      case Kind::UNARY_OP:
+      case Kind::BINARY_OP:
+         for (const auto &child : Test.children) {
+            if (not reusable_window_end(*child, End)) return false;
+         }
+         return true;
+      default:
+         return false;
+   }
+}
+
+//********************************************************************************************************************
+// Search from each start in input order. A sliding window resumes at the next start candidate regardless of
+// where its end was found. A tumbling window with an explicit end consumes the whole interval.
+
+bool apply_windows(XPathEvaluator &Evaluator, TupleSchema &Schema, std::vector<FlworTuple> &Tuples,
+   const XPathNode &Clause, uint32_t CurrentPrefix)
+{
+   auto &window = *Clause.window;
+   auto variable = Schema.register_variable(Clause.value);
+   WindowBoundary start(Schema, window.start), end(Schema, window.end);
+   auto *end_test = Clause.get_child(2);
+   bool reuse_end = window.sliding and end_test and
+      (not Evaluator.query or Evaluator.query->RegisteredFunctions.empty()) and
+      reusable_window_end(*end_test, window.end);
+   std::vector<FlworTuple> expanded;
+
+   auto matches = [&](const XPathNode *Test) {
+      auto value = Evaluator.evaluate_expression(Test, CurrentPrefix);
+      return not Evaluator.expression_unsupported and effective_boolean_value(value, Evaluator.context);
+   };
+
+   for (const auto &tuple : Tuples) {
+      TupleScope scope(Evaluator, Schema, tuple);
+      auto input = Evaluator.evaluate_expression(Clause.get_child(0), CurrentPrefix);
+      if (Evaluator.expression_unsupported) return false;
+      size_t count = for_sequence_length(input);
+
+      auto emit = [&](size_t First, size_t Last) {
+         if (not Evaluator.charge_sandbox_steps(Last - First + 1)) return false;
+         XPathVal items(NODES{});
+         for (size_t i = First; i <= Last; ++i) append_for_result(items, for_sequence_item(input, i));
+         auto value = finish_for_result(std::move(items));
+         if (Clause.binding_type and
+             not Evaluator.matches_sequence_type(value, *Clause.binding_type, &Clause).value_or(false)) {
+            Evaluator.record_error("XPTY0004: Window does not match its declared type", &Clause, true);
+            return false;
+         }
+
+         auto &output = expanded.emplace_back(tuple);
+         output.set_binding(variable, std::move(value));
+         auto assign = [&](size_t ID, XPathVal Item) { output.set_binding(ID, std::move(Item)); };
+         start.bind(input, First, count, assign);
+         end.bind(input, Last, count, assign);
+         return true;
+      };
+
+      std::optional<size_t> pending;
+      std::optional<size_t> previous_end;
+      std::vector<VariableBindingGuard> bindings;
+      bindings.reserve(8);
+      auto bind = [&](size_t ID, XPathVal Value) {
+         bindings.emplace_back(Evaluator.context, Schema.variable_names[ID], std::move(Value));
+      };
+      for (size_t first = 0; first < count; ++first) {
+         bindings.clear();
+         start.bind(input, first, count, bind);
+         bool opened = matches(Clause.get_child(1));
+         if (Evaluator.expression_unsupported) return false;
+         if (not opened) continue;
+
+         // Without an end test, a successful start closes the preceding window just before this item.
+         if (not end_test) {
+            if (pending and not emit(*pending, first - 1)) return false;
+            pending = first;
+            continue;
+         }
+
+         // No earlier candidate matched in this interval. Count denotes an exhausted search.
+         size_t last = first;
+         if (previous_end and (first <= *previous_end)) last = *previous_end;
+         else {
+            auto start_count = bindings.size();
+            for (; last < count; ++last) {
+               end.bind(input, last, count, bind);
+               bool closed = matches(end_test);
+               if (Evaluator.expression_unsupported) return false;
+               if (closed) break;
+               while (bindings.size() > start_count) bindings.pop_back();
+            }
+            if (reuse_end) previous_end = last;
+         }
+         if (last < count or not window.only) {
+            if (not emit(first, std::min(last, count - 1))) return false;
+         }
+         if (not window.sliding) first = last;
+      }
+      if (pending and not emit(*pending, count - 1)) return false;
+   }
+   Tuples = std::move(expanded);
+   return true;
+}
+
+//********************************************************************************************************************
+
 bool filter_tuples(XPathEvaluator &Evaluator, const TupleSchema &Schema, std::vector<FlworTuple> &Tuples,
    const XPathNode &Where, uint32_t CurrentPrefix)
 {
@@ -437,6 +583,9 @@ XPathVal XPathEvaluator::evaluate_flwor_pipeline(const XPathNode *Node, uint32_t
          case Kind::FOR_BINDING:
          case Kind::LET_BINDING:
             if (not apply_binding(*this, schema, tuples, *clause, CurrentPrefix)) return XPathVal();
+            break;
+         case Kind::WINDOW_CLAUSE:
+            if (not apply_windows(*this, schema, tuples, *clause, CurrentPrefix)) return XPathVal();
             break;
          case Kind::WHERE_CLAUSE:
             if (not filter_tuples(*this, schema, tuples, *clause, CurrentPrefix)) return XPathVal();

@@ -1,6 +1,6 @@
 -- XPath 2.0 accessor functions
 
-   include 'xml'
+   include 'xml', 'xquery'
 
 glBaseFolder = 'temp:xpath_accessor_tests/'
 glAccessorXML = nil
@@ -131,6 +131,37 @@ end
    ]] })
    check query.mtEvaluate(glAccessorXML)
    assert(query.resultString is 'true', 'Expected explicit empty arguments to ignore the supplied document')
+end
+
+@Test function DocumentFocusWithoutDeclaration()
+   local path = glBaseFolder .. 'plain.xml'
+   io.writeAll(path, '<root/>')
+   local xml <close> = obj.new('xml', { path=path })
+   local query <close> = obj.new('xquery', { language=XQL_XQ30, statement=[[
+      . instance of document-node() and exists(./root)
+      and ends-with(document-uri(.), "plain.xml") and empty(document-uri(()))
+   ]] })
+   check query.mtEvaluate(xml)
+   assert(query.resultString is 'true', 'The initial XQuery document must retain its path without an XML declaration')
+end
+
+@Test function DocumentFocusAccessorsAndCopy()
+   local query <close> = obj.new('xquery', { language=XQL_XQ30, statement=[[
+      root() is . and root(.) is . and root(/r/i) is . and empty(root(()))
+      and count(data()) eq 1 and data() eq "hello" and deep-equal(data(), data(.))
+      and serialize(<a>{.}</a>) eq "<a><r><i>hello</i></r></a>"
+   ]] })
+   for _, declaration in array<str> { '', '<?xml version="1.0"?>' } do
+      local xml <close> = obj.new('xml', { statement=declaration .. '<r><i>hello</i></r>' })
+      check query.mtEvaluate(xml)
+      assert(query.resultString is 'true', 'The host document must retain its identity, value and children')
+   end
+
+   local xml <close> = obj.new('xml', { statement='<r><i>hello</i><other/></r>' })
+   local _, index = check xml.mtSearch('/r/i')
+   query.statement = 'serialize(root()) eq "<i>hello</i>" and serialize(<a>{root()}</a>) eq "<a><i>hello</i></a>"'
+   check query.mtEvaluate(xml, index, XEF_LIMIT_SCOPE)
+   assert(query.resultString is 'true', 'Document copies must stay inside the selected subtree')
 end
 
 @Test function DocumentFocusWithDeclaration()

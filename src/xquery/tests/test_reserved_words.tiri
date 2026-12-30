@@ -472,3 +472,15 @@ end
    check query.acActivate()
    assert(query.resultString is 'ok', 'Try and catch should remain valid element, variable and step names')
 end
+
+@Test function WindowNames()
+   local query <close> = obj.new('xquery', { language=XQL_XQ30, statement=[[
+      let $sliding := <sliding><tumbling><window><start><when>ok</when></start></window></tumbling></sliding>
+      for tumbling window $window in $sliding/tumbling/window
+         start $start at $when previous $previous next $next when empty($previous)
+         only end $end at $only when empty($next)
+      return concat($end/start/when, $when, $only)
+   ]] })
+   check query.acActivate()
+   assert(query.resultString is 'ok11', 'Window keywords should remain valid element, variable and step names')
+end

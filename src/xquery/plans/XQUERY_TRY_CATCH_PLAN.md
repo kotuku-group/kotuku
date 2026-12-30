@@ -37,6 +37,6 @@ An explicit `fn:serialize()` call inside the target can raise a catchable serial
 
 [Compiled checks](../unit_tests.cpp) cover grammar, languages, static scope, skipped signatures and error propagation. [Flute tests](../tests/test_func_ext.tiri) cover namespace aliases, typed payloads, constructor unwinding, nested handlers and query reuse. [Reserved names](../tests/test_reserved_words.tiri) and [sandbox tests](../tests/test_sandbox.tiri) cover XML integration.
 
-The two QT3 suites pass 162 of 165 cases. Both `try-catch-variable-binding-outside-5` and `-6` require [windows](XQUERY_WINDOWING_PLAN.md). The remaining case, `try-catch-all-dynamic-errors-caught-14`, needs the computed namespace constructor to raise `XQDY0101` (QT-22).
+The two QT3 suites pass 164 of 165 cases after [Stage 4](XQUERY_WINDOWING_PLAN.md). In `try-catch-variable-binding-outside-5` the window type error propagates before the return expression runs. In `-6` the enclosing handler returns 0. The remaining case, `try-catch-all-dynamic-errors-caught-14`, needs the computed namespace constructor to raise `XQDY0101` (QT-22).
 
 The review fixes passed all 29 standard XQuery suites, including the [cached import regression](../tests/test_module_loading.tiri) and the [QT3 harness tests](../tests/test_qt_harness.tiri). Across 17 selected QT3 suites, 1,390 of 1,568 cases passed. Compared with the Stage 3 results, `K-ErrorFunc-4` and `XPTY0004_12` now pass and no previously passing case failed. The `fn:error` suite passed all 97 cases.
