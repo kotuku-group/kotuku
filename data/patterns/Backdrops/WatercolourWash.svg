@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
-<!-- Last optimised: 2026-12-29 -->
+<!-- Last optimised: 2026-12-30 -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="100%" height="100%">
@@ -176,23 +176,14 @@
       declare function local:rim($mask, $strength, $prior, $result) {
         if ($edges = 0) then () else (
           if ($mask = 'cover') then (
-            <xvg:feMath in="fronds" operator="multiply" valueB="2.2" result="surge"/>,
-            <xvg:feMath in="surge" operator="add" valueB="0.9" result="flow"/>
+            <xvg:feMath in="fronds" expression="a * 2.2 + 0.9" result="flow"/>
           ) else (),
           <feGaussianBlur in="{$mask}" stdDeviation="{$rimBlur}" edgeMode="duplicate" xvg:outputMode="height"
             xvg:resolutionScale="0.5" result="{$mask}Blur"/>,
-          <xvg:feMath in="none" operator="subtract" valueA="1" in2="{$mask}Blur" result="{$mask}Near"/>,
-          <xvg:feMath in="{$mask}Near" operator="multiply" in2="{$mask}Near" result="{$mask}Near2"/>,
-          <xvg:feMath in="{$mask}Near2" operator="multiply" in2="{$mask}Near2" result="{$mask}Near4"/>,
-          <xvg:feMath in="{$mask}Near4" operator="multiply" in2="{$mask}" result="{$mask}Rim"/>,
-          if ($mask != 'pool') then
-            <xvg:feMath in="{$mask}Rim" operator="multiply" in2="flow" result="{$mask}Flow"/> else (),
-          <xvg:feMath in="{if ($mask = 'pool') then 'poolRim' else concat($mask, 'Flow')}" operator="multiply"
-            valueB="{$strength * $edges}" result="{$mask}Pigment"/>,
-          <xvg:feMath in="damp" operator="smoothstep" valueB="{$wet + 0.2}" valueC="{$wet}" result="{$mask}Crisp"/>,
-          <xvg:feMath in="{$mask}Pigment" operator="multiply" in2="{$mask}Crisp" result="{$mask}Ring"/>,
-          <xvg:feMath in="{$mask}Ring" operator="add" valueB="1" result="{$mask}Gain"/>,
-          <xvg:feMath in="{$prior}" operator="multiply" in2="{$mask}Gain" result="{$result}"/>
+          <xvg:feMath in="{$mask}Blur" in2="{$mask}" in3="{if ($mask = 'pool') then 'none' else 'flow'}"
+            valueC="1" expression="((1 - a)^2)^2 * b * c * {$strength * $edges}" result="{$mask}Pigment"/>,
+          <xvg:feMath in="{$prior}" in2="{$mask}Pigment" in3="damp" result="{$result}"
+            expression="a * (1 + b * smoothstep({$wet + 0.2}, {$wet}, c))"/>
         )
       };
     ]]></xvg:prolog>
@@ -214,81 +205,52 @@
            also catch on the raised grain. -->
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="{2.1 * $sizeFactor div 512}" origin="{$origin}" seed="77"
         numOctaves="2" persistence="0.4" normalise="true" outputMode="height" resolutionScale="0.25" result="damp"/>
-      <xvg:feMath in="damp" operator="smoothstep" valueB="{$wet}" valueC="{$wet + 0.2}" result="wet"/>
-      <xvg:feMath in="none" operator="subtract" valueA="1" in2="wet" result="crisp"/>
-      <xvg:feMath in="none" operator="lerp" valueA="{0.036 * $bleed + 0.018 * $edges}"
-        valueB="{0.33 * $bleed + 0.018 * $edges}" in3="wet" result="travel"/>
-      <xvg:feMath in="{if ($bleed > 0 or $edges > 0) then 'fray' else 'none'}" operator="subtract"
-        valueB="0.5" result="fronds"/>
-      <xvg:feMath in="fronds" operator="multiply" in2="travel" result="feather"/>
-      <xvg:feMath in="{if ($dryBrush * $tooth > 0) then 'grit' else 'none'}" operator="multiply"
-        valueB="{0.14 * $dryBrush * $tooth}" result="drag"/>
-      <xvg:feMath in="drag" operator="multiply" in2="crisp" result="touch"/>
-      <xvg:feMath in="touch" operator="multiply" valueB="0.25" result="catch"/>
-      <xvg:feMath in="feather" operator="subtract" in2="catch" result="stray"/>
-      <xvg:feMath in="narrow" operator="add" in2="stray" result="strokes"/>
+      <xvg:feMath in="damp" expression="smoothstep({$wet}, {$wet + 0.2}, a)" result="wet"/>
+      <xvg:feMath in="{if ($bleed > 0 or $edges > 0) then 'fray' else 'none'}" expression="a - 0.5" result="fronds"/>
+      <xvg:feMath in="fronds" in2="wet" result="feather"
+        expression="a * mix({0.036 * $bleed + 0.018 * $edges}, {0.33 * $bleed + 0.018 * $edges}, b)"/>
+      <xvg:feMath in="{if ($dryBrush * $tooth > 0) then 'grit' else 'none'}" in2="wet"
+        expression="a * {0.14 * $dryBrush * $tooth} * (1 - b)" result="touch"/>
+      <xvg:feMath in="narrow" in2="feather" in3="touch" expression="a + (b - 0.25 * c)" result="strokes"/>
 
       <!-- Wetness is stored at quarter resolution and shaped again wherever it is needed, and each noise is generated
            just before use. This keeps the filter inside its storage limit at 4K. -->
 
       <!-- The surface is bare beyond the shoreline. A dry brush reaches only the raised grain. -->
-      <xvg:feMath in="none" operator="lerp" valueA="0.004" valueB="{0.004 + 0.09 * $bleed}" in3="wet" result="reach"/>
-      <xvg:feMath in="none" operator="subtract" valueA="{$shoreline}" in2="strokes" result="bank"/>
-      <xvg:feMath in="bank" operator="add" in2="touch" result="bank2"/>
-      <xvg:feMath in="bank2" operator="divide" in2="reach" result="bank3"/>
-      <xvg:feMath in="bank3" operator="smoothstep" valueB="-1" valueC="1" result="cover"/>
+      <xvg:feMath in="strokes" in2="touch" in3="wet" result="cover"
+        expression="smoothstep(-1, 1, ({$shoreline} - a + b) / mix(0.004, {0.004 + 0.09 * $bleed}, c))"/>
 
       <xvg:query expr="local:rim('cover', 26, 'cover', 'load1')"/>
 
-      <xvg:feMath in="none" operator="subtract" valueA="0.495" in2="strokes" result="tide0"/>
-      <xvg:feMath in="damp" operator="smoothstep" valueB="{$wet}" valueC="{$wet + 0.2}" result="wetTide"/>
-      <xvg:feMath in="none" operator="lerp" valueA="0.006" valueB="{0.006 + 0.135 * $bleed}" in3="wetTide"
-        result="reachTide"/>
-      <xvg:feMath in="tide0" operator="divide" in2="reachTide" result="tide1"/>
-      <xvg:feMath in="tide1" operator="smoothstep" valueB="-1" valueC="1" result="tide"/>
+      <xvg:feMath in="strokes" in2="damp" result="tide" expression="
+        smoothstep(-1, 1, (0.495 - a) / mix(0.006, {0.006 + 0.135 * $bleed}, smoothstep({$wet}, {$wet + 0.2}, b)))"/>
       <xvg:query expr="local:rim('tide', 22, 'load1', 'load2')"/>
 
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="{0.34 * $sizeFactor div 512} {1.03 * $sizeFactor div 512}"
         origin="{$origin}" angle="{$angle}" seed="51" numOctaves="7" persistence="0.48"
         normalise="true" outputMode="height" resolutionScale="{$washResolution}" result="wide"/>
-      <xvg:feMath in="wide" operator="subtract" in2="strokes" result="span"/>
-      <xvg:feMath in="damp" operator="smoothstep" valueB="{$wet}" valueC="{$wet + 0.2}" result="wetPool"/>
-      <xvg:feMath in="none" operator="lerp" valueA="0.004" valueB="{0.004 + 0.09 * $bleed}" in3="wetPool"
-        result="reachPool"/>
-      <xvg:feMath in="span" operator="divide" in2="reachPool" result="span1"/>
-      <xvg:feMath in="span1" operator="smoothstep" valueB="-1" valueC="1" result="pool"/>
-      <xvg:feMath in="wide" operator="lerp" in2="strokes" valueC="0.38" result="base0"/>
-      <xvg:feMath in="pool" operator="lerp" in2="tide" valueC="0.55" result="film"/>
-      <xvg:feMath in="none" operator="subtract" valueA="1" in2="film" result="film1"/>
-      <xvg:feMath in="base0" operator="multiply" valueB="{0.935 * 0.82}" result="tone0"/>
-      <xvg:feMath in="film1" operator="multiply" valueB="0.065" result="film2"/>
-      <xvg:feMath in="tone0" operator="add" in2="film2" result="tone1"/>
+      <xvg:feMath in="wide" in2="strokes" in3="damp" result="pool" expression="
+        smoothstep(-1, 1, (a - b) / mix(0.004, {0.004 + 0.09 * $bleed}, smoothstep({$wet}, {$wet + 0.2}, c)))"/>
+      <xvg:feMath in="pool" in2="tide" expression="mix(a, b, 0.55)" result="film"/>
+      <xvg:feMath in="wide" in2="strokes" in3="film" result="tone"
+        expression="mix(a, b, 0.38) * {0.935 * 0.82} + (1 - c) * 0.065"/>
       <xvg:query expr="local:rim('pool', 16, 'load2', 'load3')"/>
 
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="{0.89 * $washScale * $sizeFactor div 512}"
         origin="{$origin}" seed="193" numOctaves="7" persistence="0.54"
         normalise="true" outputMode="height" resolutionScale="{$washResolution}" result="mist"/>
-      <xvg:feMath in="mist" operator="multiply" valueB="{0.935 * 0.18}" result="haze"/>
-      <xvg:feMath in="tone1" operator="add" in2="haze" result="layer"/>
-      <xvg:feMath in="mist" operator="subtract" in2="wide" result="border"/>
-      <xvg:feMath in="damp" operator="smoothstep" valueB="{$wet}" valueC="{$wet + 0.2}" result="wetFront"/>
-      <xvg:feMath in="none" operator="lerp" valueA="0.004" valueB="{0.004 + 0.09 * $bleed}" in3="wetFront"
-        result="reachFront"/>
-      <xvg:feMath in="border" operator="divide" in2="reachFront" result="border1"/>
-      <xvg:feMath in="border1" operator="smoothstep" valueB="-1" valueC="1" result="front"/>
-      <xvg:feMath in="layer" operator="lerp" in2="front" valueC="0.019" result="field"/>
-      <xvg:feMath in="field" operator="multiply" valueB="{$gain}" result="spread"/>
-      <xvg:feMath in="spread" operator="add" valueB="{$bias}" result="pigment"/>
-      <xvg:feMath in="pigment" operator="clamp" valueB="0" valueC="0.702" result="density"/>
+      <xvg:feMath in="tone" in2="mist" expression="a + b * {0.935 * 0.18}" result="layer"/>
+      <xvg:feMath in="mist" in2="wide" in3="damp" result="front" expression="
+        smoothstep(-1, 1, (a - b) / mix(0.004, {0.004 + 0.09 * $bleed}, smoothstep({$wet}, {$wet + 0.2}, c)))"/>
+      <xvg:feMath in="layer" in2="front" result="density"
+        expression="clamp(mix(a, b, 0.019) * {$gain} + {$bias}, 0, 0.702)"/>
 
       <!-- The wash threshold uses the mean of the three encoded channels. Its high endpoint is the wash itself. -->
       <xvg:feGradientMap in="density" result="wash">
         <stop offset="0" stop-color="#800000"/>
         <stop offset="1" stop-color="#ffffff"/>
       </xvg:feGradientMap>
-      <xvg:feMath in="density" operator="multiply" valueB="1.18954" result="weight"/>
-      <xvg:feMath in="weight" operator="add" valueB="0.23903" result="amount"/>
-      <xvg:feMath in="amount" operator="min" valueB="1" result="mask"/>
+      <xvg:feMath in="density" expression="min(a * 1.18954 + 0.23903, 1)" result="mask"/>
       <xvg:feMath in="none" operator="lerp" valueA="{0.75 - 0.4 * $paintAmount}" in2="wash" in3="mask"
         outputMode="image" result="ink"/>
       <feBlend in="ink" in2="wash" mode="overlay" result="paint"/>
@@ -299,8 +261,7 @@
         origin="{($hueX + $dx) div $sizeFactor} {($hueY + $dy) div $sizeFactor}" seed="{$colorSeed}"
         numOctaves="7" persistence="0.4" normalise="true" outputMode="height"
         resolutionScale="{$washResolution}" result="pooling"/>
-      <xvg:feMath in="pooling" operator="multiply" valueB="{$hueGain}" result="range"/>
-      <xvg:feMath in="range" operator="add" valueB="{$hueBias}" result="hue"/>
+      <xvg:feMath in="pooling" expression="a * {$hueGain} + {$hueBias}" result="hue"/>
       <xvg:feGrade in="paint" saturation="{1.25 * $colourSaturation - 1}" result="dye">
         <xvg:param target="hue" in="hue" min="{360 * $colourHue - 360}" max="{360 * $colourHue}"/>
       </xvg:feGrade>
@@ -336,29 +297,14 @@
             outputMode="height" resolutionScale="0.5" result="room"/>,
           <xvg:feCellular mode="cell" seed="{$seed}" cellSize="{$bloomCell}" jitter="0.65"
             outputMode="height" resolutionScale="0.5" result="lot"/>,
-          <xvg:feMath in="lot" operator="multiply" valueB="{1 div ($bloomShare + 0.001)}" result="draw"/>,
-          <xvg:feMath in="draw" operator="less" valueB="1" result="fallen"/>,
-          <xvg:feMath in="none" operator="lerp" valueA="1" valueB="0.45" in3="draw" result="force"/>,
-          <xvg:feMath in="none" operator="lerp" valueA="0.22" valueB="0.42" in3="draw" result="radius"/>,
-          <xvg:feMath in="drop" operator="divide" in2="radius" result="round"/>,
-          <xvg:feMath in="room" operator="multiply" valueB="1.1" result="fence"/>,
-          <xvg:feMath in="round" operator="max" in2="fence" result="outline"/>,
-          <xvg:feMath in="fray" operator="subtract" valueB="0.5" result="fronds"/>,
-          <xvg:feMath in="fronds" operator="multiply" valueB="1.3" result="crinkle"/>,
-          <xvg:feMath in="slant" operator="multiply" valueB="3" result="lean"/>,
-          <xvg:feMath in="crinkle" operator="add" in2="lean" result="warp"/>,
-          <xvg:feMath in="outline" operator="add" in2="warp" result="ragged"/>,
-          <xvg:feMath in="none" operator="subtract" valueA="2.5" in2="ragged" result="inside"/>,
-          <xvg:feMath in="inside" operator="smoothstep" valueB="0" valueC="0.03" result="flood"/>,
-          <xvg:feMath in="inside" operator="smoothstep" valueB="0.3" valueC="0" result="lip"/>,
-          <xvg:feMath in="lip" operator="multiply" in2="lip" result="lip2"/>,
-          <xvg:feMath in="lip2" operator="multiply" valueB="{0.9 * $edges + 0.35}" result="deposit"/>,
-          <xvg:feMath in="inside" operator="smoothstep" valueB="0" valueC="0.55" result="rinse"/>,
-          <xvg:feMath in="rinse" operator="multiply" valueB="0.54" result="rinsed"/>,
-          <xvg:feMath in="deposit" operator="subtract" in2="rinsed" result="shift"/>,
-          <xvg:feMath in="shift" operator="multiply" in2="flood" result="shift1"/>,
-          <xvg:feMath in="shift1" operator="multiply" in2="force" result="shift2"/>,
-          <xvg:feMath in="shift2" operator="multiply" in2="fallen" result="bloom"/>
+          <xvg:feMath in="lot" expression="a * {1 div ($bloomShare + 0.001)}" result="draw"/>,
+          <xvg:feMath in="drop" in2="draw" in3="room" result="outline"
+            expression="max(a / mix(0.22, 0.42, b), c * 1.1)"/>,
+          <xvg:feMath in="outline" in2="fray" in3="slant" result="inside"
+            expression="2.5 - (a + ((b - 0.5) * 1.3 + c * 3))"/>,
+          <xvg:feMath in="inside" in2="draw" result="bloom" expression="
+            (smoothstep(0.3, 0, a)^2 * {0.9 * $edges + 0.35} - smoothstep(0, 0.55, a) * 0.54)
+            * smoothstep(0, 0.03, a) * mix(1, 0.45, b) * lt(b, 1)"/>
         ) else ()
       ]]></xvg:query>
 
@@ -368,26 +314,17 @@
         if ($granulation > 0) then (
           <xvg:feFractalNoise type="fractalNoise" baseFrequency="{120 * $sizeFactor div 512}" origin="{$origin}"
             seed="907" numOctaves="2" persistence="0.6" normalise="true" outputMode="height" result="grains"/>,
-          <xvg:feMath in="grains" operator="subtract" valueB="0.5" result="clumps"/>,
-          <xvg:feMath in="{if ($tooth > 0) then 'grit' else 'none'}" operator="multiply"
-            valueB="{-2 * $tooth}" result="hollow"/>,
-          <xvg:feMath in="hollow" operator="add" in2="clumps" result="settle"/>,
-          <xvg:feMath in="fray" operator="subtract" valueB="0.5" result="texture"/>,
-          <xvg:feMath in="texture" operator="multiply" valueB="3" result="patch"/>,
-          <xvg:feMath in="patch" operator="add" valueB="0.7" result="patch1"/>,
-          <xvg:feMath in="patch1" operator="max" valueB="0.1" result="patch2"/>,
-          <xvg:feMath in="settle" operator="multiply" in2="patch2" result="settle1"/>,
-          <xvg:feMath in="settle1" operator="multiply" valueB="{1.15 * $granulation}" result="settle2"/>,
-          <xvg:feMath in="settle2" operator="add" valueB="1" result="settle3"/>,
-          <xvg:feMath in="settle3" operator="clamp" valueB="0.3" valueC="2.5" result="settled"/>
+          <xvg:feMath in="grains" in2="{if ($tooth > 0) then 'grit' else 'none'}" valueB="0"
+            expression="a - 0.5 - b * {2 * $tooth}" result="settle"/>,
+          <xvg:feMath in="settle" in2="fray" result="settled"
+            expression="clamp(1 + a * max((b - 0.5) * 3 + 0.7, 0.1) * {1.15 * $granulation}, 0.3, 2.5)"/>
         ) else ()
       ]]></xvg:query>
 
       <xvg:query><![CDATA[
         if ($hasStains) then (
-          <xvg:feMath in="{if ($blooms > 0) then 'bloom' else 'none'}" operator="add" valueB="1" result="bloom1"/>,
-          <xvg:feMath in="bloom1" operator="multiply" in2="{if ($granulation > 0) then 'settled' else 'none'}"
-            valueB="1" result="stain"/>,
+          <xvg:feMath in="{if ($blooms > 0) then 'bloom' else 'none'}"
+            in2="{if ($granulation > 0) then 'settled' else 'none'}" expression="(1 + a) * b" result="stain"/>,
           <xvg:feMath in="SourceGraphic" operator="pow" in2="stain" outputMode="image" result="dye"/>
         ) else ()
       ]]></xvg:query>
@@ -425,9 +362,7 @@
           <xvg:feChannel in="grain" colourModel="normal" channel="y" result="ny"/>,
           <xvg:feChannel in="grain" colourModel="normal" channel="z" result="nz"/>,
           <xvg:feChannel in="grain" channel="alpha" result="coverage"/>,
-          <xvg:feMath in="coverage" operator="multiply" valueB="{-$relief}" result="depth"/>,
-          <xvg:feMath in="nz" operator="max" valueB="0.05" result="facing"/>,
-          <xvg:feMath in="depth" operator="divide" in2="facing" result="steepness"/>,
+          <xvg:feMath in="coverage" in2="nz" expression="a * {-$relief} / max(b, 0.05)" result="steepness"/>,
           <xvg:feMath in="nx" operator="multiply" in2="steepness" result="slopeX"/>,
           <xvg:feMath in="ny" operator="multiply" in2="steepness" result="slopeY"/>,
           <xvg:feMath in="slopeX" operator="pack" in2="slopeY" outputMode="vector" result="slope"/>,
@@ -437,17 +372,12 @@
           <xvg:feMath in="slope" operator="dot" result="window"
             valueB="{0.108 * math:sin($light)} {0.108 * math:cos($light)}"/>,
           <xvg:feMath in="slope" operator="dot" in2="slope" result="squared"/>,
-          <xvg:feMath in="squared" operator="multiply" valueB="0.0224" result="falloff"/>,
-          <xvg:feMath in="window" operator="subtract" in2="falloff" result="shade"/>,
-          <xvg:feMath in="shade" operator="add" valueB="0.921" result="illumination"/>,
+          <xvg:feMath in="window" in2="squared" expression="a - 0.0224 * b + 0.921" result="illumination"/>,
 
           (: Export the normals at the adjusted relief. :)
-          <xvg:feMath in="squared" operator="add" valueB="1" result="lengthSquared"/>,
-          <xvg:feMath in="lengthSquared" operator="sqrt" result="length"/>,
-          <xvg:feMath in="none" operator="divide" valueA="-1" in2="length" result="inverse"/>,
-          <xvg:feMath in="slopeX" operator="multiply" in2="inverse" result="normalX"/>,
-          <xvg:feMath in="slopeY" operator="multiply" in2="inverse" result="normalY"/>,
-          <xvg:feMath in="inverse" operator="negate" result="normalZ"/>,
+          <xvg:feMath in="squared" expression="inversesqrt(a + 1)" result="normalZ"/>,
+          <xvg:feMath in="slopeX" in2="normalZ" expression="-a * b" result="normalX"/>,
+          <xvg:feMath in="slopeY" in2="normalZ" expression="-a * b" result="normalY"/>,
           <xvg:feChannel operation="assemble" colourModel="normal" first="normalX" second="normalY" third="normalZ"
             result="normals"/>
         )

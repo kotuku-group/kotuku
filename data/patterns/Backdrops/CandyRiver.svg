@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  Inspired by the work of mugurm.  SPDX-License-Identifier: CC0-1.0 -->
-<!-- Last optimised: 2026-12-29 -->
+<!-- Last optimised: 2026-12-30 -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid slice">
@@ -110,24 +110,18 @@
             origin="{512 * (($seed * 17) mod 23)} {512 * (($seed * 11) mod 29)}"
             period="{$cells}" blend="true" numOctaves="3" persistence="0.05"
             resolutionScale="2" outputMode="height" result="noise"/>,
-          <xvg:feMath in="noise" operator="subtract" valueB="0.5" resolutionScale="2" result="centred"/>,
-          <xvg:feMath in="centred" operator="multiply" valueB="{$distortion}" resolutionScale="2" result="shift"/>
+          <xvg:feMath in="noise" expression="(a - 0.5) * {$distortion}" resolutionScale="2" result="shift"/>
         ) else ()
       ]]></xvg:query>
-      <xvg:feMath operator="position" outputMode="vector" resolutionScale="2" result="uv"/>
-      <xvg:feMath in="uv" operator="vecY" resolutionScale="2" result="v"/>
-      <xvg:feMath in="v" operator="multiply" valueB="{$sizeFactor}" resolutionScale="2" result="y"/>
-      <xvg:feMath in="y" operator="add" in2="{if ($distortion > 0) then 'shift' else 'none'}" valueB="0"
-        resolutionScale="2" result="warped"/>
+      <xvg:feMath expression="v * {$sizeFactor}" resolutionScale="2" result="y"/>
+      <xvg:feMath in="y" in2="{if ($distortion > 0) then 'shift' else 'none'}" valueB="0"
+        expression="a + b" resolutionScale="2" result="warped"/>
 
       <!-- A triangular wave of the band phase. 18% of this wave is subtracted from Y to slant the stripes. -->
 
       <xvg:feMath in="warped" operator="multiply" valueB="{$streaksDensity}" resolutionScale="2" result="cycle"/>
-      <xvg:feMath in="cycle" operator="fract" resolutionScale="2" result="phase"/>
-      <xvg:feMath in="phase" operator="subtract" valueB="0.5" resolutionScale="2" result="midpoint"/>
-      <xvg:feMath in="midpoint" operator="abs" resolutionScale="2" result="fold"/>
-      <xvg:feMath in="fold" operator="multiply" valueB="0.36" resolutionScale="2" result="rise"/>
-      <xvg:feMath in="warped" operator="add" in2="rise" resolutionScale="2" result="offset"/>
+      <xvg:feMath in="cycle" expression="abs(fract(a) - 0.5) * 0.36" resolutionScale="2" result="rise"/>
+      <xvg:feMath in="warped" in2="rise" expression="a + b" resolutionScale="2" result="offset"/>
 
       <!-- Five repeats of five stops. The first starts at 0.1 of a repeat, so the phase offset in
            stop intervals is 25 * 0.18 + 5 * 0.1 = 5, exactly one palette cycle. -->
@@ -143,11 +137,8 @@
         numOctaves="5" persistence="0.22" outputMode="height" y="224" height="32" result="curve"/>
       <xvg:feLookup in="curve" xMap="within" scaleY="0" offsetY="0.52" edgeMode="repeat"
         resolutionScale="2" antialias="false" result="sample"/>
-      <xvg:feMath in="sample" operator="subtract" valueB="0.5" resolutionScale="2" result="delta"/>
-      <xvg:feMath in="delta" operator="multiply" valueB="0.62" resolutionScale="2" result="swing"/>
-      <xvg:feMath in="swing" operator="add" valueB="0.15" resolutionScale="2" result="tint"/>
-      <xvg:feMath in="tint" operator="clamp" valueB="0" valueC="0.3" resolutionScale="2" result="mix"/>
-      <xvg:feMath in="band" operator="add" in2="mix" resolutionScale="2" result="index"/>
+      <xvg:feMath in="sample" in2="band" resolutionScale="2" result="index"
+        expression="b + clamp((a - 0.5) * 0.62 + 0.15, 0, 0.3)"/>
 
       <xvg:feGradientMap in="index" inputMax="5" spreadMethod="repeat" resolutionScale="2" result="stripes">
         <stop offset="0" stop-color="param(colour1)"/>
@@ -177,8 +168,7 @@
       <xvg:feMath in="gradient" operator="length" result="steepness"/>
       <xvg:feMath in="steepness" operator="hypot" valueB="1" result="norm"/>
       <xvg:feMath in="gradient" operator="dot" valueB="{$keyX} {$keyY}" result="side"/>
-      <xvg:feMath in="side" operator="add" valueB="{$keyZ}" result="direction"/>
-      <xvg:feMath in="direction" operator="divide" in2="norm" result="direct"/>
+      <xvg:feMath in="side" in2="norm" expression="(a + {$keyZ}) / b" result="direct"/>
 
       <!-- Reflection blur widens the highlight and lowers its peak. Metallic glaze takes the colour
            of the streak underneath. Combine the two light contributions in linear RGB. -->
@@ -186,23 +176,15 @@
       <xvg:query><![CDATA[
         if ($shine > 0) then (
           <xvg:feMath in="gradient" operator="dot" valueB="{$wx} {$wy}" result="tilt"/>,
-          <xvg:feMath in="tilt" operator="add" valueB="{$wz}" result="halfDot"/>,
-          <xvg:feMath in="halfDot" operator="divide" in2="norm" result="facing"/>,
-          <xvg:feMath in="facing" operator="divide" valueB="{$halfLength}" result="cosine"/>,
-          <xvg:feMath in="cosine" operator="clamp" valueB="0" valueC="1" result="visible"/>,
-          <xvg:feMath in="visible" operator="pow" valueB="{$power}" result="focus"/>,
-          <xvg:feMath in="focus" operator="multiply" valueB="{$peak}" result="glint"/>,
-          <xvg:feMath in="direct" operator="multiply" valueB="0.12" result="sky"/>,
-          <xvg:feMath in="sky" operator="add" valueB="0.165" result="ambient"/>,
-          <xvg:feMath in="none" valueA="1" operator="divide" in2="norm" result="nz"/>,
-          <xvg:feMath in="none" valueA="{0.02 + 0.14 * $metallic}" operator="lerp" valueB="0" in3="nz" result="rim"/>,
-          <xvg:feMath in="ambient" operator="add" in2="rim" result="fill"/>
+          <xvg:feMath in="tilt" in2="norm" expression="(a + {$wz}) / b" result="facing"/>,
+          <xvg:feMath in="facing" expression="clamp(a / {$halfLength}, 0, 1)" result="visible"/>,
+          <xvg:feMath in="visible" expression="a^{$power} * {$peak}" result="glint"/>,
+          <xvg:feMath in="direct" in2="norm" result="fill"
+            expression="a * 0.12 + 0.165 + {0.02 + 0.14 * $metallic} * (1 - 1 / b)"/>
         ) else ()
       ]]></xvg:query>
 
-      <xvg:feMath in="direct" operator="add" valueB="0.526" result="light"/>
-      <xvg:feMath in="light" operator="max" valueB="0.45" result="irradiance"/>
-      <xvg:feMath in="irradiance" operator="multiply" valueB="{$body}" result="gain"/>
+      <xvg:feMath in="direct" expression="max(a + 0.526, 0.45) * {$body}" result="gain"/>
       <xvg:feMath in="albedo" operator="multiply" in2="gain" outputMode="image" result="paint"/>
       <xvg:feMath in="paint" operator="multiply" valueB="{1 + 0.035 * $saturation} 1 {1 - 0.03 * $saturation}"
         outputMode="image" result="diffuse"/>
@@ -211,9 +193,8 @@
         if ($shine > 0) then (
           <feGaussianBlur in="glint" stdDeviation="0.43" edgeMode="wrap"
             xvg:outputMode="height" result="highlight"/>,
-          <xvg:feMath in="fill" operator="add" in2="highlight" result="radiance"/>,
-          <xvg:feMath in="radiance" operator="multiply" valueB="{$shine * (1 + 0.3 * $reflectionBlur)}"
-            result="strength"/>,
+          <xvg:feMath in="fill" in2="highlight" result="strength"
+            expression="(a + b) * {$shine * (1 + 0.3 * $reflectionBlur)}"/>,
           <xvg:feMath in="none" valueA="1" operator="lerp" in2="albedo" valueC="{math:pow($metallic, 1.5)}"
             outputMode="image" color-interpolation-filters="linearRGB" result="glaze"/>,
           <xvg:feMath in="glaze" operator="multiply" in2="strength" outputMode="image" result="coat"/>,

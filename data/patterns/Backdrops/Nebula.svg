@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
-<!-- Last optimised: 2026-12-29 -->
+<!-- Last optimised: 2026-12-30 -->
 
 <!-- Keep the original square framing for raw HDR imports. Backdrop fills use the client viewport. -->
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
@@ -188,10 +188,8 @@
       <xvg:feEdge in="hill" outputMode="gradient" resolutionScale="{$coarse}" result="slope"/>
       <xvg:feMath in="slope" operator="length" resolutionScale="{$coarse}" result="steepness"/>
       <xvg:feMath in="steepness" operator="add" valueB="0.00001" resolutionScale="{$coarse}" result="divisor"/>
-      <xvg:feMath in="slope" in2="divisor" operator="divide" outputMode="vector" resolutionScale="{$coarse}"
-        result="uphill"/>
-      <xvg:feMath in="uphill" operator="multiply" valueB="0.002" outputMode="vector" resolutionScale="{$coarse}"
-        result="step"/>
+      <xvg:feMath in="slope" in2="divisor" expression="a / b * 0.002" outputMode="vector"
+        resolutionScale="{$coarse}" result="step"/>
       <xvg:feMath operator="position" outputMode="vector" resolutionScale="{$coarse}" result="place"/>
       <xvg:feMath in="place" in2="step" operator="add" outputMode="vector" resolutionScale="{$coarse}"
         result="climb0"/>
@@ -208,10 +206,8 @@
       <!-- Turn the hue of each layer around the HSV wheel, which has six sectors, by the layer's own setting and the
            cloud's random shift.  The borders between clouds fall along dark valleys.  A wide blur blends the colours
            across them, weighted by the gas so that the haze takes the mixture and dense clouds keep their own. -->
-      <xvg:feMath in="lot" operator="multiply" valueB="{6 * $hueVariation}" resolutionScale="{$coarse}"
-        result="turn"/>
-      <xvg:feMath in="body" in2="body" operator="multiply" resolutionScale="{$coarse}" result="bodySquare"/>
-      <xvg:feMath in="bodySquare" operator="max" valueB="0.01" resolutionScale="{$coarse}" result="mass"/>
+      <xvg:feMath in="lot" expression="a * {6 * $hueVariation}" resolutionScale="{$coarse}" result="turn"/>
+      <xvg:feMath in="body" expression="max(a^2, 0.01)" resolutionScale="{$coarse}" result="mass"/>
       <feGaussianBlur in="mass" stdDeviation="{$blend}" edgeMode="duplicate" xvg:outputMode="height"
         xvg:resolutionScale="{$coarse}" result="massSum"/>
       <xvg:query><![CDATA[
@@ -221,43 +217,30 @@
         return (
           <xvg:feMath in="turn" operator="add" valueB="{$hue + (0, 4, 2)[$i] + 3 - 3 * $hueVariation}"
             resolutionScale="{$coarse}" result="sector{$id}"/>,
-          <xvg:feMath in="sector{$id}" operator="modulo" valueB="6" resolutionScale="{$coarse}" result="wheel{$id}"/>,
-          <xvg:feMath in="wheel{$id}" operator="subtract" valueB="3" resolutionScale="{$coarse}" result="side{$id}"/>,
-          <xvg:feMath in="side{$id}" operator="abs" resolutionScale="{$coarse}" result="away{$id}"/>,
-          <xvg:feMath in="away{$id}" operator="subtract" valueB="1" resolutionScale="{$coarse}" result="ramp{$id}"/>,
-          <xvg:feMath in="ramp{$id}" operator="clamp" valueB="0" valueC="1" resolutionScale="{$coarse}"
-            result="pure{$id}"/>,
-          <xvg:feMath in="pure{$id}" in2="mass" operator="multiply" resolutionScale="{$coarse}" result="load{$id}"/>,
+          <xvg:feMath in="sector{$id}" in2="mass" resolutionScale="{$coarse}" result="load{$id}"
+            expression="clamp(abs(mod(a, 6) - 3) - 1, 0, 1) * b"/>,
           <feGaussianBlur in="load{$id}" stdDeviation="{$blend}" edgeMode="duplicate" xvg:outputMode="height"
             xvg:resolutionScale="{$coarse}" result="sum{$id}"/>,
-          <xvg:feMath in="sum{$id}" in2="massSum" operator="divide" resolutionScale="{$coarse}" result="mean{$id}"/>,
-          <xvg:feMath in="mean{$id}" operator="multiply" valueB="{$chroma}" resolutionScale="{$coarse}"
-            result="tone{$id}"/>,
-          <xvg:feMath in="tone{$id}" operator="add" valueB="{$low}" resolutionScale="{$coarse}" result="dye{$id}"/>
+          <xvg:feMath in="sum{$id}" in2="massSum" resolutionScale="{$coarse}" result="dye{$id}"
+            expression="a / b * {$chroma} + {$low}"/>
         )
       ]]></xvg:query>
 
       <!-- Reduce the noise to two gas densities and a dust bias, which are smooth enough to stay at the lower
            resolution.  The faint term leaves a thin haze between the clouds. -->
-      <xvg:feMath in="body" in2="veil" operator="multiply" resolutionScale="{$soft}" result="cool"/>
-      <xvg:feMath in="body" in2="cloud" operator="multiply" resolutionScale="{$soft}" result="warm"/>
-      <xvg:feMath in="fold" in2="veil" operator="multiply" resolutionScale="{$soft}" result="drift"/>
-      <xvg:feMath in="drift" operator="multiply" valueB="0.045" resolutionScale="{$soft}" result="faint"/>
-      <xvg:feMath in="cool" in2="cool" operator="multiply" resolutionScale="{$soft}" result="coolSquare"/>
-      <xvg:feMath in="coolSquare" in2="faint" operator="add" resolutionScale="{$soft}" result="coolGas"/>
-      <xvg:feMath in="warm" in2="warm" operator="multiply" resolutionScale="{$soft}" result="warmGas"/>
+      <xvg:feMath in="body" in2="veil" in3="fold" resolutionScale="{$soft}" result="coolGas"
+        expression="(a * b)^2 + c * b * 0.045"/>
+      <xvg:feMath in="body" in2="cloud" expression="(a * b)^2" resolutionScale="{$soft}" result="warmGas"/>
 
       <xvg:query><![CDATA[
         if ($dustAmount = 0) then () else (
           (: Heat marks the brightest gas. A longer reach spreads it thinner, so restore its strength after blurring. :)
-          <xvg:feMath in="coolGas" in2="warmGas" operator="add" resolutionScale="{$soft}" result="output"/>,
-          <xvg:feMath in="output" operator="smoothstep" valueB="{0.02 + 0.1 * $retreat}"
-            valueC="{(0.2 + 0.25 * $retreat) div max((1, $dustAmount))}" resolutionScale="{$soft}" result="bright"/>,
+          <xvg:feMath in="coolGas" in2="warmGas" resolutionScale="{$soft}" result="bright" expression="
+            smoothstep({0.02 + 0.1 * $retreat}, {(0.2 + 0.25 * $retreat) div max((1, $dustAmount))}, a + b)"/>,
           <feGaussianBlur in="bright" stdDeviation="{40 * $dustReach div $sizeFactor}" edgeMode="duplicate"
             xvg:outputMode="height" xvg:resolutionScale="{$soft div max((1, $dustReach))}" result="spread"/>,
-          <xvg:feMath in="spread" operator="multiply" valueB="{1 + 0.9 * $advance}" resolutionScale="{$soft}"
-            result="gained"/>,
-          <xvg:feMath in="gained" operator="min" valueB="1" resolutionScale="{$soft}" result="heat"/>,
+          <xvg:feMath in="spread" expression="min(a * {1 + 0.9 * $advance}, 1)" resolutionScale="{$soft}"
+            result="heat"/>,
 
           (: Ridged noise draws branching threads off the lattice axes. The slope blur extends them down the heat
              field, furthest where it is hottest. More than 12 samples would exceed the blur's work limit at 4K. :)
@@ -271,12 +254,10 @@
             heightScale="{160 * $dustReach div $sizeFactor}" samples="12" mode="max" result="blown">
             <xvg:param target="intensity" in="heat" min="0" max="{$streak}"/>
           </xvg:feSlopeBlur>,
-          <xvg:feMath in="heat" operator="multiply" valueB="{0.2 + 0.1 * $dustAmount}"
-            resolutionScale="{$soft}" result="push"/>,
-          <xvg:feMath in="push" operator="subtract" valueB="0.14" resolutionScale="{$soft}" result="gather"/>,
-          <xvg:feMath in="ridge" in2="blown" operator="lerp" valueC="0.5" result="ejecta"/>,
+          <xvg:feMath in="heat" resolutionScale="{$soft}" result="gather"
+            expression="a * {0.2 + 0.1 * $dustAmount} - 0.14"/>,
           (: End the scalar run before colouring the gas so its noise can be released. :)
-          <xvg:feMath in="ejecta" in2="gather" operator="add"
+          <xvg:feMath in="ridge" in2="blown" in3="gather" expression="mix(a, b, 0.5) + c"
             color-interpolation-filters="{if ($dustGrain > 0) then 'sRGB' else 'linearRGB'}"
             result="{if ($dustGrain > 0) then 'thread' else 'dusty'}"/>,
 
@@ -292,24 +273,16 @@
 
       <!-- Gas whitens where both layers are dense. Add a trace of sky glow. Alternate colour spaces to end
            the fused run after each channel, so the dyes need not all be expanded to full resolution at once. -->
+      <xvg:feMath in="coolGas" in2="warmGas" expression="a * b * 2.4" resolutionScale="{$soft}" result="core"/>
       <xvg:query><![CDATA[
         for $ch at $i in ('R', 'G', 'B')
         let $space := ('sRGB', 'linearRGB', 'sRGB')[$i]
         return (
-          <xvg:feMath in="coolGas" in2="dyecool{$ch}" operator="multiply" resolutionScale="{$soft}"
-            color-interpolation-filters="{$space}" result="cool{$ch}"/>,
-          <xvg:feMath in="warmGas" in2="dyewarm{$ch}" operator="multiply" resolutionScale="{$soft}"
-            color-interpolation-filters="{$space}" result="warm{$ch}"/>,
-          <xvg:feMath in="cool{$ch}" in2="warm{$ch}" operator="add" resolutionScale="{$soft}"
-            color-interpolation-filters="{$space}" result="tint{$ch}"/>,
-          <xvg:feMath in="coolGas" in2="warmGas" operator="multiply" resolutionScale="{$soft}"
-            color-interpolation-filters="{$space}" result="both{$ch}"/>,
-          <xvg:feMath in="both{$ch}" operator="multiply" valueB="2.4" resolutionScale="{$soft}"
-            color-interpolation-filters="{$space}" result="core{$ch}"/>,
-          <xvg:feMath in="tint{$ch}" in2="core{$ch}" operator="add" resolutionScale="{$soft}"
-            color-interpolation-filters="{$space}" result="cloud{$ch}"/>,
-          <xvg:feMath in="cloud{$ch}" operator="add" valueB="{(0.011, 0.01, 0.0135)[$i]}"
-            resolutionScale="{$soft}" color-interpolation-filters="{$space}" result="glow{$ch}"/>
+          <xvg:feMath in="coolGas" in2="dyecool{$ch}" in3="core" resolutionScale="{$soft}"
+            expression="a * b + c" color-interpolation-filters="{$space}" result="cool{$ch}"/>,
+          <xvg:feMath in="warmGas" in2="dyewarm{$ch}" in3="cool{$ch}" resolutionScale="{$soft}"
+            expression="c + a * b + {(0.011, 0.01, 0.0135)[$i]}" color-interpolation-filters="{$space}"
+            result="glow{$ch}"/>
         )
       ]]></xvg:query>
 
@@ -335,24 +308,12 @@
             }
           </xvg:feScatter>,
 
-          <xvg:feMath in="stars{$ch}" in2="stars{$ch}" operator="multiply" result="light{$ch}"/>,
-          if ($dustAmount = 0) then (
-            <xvg:feMath in="glow{$ch}" operator="multiply" valueB="1.12" result="gas{$ch}"/>,
-            <xvg:feMath in="light{$ch}" operator="multiply" valueB="2.5" result="point{$ch}"/>
-          ) else (
-            <xvg:feMath in="dusty" operator="smoothstep" valueB="0.5" valueC="0.92" result="smoke{$ch}"/>,
-            <xvg:feMath in="smoke{$ch}" operator="multiply" valueB="{-0.62 * $opacity}" result="shade{$ch}"/>,
-            <xvg:feMath in="shade{$ch}" operator="add" valueB="1.12" result="glowing{$ch}"/>,
-            <xvg:feMath in="glow{$ch}" in2="glowing{$ch}" operator="multiply" result="lit{$ch}"/>,
-            <xvg:feMath in="dusty" operator="smoothstep" valueB="{$laneStart}" valueC="{$laneEnd}" result="lane{$ch}"/>,
-            <xvg:feMath in="lane{$ch}" operator="multiply" valueB="{$absorb[$i]}" result="block{$ch}"/>,
-            <xvg:feMath in="block{$ch}" operator="add" valueB="1" result="pass{$ch}"/>,
-            <xvg:feMath in="lit{$ch}" in2="pass{$ch}" operator="multiply" result="gas{$ch}"/>,
-            <xvg:feMath in="lane{$ch}" operator="multiply" valueB="{2.5 * $absorb[$i]}" result="dim{$ch}"/>,
-            <xvg:feMath in="dim{$ch}" operator="add" valueB="2.5" result="gain{$ch}"/>,
-            <xvg:feMath in="light{$ch}" in2="gain{$ch}" operator="multiply" result="point{$ch}"/>
-          ),
-          <xvg:feMath in="gas{$ch}" in2="point{$ch}" operator="add" result="final{$ch}"/>
+          if ($dustAmount = 0) then
+            <xvg:feMath in="glow{$ch}" in2="stars{$ch}" expression="a * 1.12 + b^2 * 2.5" result="final{$ch}"/>
+          else
+            <xvg:feMath in="glow{$ch}" in2="stars{$ch}" in3="dusty" result="final{$ch}" expression="
+              (a * (1.12 - {0.62 * $opacity} * smoothstep(0.5, 0.92, c)) + b^2 * 2.5)
+              * (1 + {$absorb[$i]} * smoothstep({$laneStart}, {$laneEnd}, c))"/>
         )
       ]]></xvg:query>
 

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
-<!-- Last optimised: 2026-12-29 -->
+<!-- Last optimised: 2026-12-30 -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="100%" height="100%">
@@ -146,8 +146,8 @@
           <xvg:feMath operator="position" outputMode="vector" result="place"/>,
           <xvg:feMath in="place" operator="dot" valueB="{$dirX div ($reach * $scale)} {$dirY div ($reach * $scale)}"
             result="slope"/>,
-          <xvg:feMath in="slope" operator="add"
-            valueB="{(0.5 - 0.5 * ($dirX + $dirY) div $reach - $offset) div $scale}" result="straight"/>,
+          <xvg:feMath in="slope" result="straight"
+            expression="a + {(0.5 - 0.5 * ($dirX + $dirY) div $reach - $offset) div $scale}"/>,
 
           (: Waves run mostly across the gradient. The first sine bends the second to break up its regularity.
              Tighter waves are shallower, so they ripple instead of folding over. :)
@@ -155,61 +155,48 @@
           if ($warp > 0) then (
             <xvg:feMath in="place" operator="dot" result="sway"
               valueB="{$detail * (0.9 * $dirX - 0.55 * $dirY)} {$detail * (0.9 * $dirY + 0.55 * $dirX)}"/>,
-            <xvg:feMath in="sway" operator="add" valueB="{$seed * 2.399963}" result="swayPhase"/>,
-            <xvg:feMath in="swayPhase" operator="sin" result="swaySine"/>,
             <xvg:feMath in="place" operator="dot" result="swell"
               valueB="{$detail * (0.25 * $dirX - 0.8 * $dirY)} {$detail * (0.25 * $dirY + 0.8 * $dirX)}"/>,
-            <xvg:feMath in="swell" operator="add" in2="swaySine" result="swellBent"/>,
-            <xvg:feMath in="swellBent" operator="add" valueB="{$seed * 4.1327}" result="swellPhase"/>,
-            <xvg:feMath in="swellPhase" operator="sin" result="swellSine"/>,
-            <xvg:feMath in="swellSine" operator="multiply"
-              valueB="{0.2 * $warp div (max((1, $warpDetail)) * $scale)}" result="wave"/>,
-            <xvg:feMath in="straight" operator="add" in2="wave" result="bent"/>
+            (: Round each seeded phase before taking its sine, especially for large seeds. :)
+            <xvg:feMath in="sway" expression="a + {$seed * 2.399963}" result="swayPhase"/>,
+            <xvg:feMath in="swayPhase" expression="sin(a)" result="swaySine"/>,
+            <xvg:feMath in="swell" in2="swaySine" expression="a + b" result="swellBent"/>,
+            <xvg:feMath in="swellBent" expression="a + {$seed * 4.1327}" result="swellPhase"/>,
+            <xvg:feMath in="swellPhase" expression="sin(a)" result="swellSine"/>,
+            <xvg:feMath in="swellSine" result="wave"
+              expression="a * {0.2 * $warp div (max((1, $warpDetail)) * $scale)}"/>,
+            <xvg:feMath in="straight" in2="wave" expression="a + b" result="bent"/>
           ) else (),
 
-          if ($grain > 0) then
-            <xvg:feMath in="noise" operator="subtract" valueB="0.5" result="speckle"/> else (),
-
           if ($rough = 'rough') then (
-            <xvg:feMath in="speckle" operator="multiply" valueB="{0.8 * $grain div $scale}" result="scatter"/>,
-            <xvg:feMath in="{$bent}" operator="add" in2="scatter" result="rough"/>
+            <xvg:feMath in="noise" expression="(a - 0.5) * {0.8 * $grain div $scale}" result="scatter"/>,
+            <xvg:feMath in="{$bent}" in2="scatter" expression="a + b" result="rough"/>
           ) else (),
 
           (: Bring every cycle back to 0 to 1. :)
 
           if ($spreadMode = 'repeat') then
-            <xvg:feMath in="{$rough}" operator="fract" result="cycle"/>
-          else if ($spreadMode = 'reflect') then (
-            <xvg:feMath in="{$rough}" operator="multiply" valueB="0.5" result="half"/>,
-            <xvg:feMath in="half" operator="round" result="fold"/>,
-            <xvg:feMath in="fold" operator="multiply" valueB="2" result="foldAt"/>,
-            <xvg:feMath in="{$rough}" operator="subtract" in2="foldAt" result="folded"/>,
-            <xvg:feMath in="folded" operator="abs" result="cycle"/>
-          )
-          else <xvg:feMath in="{$rough}" operator="clamp" valueB="0" valueC="1" result="cycle"/>,
+            <xvg:feMath in="{$rough}" expression="fract(a)" result="cycle"/>
+          else if ($spreadMode = 'reflect') then
+            <xvg:feMath in="{$rough}" expression="abs(a - 2 * round(a * 0.5))" result="cycle"/>
+          else <xvg:feMath in="{$rough}" expression="clamp(a, 0, 1)" result="cycle"/>,
 
           (: Equal bands, with the end colours kept at full strength. :)
 
           if ($bands > 0) then (
-            <xvg:feMath in="cycle" operator="multiply" valueB="{$bands}" result="steps"/>,
-            <xvg:feMath in="steps" operator="floor" result="floored"/>,
-            <xvg:feMath in="floored" operator="min" valueB="{$bands - 1}" result="band"/>,
-            <xvg:feMath in="band" operator="divide" valueB="{$bands - 1}" result="level"/>
+            <xvg:feMath in="cycle" expression="a * {$bands}" result="steps"/>,
+            <xvg:feMath in="steps" expression="min(floor(a), {$bands - 1})" result="band"/>,
+            <xvg:feMath in="band" expression="a / {$bands - 1}" result="level"/>
           ) else (),
 
           (: Each band lies on top of the next one and shades its near edge. The first band has nothing above it, unless
              it follows the end of an earlier repeat. :)
 
-          if ($shaded) then (
-            <xvg:feMath in="steps" operator="subtract" in2="band" result="depth"/>,
-            <xvg:feMath in="depth" operator="smoothstep" valueB="0" valueC="0.6" result="open"/>,
-            if ($spreadMode = 'repeat') then () else (
-              <xvg:feMath in="band" operator="less" valueB="0.5" result="topmost"/>,
-              <xvg:feMath in="open" operator="max" in2="topmost" result="open"/>
-            ),
-            <xvg:feMath in="none" valueA="{1 - 0.6 * $bandShadow}" operator="lerp" valueB="1" in3="open"
-              result="shade"/>
-          ) else (),
+          if ($shaded) then
+            <xvg:feMath in="steps" in2="band" result="shade" expression="
+              mix({1 - 0.6 * $bandShadow}, 1,
+                max(smoothstep(0, 0.6, a - b), lt(b, {if ($spreadMode = 'repeat') then 0 else 0.5})))"/>
+          else (),
 
           <xvg:feGradientMap in="{if ($bands > 0) then 'level' else 'cycle'}"
             href="{if ($mapped) then concat('url(#cmap:', $colourMap, ')') else '#backdropsLinearGradient-ramp'}"
@@ -230,11 +217,10 @@
               edgeMode="duplicate" result="edged"/>
           else (),
 
-          if ($grain > 0 and $grainStyle = 'film') then (
-            <xvg:feMath in="speckle" operator="multiply" valueB="{$grain}" result="film"/>,
-            <xvg:feMath in="{if ($bands > 0) then 'edged' else 'colours'}" operator="add" in2="film"
-              outputMode="image"/>
-          ) else ()
+          if ($grain > 0 and $grainStyle = 'film') then
+            <xvg:feMath in="{if ($bands > 0) then 'edged' else 'colours'}" in2="noise"
+              expression="a + (b - 0.5) * {$grain}" outputMode="image"/>
+          else ()
         )
       }</filter>
     ]]></xvg:query>

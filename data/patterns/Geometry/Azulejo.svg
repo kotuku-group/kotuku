@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
-<!-- Last optimised: 2026-12-29 -->
+<!-- Last optimised: 2026-12-30 -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" xvg:compliance="svg2"
   width="{2 * $size}" height="{2 * $size}"
@@ -659,24 +659,17 @@
 
       <!-- Paint pools along the edges of a shape and thins towards its middle -->
 
-      <xvg:feMath in="gA" channel="A" operator="multiply" valueB="-1" result="bare"/>
-      <xvg:feMath in="bare" operator="add" valueB="1" result="cover"/>
+      <xvg:feMath in="gA" channel="A" expression="1 - a" result="cover"/>
       <feGaussianBlur in="cover" stdDeviation="{3.2 * $unit}" xvg:outputMode="height" result="near"/>
-      <xvg:feMath in="cover" operator="subtract" in2="near" result="pool0"/>
-      <xvg:feMath in="pool0" operator="max" valueB="0" result="pool"/>
+      <xvg:feMath in="cover" in2="near" expression="max(a - b, 0)" result="pool"/>
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="{7 div $tile} {11 div $tile}" period="7 11"
-        numOctaves="4" persistence="0.6" seed="{$seed + 11}" outputMode="height" result="wash0"/>
-      <xvg:feMath in="wash0" operator="subtract" valueB="0.5" result="wash1"/>
-      <xvg:feMath in="wash1" operator="multiply" valueB="{$brushwork * 1.7}" result="wash"/>
-      <xvg:feMath in="pool" operator="multiply" valueB="{$brushwork * 1.5}" result="pool1"/>
-      <xvg:feMath in="pool1" operator="add" in2="wash" result="thick0"/>
-      <xvg:feMath in="thick0" operator="subtract" valueB="{$brushwork * 0.16}" result="thick1"/>
-      <xvg:feMath in="thick1" operator="multiply" in2="cover" result="thick"/>
-      <xvg:feMath in="thick" operator="clamp" valueB="0" valueC="1" result="dark"/>
-      <xvg:feMath in="thick" operator="multiply" valueB="-1" result="thin0"/>
-      <xvg:feMath in="thin0" operator="clamp" valueB="0" valueC="0.6" result="thin"/>
+        numOctaves="4" persistence="0.6" seed="{$seed + 11}" outputMode="height" result="wash"/>
+      <xvg:feMath in="pool" in2="wash" in3="cover" result="thick"
+        expression="(a * {$brushwork * 1.5} + (b - 0.5) * {$brushwork * 1.7} - {$brushwork * 0.16}) * c"/>
+      <xvg:feMath in="thick" expression="clamp(-a, 0, 0.6)" result="thin"/>
       <feBlend in="flat" in2="flat" mode="multiply" result="deep"/>
-      <xvg:feMath in="flat" operator="lerp" in2="deep" in3="dark" outputMode="image" result="deeper"/>
+      <xvg:feMath in="flat" in2="deep" in3="thick" outputMode="image" result="deeper"
+        expression="mix(a, b, clamp(c, 0, 1))"/>
       <feFlood flood-color="{$ground}" result="bareGround"/>
       <xvg:feGradientMap in="thin" result="thinMask">
         <stop offset="0" stop-color="#fff" stop-opacity="0"/>
@@ -692,45 +685,41 @@
         if ($crazing = 0) then () else (
           <xvg:feCellular mode="edge" cellSize="{$tile div 13}" period="13" seed="{$seed + 23}" outputMode="height"
             result="cells"/>,
-          <xvg:feMath in="cells" operator="smoothstep" valueB="0" valueC="0.05" result="whole0"/>,
-          <xvg:feMath in="whole0" operator="multiply" valueB="-1" result="whole1"/>,
-          <xvg:feMath in="whole1" operator="add" valueB="1" outputMode="image" result="straight"/>,
+          <xvg:feMath in="cells" expression="1 - smoothstep(0, 0.05, a)" outputMode="image" result="straight"/>,
           <feDisplacementMap in="straight" in2="shake" scale="{16 * $unit}" xChannelSelector="R" yChannelSelector="G"
             result="bent"/>,
-          <xvg:feMath in="wash0" operator="smoothstep" valueB="0.35" valueC="0.6" result="crack1"/>,
-          <xvg:feMath in="bent" channel="R" operator="multiply" in2="crack1" result="crack2"/>,
-          <xvg:feMath in="crack2" operator="multiply" valueB="{$crazing * 0.7}" result="crack"/>,
+          <xvg:feMath in="bent" in2="wash" channel="R" expression="a * smoothstep(0.35, 0.6, b)" result="fissures"/>,
+          <xvg:feMath in="fissures" expression="a * {$crazing * 0.7}" result="crack"/>,
           <feFlood flood-color="#6b5236" result="stain"/>,
-          <xvg:feMath in="washed" operator="lerp" in2="stain" in3="crack" outputMode="image" result="painted"/>)
+          <xvg:feMath in="washed" in2="stain" in3="crack" outputMode="image" result="painted"
+            expression="mix(a, b, c)"/>)
       ]]></xvg:query>
 
-      <!-- Distance from the edge of the tile, up to the width of its rounded edge -->
+      <!-- Measure the rounded edge from the nearest joint on each axis.  Round the coordinates and offsets
+        to float32 separately so the bevel keeps its original slope. -->
 
-      <xvg:feMath operator="position" outputMode="vector" result="p0"/>
-      <xvg:feMath in="p0" operator="subtract" valueB="0.5" outputMode="vector" result="p1"/>
-      <xvg:feMath in="p1" operator="multiply" valueB="{$whole}" outputMode="vector" result="p2"/>
-      <xvg:feMath in="p2" operator="abs" outputMode="vector" result="p3"/>
-      <xvg:feMath in="p3" operator="subtract" valueB="{$tile * 0.5}" outputMode="vector" result="p4"/>
-      <xvg:feMath in="p4" operator="abs" outputMode="vector" result="p5"/>
-      <xvg:feMath in="p5" operator="multiply" valueB="-1" outputMode="vector" result="p6"/>
-      <xvg:feMath in="p6" operator="add" valueB="{$joint * 0.5 + $round}" outputMode="vector" result="p7"/>
-      <xvg:feMath in="p7" operator="max" valueB="0" outputMode="vector" result="p8"/>
-      <xvg:feMath in="p8" operator="length" result="out"/>
-      <xvg:feMath in="out" operator="divide" valueB="{$round}" result="fall0"/>
-      <xvg:feMath in="fall0" operator="min" valueB="1" result="fall1"/>
-      <xvg:feMath in="fall1" operator="multiply" in2="fall1" result="fall2"/>
-      <xvg:feMath in="fall2" operator="multiply" in2="fall1" result="fall"/>
+      <xvg:feMath expression="u" result="tileX"/>
+      <xvg:feMath expression="v" result="tileY"/>
+      <xvg:feMath in="tileX" expression="abs(a - 0.5) * {$whole}" result="offsetX"/>
+      <xvg:feMath in="tileY" expression="abs(a - 0.5) * {$whole}" result="offsetY"/>
+      <xvg:feMath in="offsetX" in2="offsetY" result="edgeDistance" expression="hypot(
+        max({$joint * 0.5 + $round} - abs(a - {$tile * 0.5}), 0),
+        max({$joint * 0.5 + $round} - abs(b - {$tile * 0.5}), 0))"/>
+      <xvg:feMath in="edgeDistance" expression="min(a / {$round}, 1)" result="fall"/>
 
       <!-- The relief of the rounded edges, a gentle ripple and the body of the paint -->
 
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="{5 div $tile}" period="5" numOctaves="2" persistence="0.35"
         seed="{$seed + 17}" outputMode="height" result="ripple"/>
       <feGaussianBlur in="cover" stdDeviation="{0.9 * $unit}" xvg:outputMode="height" result="body"/>
-      <xvg:feMath in="fall" operator="multiply" valueB="{-1.4 * $unit}" result="h0"/>
-      <xvg:feMath in="ripple" operator="multiply" valueB="{2.6 * $unit}" result="h1"/>
-      <xvg:feMath in="body" operator="multiply" valueB="{0.1 * $unit}" result="h2"/>
-      <xvg:feMath in="h0" operator="add" in2="h1" result="h3"/>
-      <xvg:feMath in="h3" operator="add" in2="h2" result="height"/>
+
+      <!-- Keep the float32 height steps so lighting sees the same surface slopes. -->
+
+      <xvg:feMath in="fall" expression="a * a * a * {-1.4 * $unit}" result="bevel"/>
+      <xvg:feMath in="ripple" expression="a * {2.6 * $unit}" result="glazeHeight"/>
+      <xvg:feMath in="body" expression="a * {0.1 * $unit}" result="paintHeight"/>
+      <xvg:feMath in="bevel" in2="glazeHeight" expression="a + b" result="surface"/>
+      <xvg:feMath in="surface" in2="paintHeight" expression="a + b" result="height"/>
       <xvg:feLighting in="height" in2="{if ($crazing > 0) then 'painted' else 'washed'}"
         surfaceScale="{$glaze * 2}" diffuseConstant="0.95" ambient="#454545"
         specularConstant="{$glaze * 0.9}" specularExponent="70" result="lit">
@@ -739,8 +728,8 @@
 
       <!-- The joint around the tile -->
 
-      <xvg:feMath in="out" operator="smoothstep" valueB="{$round - 0.5}" valueC="{$round + 0.5}" result="open0"/>
-      <xvg:feMath in="open0" operator="multiply" valueB="{if ($joint > 0) then 1 else 0}" result="open"/>
+      <xvg:feMath in="edgeDistance" result="open"
+        expression="smoothstep({$round - 0.5}, {$round + 0.5}, a) * {if ($joint > 0) then 1 else 0}"/>
       <feFlood flood-color="{$jointColour}" result="mortar"/>
       <xvg:feGradientMap in="open" result="openMask">
         <stop offset="0" stop-color="#fff" stop-opacity="0"/>

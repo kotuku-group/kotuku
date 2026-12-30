@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
-<!-- Last optimised: 2026-12-29 -->
+<!-- Last optimised: 2026-12-30 -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="100%" height="100%">
@@ -961,7 +961,7 @@
           <xvg:feFractalNoise baseFrequency="{$freq}" numOctaves="{$distortionOctaves}"
             seed="{$seed * 2 + 2}" outputMode="height" result="ny"/>,
           <xvg:feMath in="nx" in2="ny" operator="pack" outputMode="vector" result="flow"/>,
-          <xvg:feMath in="flow" operator="subtract" valueB="0.5" outputMode="vector" result="off"/>,
+          <xvg:feMath in="flow" expression="a - 0.5" outputMode="vector" result="off"/>,
           <feDisplacementMap in="SourceGraphic" scale="{$warpScale}" xvg:vectorMap="off"
             xvg:edgeMode="clamp" result="warped"/>
         ) else (),

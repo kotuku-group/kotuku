@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
-<!-- Last optimised: 2026-12-29 -->
+<!-- Last optimised: 2026-12-30 -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid slice">
@@ -60,8 +60,7 @@
         numOctaves="7" persistence="0.54" blend="true" period="{$warpCells * $seamless}" outputMode="height"
         result="dy"/>
       <xvg:feMath in="dx" in2="dy" operator="pack" outputMode="vector" result="noise"/>
-      <xvg:feMath in="noise" operator="subtract" valueB="0.5" outputMode="vector" result="centred"/>
-      <xvg:feMath in="centred" operator="multiply" valueB="{0.35 div $size} {-0.35 div $size}"
+      <xvg:feMath in="noise" valueB="{0.35 div $size} {-0.35 div $size}" expression="(a - 0.5) * b"
         outputMode="vector" result="warp"/>
       <xvg:feMath operator="position" outputMode="vector" result="uv"/>
       <xvg:feMath in="uv" in2="warp" operator="add" outputMode="vector" result="sample"/>
@@ -72,14 +71,9 @@
       <xvg:curve id="arc" expression="CircularArc(sector=1,start={0.75 * (1 - $coverage)})"/>
       <xvg:query><![CDATA[
         if ($singular) then (
-          <xvg:feMath in="sample" operator="multiply" valueB="{$size}" outputMode="vector" result="scaled"/>,
-          <xvg:feMath in="scaled" operator="fract" outputMode="vector" result="cell"/>,
-          <xvg:feMath in="cell" operator="subtract" valueB="0.5" outputMode="vector" result="radial"/>,
+          <xvg:feMath in="sample" expression="fract(a * {$size}) - 0.5" outputMode="vector" result="radial"/>,
           <xvg:feMath in="radial" operator="length" result="radius"/>,
-          <xvg:feMath in="radius" operator="multiply" valueB="2" result="distance"/>,
-          <xvg:feMath in="none" valueA="1" in2="distance" operator="subtract" result="falloff"/>,
-          <xvg:feMath in="falloff" operator="max" valueB="0" result="shape"/>,
-          <xvg:feMath in="none" valueA="{$light}" valueB="1" in3="shape" operator="lerp" result="mean"/>,
+          <xvg:feMath in="radius" expression="mix({$light}, 1, max(1 - 2 * a, 0))" result="mean"/>,
           <feComponentTransfer in="mean" xvg:profile="#arc" result="tone"/>
         )
         else (
@@ -90,16 +84,14 @@
           <xvg:feLookup in="perlin" coordinates="sample" scaleX="{1 div $span}" scaleY="{1 div $span}"
             offsetX="{$padding div $span}" offsetY="{$padding div $span}" edgeMode="{$edge}" antialias="false"
             result="shape"/>,
-          <xvg:feMath in="none" valueA="{$red}" valueB="1" in3="shape" operator="lerp" result="r"/>,
-          <xvg:feMath in="none" valueA="{$green}" valueB="1" in3="shape" operator="lerp" result="g"/>,
-          <xvg:feMath in="none" valueA="{$blue}" valueB="1" in3="shape" operator="lerp" result="b"/>,
-          <xvg:feMath in="none" valueA="{($red + $green + $blue) div 3}" valueB="1" in3="shape"
-            operator="lerp" result="mean"/>,
+          <xvg:feMath in="shape" expression="mix({$red}, 1, a)" result="r"/>,
+          <xvg:feMath in="shape" expression="mix({$green}, 1, a)" result="g"/>,
+          <xvg:feMath in="shape" expression="mix({$blue}, 1, a)" result="b"/>,
+          <xvg:feMath in="shape" expression="mix({($red + $green + $blue) div 3}, 1, a)" result="mean"/>,
           <feComponentTransfer in="r" xvg:profile="#arc" result="arcR"/>,
           <feComponentTransfer in="g" xvg:profile="#arc" result="arcG"/>,
           <feComponentTransfer in="b" xvg:profile="#arc" result="arcB"/>,
-          <xvg:feMath in="arcR" in2="arcG" operator="lerp" valueC="0.5" result="rg"/>,
-          <xvg:feMath in="rg" in2="arcB" operator="lerp" valueC="0.33333333" result="tone"/>
+          <xvg:feMath in="arcR" in2="arcG" in3="arcB" expression="mix(mix(a, b, 0.5), c, 0.33333333)" result="tone"/>
         )
       ]]></xvg:query>
 
@@ -112,12 +104,9 @@
         xvg:outputMode="height" result="blur"/>
       <xvg:feGrade in="blur" whitePoint="0.86" outputBlack="0.20796720" result="threshold3"/>
       <xvg:feGrade in="tone" blackPoint="0.22" result="mask1"/>
-      <xvg:feMath in="none" valueA="0.42635168" in2="threshold3" in3="mask1" operator="lerp" result="threshold1"/>
-      <!-- Keep the 0.29 to 0.71 ramp in the same pass as both blends. -->
-      <xvg:feMath in="threshold1" operator="subtract" valueB="0.29" result="high"/>
-      <xvg:feMath in="high" operator="divide" valueB="0.42" result="highLevel"/>
-      <xvg:feMath in="highLevel" operator="clamp" valueB="0" valueC="1" result="mask2"/>
-      <xvg:feMath in="none" valueA="0.44707468" in2="threshold1" in3="mask2" operator="lerp" result="elevation"/>
+      <xvg:feMath in="threshold3" in2="mask1" expression="mix(0.42635168, a, b)" result="threshold1"/>
+      <xvg:feMath in="threshold1" result="elevation"
+        expression="mix(0.44707468, a, clamp((a - 0.29) / 0.42, 0, 1))"/>
 
       <!-- Map elevation to the three-colour ramp. Each transition finishes at 96% of its interval, including the return
         from colour 3 to colour 1. -->

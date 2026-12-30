@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
-<!-- Last optimised: 2026-12-29 -->
+<!-- Last optimised: 2026-12-30 -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="100%" height="100%">
@@ -190,24 +190,20 @@
           <xvg:feMath in="place" operator="vecX" result="placeX"/>,
           <xvg:feMath in="place" operator="vecY" result="placeY"/>,
           <xvg:feMath in="placeY" in2="placeX" operator="atan2" result="angle"/>,
-          <xvg:feMath in="angle" operator="multiply" valueB="{$rays div $turn}" result="turned"/>,
-          <xvg:feMath in="turned" operator="add" valueB="{-$rays * $rotation div 360}" result="fan"/>,
+          <xvg:feMath in="angle" expression="a * {$rays div $turn} - {$rays * $rotation div 360}" result="fan"/>,
 
           (: The share of a ray that one pixel crosses. :)
 
           <xvg:feMath in="place" operator="dot" in2="place" result="square"/>,
           <xvg:feMath in="square" operator="max" valueB="0.01" result="squareSafe"/>,
           <xvg:feMath in="centred" operator="length" result="straight"/>,
-          <xvg:feMath in="straight" operator="multiply" valueB="{16384 * $rays div $turn}" result="crossing"/>,
-          <xvg:feMath in="crossing" in2="squareSafe" operator="divide"
+          <xvg:feMath in="straight" in2="squareSafe" expression="a * {16384 * $rays div $turn} / b"
             result="{if ($spin != 0) then 'pixelFan' else 'pixel'}"/>,
 
           if ($spin != 0) then (
             <xvg:feMath in="rulerD" operator="multiply" valueB="{-4 * $rays * $spin div 360}" result="twist"/>,
             <xvg:feMath in="fan" in2="twist" operator="add" result="spun"/>,
-            <xvg:feMath in="squareSafe" operator="sqrt" result="radius"/>,
-            <xvg:feMath in="twist" in2="radius" operator="divide" result="pixelTwist"/>,
-            <xvg:feMath in="pixelFan" in2="pixelTwist" operator="hypot" result="pixel"/>
+            <xvg:feMath in="pixelFan" in2="twist" in3="squareSafe" expression="hypot(a, b / sqrt(c))" result="pixel"/>
           ) else (),
 
           (: Two sets of waves cross the rays. The first sine bends the second to break up its regularity.
@@ -217,35 +213,29 @@
             <xvg:feMath operator="position" outputMode="vector" result="spot"/>,
             <xvg:feMath in="spot" operator="dot" result="sway"
               valueB="{-0.55 * $detail} {0.9 * $detail}"/>,
-            <xvg:feMath in="sway" operator="add" valueB="{$seed * 2.399963}" result="swayPhase"/>,
-            <xvg:feMath in="swayPhase" operator="sin" result="swaySine"/>,
             <xvg:feMath in="spot" operator="dot" result="swell"
               valueB="{-0.8 * $detail} {0.25 * $detail}"/>,
-            <xvg:feMath in="swell" operator="add" in2="swaySine" result="swellBent"/>,
-            <xvg:feMath in="swellBent" operator="add" valueB="{$seed * 4.1327}" result="swellPhase"/>,
-            <xvg:feMath in="swellPhase" operator="sin" result="swellSine"/>,
-            <xvg:feMath in="swellSine" operator="multiply"
-              valueB="{0.08 * $rays * $warp div max((1, $warpDetail))}" result="wave"/>,
-            <xvg:feMath in="{$spun}" operator="add" in2="wave" result="bent"/>
+            (: Round each seeded phase before taking its sine, especially for large seeds. :)
+            <xvg:feMath in="sway" expression="a + {$seed * 2.399963}" result="swayPhase"/>,
+            <xvg:feMath in="swayPhase" expression="sin(a)" result="swaySine"/>,
+            <xvg:feMath in="swell" in2="swaySine" expression="a + b" result="swellBent"/>,
+            <xvg:feMath in="swellBent" expression="a + {$seed * 4.1327}" result="swellPhase"/>,
+            <xvg:feMath in="swellPhase" expression="sin(a)" result="swellSine"/>,
+            <xvg:feMath in="swellSine" result="wave"
+              expression="a * {0.08 * $rays * $warp div max((1, $warpDetail))}"/>,
+            <xvg:feMath in="{$spun}" in2="wave" expression="a + b" result="bent"/>
           ) else (),
 
-          if ($grain > 0) then
-            <xvg:feMath in="noise" operator="subtract" valueB="0.5" result="speckle"/> else (),
-
           if ($rough = 'rough') then (
-            <xvg:feMath in="speckle" operator="multiply" valueB="{0.8 * $grain}" result="scatter"/>,
-            <xvg:feMath in="{$bent}" operator="add" in2="scatter" result="rough"/>
+            <xvg:feMath in="noise" expression="(a - 0.5) * {0.8 * $grain}" result="scatter"/>,
+            <xvg:feMath in="{$bent}" in2="scatter" expression="a + b" result="rough"/>
           ) else (),
 
           (: Bring every ray back to 0 to 1. A reflected ray runs there and back. :)
 
-          <xvg:feMath in="{$rough}" operator="fract" result="{if ($spread = 'reflect') then 'lap' else 'cycle'}"/>,
-          if ($spread = 'reflect') then (
-            <xvg:feMath in="lap" operator="multiply" valueB="2" result="lapTwice"/>,
-            <xvg:feMath in="lapTwice" operator="subtract" valueB="1" result="lapSide"/>,
-            <xvg:feMath in="lapSide" operator="abs" result="lapFold"/>,
-            <xvg:feMath in="none" valueA="1" in2="lapFold" operator="subtract" result="cycle"/>
-          ) else (),
+          if ($spread = 'reflect') then
+            <xvg:feMath in="{$rough}" expression="1 - abs(2 * fract(a) - 1)" result="cycle"/>
+          else <xvg:feMath in="{$rough}" expression="fract(a)" result="cycle"/>,
 
           (: Rays narrower than a pixel cannot be drawn, so they merge into the middle of the blend. :)
 
@@ -266,27 +256,21 @@
             <xvg:feMath in="cycle" operator="multiply" valueB="{$steps}" result="steps"/>,
             <xvg:feMath in="steps" operator="round" result="edge"/>,
             <xvg:feMath in="steps" in2="edge" operator="subtract" result="past"/>,
-            <xvg:feMath in="pixel" operator="multiply"
-              valueB="{$steps * (if ($spread = 'reflect') then 2 else 1)}" result="pixelSteps"/>,
-            <xvg:feMath in="past" in2="pixelSteps" operator="divide" result="pastPixels"/>,
-            <xvg:feMath in="pastPixels" operator="add" valueB="0.5" result="pastHalf"/>,
-            <xvg:feMath in="pastHalf" operator="clamp" valueB="0" valueC="1" result="cover"/>
+            <xvg:feMath in="past" in2="pixel" result="cover"
+              expression="clamp(a / (b * {$steps * (if ($spread = 'reflect') then 2 else 1)}) + 0.5, 0, 1)"/>
           ) else (),
 
           if ($bands > 0) then (
-            <xvg:feMath in="edge" operator="subtract" valueB="1" result="before"/>,
             if ($spread = 'repeat') then (
-              <xvg:feMath in="before" operator="modulo" valueB="{$bands}" result="bandNear"/>,
-              <xvg:feMath in="edge" operator="modulo" valueB="{$bands}" result="bandFar"/>
+              <xvg:feMath in="edge" expression="mod(a - 1, {$bands}) / {$bands - 1}" result="levelNear"/>,
+              <xvg:feMath in="edge" expression="mod(a, {$bands}) / {$bands - 1}" result="levelFar"/>
             ) else (
-              <xvg:feMath in="before" operator="max" valueB="0" result="bandNear"/>,
-              <xvg:feMath in="edge" operator="min" valueB="{$bands - 1}" result="bandFar"/>
-            ),
-            <xvg:feMath in="bandNear" operator="divide" valueB="{$bands - 1}" result="levelNear"/>,
-            <xvg:feMath in="bandFar" operator="divide" valueB="{$bands - 1}" result="levelFar"/>
+              <xvg:feMath in="edge" expression="max(a - 1, 0) / {$bands - 1}" result="levelNear"/>,
+              <xvg:feMath in="edge" expression="min(a, {$bands - 1}) / {$bands - 1}" result="levelFar"/>
+            )
           ) else if ($edged) then (
-            <xvg:feMath in="edge" in2="cycle" valueC="1" operator="select" result="levelNear"/>,
-            <xvg:feMath in="edge" valueB="0" in3="cycle" operator="select" result="levelFar"/>
+            <xvg:feMath in="edge" in2="cycle" expression="a ? b : 1" result="levelNear"/>,
+            <xvg:feMath in="edge" in2="cycle" expression="a ? 0 : b" result="levelFar"/>
           ) else (),
 
           for $side in $sides
@@ -303,16 +287,10 @@
              has nothing above it. :)
 
           if ($shaded) then (
-            <xvg:feMath in="past" operator="smoothstep" valueB="0" valueC="0.6" result="openFar"/>,
-            <xvg:feMath in="past" operator="smoothstep" valueB="-1" valueC="-0.4" result="openNear"/>,
-            <xvg:feMath in="openNear" in2="openFar" in3="cover" operator="lerp" result="openEdge"/>,
-            <xvg:feMath in="openEdge" in2="merge" operator="max" result="open"/>,
-            if ($spread = 'repeat') then () else (
-              <xvg:feMath in="steps" operator="less" valueB="1" result="topmost"/>,
-              <xvg:feMath in="open" operator="max" in2="topmost" result="open"/>
-            ),
-            <xvg:feMath in="none" valueA="{1 - 0.6 * $bandShadow}" operator="lerp" valueB="1" in3="open"
-              result="shade"/>
+            <xvg:feMath in="past" in2="cover" in3="merge" result="open"
+              expression="max(mix(smoothstep(-1, -0.4, a), smoothstep(0, 0.6, a), b), c)"/>,
+            <xvg:feMath in="open" in2="steps" result="shade" expression="
+              mix({1 - 0.6 * $bandShadow}, 1, max(a, lt(b, {if ($spread = 'repeat') then 0 else 1})))"/>
           ) else (),
 
           for $side in (if ($edged) then ('Near', 'Far') else 'Far')
@@ -333,11 +311,10 @@
             <xvg:feMath in="colours" operator="multiply" in2="shade" outputMode="image" result="layered"/>
           else (),
 
-          if ($grain > 0 and $grainStyle = 'film') then (
-            <xvg:feMath in="speckle" operator="multiply" valueB="{$grain}" result="film"/>,
+          if ($grain > 0 and $grainStyle = 'film') then
             <xvg:feMath in="{if ($shaded) then 'layered' else if ($edged) then 'colours' else 'colourFar'}"
-              operator="add" in2="film" outputMode="image"/>
-          ) else ()
+              in2="noise" expression="a + (b - 0.5) * {$grain}" outputMode="image"/>
+          else ()
         )
       ]]></xvg:query>
     </filter>
