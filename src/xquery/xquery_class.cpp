@@ -14,7 +14,7 @@ engine with extensive functionality.
 
 <header>XPath 2.0 Path Expressions</>
 
-The class supports the full XPath 2.0 specification for navigating XML documents, including all 13 standard axes
+Select a language and version with #Language. Explicit XPath enables all 13 standard axes
 (`child`, `descendant`, `descendant-or-self`, `following`, `following-sibling`, `parent`, `ancestor`,
 `ancestor-or-self`, `preceding`, `preceding-sibling`, `self`, `attribute`, and `namespace`), node tests for element
 names, wildcards (`*`), and attribute selectors (`@attr`), numeric position filters (`[1]`, `[2]`), comparison
@@ -28,7 +28,8 @@ and `return` clauses) for advanced querying, sequence operations for constructin
 sequences of nodes and values, and a comprehensive type system supporting strings, numbers, booleans, node sets,
 dates, durations, and QNames.
 
-Informal support for XQuery 2.0 functionality is also included but the feature-set is not yet complete.
+XQuery 3.0 features include version declarations, variable and function visibility annotations, and typed
+context item declarations. General higher-order functions are not yet supported.
 
 <header>Function Library</>
 
@@ -148,14 +149,14 @@ static ERR build_query(extXQuery *Self)
    Self->ListVariables.clear();
    Self->ListFunctions.clear();
 
-   if (Self->Statement.empty()) {
+   if (not Self->StatementSet and Self->Statement.empty()) {
       Self->ErrorMsg = "Statement field undefined";
       return log.warning(ERR::FieldNotSet);
    }
 
    Self->ErrorMsg.clear();
 
-   XPathTokeniser tokeniser;
+   XPathTokeniser tokeniser(Self->Language, Self->XmlEdition);
    XPathParser parser;
 
    auto token_block = tokeniser.tokenize(Self->Statement);
@@ -179,6 +180,19 @@ static ERR build_query(extXQuery *Self)
 
       log.warning("%s", Self->ErrorMsg.c_str());
       return ERR::Syntax;
+   }
+
+   if (not Self->ResultExpression.empty()) {
+      XPathTokeniser helper(XQL::XQ30, Self->XmlEdition);
+      XPathParser helper_parser;
+      auto compiled = helper_parser.parse(helper.tokenize(Self->ResultExpression), Self->ParseResult.prolog, true);
+      if (helper_parser.has_errors() or not compiled.expression or (compiled.prolog != Self->ParseResult.prolog)) {
+         Self->ErrorMsg = helper_parser.has_errors() ? helper_parser.get_errors().front() :
+            "XPST0003: Expected a result expression without a prolog";
+         return ERR::Syntax;
+      }
+      Self->ParseResult.result_expression = std::move(compiled.expression);
+      Self->ParseResult.result_free_variables = std::move(compiled.free_variables);
    }
 
    // If the expression featured an XQuery prolog then attach it to the parse result only.
@@ -258,7 +272,7 @@ static ERR run_query(extXQuery *Self, extXML *XML, int Index, XEF Flags, QueryMo
    Self->ErrorMsg.clear();
    if (Mode IS QueryMode::Evaluate) {
       Self->ResultString.clear();
-      Self->Result = XPathVal();
+      Self->Result = XPathVal(kt::vector<XTag *>());
       Self->ConstructedNodes.clear();
    }
 
@@ -302,6 +316,7 @@ static ERR run_query(extXQuery *Self, extXML *XML, int Index, XEF Flags, QueryMo
    else {
       error = eval.evaluate_xpath_expression(*expression, &Self->Result);
       Self->ConstructedNodes = std::move(eval.constructed_nodes);
+      eval.axis_evaluator.retain_namespace_nodes(Self->ConstructedNodes);
 
       // A FLWOR or path may wrap a single atomic boolean in a sequence. Expose the stored item,
       // including false, without applying effective boolean value rules to other results.
@@ -356,7 +371,7 @@ static ERR XQUERY_Clear(extXQuery *Self)
    Self->ParseResult = CompiledXQuery();
    Self->ModuleCache.reset();
    Self->ResultString.clear();
-   Self->Result = XPathVal();
+   Self->Result = XPathVal(kt::vector<XTag *>());
    Self->ConstructedNodes.clear();
    Self->StaleBuild = true;
    return ERR::Okay;
@@ -470,7 +485,7 @@ static ERR XQUERY_Init(extXQuery *Self)
 #endif
 
    // Not providing a statement is permitted as the object may be preallocated for later use.
-   if (not Self->Statement.empty()) return build_query(Self);
+   if (Self->StatementSet or not Self->Statement.empty()) return build_query(Self);
    return ERR::Okay;
 }
 
@@ -601,6 +616,7 @@ static ERR XQUERY_InspectFunctions(extXQuery *Self, struct xq::InspectFunctions 
             if ((it->second) and (it->second->prolog)) {
                const auto &module_prolog = *it->second->prolog;
                for (auto fn = it->second->prolog->functions.begin(); fn != it->second->prolog->functions.end(); ++fn) {
+                  if (fn->second.is_private) continue;
                   auto fname = to_lexical_name(module_prolog, fn->second.qname);
                   if (kt::wildcmp(name_filter, fname)) {
                      process_function(module_prolog, fn->second);
@@ -788,6 +804,10 @@ SetKey: Set XQuery variable values.
 Use SetKey to store key-value pairs that can be referenced in XQuery expressions using the variable syntax
 `$variableName`.
 
+A key of the form `module{URI}` supplies a file location for imports of that namespace without an explicit
+location, including transitive imports. Changing a location clears the compiled module cache. An empty value
+removes the hint. The sandbox still prohibits module imports.
+
 -ERRORS-
 Okay:
 NullArgs: The `Key` parameter was not specified.
@@ -803,6 +823,14 @@ static ERR XQUERY_SetKey(extXQuery *Self, struct acSetKey *Args)
 
    log.trace("Setting variable '%.*s' = '%.*s'", int(Args->Key.size()), Args->Key.data(), int(Args->Value.size()), Args->Value.data());
 
+   std::string_view key(Args->Key);
+   if (key.starts_with("module{") and key.ends_with('}')) {
+      std::string uri(key.substr(7, key.size() - 8));
+      if (uri.empty()) return ERR::NullArgs;
+      if (Args->Value.empty()) Self->ModuleLocations.erase(uri);
+      else Self->ModuleLocations[uri] = Args->Value;
+      return XQUERY_Clear(Self);
+   }
    Self->Variables[Args->Key] = Args->Value;
    Self->ListVariables.clear();
    return ERR::Okay;
@@ -860,6 +888,7 @@ static ERR GET_Functions(extXQuery *Self, std::span<std::string> &Value)
          for (auto it = mod_cache->modules.begin(); it != mod_cache->modules.end(); ++it) {
             if ((it->second) and (it->second->prolog)) {
                for (auto fn = it->second->prolog->functions.begin(); fn != it->second->prolog->functions.end(); ++fn) {
+                  if (fn->second.is_private) continue;
                   Self->ListFunctions.push_back(to_lexical_name(*it->second->prolog, fn->second.qname));
                }
             }
@@ -869,6 +898,27 @@ static ERR GET_Functions(extXQuery *Self, std::span<std::string> &Value)
 
    Value = std::span<std::string>(Self->ListFunctions.data(), Self->ListFunctions.size());
    return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+Language: Selects the language and version before tokenisation.
+Prefix: XQL
+
+The default AUTO mode detects XQuery constructs and permits map and array extensions. Explicit XPath retains
+literal references and supports the namespace axis. Explicit XQuery decodes XML references and accepts a leading
+version declaration. Changing Language clears the compilation and results. #FeatureFlags describes the compiled
+expression independently of this setting.
+
+*********************************************************************************************************************/
+
+static ERR SET_Language(extXQuery *Self, XQL Value)
+{
+   if ((Value < XQL::AUTO) or (Value > XQL::XQ30)) return ERR::OutOfRange;
+   if (Self->Language IS Value) return ERR::Okay;
+   Self->Language = Value;
+   return XQUERY_Clear(Self);
 }
 
 /*********************************************************************************************************************
@@ -998,6 +1048,23 @@ static ERR GET_Result(extXQuery *Self, XPathValue **Value)
 /*********************************************************************************************************************
 
 -FIELD-
+ResultExpression: Optional XQuery 3.0 expression applied to the typed result.
+
+Evaluate and Activate bind the value of #Statement to `$result` and evaluate this expression with the same focus
+and declarations. The expression cannot contain a prolog. Leave it empty to return the original value. Changing
+this field clears the compilation and results. Search operates on #Statement alone.
+
+*********************************************************************************************************************/
+
+static ERR SET_ResultExpression(extXQuery *Self, const std::string_view &Value)
+{
+   Self->ResultExpression = Value;
+   return XQUERY_Clear(Self);
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
 ResultString: Returns the results of the most recently executed query as a string.
 
 Following the successful execution of an XQuery expression, the results can be retrieved as a string through this
@@ -1040,7 +1107,8 @@ static ERR GET_ResultType(extXQuery *Self, XPVT &Value)
 -FIELD-
 Statement: XQuery statements are specified here.
 
-Set the Statement field with an XPath or XQuery expression for compilation.
+Set the Statement field with an XPath or XQuery expression for compilation. An explicitly empty statement is a
+syntax error. Omit the field entirely to preallocate a query.
 
 If this field is set after initialisation then #Clear() will be applied to the object first.  The expression will
 be compiled on the next execution attempt.
@@ -1056,14 +1124,9 @@ static ERR SET_Statement(extXQuery *Self, const std::string_view &Value)
 {
    XQUERY_Clear(Self);
 
-   if (not Value.empty()) {
-      Self->Statement = Value;
-      return ERR::Okay;
-   }
-   else {
-      Self->Statement.clear();
-      return ERR::Okay;
-   }
+   Self->StatementSet = true;
+   Self->Statement = Value;
+   return ERR::Okay;
 }
 
 /*********************************************************************************************************************
@@ -1103,7 +1166,7 @@ static ERR GET_Variables(extXQuery *Self, std::span<std::string> &Value)
             for (auto it = mod_cache->modules.begin(); it != mod_cache->modules.end(); ++it) {
                if ((it->second) and (it->second->prolog)) {
                   for (auto var = it->second->prolog->variables.begin(); var != it->second->prolog->variables.end(); ++var) {
-                     Self->ListVariables.push_back(var->first);
+                     if (not var->second.is_private) Self->ListVariables.push_back(var->first);
                   }
                }
             }
@@ -1115,24 +1178,46 @@ static ERR GET_Variables(extXQuery *Self, std::span<std::string> &Value)
    return ERR::Okay;
 }
 
+/*********************************************************************************************************************
+
+-FIELD-
+XmlEdition: Controls XML 1.0 name syntax.
+
+Use 5 for Fifth Edition names or 4 for the legacy ASCII name scanner. Zero selects Fifth Edition in explicit
+language modes and the legacy scanner in automatic mode. Changing the edition clears compiled results.
+
+-END-
+
+*********************************************************************************************************************/
+
+static ERR SET_XmlEdition(extXQuery *Self, int Value)
+{
+   if (Value and (Value != 4) and (Value != 5)) return ERR::OutOfRange;
+   Self->XmlEdition = Value;
+   return XQUERY_Clear(Self);
+}
+
 //********************************************************************************************************************
 
 #include "xquery_class_def.cpp"
 
 static const FieldArray clFields[] = {
-   { "ErrorMsg",        FDF_CPPSTRING|FDF_R },
-   { "Path",            FDF_CPPSTRING|FDF_RW },
-   { "Statement",       FDF_CPPSTRING|FDF_RW, nullptr, SET_Statement },
-   { "MemoryUsage",     FDF_INT64|FDF_R },
+   { "ErrorMsg",         FDF_CPPSTRING|FDF_R },
+   { "Path",             FDF_CPPSTRING|FDF_RW },
+   { "Statement",        FDF_CPPSTRING|FDF_RW, nullptr, SET_Statement },
+   { "MemoryUsage",      FDF_INT64|FDF_R },
+   { "ResultExpression", FDF_CPPSTRING|FDF_RW, nullptr, SET_ResultExpression },
+   { "Language",         FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, SET_Language, &clXQueryLanguage },
+   { "XmlEdition",       FDF_INT|FDF_RW, nullptr, SET_XmlEdition },
    // Virtual fields
-   { "Result",          FDF_VIRTUAL|FDF_PTR|FDF_STRUCT|FDF_PURE|FDF_R, GET_Result, nullptr, "XPathValue" },
-   { "ResultString",    FDF_VIRTUAL|FDF_CPPSTRING|FDF_R, GET_ResultString },
-   { "FeatureFlags",    FDF_VIRTUAL|FDF_INTFLAGS|FDF_PURE|FDF_R, GET_FeatureFlags, nullptr, &clXQueryXQF },
-   { "ResultType",      FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_PURE|FDF_R, GET_ResultType, nullptr, &clXQueryXPVT },
-   { "Prolog",          FDF_VIRTUAL|FDF_OBJECT|FDF_RW, GET_Prolog, SET_Prolog, CLASSID::XQUERY },
-   { "ResolveVariable", FDF_VIRTUAL|FDF_FUNCTION|FDF_PURE|FDF_RW, GET_ResolveVariable, SET_ResolveVariable },
-   { "Functions",       FDF_VIRTUAL|FDF_VECTOR|FDF_CPPSTRING|FDF_R, GET_Functions },
-   { "Variables",       FDF_VIRTUAL|FDF_VECTOR|FDF_CPPSTRING|FDF_R, GET_Variables },
+   { "Result",           FDF_VIRTUAL|FDF_PTR|FDF_STRUCT|FDF_PURE|FDF_R, GET_Result, nullptr, "XPathValue" },
+   { "ResultString",     FDF_VIRTUAL|FDF_CPPSTRING|FDF_R, GET_ResultString },
+   { "FeatureFlags",     FDF_VIRTUAL|FDF_INTFLAGS|FDF_PURE|FDF_R, GET_FeatureFlags, nullptr, &clXQueryXQF },
+   { "ResultType",       FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_PURE|FDF_R, GET_ResultType, nullptr, &clXQueryXPVT },
+   { "Prolog",           FDF_VIRTUAL|FDF_OBJECT|FDF_RW, GET_Prolog, SET_Prolog, CLASSID::XQUERY },
+   { "ResolveVariable",  FDF_VIRTUAL|FDF_FUNCTION|FDF_PURE|FDF_RW, GET_ResolveVariable, SET_ResolveVariable },
+   { "Functions",        FDF_VIRTUAL|FDF_VECTOR|FDF_CPPSTRING|FDF_R, GET_Functions },
+   { "Variables",        FDF_VIRTUAL|FDF_VECTOR|FDF_CPPSTRING|FDF_R, GET_Variables },
    END_FIELD
 };
 

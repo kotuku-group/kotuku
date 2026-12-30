@@ -1,6 +1,7 @@
 // Initialise query state, enforce sandbox limits and run compiled queries for Search and Evaluate.
 
 #include "eval_detail.h"
+#include <ranges>
 #include "../../xml/schema/schema_types.h"
 
 //********************************************************************************************************************
@@ -68,17 +69,33 @@ bool XPathEvaluator::charge_sandbox_constructed_node()
    return false;
 }
 
-bool XPathEvaluator::reject_sandbox_imports()
+//********************************************************************************************************************
+// Resolve imports once per declaration before checking variables or evaluating context initialisers.
+// A shared prolog can be used with a different base path or sandbox setting on each invocation.
+
+bool XPathEvaluator::prepare_imports()
 {
-   if (sandboxed()) {
-      for (auto prolog = context.prolog.get(); prolog; prolog = prolog->parent_prolog.get()) {
-         if (not prolog->module_imports.empty()) {
-            fail_sandbox("Module imports are disabled in sandbox mode.");
-            return true;
-         }
+   for (auto scope = context.prolog.get(); scope; scope = scope->parent_prolog.get()) {
+      if (scope->module_imports.empty()) continue;
+      if (sandboxed()) {
+         fail_sandbox("Module imports are disabled in sandbox mode.");
+         return false;
       }
+      auto &cache = context.module_cache;
+      if (not cache or not query) {
+         record_error("XQST0059: Module imports require a query cache.", true);
+         return false;
+      }
+      if (cache->base_path != query->Path) {
+         cache->resolved_imports.clear();
+         cache->modules.clear();
+         cache->base_path = query->Path;
+         query->ListVariables.clear();
+         query->ListFunctions.clear();
+      }
+      if (not cache->validate_imports(*scope, *this)) return false;
    }
-   return false;
+   return true;
 }
 
 //********************************************************************************************************************
@@ -94,6 +111,10 @@ void XPathEvaluator::set_absolute_root_node(XTag *Node)
 void XPathEvaluator::initialise_query_context(const XPathNode *Root)
 {
    initial_context_node = context.context_node;
+   initial_focus = context.has_focus();
+   initial_attribute = context.attribute_node;
+   initial_atomic.reset();
+   generated_ids.clear();
    query_date_time.reset();
    eval_depth = 0;
    context.prolog = nullptr;
@@ -259,29 +280,38 @@ void XPathEvaluator::record_error(std::string_view Message, const XPathNode *Nod
 // A variable outside lexical scope may still be provided by a host or an imported module. Do not invoke a
 // resolver speculatively, since callbacks are lazy and may have side effects.
 
-static bool check_variable_references(XPathEvaluator &Evaluator)
+static bool check_variable_references(XPathEvaluator &Evaluator, bool ResultExpression = false)
 {
    auto compiled = Evaluator.parse_context;
    auto query = Evaluator.query;
    if (not compiled or not query or query->ResolveVariable.defined()) return true;
 
    const auto &context = Evaluator.context;
-   for (const auto &[name, clause] : compiled->free_variables) {
+   const auto &references = ResultExpression ? compiled->result_free_variables : compiled->free_variables;
+   for (const auto &[name, clause] : references) {
       // Standalone XML path predicates support optional host parameters. A missing parameter gives no match.
-      if (context.xml and (clause IS XQueryNodeType::PREDICATE) and
+      if (not ResultExpression and context.xml and (clause IS XQueryNodeType::PREDICATE) and
           (Evaluator.query_root->type IS XQueryNodeType::LOCATION_PATH)) continue;
       if (query->Variables.contains(name)) continue;
-      std::string module;
+      uint32_t hash = 0;
+      std::string_view local;
       if (auto expanded = split_expanded_name(name)) {
-         if (context.prolog->find_import_owner(kt::strhash(expanded->uri), module)) continue;
+         hash = kt::strhash(expanded->uri);
+         local = expanded->lexical;
       }
       else if (auto colon = name.find(':'); colon != std::string::npos) {
          auto prefix = std::string_view(name).substr(0, colon);
-         auto hash = context.prolog->resolve_prefix(prefix, context.xml);
-         if (context.prolog->find_import_owner(hash, module)) continue;
+         local = std::string_view(name).substr(colon + 1);
+         hash = context.prolog->resolve_prefix(prefix, context.xml);
          if (not hash and not resolve_namespace_uri(context, prefix)) {
             Evaluator.record_error(std::format("XPST0081: Unknown namespace prefix '{}' in ${}.", prefix, name), true);
             return false;
+         }
+      }
+      if (auto import = context.prolog->find_import(hash); import and context.module_cache) {
+         auto libraries = context.module_cache->libraries_for(*import);
+         if (std::ranges::any_of(libraries, [&](const auto &Library) { return Library->exported_variable(local); })) {
+            continue;
          }
       }
       auto message = std::format("XPST0008: Variable ${} is not in scope.", name);
@@ -289,6 +319,86 @@ static bool check_variable_references(XPathEvaluator &Evaluator)
       Evaluator.record_error(message, true);
       return false;
    }
+   return true;
+}
+
+//********************************************************************************************************************
+// Resolve the host focus and any inherited defaults before evaluating the main module. The item is
+// evaluation-local, including when several queries share the same prolog.
+
+bool XPathEvaluator::resolve_initial_focus()
+{
+   if (not context.prolog) return true;
+   std::vector<const XQueryVariable *> declarations;
+   std::vector<const XQueryVariable *> constraints;
+   for (auto scope = context.prolog.get(); scope; scope = scope->parent_prolog.get()) {
+      if (scope->context_item) declarations.push_back(&*scope->context_item);
+   }
+
+   if (context.module_cache) {
+      for (const auto &[key, module] : context.module_cache->modules) {
+         if (module->prolog->context_item) {
+            constraints.push_back(&*module->prolog->context_item);
+         }
+      }
+   }
+   if (declarations.empty() and constraints.empty()) return true;
+
+   XPathVal item(NODES{});
+   if (initial_focus) {
+      // With index zero the host supplies a document node, even if its first tag is an element.
+      if (document_focus) initial_context_node = nullptr;
+      item = path_node_value({{ initial_context_node, initial_attribute }});
+   }
+
+   auto validate = [&](const XQueryVariable &Declaration) {
+      if (not initial_focus) {
+         record_error("XPDY0002: No external context item supplied", true);
+         return false;
+      }
+      if (Declaration.declared_type) {
+         auto type = parse_sequence_type_literal(*Declaration.declared_type);
+         if (not type or not matches_sequence_type(item, *type, query_root).value_or(false)) {
+            record_error("XPTY0004: Context item does not match the declared type", true);
+            return false;
+         }
+      }
+      return true;
+   };
+
+   for (auto declaration : std::views::reverse(declarations)) {
+      if (declaration->initializer and (not declaration->is_external or not initial_focus)) {
+         ContextGuard absent(*this, nullptr, 0, 0);
+         resolving_context = true;
+         item = evaluate_expression(declaration->initializer.get(), 0);
+         resolving_context = false;
+         if (expression_unsupported) return false;
+         if (for_sequence_length(item) != 1) {
+            record_error("XPTY0004: A context item initialiser must yield one item", true);
+            return false;
+         }
+         initial_focus = true;
+      }
+      if (not validate(*declaration)) return false;
+   }
+   for (auto constraint : constraints) {
+      if (not validate(*constraint)) return false;
+   }
+
+   if (is_node_item(item, 0)) {
+      initial_context_node = item.node_set.front();
+      initial_attribute = item.node_set_attributes.empty() ? nullptr : item.node_set_attributes.front();
+   }
+   else {
+      initial_context_node = nullptr;
+      initial_attribute = nullptr;
+      initial_atomic = item.Type IS XPVT::NodeSet ? atomise_sequence_item(item, 0) : std::move(item);
+   }
+   context.context_node = initial_context_node;
+   context.attribute_node = initial_attribute;
+   context.atomic_item = initial_atomic ? &*initial_atomic : nullptr;
+   context.position = context.size = 1;
+   retained_constructed_nodes = constructed_nodes.size();
    return true;
 }
 
@@ -303,7 +413,9 @@ ERR XPathEvaluator::find_tag(const XPathNode &XPath, uint32_t CurrentPrefix)
 
    initialise_query_context(&XPath);
 
-   if (reject_sandbox_imports() or not check_variable_references(*this)) return ERR::Syntax;
+   if (not prepare_imports() or not check_variable_references(*this) or not resolve_initial_focus()) {
+      return ERR::Syntax;
+   }
    auto error = evaluate_ast(&XPath, CurrentPrefix);
    if (sandbox_error) {
       parse_context->error_msg = sandbox_error;
@@ -328,7 +440,8 @@ ERR XPathEvaluator::evaluate_xpath_expression(const XPathNode &XPath, XPathVal *
 
       // Set context to document root if not already set
 
-      if (not context.context_node) root_guard.emplace(*this, &xml->Tags[0], 1, 1);
+      document_focus = not context.context_node;
+      if (document_focus) root_guard.emplace(*this, &xml->Tags[0], 1, 1);
    }
 
    // Evaluate the compiled AST and return the XPathVal directly
@@ -339,7 +452,11 @@ ERR XPathEvaluator::evaluate_xpath_expression(const XPathNode &XPath, XPathVal *
 
    initialise_query_context(&XPath);
 
-   if (reject_sandbox_imports() or not check_variable_references(*this)) return ERR::Syntax;
+   if (not prepare_imports() or not check_variable_references(*this) or
+       (parse_context and parse_context->result_expression and not check_variable_references(*this, true)) or
+       not resolve_initial_focus()) {
+      return ERR::Syntax;
+   }
 
    const XPathNode *node = &XPath;
    if (node->type IS XQueryNodeType::EXPRESSION) {
@@ -348,6 +465,12 @@ ERR XPathEvaluator::evaluate_xpath_expression(const XPathNode &XPath, XPathVal *
    }
 
    *Result = std::move(evaluate_expression(node, CurrentPrefix));
+   if (not expression_unsupported and parse_context and parse_context->result_expression) {
+      VariableBindingGuard binding(context, "result", std::move(*Result));
+      auto helper = parse_context->result_expression.get();
+      if (helper->type IS XQueryNodeType::EXPRESSION) helper = helper->get_child(0);
+      *Result = evaluate_expression(helper, CurrentPrefix);
+   }
    Result->is_integer = is_single_integer(*Result);
 
    if (sandbox_error) {

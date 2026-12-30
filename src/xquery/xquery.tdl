@@ -35,6 +35,9 @@ module({ name='XQuery', src='xquery.cpp', copyright='Paul Manias © 2025-2026', 
     string Path        # Base path for resolving relative references.
     string Statement   # XQuery statements are specified here.
     large  MemoryUsage # The total amount of memory allocated by the last compilation or evaluation.
+    string ResultExpression # Optional XQuery expression applied to the typed result.
+    int(XQL) Language  # Language and version for query compilation.
+    int XmlEdition     # XML 1.0 name syntax for the tokeniser.
     ~struct(*XPathValue) Result
     ~obj(XQuery) Prolog
   ]])

@@ -13,6 +13,7 @@
 // the parser to focus on grammatical structure rather than low-level character processing.
 
 #include <kotuku/main.h>
+#include "../../link/unicode.h"
 
 #include <array>
 #include <cctype>
@@ -138,7 +139,8 @@ bool XPathTokeniser::is_whitespace(char c) const
 
 bool XPathTokeniser::is_name_start_char(char c) const
 {
-   return is_alpha(c) or c IS '_';
+   return is_alpha(c) or (c IS '_') or ((uint8_t(c) >= 0xc0) and
+      ((xml_edition IS 5) or (not xml_edition and (language != XQL::AUTO))));
 }
 
 bool XPathTokeniser::is_name_char(char c) const
@@ -220,6 +222,21 @@ TokenBlock XPathTokeniser::tokenize(std::string_view XPath, TokenBlock block)
    length = input.size();
    block.ensure_storage();
    if (block.storage) block.storage->reset();
+   block.language = language;
+   block.xml_edition = xml_edition;
+   if (not is_xpath(language) and (language != XQL::AUTO) and (XPath.find('\r') != XPath.npos)) {
+      std::string source;
+      source.reserve(XPath.size());
+      for (size_t i = 0; i < XPath.size(); ++i) {
+         if (XPath[i] != '\r') source += XPath[i];
+         else {
+            source += '\n';
+            if ((i + 1 < XPath.size()) and (XPath[i + 1] IS '\n')) ++i;
+         }
+      }
+      input = block.write_copy(source);
+      length = input.size();
+   }
    auto &tokens = block.tokens;
    tokens.clear();
    tokens.reserve(XPath.size() / 6);  // Empirical analysis shows typical 1:6 char-to-token ratio
@@ -269,6 +286,19 @@ TokenBlock XPathTokeniser::tokenize(std::string_view XPath, TokenBlock block)
 
       char ch = current();
 
+      if ((ch IS 'Q') and (peek(1) IS '{') and not tokens.empty() and (tokens.back().type IS XPathTokenType::PERCENT)) {
+         auto end = input.find_first_of("{}", position + 2);
+         if ((end != input.npos) and (input[end] IS '}') and (end + 1 < length) and
+             is_name_start_char(input[end + 1])) {
+            auto start = position;
+            position = end + 1;
+            auto local = scan_identifier(tokens);
+            tokens.emplace_back(local.type IS XPathTokenType::UNKNOWN ? local.type : XPathTokenType::IDENTIFIER,
+               input.substr(start, position - start), start, position - start);
+            continue;
+         }
+      }
+
       if (inside_direct_tag and ch IS '/' and peek(1) IS '>') {
          size_t start = position;
          position += 2;
@@ -310,11 +340,11 @@ TokenBlock XPathTokeniser::tokenize(std::string_view XPath, TokenBlock block)
       }
       else if (ch IS '<') {
          size_t start = position;
-         if (match("<!--")) {
+         if (not is_xpath(language) and match("<!--")) {
             scan_markup(XPathTokenType::DIRECT_COMMENT, 4, "-->");
             continue;
          }
-         if (match("<?")) {
+         if (not is_xpath(language) and match("<?")) {
             scan_markup(XPathTokenType::DIRECT_PI, 2, "?>");
             continue;
          }
@@ -336,12 +366,19 @@ TokenBlock XPathTokeniser::tokenize(std::string_view XPath, TokenBlock block)
          }
 
          bool prev_is_operand = not tokens.empty() and ends_operand(tokens.back().type);
+         if (prev_is_operand and (tokens.size() > 1)) {
+            auto op = tokens.back().text;
+            auto prior = tokens[tokens.size() - 2].type;
+            if ((op IS "union") or (op IS "intersect") or (op IS "except")) {
+               if (ends_operand(prior) or (prior IS XPathTokenType::DECLARE)) prev_is_operand = false;
+            }
+         }
          char lookahead_char = peek(1);
 
          bool starts_close = lookahead_char IS '/';
          bool starts_name = is_name_start_char(lookahead_char);
 
-         bool constructor_candidate = starts_close or starts_name;
+         bool constructor_candidate = not is_xpath(language) and (starts_close or starts_name);
          bool treat_as_constructor = constructor_candidate and (not prev_is_operand or in_constructor_content);
 
          if (treat_as_constructor) {
@@ -467,8 +504,28 @@ XPathToken XPathTokeniser::scan_identifier(const std::vector<XPathToken> &Tokens
 {
    size_t start = position;
 
-   while (position < length and is_name_char(input[position])) {
-      position++;
+   while (position < length) {
+      if (is_name_char(current())) {
+         ++position;
+         continue;
+      }
+      if ((uint8_t(current()) < 0xc0) or not is_name_start_char(current())) break;
+
+      // XML 1.0 Fifth Edition NCNameStartChar and the additional NCNameChar ranges.
+      int width;
+      auto code = UTF8ReadValue(input.substr(position), &width);
+      auto in = [code](uint32_t Low, uint32_t High) { return (code >= Low) and (code <= High); };
+      bool extra = (code IS 0xb7) or in(0x300, 0x36f) or in(0x203f, 0x2040);
+      if (not ((extra and (position > start)) or in(0xc0, 0xd6) or in(0xd8, 0xf6) or in(0xf8, 0x2ff) or
+          in(0x370, 0x37d) or in(0x37f, 0x1fff) or in(0x200c, 0x200d) or in(0x2070, 0x218f) or
+          in(0x2c00, 0x2fef) or in(0x3001, 0xd7ff) or in(0xf900, 0xfdcf) or in(0xfdf0, 0xfffd) or
+          in(0x10000, 0xeffff))) break;
+      if ((width < 2) or (position + width > length)) break;
+      position += width;
+   }
+   if (position IS start) {
+      ++position;
+      return XPathToken(XPathTokenType::UNKNOWN, input.substr(start, 1), start, 1);
    }
 
    auto identifier = input.substr(start, position - start);
@@ -826,6 +883,7 @@ XPathToken XPathTokeniser::scan_operator()
       case '@': position++; return XPathToken(XPathTokenType::AT, single_char, start, 1);
       case ',': position++; return XPathToken(XPathTokenType::COMMA, single_char, start, 1);
       case ';': position++; return XPathToken(XPathTokenType::SEMICOLON, single_char, start, 1);
+      case '%': position++; return XPathToken(XPathTokenType::PERCENT, single_char, start, 1);
       case '!': position++; return XPathToken(XPathTokenType::BANG, single_char, start, 1);
       case '|': position++; return XPathToken(XPathTokenType::PIPE, single_char, start, 1);
       case '=': position++; return XPathToken(XPathTokenType::EQUALS, single_char, start, 1);

@@ -161,6 +161,7 @@ static ERR registered_function_test_callback(objXQuery *Query, std::string_view 
 static bool compile_query_for_test(extXQuery &Query, std::string_view Statement, FUNCTION ResolveVariable = FUNCTION())
 {
    Query.Statement.assign(Statement);
+   Query.StatementSet = true;
    if (Query.ResolveVariable.defined()) Query.ResolveVariable.unpin();
    Query.ResolveVariable.disable();
    Query.ResolveVariable = ResolveVariable;
@@ -318,6 +319,7 @@ static std::string token_type_name(XPathTokenType Type)
       case XPathTokenType::SEMICOLON: return "SEMICOLON";
       case XPathTokenType::PIPE: return "PIPE";
       case XPathTokenType::CONCAT: return "CONCAT";
+      case XPathTokenType::PERCENT: return "PERCENT";
       case XPathTokenType::BANG: return "BANG";
       case XPathTokenType::EQUALS: return "EQUALS";
       case XPathTokenType::NOT_EQUALS: return "NOT_EQUALS";
@@ -412,6 +414,45 @@ static std::string token_type_name(XPathTokenType Type)
       case XPathTokenType::UNKNOWN: return "UNKNOWN";
    }
    return std::format("Invalid token ({})", int(Type));
+}
+
+static void test_query_languages()
+{
+   extXQuery defaults;
+   test_assert((defaults.Language IS XQL::AUTO) and (defaults.XmlEdition IS 0), "Language defaults",
+      "Stack queries should default to automatic language and XML edition selection");
+
+   XPathTokeniser xpath(XQL::XP30);
+   XPathTokeniser xquery(XQL::XQ30);
+   auto comparison = xpath.tokenize("/<a div 3");
+   auto constructor = xquery.tokenize("/<a/>");
+   test_assert((comparison.tokens[1].type IS XPathTokenType::LESS_THAN) and
+      (constructor.tokens[1].type IS XPathTokenType::TAG_OPEN), "Less-than boundary",
+      "The language must be known before scanning markup");
+
+   XPathParser parser;
+   auto module = parser.parse(xquery.tokenize("xquery version '1.0'; declare variable $x := 1; ()"));
+   auto literal = parser.parse(xpath.tokenize("'&amp;'"), module.prolog);
+   auto body = expression_body(literal.expression);
+   test_assert((module.language IS XQL::XQ10) and (literal.language IS XQL::XP30) and body and
+      (body->value IS "&amp;"), "Per-query version", "A shared prolog must not override the requesting language");
+
+   objXML::create document = { fl::Statement("<r xmlns:p='urn:p'><child/></r>") };
+   objXQuery::create query = { fl::Statement("()") };
+   if (not document.ok() or not query.ok()) {
+      test_assert(false, "Namespace results", "Unable to create test objects");
+      return;
+   }
+   XPathValue *result = nullptr;
+   auto source = "/*/namespace::p, /*/namespace::p, /*/*/namespace::p";
+   bool evaluated = (query->setLanguage(XQL::XP30) IS ERR::Okay) and
+      (query->setStatement(source) IS ERR::Okay) and (query->evaluate(*document, 0, XEF::NIL) IS ERR::Okay) and
+      (query->getResult(result) IS ERR::Okay);
+   test_assert(evaluated and result and (result->node_set.size() IS 3) and
+      (result->node_set[0] IS result->node_set[1]) and (result->node_set[1] != result->node_set[2]) and
+      (result->node_set[0]->ParentID IS document->Tags.front().ID) and
+      (XPathVal::node_string_value(result->node_set[2]) IS "urn:p"), "Namespace identity",
+      "Repeated traversals share one live binding per owner and prefix");
 }
 
 static void test_tokeniser_prolog_keywords()
@@ -1313,6 +1354,7 @@ static void run_unit_tests(std::string_view Options, int &Passed, int &Total)
       test_registered_function_qname_normalisation();
    }
    else {
+      test_query_languages();
       test_tokeniser_prolog_keywords();
       test_tokeniser_map_array_lookup();
       test_parser_operator_cache_population();

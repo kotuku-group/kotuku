@@ -199,7 +199,10 @@ ERR XPathEvaluator::evaluate_location_path(const XPathNode *PathNode, uint32_t C
    bool has_root = false;
 
    if (not context.has_focus()) {
-      record_error("XPDY0002: Path requires a context item.", PathNode, true);
+      if (resolving_context and not variables_in_evaluation.empty()) {
+         record_error("XQDY0054: Circular context item dependency", PathNode, true);
+      }
+      else record_error("XPDY0002: Path requires a context item.", PathNode, true);
       return ERR::Syntax;
    }
 
@@ -745,6 +748,7 @@ XPathEvaluator::PredicateResult XPathEvaluator::evaluate_predicate(const XPathNo
 
 extXML * XPathEvaluator::resolve_document_for_node(XTag *Node) const
 {
+   if (Node and ((Node->Flags & XTF::NAMESPACE) != XTF::NIL)) Node = axis_evaluator.namespace_owner(Node);
    if (not Node) return nullptr;
 
    auto contains_node = [Node](extXML *Document) {
@@ -781,7 +785,10 @@ bool XPathEvaluator::is_foreign_document_node(XTag *Node) const
 XPathVal XPathEvaluator::evaluate_path_expression_value(const XPathNode *PathNode, uint32_t CurrentPrefix)
 {
    if (not context.has_focus()) {
-      record_error("XPDY0002: Path requires a context item.", PathNode, true);
+      if (resolving_context and not variables_in_evaluation.empty()) {
+         record_error("XQDY0054: Circular context item dependency", PathNode, true);
+      }
+      else record_error("XPDY0002: Path requires a context item.", PathNode, true);
       return XPathVal();
    }
 
@@ -802,6 +809,7 @@ XPathVal XPathEvaluator::evaluate_path_expression_value(const XPathNode *PathNod
    AxisMatch initial { context.context_node, context.attribute_node };
    if (has_root) {
       auto *node = context.context_node;
+      if (node and ((node->Flags & XTF::NAMESPACE) != XTF::NIL)) node = axis_evaluator.namespace_owner(node);
       // A constructed tree can have its own document, or no document at all.
       if (node and (node->ID < 0)) {
          if (node->ParentID) {

@@ -650,3 +650,121 @@ end
       assert(query.resultType != XPVT_Boolean, expression)
    end
 end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function LanguageAndStatementReuse()
+   local query <close> = obj.new('xquery')
+   query.init()
+   query.statement = '"&#8364;"'
+   query.language = XQL_XQ30
+   check query.acActivate()
+   assert(query.resultString is '€', 'XQuery must decode a standalone numeric reference')
+   query.language = XQL_XP30
+   assert(query.resultString is nil, 'Changing language must discard the old result')
+   check query.acActivate()
+   assert(query.resultString is '&#8364;', 'XPath must preserve the same source text')
+   check query.acClear()
+   check query.acActivate()
+   assert(query.resultString is '&#8364;', 'Clear must retain the language and statement')
+
+   for _, source in array<str> { '', '  ', '(: no body :)', '<a/>', 'declare variable $x := 1; $x',
+      'typeswitch(1) default return 0', 'let $x := 1 let $y := 2 return $x', '[1]' } do
+      query.statement = source
+      assert(query.acActivate() != ERR_Okay and query.errorMsg.find('XPST0003') != nil,
+         f'Expected syntax error for {source}, got {query.errorMsg}')
+   end
+   query.statement = '"%"'
+   check query.acActivate()
+   assert(query.resultString is '%', 'A string literal must not start an annotation')
+   query.statement = 'let $x := "&", $y := 1 return ($x, $y)'
+   query.resultExpression = 'deep-equal($result, ("&amp;", 1))'
+   check query.acActivate()
+   assert(query.resultString is 'true', 'The helper must receive the original typed sequence after recovery')
+   query.statement = '()'
+   query.resultExpression = 'empty($result)'
+   check query.acActivate()
+   assert(query.resultString is 'true', 'Expected the empty sequence')
+   query.statement = '""'
+   check query.acActivate()
+   assert(query.resultString is 'false', 'An empty string is a single item')
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function ExplicitVersionsAndSharedProlog()
+   local parent <close> = obj.new('xquery', { language=XQL_XQ10, statement=[[
+      xquery version "1.0";
+      declare variable $ref := "&amp;";
+      ()
+   ]] })
+   local query <close> = obj.new('xquery', { prolog=parent, language=XQL_XP20, statement='concat($ref, "&amp;")' })
+   check query.acActivate()
+   assert(query.resultString is '&&amp;', 'Each module must apply its own literal rules')
+
+   query.statement = 'let $v := $ref return $v || "&amp;"'
+   assert(query.acActivate() != ERR_Okay and query.errorMsg.find('XPST0003') != nil,
+      'XPath 2.0 must reject XPath 3.0 syntax')
+   query.language = XQL_XP30
+   check query.acActivate()
+   assert(query.resultString is '&&amp;', 'XPath 3.0 must accept the same source after a failed compilation')
+   query.language = XQL_XQ30
+   check query.acActivate()
+   assert(query.resultString is '&&', 'The shared prolog must not set the calling module version')
+   query.language = XQL_XQ10
+   query.statement = 'xquery version "3.0"; 1'
+   assert(query.acActivate() != ERR_Okay and query.errorMsg.find('XQST0031') != nil,
+      'A 1.0 processor must reject a request for 3.0')
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function ExplicitMapAndArraySyntax()
+   local query <close> = obj.new('xquery', { statement='()' })
+   for _, mode in array<int> { XQL_XP20, XQL_XP30, XQL_XQ10, XQL_XQ30 } do
+      query.language = mode
+      for _, source in array<str> { 'map {"a":1}', 'array {1}', '[1]', '(1)?a', '(1)?1', '(1)?*',
+         '1 instance of map(*)', '1 instance of array(*)' } do
+         query.statement = source
+         assert(query.acActivate() is ERR_Syntax and query.errorMsg.find('XPST0003') != nil,
+            f'Expected syntax error in mode {mode} for {source}, got {query.errorMsg}')
+      end
+      query.statement = '(1,2)[1] instance of xs:integer?'
+      check query.acActivate()
+      assert(query.resultString is 'true', 'Predicates and optional item types remain valid')
+   end
+
+   query.language = XQL_AUTO
+   query.statement = 'xquery version "3.0"; map {"a":1}?a'
+   assert(query.acActivate() is ERR_Syntax and query.errorMsg.find('XPST0003') != nil,
+      'An explicit version declaration must also restrict constructors')
+   query.statement = 'map {"a": array {1}}?a?1 + [2]?1'
+   check query.acActivate()
+   assert(query.resultString is '3', 'AUTO must retain map, array and chained lookup extensions')
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function ResultExpressionReferences()
+   local xml <close> = obj.new('xml', { statement='<r><item/></r>' })
+   local query <close> = obj.new('xquery', { statement='/r/item' })
+   query.resultExpression = 'if (false()) then $missing else $result'
+   assert(query.mtEvaluate(xml) is ERR_Syntax and query.errorMsg.find('XPST0008') != nil,
+      'The helper must validate references even in branches that are not executed')
+   local count = 0
+   check query.mtSearch(xml, (XML, TagID) => count++)
+   assert(count is 1, 'Search must ignore result expression references')
+   check query.acSetKey('missing', 'bound')
+   check query.mtEvaluate(xml)
+   query.resultExpression = 'if (false()) then $result[$other] else true()'
+   assert(query.mtEvaluate(xml) is ERR_Syntax and query.errorMsg.find('XPST0008') != nil,
+      'A path statement must not make parameters in helper predicates optional')
+   query.statement = 'declare variable $offset := 2; 40'
+   query.resultExpression = 'let $x := $result return $x + $offset'
+   check query.acActivate()
+   assert(query.resultString is '42', 'The helper must see local bindings, $result and the statement prolog')
+   query.statement = 'if (false()) then $result else 1'
+   query.resultExpression = '$result'
+   assert(query.acActivate() is ERR_Syntax and query.errorMsg.find('XPST0008') != nil,
+      'The helper binding must not leak into the statement')
+end

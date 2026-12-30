@@ -76,6 +76,11 @@ class XPathFunctionLibrary {
    static XPathVal function_count(const std::vector<XPathVal> &Args, const XPathContext &Context);
    static XPathVal function_id(const std::vector<XPathVal> &Args, const XPathContext &Context);
    static XPathVal function_idref(const std::vector<XPathVal> &Args, const XPathContext &Context);
+   static XPathVal function_serialize(const std::vector<XPathVal> &Args, const XPathContext &Context);
+   static XPathVal function_generate_id(const std::vector<XPathVal> &Args, const XPathContext &Context);
+   static XPathVal function_path(const std::vector<XPathVal> &Args, const XPathContext &Context);
+   static XPathVal function_innermost(const std::vector<XPathVal> &Args, const XPathContext &Context);
+   static XPathVal function_outermost(const std::vector<XPathVal> &Args, const XPathContext &Context);
    static XPathVal function_root(const std::vector<XPathVal> &Args, const XPathContext &Context);
    static XPathVal function_doc(const std::vector<XPathVal> &Args, const XPathContext &Context);
    static XPathVal function_doc_available(const std::vector<XPathVal> &Args, const XPathContext &Context);

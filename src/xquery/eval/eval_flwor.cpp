@@ -195,6 +195,13 @@ bool apply_binding(XPathEvaluator &Evaluator, TupleSchema &Schema, std::vector<F
       return false;
    }
 
+   auto valid_type = [&](const XPathVal &Value) {
+      if (not Binding.binding_type) return true;
+      if (Evaluator.matches_sequence_type(Value, *Binding.binding_type, &Binding).value_or(false)) return true;
+      Evaluator.record_error("XPTY0004: FLWOR binding does not match its declared type", &Binding, true);
+      return false;
+   };
+
    auto variable = Schema.register_variable(Binding.value);
    std::optional<size_t> position;
    if (not Binding.positional_variable.empty()) position = Schema.register_variable(Binding.positional_variable);
@@ -210,6 +217,7 @@ bool apply_binding(XPathEvaluator &Evaluator, TupleSchema &Schema, std::vector<F
          return false;
       }
       if (not is_for) {
+         if (not valid_type(value)) return false;
          tuple.set_binding(variable, std::move(value));
          continue;
       }
@@ -218,7 +226,9 @@ bool apply_binding(XPathEvaluator &Evaluator, TupleSchema &Schema, std::vector<F
       if (count and not Evaluator.charge_sandbox_steps(count)) return false;
       for (size_t index = 0; index < count; ++index) {
          auto &next = expanded.emplace_back(tuple);
-         next.set_binding(variable, for_sequence_item(value, index));
+         auto item = for_sequence_item(value, index);
+         if (not valid_type(item)) return false;
+         next.set_binding(variable, std::move(item));
          if (position) next.set_binding(*position, integer_result(double(index + 1)));
       }
    }

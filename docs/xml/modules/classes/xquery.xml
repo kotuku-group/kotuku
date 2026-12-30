@@ -17,10 +17,10 @@
     <description>
 <p>The XQuery class provides comprehensive support for executing XPath 2.0 and XQuery expressions, enabling navigation of XML documents.  It operates in conjunction with the <class name="XML">XML</class> class to provide a standards-compliant query engine with extensive functionality.</p>
 <header>XPath 2.0 Path Expressions</header>
-<p>The class supports the full XPath 2.0 specification for navigating XML documents, including all 13 standard axes (<code>child</code>, <code>descendant</code>, <code>descendant-or-self</code>, <code>following</code>, <code>following-sibling</code>, <code>parent</code>, <code>ancestor</code>, <code>ancestor-or-self</code>, <code>preceding</code>, <code>preceding-sibling</code>, <code>self</code>, <code>attribute</code>, and <code>namespace</code>), node tests for element names, wildcards (<code>*</code>), and attribute selectors (<code>@attr</code>), numeric position filters (<code>[1]</code>, <code>[2]</code>), comparison operators, and complex boolean expressions in predicates.  Both absolute paths (<code>/root/element</code>), relative paths (<code>element/subelement</code>), and recursive descent (<code>//element</code>) are supported.</p>
+<p>Select a language and version with <fl>Language</fl>. Explicit XPath enables all 13 standard axes (<code>child</code>, <code>descendant</code>, <code>descendant-or-self</code>, <code>following</code>, <code>following-sibling</code>, <code>parent</code>, <code>ancestor</code>, <code>ancestor-or-self</code>, <code>preceding</code>, <code>preceding-sibling</code>, <code>self</code>, <code>attribute</code>, and <code>namespace</code>), node tests for element names, wildcards (<code>*</code>), and attribute selectors (<code>@attr</code>), numeric position filters (<code>[1]</code>, <code>[2]</code>), comparison operators, and complex boolean expressions in predicates.  Both absolute paths (<code>/root/element</code>), relative paths (<code>element/subelement</code>), and recursive descent (<code>//element</code>) are supported.</p>
 <header>XQuery Language Support</header>
 <p>The class implements core XQuery 1.0 functionality including FLWOR expressions (<code>for</code>, <code>let</code>, <code>where</code>, <code>order by</code>, and <code>return</code> clauses) for advanced querying, sequence operations for constructing, filtering, and manipulating sequences of nodes and values, and a comprehensive type system supporting strings, numbers, booleans, node sets, dates, durations, and QNames.</p>
-<p>Informal support for XQuery 2.0 functionality is also included but the feature-set is not yet complete.</p>
+<p>XQuery 3.0 features include version declarations, variable and function visibility annotations, and typed context item declarations. General higher-order functions are not yet supported.</p>
 <header>Function Library</header>
 <p>The prefixes <code>math</code>, <code>map</code>, <code>array</code> and <code>err</code> are bound to their standard XQuery namespaces by default. A prolog namespace declaration can rebind them.  Host-registered functions can use a prefixed name without a prolog declaration.</p>
 <p>A rich set of standard functions is provided across multiple categories:</p>
@@ -135,6 +135,7 @@ if (query.ok()) {
       </input>
       <description>
 <p>Use SetKey to store key-value pairs that can be referenced in XQuery expressions using the variable syntax <code>$variableName</code>.</p>
+<p>A key of the form <code>module{URI}</code> supplies a file location for imports of that namespace without an explicit location, including transitive imports. Changing a location clears the compiled module cache. An empty value removes the hint. The sandbox still prohibits module imports.</p>
       </description>
       <result>
         <error code="Okay">Operation successful.</error>
@@ -313,6 +314,17 @@ if (query.ok()) {
     </field>
 
     <field>
+      <name>Language</name>
+      <comment>Selects the language and version before tokenisation.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="XQL">XQL</type>
+      <description>
+<p>The default AUTO mode detects XQuery constructs and permits map and array extensions. Explicit XPath retains literal references and supports the namespace axis. Explicit XQuery decodes XML references and accepts a leading version declaration. Changing Language clears the compilation and results. <fl>FeatureFlags</fl> describes the compiled expression independently of this setting.</p>
+<types lookup="XQL"/>
+      </description>
+    </field>
+
+    <field>
       <name>MemoryUsage</name>
       <comment>The total amount of memory allocated by the last compilation or evaluation.</comment>
       <access read="R">Read</access>
@@ -375,6 +387,16 @@ if (query.ok()) {
     </field>
 
     <field>
+      <name>ResultExpression</name>
+      <comment>Optional XQuery 3.0 expression applied to the typed result.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>STRING</type>
+      <description>
+<p>Evaluate and Activate bind the value of <fl>Statement</fl> to <code>$result</code> and evaluate this expression with the same focus and declarations. The expression cannot contain a prolog. Leave it empty to return the original value. Changing this field clears the compilation and results. Search operates on <fl>Statement</fl> alone.</p>
+      </description>
+    </field>
+
+    <field>
       <name>ResultString</name>
       <comment>Returns the results of the most recently executed query as a string.</comment>
       <access read="G">Get</access>
@@ -402,7 +424,7 @@ if (query.ok()) {
       <access read="R" write="S">Read/Set</access>
       <type>STRING</type>
       <description>
-<p>Set the Statement field with an XPath or XQuery expression for compilation.</p>
+<p>Set the Statement field with an XPath or XQuery expression for compilation. An explicitly empty statement is a syntax error. Omit the field entirely to preallocate a query.</p>
 <p>If this field is set after initialisation then <action>Clear</action> will be applied to the object first.  The expression will be compiled on the next execution attempt.</p>
 <p>If the statement is an XQuery expression with base-uri references, the <fl>Path</fl> field should be set to establish the base path for relative references.</p>
       </description>
@@ -417,6 +439,16 @@ if (query.ok()) {
 <p>Provides a list of all XQuery variables that have been defined using the <action>SetKey</action> action, or during evaluation of the XQuery expression (via the <code>declare</code> keyword).</p>
 <p>Example: For <code>declare variable $math:pi := 3.14159;</code> the variable name <code>math:pi</code> would appear in the list.</p>
 <p>Duplicate variable names are not removed.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>XmlEdition</name>
+      <comment>Controls XML 1.0 name syntax.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>INT</type>
+      <description>
+<p>Use 5 for Fifth Edition names or 4 for the legacy ASCII name scanner. Zero selects Fifth Edition in explicit language modes and the legacy scanner in automatic mode. Changing the edition clears compiled results.</p>
       </description>
     </field>
 
@@ -462,6 +494,14 @@ if (query.ok()) {
       <const name="MODULE_IMPORTS">One or more module imports are declared.</const>
       <const name="ORDERING_UNORDERED">Ordering mode is unordered.</const>
       <const name="XPATH">The expression is an XPath location string.</const>
+    </constants>
+
+    <constants lookup="XQL" comment="Language and version for query compilation.">
+      <const name="AUTO">Detect XQuery syntax and allow Kotuku extensions.</const>
+      <const name="XP20">XPath 2.0.</const>
+      <const name="XP30">XPath 3.0.</const>
+      <const name="XQ10">XQuery 1.0.</const>
+      <const name="XQ30">XQuery 3.0.</const>
     </constants>
 
   </types>

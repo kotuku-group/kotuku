@@ -205,7 +205,8 @@ std::optional<SequenceTypeInfo> parse_sequence_type_literal(std::string_view Lit
       else info.kind = SequenceItemKind::Node;
       info.type_name = std::move(core_compact);
    }
-   else if ((core_compact IS "comment()") or (core_compact IS "processing-instruction()")) {
+   else if ((core_compact IS "namespace-node()") or (core_compact IS "comment()") or
+            (core_compact IS "processing-instruction()")) {
       info.kind = SequenceItemKind::Node;
       info.type_name = core_compact.substr(0, core_compact.size() - 2);
    }
@@ -886,40 +887,6 @@ static std::optional<long long> resolve_lookup_integer(std::string_view Lexical,
 }
 
 //********************************************************************************************************************
-// Expands a variable QName to its canonical form, resolving namespace prefixes to URI references.
-
-static std::string canonicalise_variable_qname(std::string_view Candidate,
-   const XQueryProlog &SourceProlog, const extXML *Document)
-{
-   if (Candidate.starts_with("Q{")) {
-      return std::string(Candidate);
-   }
-
-   size_t colon_position = Candidate.find(':');
-   if (colon_position != std::string_view::npos) {
-      std::string prefix(Candidate.substr(0, colon_position));
-      std::string_view local_name_view = Candidate.substr(colon_position + 1);
-
-      auto uri_entry = SourceProlog.declared_namespace_uris.find(prefix);
-      if (uri_entry != SourceProlog.declared_namespace_uris.end()) {
-         return std::format("Q{{{}}}{}", uri_entry->second, local_name_view);
-      }
-
-      if (Document) {
-         auto prefix_it = Document->Prefixes.find(prefix);
-         if (prefix_it != Document->Prefixes.end()) {
-            auto ns_it = Document->NSRegistry.find(prefix_it->second);
-            if (ns_it != Document->NSRegistry.end()) {
-               return std::format("Q{{{}}}{}", ns_it->second, local_name_view);
-            }
-         }
-      }
-   }
-
-   return std::string(Candidate);
-}
-
-//********************************************************************************************************************
 // Appends a value to a sequence, decomposing node-sets into individual nodes or wrapping scalars as text nodes.
 
 static void append_value_to_sequence(const XPathVal &Value, std::vector<SequenceEntry> &Entries,
@@ -1128,7 +1095,6 @@ ERR XPathEvaluator::resolve_variable_value(std::string_view QName, uint32_t Curr
    XPathVal &OutValue, const XPathNode *ReferenceNode)
 {
    std::string name(QName);
-   std::string normalised_name(name);
 
    if (context.variables) {
       auto local_variable = context.variables->find(name);
@@ -1160,9 +1126,7 @@ ERR XPathEvaluator::resolve_variable_value(std::string_view QName, uint32_t Curr
    const XQueryVariable *variable = prolog->find_variable(QName);
    std::shared_ptr<XQueryProlog> owner_prolog = prolog;
    auto active_module_cache = context.module_cache;
-   std::string module_uri;
-   std::string imported_local_name;
-   std::string canonical_lookup;
+   std::string_view imported_local_name;
 
    if (not variable) {
       uint32_t namespace_hash = 0;
@@ -1175,78 +1139,30 @@ ERR XPathEvaluator::resolve_variable_value(std::string_view QName, uint32_t Curr
       if (not namespace_hash) {
          auto separator = name.find(':');
          if (separator != std::string::npos) {
-            imported_local_name = name.substr(separator + 1);
+            imported_local_name = std::string_view(name).substr(separator + 1);
             namespace_hash = prolog->resolve_prefix(std::string_view(name).substr(0, separator), context.xml);
          }
       }
 
-      if (auto import_owner = prolog->find_import_owner(namespace_hash, module_uri)) {
+      if (auto import = prolog->find_import(namespace_hash)) {
          auto module_cache = context.module_cache;
          if (not module_cache) {
             record_error("Module variable '" + name + "' requires a module cache.", ReferenceNode, true);
             return ERR::Syntax;
          }
 
-         (void)module_cache->fetch_or_load(module_uri, *import_owner, *this);
-
-         auto module_info = module_cache->find_module(module_uri);
-         if (not module_info) {
-            // Preserve earlier loader diagnostics when present
-            record_error("Module '" + module_uri + "' could not be loaded for variable '" + name + "'.", ReferenceNode, false);
-            return ERR::Syntax;
-         }
-         else if (not module_info->prolog) {
-            record_error("Module '" + module_uri + "' does not expose a prolog.", ReferenceNode, false);
-            return ERR::Syntax;
-         }
-
-         const XQueryVariable *module_variable = module_info->prolog->find_variable(name);
-
-         if (not module_uri.empty() and not imported_local_name.empty()) {
-            canonical_lookup = std::format("Q{{{}}}{}", module_uri, imported_local_name);
-         }
-
-         if (not module_variable and not canonical_lookup.empty()) {
-            module_variable = module_info->prolog->find_variable(canonical_lookup);
-         }
-
-         if (not module_variable) {
-            for (const auto &entry : module_info->prolog->variables) {
-               const auto &candidate = entry.second;
-               if (candidate.qname IS name) {
-                  module_variable = &candidate;
-                  break;
-               }
-
-               if (not canonical_lookup.empty() and (candidate.qname IS canonical_lookup)) {
-                  module_variable = &candidate;
-                  break;
-               }
-
-               size_t colon_pos = candidate.qname.find(':');
-               if ((colon_pos != std::string::npos) and !imported_local_name.empty()) {
-                  std::string candidate_prefix = candidate.qname.substr(0, colon_pos);
-                  std::string candidate_local = candidate.qname.substr(colon_pos + 1);
-                  if (candidate_local IS imported_local_name) {
-                     uint32_t candidate_hash = module_info->prolog->resolve_prefix(candidate_prefix, nullptr);
-                     if (candidate_hash IS namespace_hash) {
-                        module_variable = &candidate;
-                        break;
-                     }
-                  }
-               }
+         for (const auto &library : module_cache->libraries_for(*import)) {
+            variable = library->exported_variable(imported_local_name);
+            if (variable) {
+               owner_prolog = library;
+               break;
             }
          }
-
-         if (not module_variable) {
-            auto message = std::format("XPST0008: Module '{}' does not declare ${}.", module_uri, name);
-            record_error(message, ReferenceNode, true);
+         if (not variable) {
+            record_error(std::format("XPST0008: Module '{}' does not declare ${}.",
+               import->target_namespace, name), ReferenceNode, true);
             return ERR::Syntax;
          }
-
-         variable = module_variable;
-         owner_prolog = module_info->prolog;
-         active_module_cache = module_cache;
       }
 
       if (not variable) {
@@ -1254,41 +1170,11 @@ ERR XPathEvaluator::resolve_variable_value(std::string_view QName, uint32_t Curr
       }
    }
 
-   if (owner_prolog) {
-      if (not canonical_lookup.empty()) normalised_name = canonical_lookup;
-      else {
-         normalised_name = canonicalise_variable_qname(name, *owner_prolog, context.xml);
-         if (normalised_name IS name) {
-            normalised_name = canonicalise_variable_qname(variable->qname, *owner_prolog, context.xml);
-         }
-      }
-   }
-
-   auto cached_value = prolog_variable_cache.find(normalised_name);
+   // Aliases resolve to the same declaration. Private globals in sibling libraries may have identical QNames.
+   auto cached_value = prolog_variable_cache.find(variable);
    if (cached_value != prolog_variable_cache.end()) {
       OutValue = cached_value->second;
       return ERR::Okay;
-   }
-
-   if (normalised_name != name) {
-      auto alias_value = prolog_variable_cache.find(name);
-      if (alias_value != prolog_variable_cache.end()) {
-         prolog_variable_cache.insert_or_assign(normalised_name, alias_value->second);
-         OutValue = alias_value->second;
-         return ERR::Okay;
-      }
-   }
-
-   if (variable->qname != normalised_name) {
-      auto declared_value = prolog_variable_cache.find(variable->qname);
-      if (declared_value != prolog_variable_cache.end()) {
-         prolog_variable_cache.insert_or_assign(normalised_name, declared_value->second);
-         if (normalised_name != name) {
-            prolog_variable_cache.insert_or_assign(name, declared_value->second);
-         }
-         OutValue = declared_value->second;
-         return ERR::Okay;
-      }
    }
 
    if (variable->is_external and not variable->initializer) {
@@ -1303,7 +1189,7 @@ ERR XPathEvaluator::resolve_variable_value(std::string_view QName, uint32_t Curr
       return ERR::Syntax;
    }
 
-   if (variables_in_evaluation.find(normalised_name) != variables_in_evaluation.end()) {
+   if (variables_in_evaluation.contains(variable)) {
       std::string message = "XQDY0054: Variable '" + name + "' has a circular dependency.";
       record_error(message, ReferenceNode, true);
       return ERR::Syntax;
@@ -1319,7 +1205,7 @@ ERR XPathEvaluator::resolve_variable_value(std::string_view QName, uint32_t Curr
       switched_context = true;
    }
 
-   variables_in_evaluation.insert(normalised_name);
+   variables_in_evaluation.insert(variable);
    // A global initialiser cannot see local bindings from its first use.
    decltype(variable_storage) locals;
    auto caller = std::exchange(context.variables, &locals);
@@ -1327,13 +1213,14 @@ ERR XPathEvaluator::resolve_variable_value(std::string_view QName, uint32_t Curr
    XPathVal computed_value;
    {
       // Lazy initialisation uses the query's initial focus, even when first referenced inside a predicate or function.
-      size_t position = xml ? 1 : 0;
-      ContextGuard focus(*this, initial_context_node, position, position);
+      size_t position = (initial_focus and not resolving_context) ? 1 : 0;
+      ContextGuard focus(*this, position ? initial_context_node : nullptr, position, position, initial_attribute);
+      if (position and initial_atomic) context.atomic_item = &*initial_atomic;
       computed_value = evaluate_expression(variable->initializer.get(), CurrentPrefix);
    }
    constructor_scope = caller_scope;
    context.variables = caller;
-   variables_in_evaluation.erase(normalised_name);
+   variables_in_evaluation.erase(variable);
 
    if (switched_context) {
       context.prolog = previous_prolog;
@@ -1354,17 +1241,7 @@ ERR XPathEvaluator::resolve_variable_value(std::string_view QName, uint32_t Curr
    // The first use can be inside a constructor that discards its temporary nodes, so keep those in the cached value.
    retained_constructed_nodes = constructed_nodes.size();
 
-   auto inserted = prolog_variable_cache.insert_or_assign(normalised_name, computed_value);
-   OutValue = inserted.first->second;
-
-   if (normalised_name != name) {
-      prolog_variable_cache.insert_or_assign(name, inserted.first->second);
-   }
-
-   if (variable->qname != normalised_name and variable->qname != name) {
-      prolog_variable_cache.insert_or_assign(variable->qname, inserted.first->second);
-   }
-
+   OutValue = prolog_variable_cache.emplace(variable, std::move(computed_value)).first->second;
    return ERR::Okay;
 }
 
@@ -2776,6 +2653,37 @@ XPathVal XPathEvaluator::handle_filter(const XPathNode *Node, uint32_t CurrentPr
       return XPathVal();
    }
 
+   // Only a direct recursive call has an already resolved signature. Other calls must go through normal
+   // dispatch even if a numeric predicate is false, so unknown names and invalid arities are diagnosed.
+   size_t first_predicate = 1;
+   if (active_function and (base_node->type IS XQueryNodeType::FUNCTION_CALL) and
+       (Node->child_count() > 1) and context.variables and context.prolog and
+       (context.prolog->find_function(base_node->value, base_node->child_count()) IS active_function)) {
+      auto predicate = Node->get_child(1);
+      auto test = predicate->get_child(0);
+      auto numeric = [&](const XPathNode *Operand) {
+         if (Operand->type IS XQueryNodeType::NUMBER) return true;
+         if (Operand->type != XQueryNodeType::VARIABLE_REFERENCE) return false;
+         auto binding = context.variables->find(Operand->value);
+         return (binding != context.variables->end()) and (binding->second.Type IS XPVT::Number);
+      };
+      if (test and (test->type IS XQueryNodeType::BINARY_OP) and (test->child_count() IS 2)) {
+         auto kind = binary_kind(test);
+         if ((kind >= BinaryOperationKind::GENERAL_EQ) and (kind <= BinaryOperationKind::VALUE_GE) and
+             numeric(test->get_child(0)) and numeric(test->get_child(1))) {
+            auto result = evaluate_expression(test, CurrentPrefix);
+            if (expression_unsupported) return XPathVal();
+            if (not result.to_boolean()) {
+               // Stop before re-entering the body, but still resolve calls nested in the arguments.
+               std::vector<XPathVal> args;
+               if (not evaluate_arguments(base_node, CurrentPrefix, args)) return XPathVal();
+               return XPathVal(NODES{});
+            }
+            ++first_predicate;
+         }
+      }
+   }
+
    auto base_value = evaluate_expression(base_node, CurrentPrefix);
    if (expression_unsupported) return XPathVal();
 
@@ -2790,7 +2698,7 @@ XPathVal XPathEvaluator::handle_filter(const XPathNode *Node, uint32_t CurrentPr
       working_indices[index] = index;
    }
 
-   for (size_t predicate_index = 1; predicate_index < Node->child_count(); ++predicate_index) {
+   for (size_t predicate_index = first_predicate; predicate_index < Node->child_count(); ++predicate_index) {
       auto *predicate_node = Node->get_child(predicate_index);
       if (not predicate_node) continue;
 
@@ -3871,17 +3779,11 @@ XPathVal XPathEvaluator::handle_binary_comparison(const XPathNode *Node, const X
       auto *b = right_value.node_set_attributes.empty() ? nullptr : right_value.node_set_attributes.front();
       if (OpKind IS Op::NODE_IS) return XPathVal((left IS right) and (a IS b));
 
-      // An element precedes its attributes, which precede its children. A null owner is the document root.
       if (OpKind IS Op::NODE_AFTER) {
          std::swap(left, right);
          std::swap(a, b);
       }
-      if (left IS right) {
-         if (not a or not b) return XPathVal(not a and b);
-         return XPathVal(std::less<const XMLAttrib *>{}(a, b));
-      }
-      if (not left or not right) return XPathVal(not left);
-      return XPathVal(axis_evaluator.is_before_in_document_order(left, right));
+      return XPathVal(axis_evaluator.is_before_in_document_order(left, right, a, b));
    }
 
    auto is_attribute = [](const XPathVal &Value, size_t Index) {

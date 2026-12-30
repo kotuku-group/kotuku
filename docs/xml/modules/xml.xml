@@ -112,6 +112,7 @@
       <const name="CDATA">Tag represents <code>CDATA</code>.</const>
       <const name="COMMENT">Tag represents a comment of the format <code>&lt;!-- Comment --&gt;</code>.</const>
       <const name="INSTRUCTION">Tag represents an instruction of the format <code>&lt;?xml?&gt;</code>.</const>
+      <const name="NAMESPACE">Synthetic XPath namespace node. The first attribute stores the prefix and URI.</const>
       <const name="NOTATION">Tag represents a notation of the format <code>&lt;!XML&gt;</code>.</const>
     </constants>
 

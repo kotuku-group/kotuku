@@ -202,8 +202,8 @@ double XPathVal::string_to_number(const std::string &Value) {
 std::string XPathVal::node_string_value(XTag *Node)
 {
    if (not Node) return {};
-   // A processing instruction contributes its data only when it is the selected node.
-   if (((Node->Flags & XTF::INSTRUCTION) != XTF::NIL) and not Node->Attribs.empty()) {
+   // Namespace nodes and processing instructions have a string value but no text children.
+   if (((Node->Flags & (XTF::INSTRUCTION | XTF::NAMESPACE)) != XTF::NIL) and not Node->Attribs.empty()) {
       return Node->Attribs.front().Value;
    }
 

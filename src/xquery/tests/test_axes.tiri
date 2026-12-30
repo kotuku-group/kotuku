@@ -1,6 +1,6 @@
 -- XPath axis coverage tests
 
-   include 'xml'
+   include 'xml', 'xquery'
 
 -----------------------------------------------------------------------------------------------------------------------
 -- Test parent axis (..) navigation
@@ -777,4 +777,54 @@ end
    end)
    assert(err is ERR_Okay, 'Descendant search failed: ' .. mSys.GetErrorMsg(err))
    assert(order.concat(' ') is '1 2 3 4 5 6 7 8', f"Expected document order, got '{order.concat(' ')}'")
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function ExplicitNamespaceAxis()
+   local xml <close> = obj.new('xml', {
+      statement='<r xmlns="urn:d" xmlns:p="urn:a"><c xmlns:p="urn:b"><d xmlns=""/></c></r>'
+   })
+   local query <close> = obj.new('xquery', { statement='()', language=XQL_XQ30 })
+   query.statement = '/*/*/namespace::p'
+   assert(query.mtEvaluate(xml) != ERR_Okay and query.errorMsg.find('XPST0003') != nil,
+      'XQuery must reject the namespace axis')
+   query.language = XQL_XP30
+   query.resultExpression = [[name($result) eq 'p' and string($result) eq 'urn:b' and
+      $result/.. is /*/* and not(has-children($result))]]
+   check query.mtEvaluate(xml)
+   assert(query.resultString is 'true', 'Namespace nodes must retain owner, identity and shadowed URI')
+   query.resultExpression = ''
+   query.statement = [[/*/*/namespace::p is /*/*/namespace::*[name() = 'p'] and
+      count(/*/*/*/namespace::namespace-node()) eq 2 and
+      empty(/*/*/*/namespace::*[not(name())]) and empty(/*/namespace::*/namespace::*)]]
+   check query.mtEvaluate(xml)
+   assert(query.resultString is 'true', 'Default undeclaration leaves p and xml only')
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function NamespaceNodeNavigation()
+   local xml <close> = obj.new('xml', {
+      statement='<?before a?><r xmlns:p="urn:p"><before><last/></before><item a="1"><x><y/></x><z/></item>' ..
+         '<after/></r><?after b?>'
+   })
+   local query <close> = obj.new('xquery', { language=XQL_XP30 })
+   for _, test in array<str> {
+      'empty($ns/preceding-sibling::node()) and empty($ns/following-sibling::node())',
+      'count($ns/following::*) eq 4 and $ns/following::*[1] is /r/item/x',
+      '$ns/following::*[last()] is /r/after',
+      'count($ns/preceding::*) eq 2 and $ns/preceding::*[1] is /r/before/last',
+      '$ns/preceding::node()[last()] is /processing-instruction("before")',
+      '$ns/following::node()[last()] is /processing-instruction("after")',
+      '$ns/ancestor::*[1] is /r/item and $ns/ancestor::document-node() is /',
+      '/r/item << $ns and $ns << /r/item/@a and /r/item/x >> $ns',
+      '($ns | /r/item/@a)[1] is $ns',
+      'outermost((/, $ns)) is (/) and innermost((/, $ns)) is $ns',
+      'count(/r/namespace::p/following::*) eq count(/r/descendant::*)'
+   } do
+      query.statement = 'let $ns := /r/item/namespace::p return ' .. test
+      check query.mtEvaluate(xml)
+      assert(query.resultString is 'true', f'Namespace navigation failed for {test}')
+   end
 end
