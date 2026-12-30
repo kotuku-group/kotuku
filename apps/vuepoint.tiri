@@ -6,11 +6,12 @@ A file viewer for recognised documents like SVG and RIPL
    import 'gui', 'gui/window', 'gui/divider', 'gui/fileview', 'gui/listview', 'gui/scrollbar', 'gui/filedialog'
    import 'gui/dialog', 'gui/toolbar', 'gui/menu'
    import 'options'
-   import './vuepoint/formats', './vuepoint/export', './vuepoint/viewers', './vuepoint/browse'
+   import './vuepoint/formats', './vuepoint/render', './vuepoint/export', './vuepoint/viewers', './vuepoint/browse'
    import './vuepoint/settings', './vuepoint/background', './vuepoint/info', './vuepoint/statusbar'
    import './vuepoint/reload', './vuepoint/params', './vuepoint/animation'
 
    include 'svg', 'image', 'display'
+   module vector as mVec
 
 glBody = [[<body fill="rgb(68 68 90)" font-fill="white" font-face="Noto Sans" font-size="12pt" margins="2em"/>]]
 
@@ -129,7 +130,28 @@ used.</p></cell></row>
 <row><cell><p>no-browser</p></cell><cell><p>Hide the file browser.</p></cell></row>
 <row><cell><p>no-animate</p></cell><cell><p>Do not start SVG animations automatically.</p></cell></row>
 <row><cell><p>output</p></cell><cell><p>Render the <i>file</i> to this image file and exit without opening a window.
-The format is chosen from the extension, and PNG is used if there is none.</p></cell></row>
+The format is chosen from the extension, and PNG is used if there is none.  Parameters can be set in the query of an
+SVG <i>file</i>, e.g. <i>button.svg?colour=red</i>.</p></cell></row>
+<row><cell><p>map</p></cell><cell><p>Render another output of an SVG document: <i>diffuse</i>, <i>bump</i>,
+<i>normal</i>, <i>ao</i>, <i>roughness</i>, <i>metallic</i> or <i>reflectivity</i>.</p></cell></row>
+<row><cell><p>max-size</p></cell><cell><p>Shrink the image to fit within this many pixels each way.</p></cell></row>
+<row><cell><p>background</p></cell><cell><p>A CSS colour, or <i>checkerboard</i>, to draw behind transparent areas.
+The default is to leave them transparent.</p></cell></row>
+<row><cell><p>variant</p></cell><cell><p>SVG parameters to add to those of the <i>file</i>, e.g.
+<i>variant="colour=red&amp;size=4"</i>.  Repeat the option to render each set of parameters to one contact sheet.  An
+empty <i>variant=</i> shows the <i>file</i> as it is.  Each picture is limited to 512 pixels unless <i>max-size</i> is
+set, and has a checkerboard behind it unless <i>background</i> is set.</p></cell></row>
+<row><cell><p>columns</p></cell><cell><p>Number of columns in the contact sheet.</p></cell></row>
+<row><cell><p>no-labels</p></cell><cell><p>Do not show the parameters under each picture in the contact
+sheet.</p></cell></row>
+<row><cell><p>compare</p></cell><cell><p>Compare the <i>file</i> with this image or SVG document at full size, report
+the pixels that differ, and exit with an error if there are any.  An SVG document is given the same parameters and
+variants as the <i>file</i>.  This can be used without <i>output</i>.</p></cell></row>
+<row><cell><p>tolerance</p></cell><cell><p>The difference to ignore in each colour value when comparing, from 0 to 255.
+The default is 0.</p></cell></row>
+<row><cell><p>strict</p></cell><cell><p>Exit with an error if an SVG document has problems, such as an invalid
+attribute, a failed expression or a filter that could not be drawn.  Problems are always listed, and the image is still
+saved.</p></cell></row>
 <row><cell><p>stream</p></cell><cell><p>Write an SVG or XVG animation to standard output as consecutive PNG frames
 and exit. Use this instead of <i>output</i> to pipe frames to a video encoder.</p></cell></row>
 <row><cell><p>fps</p></cell><cell><p>Frames per second for <i>stream</i>. Defaults to 60.</p></cell></row>
@@ -139,7 +161,13 @@ The default is the document's duration. For indefinite loops supply either <i>du
 <i>frames</i>.</p></cell></row>
 </table></p>
 
-<p>For example, to encode eight seconds with FFmpeg, use the same frame rate on both sides of the pipe:</p>
+<p>For example, to preview three settings of a document side by side, and to check that an edit has not changed how it
+is drawn:</p>
+<p indent="1em">origo apps/vuepoint.tiri file=button.svg output=sheet.png variant= variant="colour=red"
+variant="colour=blue" --gfx-driver=headless</p>
+<p indent="1em">origo apps/vuepoint.tiri file=button.svg compare=button_old.svg --gfx-driver=headless</p>
+
+<p>To encode eight seconds with FFmpeg, use the same frame rate on both sides of the pipe:</p>
 <p indent="1em">origo apps/vuepoint.tiri file=scene.svg stream fps=60 duration=8 --gfx-driver=headless |
 ffmpeg -f image2pipe -framerate 60 -c:v png -i pipe:0 -c:v libx264 -pix_fmt yuv420p scene.mp4</p>
 
@@ -147,6 +175,7 @@ ffmpeg -f image2pipe -framerate 60 -c:v png -i pipe:0 -c:v libx264 -pix_fmt yuv4
 ]]
 
    DEFAULT_FRAME_RATE <const> = 60
+   RENDER_OPTIONS <const> = array<str> { 'output', 'compare' } -- Either of these selects output mode
 
    glParser = options({
       name        = 'Vuepoint',
@@ -165,7 +194,24 @@ ffmpeg -f image2pipe -framerate 60 -c:v png -i pipe:0 -c:v libx264 -pix_fmt yuv4
          { name = 'animate', kind = 'flag', default = true, comment = 'Enables automated animation.' },
          { name = 'output', type = 'file',
            comment = 'Render an image and exit. The format follows the extension (PNG if none).' },
-         { name = 'stream', kind = 'flag',
+         { name = 'map', type = 'enum', choices = vpi.outputNames(), requiresAny = RENDER_OPTIONS,
+           comment = 'The SVG output to render. Defaults to final.' },
+         { name = 'max-size', type = 'int', requires = 'output',
+           comment = 'Shrink the output to fit within this many pixels each way.' },
+         { name = 'background', type = 'str', requires = 'output',
+           comment = 'CSS colour or checkerboard to draw behind transparent areas of the output.' },
+         { name = 'variant', type = 'str', multiple = true, requiresAny = RENDER_OPTIONS,
+           comment = 'SVG parameters, e.g. "colour=red&size=4". Repeat to render a contact sheet.' },
+         { name = 'columns', type = 'int', requires = array<str> { 'output', 'variant' },
+           comment = 'Number of columns in the contact sheet.' },
+         { name = 'labels', kind = 'flag', default = true, comment = 'Label each variant in the contact sheet.' },
+         { name = 'compare', type = 'file',
+           comment = 'Compare with this image or SVG. Exits with an error if any pixels differ.' },
+         { name = 'tolerance', type = 'int', requires = 'compare',
+           comment = 'Difference to ignore in each colour value, 0 to 255 (default 0).' },
+         { name = 'strict', kind = 'flag', requiresAny = RENDER_OPTIONS,
+           comment = 'Exit with an error if an SVG has invalid content or a filter cannot be drawn.' },
+         { name = 'stream', kind = 'flag', excludes = RENDER_OPTIONS,
            comment = 'Stream SVG/XVG animation to stdout as PNG frames for FFmpeg (image2pipe) and exit.' },
          { name = 'fps', type = 'num',
            comment = f'Stream frame rate in frames per second (default {DEFAULT_FRAME_RATE}).' },
@@ -184,18 +230,51 @@ ffmpeg -f image2pipe -framerate 60 -c:v png -i pipe:0 -c:v libx264 -pix_fmt yuv4
    glArgs = glParser.process()
    if glArgs is nil then return end
 
+   -- Output mode.  Mismatches and problems are raised after saving, so that the image is available to look at.
+
+   function renderFile()
+      glArgs.file ?! raise ERR_Args, 'No input file specified for output mode.'
+      local max_size, columns, tolerance = glArgs['max-size'], glArgs.columns, glArgs.tolerance
+      if max_size != nil and max_size < 1 then raise ERR_Args, 'max-size must be at least 1.' end
+      if columns != nil and columns < 1 then raise ERR_Args, 'columns must be at least 1.' end
+      if tolerance != nil and not (tolerance in {0 into 255}) then
+         raise ERR_Args, 'tolerance must be from 0 to 255.'
+      end
+
+      local background:str = glArgs.background
+      if background?? and background != 'checkerboard' then
+         err, remainder = mVec.ReadPainter(nil, background, struct.new('VectorPainter'))
+         if err != ERR_Okay or remainder?? then
+            raise ERR_Args, f'background "{background}" is not a recognised colour.'
+         end
+      end
+
+      path, width, height, comparisons, problems = vpe.convert(glArgs.file, glArgs.output, {
+         outputMode = glArgs.map and vpi.outputMode(glArgs.map) or nil,
+         maxSize = max_size, background = background, variants = glArgs.variant, columns = columns,
+         labels = glArgs.labels, compare = glArgs.compare, tolerance = tolerance
+      })
+      for message in values(problems) do print(message) end
+      if path then print(f'Saved {width} x {height} image to {path}') end
+
+      local failed = 0
+      for result in values(comparisons) do
+         print(f'{result.reference}: {vpo.describe(result)}')
+         if not result.match then failed++ end
+      end
+      if failed > 0 then raise ERR_Mismatch, f'{failed} of {#comparisons} comparisons did not match.' end
+      if glArgs.strict and #problems > 0 then raise ERR_InvalidData, f'Problems found: {#problems}' end
+   end
+
    if glArgs.stream then
       glArgs.file ?! raise ERR_Args, 'No input file specified for stream mode.'
-      if glArgs.output != nil then raise ERR_Args, 'Choose either stream or output.' end
       glArgs.fps ?= DEFAULT_FRAME_RATE
       vpe.streamAnimation(glArgs.file, glArgs.fps, glArgs.frames, glArgs.duration)
       return
    elseif glArgs.fps != nil or glArgs.frames != nil or glArgs.duration != nil then
       raise ERR_Args, 'The fps, frames and duration options require stream mode.'
-   elseif glArgs.output?? then -- Output mode renders the file to an image and exits
-      glArgs.file ?! raise ERR_Args, 'No input file specified for output mode.'
-      out_path, out_width, out_height = vpe.convert(glArgs.file, glArgs.output)
-      print(f'Saved {out_width} x {out_height} image to {out_path}')
+   elseif glArgs.output?? or glArgs.compare?? then -- Output mode renders the file, then saves or compares it, and exits
+      renderFile()
       return
    end
 

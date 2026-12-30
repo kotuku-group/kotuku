@@ -1,0 +1,266 @@
+-- Off-screen picture operations for Vuepoint's command-line output mode: scaling, backgrounds, contact sheets and
+-- comparison.  All of them take and return Image objects, and leave the pictures passed to them unchanged.
+
+   import './background'
+
+   include 'vector', 'image', 'display'
+
+   namespace vpo { }
+
+SHEET_FILL   <const> = 'rgb(48 50 54)'
+LABEL_FILL   <const> = 'rgb(236 238 240)'
+LABEL_FACE   <const> = 'Noto Sans'
+LABEL_SIZE   <const> = 13 -- Pixels
+LINE_HEIGHT  <const> = 18
+SHEET_GAP    <const> = 12
+SHEET_ASPECT <const> = 1.5 -- The automatic number of columns aims for this ratio of width to height
+
+----------------------------------------------------------------------------------------------------------------------
+
+function newScene(Width:num!, Height:num!):<obj, obj>
+   scene = obj.new('VectorScene', { pageWidth=Width, pageHeight=Height })
+   return scene, scene.new('VectorViewport', { x=0, y=0, width=Width, height=Height })
+end
+
+-- Draw a picture into Target, stretched to the given area.
+
+function addPicture(Target:obj!, Picture:obj!, X:num!, Y:num!, Width:num!, Height:num!)
+   img = Target.scene.new('VectorImage', { image=Picture, units=VUNIT_BOUNDING_BOX, aspectRatio=ARF_NONE })
+   name = f'vuepoint_picture_{img.id}'
+   check Target.scene.mtAddDef(name, img)
+   Target.new('VectorRectangle', { x=X, y=Y, width=Width, height=Height, fill=f'url(#{name})' })
+end
+
+function addBackground(Target:obj!, Background:str!)
+   vpbk.new(Target, Background, (Background is 'checkerboard') ? 'checkerboard' : 'theme')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Draw a scene and return the result as a 32-bit Image object with an alpha channel.  Areas that the scene does
+not paint are transparent.
+]])
+vpo.capture = function(Scene:obj!, Width:num!, Height:num!):obj
+   -- New bitmap data is uninitialised, and BMF_CLEAR cannot be used because it clears before the bitmap is
+   -- initialised (and Clear makes the alpha opaque anyway).  An unblended fill of 0 makes it transparent.
+
+   local bmp <close> = obj.new('bitmap', { width=Width, height=Height, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL })
+   bmp.mtDrawRectangle(0, 0, Width, Height, 0, BAF_FILL)
+   Scene.bitmap = bmp
+   check Scene.acDraw()
+
+   pic = obj.new('image', {
+      width = Width, height = Height, bitsPerPixel = 32, flags = PCF_NEW|PCF_FORCE_ALPHA_32
+   })
+   check bmp.acCopyData(pic.bitmap)
+   return pic
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Return a copy of Picture that fits within MaxSize x MaxSize pixels, keeping its proportions.  Pictures are never
+enlarged: one that already fits is copied at its own size.  Background is an optional CSS colour, or `checkerboard`,
+to draw behind the picture.
+]])
+vpo.fit = function(Picture:obj!, MaxSize:num, Background:str):obj
+   width  = Picture.bitmap.width
+   height = Picture.bitmap.height
+   scale  = MaxSize ? math.min(1, MaxSize / math.max(width, height)) : 1
+   final_width  = math.max(1, math.round(width * scale))
+   final_height = math.max(1, math.round(height * scale))
+
+   -- The sampler reads too few source pixels for a large reduction, so shrink by no more than half in each pass.
+
+   local source:obj = Picture
+   while true do
+      width  = math.max(final_width, math.ceil(width * 0.5))
+      height = math.max(final_height, math.ceil(height * 0.5))
+      local last = (width is final_width) and (height is final_height)
+
+      local scene <close>, page = newScene(width, height)
+      if last and Background then addBackground(page, Background) end
+      addPicture(page, source, 0, 0, width, height)
+      local result = vpo.capture(scene, width, height)
+
+      if source != Picture then source.free() end
+      source = result
+      if last then return source end
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Break a query between its parameters so that each line fits Width.  A longer parameter is clipped when drawn.
+
+function wrapLabel(Ruler:obj!, Label:str!, Width:num!):array<str>
+   lines = array<str>
+   local line = ''
+   for part in values(Label.split('&')) do
+      local longer = (line is '') and part or f'{line}  {part}'
+      Ruler.string = longer
+      if (line != '') and (Ruler.textWidth > Width) then
+         lines.push(line)
+         line = part
+      else
+         line = longer
+      end
+   end
+   lines.push(line)
+   return lines
+end
+
+@Doc(text=[[
+@desc Arrange pictures in a grid and return it as a new, opaque Image.  Options can hold:
+
+* `labels`: An array with the text to show under each picture.  Text is wrapped at each `&`.
+* `columns`: The number of columns.  By default it is chosen to make the sheet about one and a half times as wide as
+  it is high.
+* `background`: A CSS colour, or `checkerboard` (the default), to draw behind each picture.
+]])
+vpo.contactSheet = function(Pictures:array<obj>!, Options:table):obj
+   local cell_width, cell_height = 0, 0
+   for pic in values(Pictures) do
+      cell_width  = math.max(cell_width, pic.bitmap.width)
+      cell_height = math.max(cell_height, pic.bitmap.height)
+   end
+
+   total = #Pictures
+   local columns:num = Options?.columns
+   columns ?= math.round(math.sqrt(total * SHEET_ASPECT * cell_height / cell_width))
+   columns = math.max(1, math.min(columns, total))
+   rows = math.ceil(total / columns)
+
+   -- Every row allows for the longest label.
+
+   local labels = array<table>
+   local label_lines = 0
+   if Options?.labels then
+      local ruler_scene <close>, ruler_page = newScene(1, 1)
+      local ruler = ruler_page.new('VectorText', { face=LABEL_FACE, fontSize=LABEL_SIZE .. 'px', string='' })
+      for label in values(Options.labels) do
+         lines = wrapLabel(ruler, label, cell_width)
+         labels.push({ lines = lines })
+         label_lines = math.max(label_lines, #lines)
+      end
+   end
+
+   column_step = cell_width + SHEET_GAP
+   row_step    = cell_height + SHEET_GAP + label_lines * LINE_HEIGHT
+   width       = SHEET_GAP + columns * column_step
+   height      = SHEET_GAP + rows * row_step
+
+   local scene <close>, page = newScene(width, height)
+   page.new('VectorRectangle', { x=0, y=0, width=width, height=height, fill=SHEET_FILL })
+
+   for i, pic in Pictures do
+      local cell_x = SHEET_GAP + (i % columns) * column_step
+      local cell_y = SHEET_GAP + math.floor(i / columns) * row_step
+      local pic_width  = pic.bitmap.width
+      local pic_height = pic.bitmap.height
+
+      local frame = page.new('VectorViewport', {
+         x = cell_x + math.floor((cell_width - pic_width) * 0.5),
+         y = cell_y + math.floor((cell_height - pic_height) * 0.5),
+         width = pic_width, height = pic_height
+      })
+      addBackground(frame, Options?.background ?? 'checkerboard')
+      addPicture(frame, pic, 0, 0, pic_width, pic_height)
+
+      if i < #labels then
+         local strip = page.new('VectorViewport', {
+            x = cell_x, y = cell_y + cell_height, width = cell_width, height = label_lines * LINE_HEIGHT,
+            overflow = 'hidden'
+         })
+         for n, line in labels[i].lines do
+            strip.new('VectorText', {
+               x = 0, y = (n + 1) * LINE_HEIGHT - 3, face = LABEL_FACE, fontSize = LABEL_SIZE .. 'px',
+               fill = LABEL_FILL, string = line
+            })
+         end
+      end
+   end
+
+   return vpo.capture(scene, width, height)
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
+@desc Compare the pixels of two pictures.  A pixel differs if any of its red, green, blue and alpha values differ by
+more than Tolerance (0 to 255, default 0).  The colour of a pixel that is transparent in both pictures is ignored.
+
+The result is a table with these fields:
+
+* `match`: True if the pictures have the same size and no pixel differs.
+* `sizes`: Text describing the two sizes if they are not the same.  The remaining fields are then absent.
+* `largest`: The largest difference between two values, including those within the tolerance.
+* `count`, `total`: The number of pixels that differ, and the number in the picture.
+* `left`, `top`, `right`, `bottom`: The area that holds the pixels that differ, if there are any.  Right and bottom
+  are exclusive.
+]])
+vpo.compare = function(Picture:obj!, Reference:obj!, Tolerance:num):table
+   bmp    = Picture.bitmap
+   ref    = Reference.bitmap
+   width  = bmp.width
+   height = bmp.height
+   if (width != ref.width) or (height != ref.height) then
+      return { match = false, sizes = f'{width} x {height}, not {ref.width} x {ref.height}' }
+   end
+
+   if (bmp.bytesPerPixel != 4) or (ref.bytesPerPixel != 4) then
+      raise ERR_NoSupport, 'Only 32-bit pictures can be compared.'
+   end
+
+   limit = Tolerance ?? 0
+   local a <view> = bmp.data
+   local b <view> = ref.data
+   local result = { match = true, largest = 0, count = 0, total = width * height }
+   if a is b then return result end
+
+   local bmp_line, ref_line = bmp.lineWidth, ref.lineWidth
+   local alpha_byte = bmp.colourFormat.alphaPos >> 3
+   local largest, count = 0, 0
+   local left:num, top:num, right, bottom = width, height, 0, 0
+
+   for y in {0 to height} do
+      local p = y * bmp_line
+      local r = y * ref_line
+      for x in {0 to width} do
+         if (a[p + alpha_byte] != 0) or (b[r + alpha_byte] != 0) then
+            local diff = math.max(math.abs(a[p] - b[r]), math.abs(a[p + 1] - b[r + 1]),
+               math.abs(a[p + 2] - b[r + 2]), math.abs(a[p + 3] - b[r + 3]))
+            if diff > largest then largest = diff end
+            if diff > limit then
+               count++
+               if x < left then left = x end
+               if x >= right then right = x + 1 end
+               if y < top then top = y end
+               bottom = y + 1
+            end
+         end
+         p += 4
+         r += 4
+      end
+   end
+
+   result.largest = largest
+   if count > 0 then
+      result.{ match = false, count = count, left = left, top = top, right = right, bottom = bottom }
+   end
+   return result
+end
+
+@Doc(text=[[
+@desc Return a sentence that describes the result of `vpo.compare()`.
+]])
+vpo.describe = function(Result:table!):str
+   if Result.sizes then return f'The sizes differ: {Result.sizes}.' end
+   if Result.match then
+      if Result.largest is 0 then return 'Identical.' end
+      return f'Matches within the tolerance; the largest difference is {Result.largest}.'
+   end
+   percent = string.format('%.2f', 100 * Result.count / Result.total)
+   return f'{Result.count} pixels differ ({percent}%) by up to {Result.largest}, within ' ..
+      f'{Result.left},{Result.top} to {Result.right},{Result.bottom}.'
+end

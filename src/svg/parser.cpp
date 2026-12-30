@@ -309,7 +309,7 @@ static ARF parse_aspect_ratio(std::string_view Value)
 
 ERR svgState::collect_text(XTag &Tag, objVectorText *Text) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    svgTextContent content;
    bool trailing_collapsible = false;
    bool tab_warning = false;
@@ -535,7 +535,7 @@ ERR svgState::apply_text_properties(objVectorText *Text) const noexcept
 
    if (auto alignment = m_text_properties.find(SVF_text_align); alignment != m_text_properties.end()) {
       if ((inline_size > 0) and (align != ALIGN::LEFT)) {
-         kt::Log log(__FUNCTION__);
+         svg_log log(__FUNCTION__);
          log.warning("Independent rectangular text-align with middle/end text-anchor requires row layout support.");
       }
       else if (iequals(alignment->second, "justify")) flags |= VTXF::JUSTIFY;
@@ -552,7 +552,7 @@ ERR svgState::apply_text_properties(objVectorText *Text) const noexcept
 
 void svgState::applyStateToVector(objVector *Vector) const noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
 
    log.traceBranch("%s: Fill: %s, Stroke: %s, Font: %s %s",
       Vector->Class->ClassName.c_str(), m_fill.c_str(), m_stroke.c_str(), m_font_family.c_str(), m_font_size.c_str());
@@ -629,7 +629,7 @@ static std::optional<double> parse_stroke_opacity(std::string_view Value, double
 
 void svgState::applyTag(const XTag &Tag, OBJECTID Target) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
 
    log.traceBranch("Total Attributes: %d", int(std::ssize(Tag.Attribs)));
 
@@ -842,7 +842,7 @@ void svgState::process_children(XTag &Tag, OBJECTPTR Vector) noexcept
 
 void svgState::process_shape_children(XTag &Tag, OBJECTPTR Vector) noexcept
 {
-   kt::Log log;
+   svg_log log;
 
    for (auto &child : Tag.Children) {
       if (!child.isTag()) continue;
@@ -862,7 +862,8 @@ void svgState::process_shape_children(XTag &Tag, OBJECTPTR Vector) noexcept
          case SVF_kotuku_let:       break; // Validated before parsing the scene.
          case SVF_kotuku_params:    break;
          case SVF_title:
-         case SVF_desc:             break; // Metadata is not rendered text.
+         case SVF_desc:
+         case strhash("metadata"):  break; // Metadata is not rendered text.
 
          case SVF_textPath:
          case SVF_tspan:
@@ -882,7 +883,7 @@ void svgState::process_shape_children(XTag &Tag, OBJECTPTR Vector) noexcept
 
 void svgState::proc_pathtransition(XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
 
    log.traceBranch("Tag: %d", Tag.ID);
 
@@ -1015,7 +1016,7 @@ void svgState::scan_definition_animations(XTag &Tag, Object *Target, int Index, 
 
 void svgState::proc_clippath(XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
 
    log.traceBranch("Tag: %d", Tag.ID);
 
@@ -1032,6 +1033,7 @@ void svgState::proc_clippath(XTag &Tag) noexcept
          case SVF_clipPathUnits: units     = value; break;
          case SVF_externalResourcesRequired: break; // Deprecated SVG attribute
          default:
+            if (is_general_attrib(Self, Tag, Tag.Attribs[a].Name)) break;
             log.warning("<clipPath> attribute '%s' unrecognised @ line %d", Tag.Attribs[a].Name.c_str(), Tag.LineNo);
             break;
       }
@@ -1098,7 +1100,7 @@ void svgState::proc_clippath(XTag &Tag) noexcept
 
 void svgState::proc_mask(XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
 
    log.traceBranch("Tag: %d", Tag.ID);
 
@@ -1131,6 +1133,7 @@ void svgState::proc_mask(XTag &Tag) noexcept
          case SVF_height:
             break;
          default:
+            if (is_general_attrib(Self, Tag, Tag.Attribs[a].Name)) break;
             log.warning("<mask> attribute '%s' unrecognised @ line %d", Tag.Attribs[a].Name.c_str(), Tag.LineNo);
             break;
       }
@@ -1201,7 +1204,7 @@ static std::optional<VOF> parse_overflow(std::string_view Value)
 
 void svgState::proc_pattern(XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    objVectorPattern *pattern;
 
    if (NewObject(CLASSID::VECTORPATTERN, &pattern) != ERR::Okay) return;
@@ -1301,6 +1304,7 @@ void svgState::proc_pattern(XTag &Tag) noexcept
                break;
 
             default:
+               if (is_general_attrib(Self, *tag, name)) break;
                log.warning("%s attribute '%s' unrecognised @ line %d", tag->name(), name.c_str(), tag->LineNo);
                break;
          }
@@ -1473,8 +1477,9 @@ ERR svgState::process_tag(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent, objVecto
    const auto hash = svg_tag_hash(Tag);
    if ((not ConditionsChecked) and (not element_conditions_pass(Tag, hash))) return ERR::Okay;
 
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    log.traceBranch("%s", Tag.name());
+   svg_error_tag error_tag(Self, Tag);
 
    switch(hash) {
       case SVF_use:
@@ -1546,7 +1551,7 @@ ERR svgState::process_tag(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent, objVecto
       case SVF_text:
          return proc_shape(CLASSID::VECTORTEXT, Tag, Parent, Vector);
 
-      case SVF_desc: break; // Ignore descriptions
+      case SVF_desc: case strhash("metadata"): break; // Ignore descriptions
       case SVF_kotuku_let:       break; // Evaluated before parsing the scene.
       case SVF_kotuku_params:    break;
       case SVF_param: case SVF_kotuku_param: break;
@@ -1709,7 +1714,7 @@ static VIF image_flags(extSVG *Self, const XTag &Tag)
    if (not mode) return VIF::NIL;
    if (iequals("wrap", *mode)) return VIF::WRAP_EDGES;
    if (not iequals("none", *mode)) {
-      kt::Log(__FUNCTION__).warning("Unsupported xvg:edgeMode '%s' in <image/> at line %d", mode->c_str(), Tag.LineNo);
+      svg_log(__FUNCTION__).warning("Unsupported xvg:edgeMode '%s' in <image/> at line %d", mode->c_str(), Tag.LineNo);
    }
    return VIF::NIL;
 }
@@ -1721,7 +1726,7 @@ static VSPREAD def_image_spread(extSVG *Self, const XTag &Tag)
    if (not spread) return VSPREAD::PAD;
    if (iequals("repeat", *spread)) return VSPREAD::REPEAT;
    if (not iequals("pad", *spread)) {
-      kt::Log(__FUNCTION__).warning("Unsupported xvg:spreadMethod '%s' in <image/> at line %d", spread->c_str(),
+      svg_log(__FUNCTION__).warning("Unsupported xvg:spreadMethod '%s' in <image/> at line %d", spread->c_str(),
          Tag.LineNo);
    }
    return VSPREAD::PAD;
@@ -1731,7 +1736,7 @@ static VSPREAD def_image_spread(extSVG *Self, const XTag &Tag)
 
 static ERR load_pic(extSVG *Self, std::string Path, objImage **Image, Unit Width = Unit(), Unit Height = Unit())
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
 
    *Image = nullptr;
    objFile *file = nullptr;
@@ -1801,7 +1806,10 @@ static ERR load_pic(extSVG *Self, std::string Path, objImage **Image, Unit Width
       FreeResource(file);
    }
 
-   if (error != ERR::Okay) log.warning(error);
+   if (error != ERR::Okay) {
+      // Embedded data is replaced with the path of a temporary file on success, so Path is not always printable.
+      log.warning("Unable to load image '%.100s': %s", Path.c_str(), GetErrorMsg(error));
+   }
    return error;
 }
 
@@ -1810,7 +1818,7 @@ static ERR load_pic(extSVG *Self, std::string Path, objImage **Image, Unit Width
 
 void svgState::proc_def_image(XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    objVectorImage *image;
    std::string id, src;
    Unit width, height;
@@ -1949,7 +1957,7 @@ static std::optional<std::set<std::string>> href_choices(extSVG *Self, const XTa
 
 ERR svgState::proc_image(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
 
    std::string src, filter, transform, id;
    ARF ratio = ARF::X_MID|ARF::Y_MID|ARF::MEET; // SVG default if the client leaves preserveAspectRatio undefined
@@ -2078,7 +2086,7 @@ ERR svgState::proc_image(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexc
 
 ERR svgState::proc_defs(XTag &Tag, OBJECTPTR Parent) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
 
    log.traceBranch("Tag: %d", Tag.ID);
 
@@ -2155,7 +2163,7 @@ void svgState::proc_symbol(XTag &Tag) noexcept
 
 void svgState::proc_guide_path(XTag &Tag, OBJECTPTR Parent) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
 
    if ((!Parent) or (Parent->Class->BaseClassID != CLASSID::VECTOR)) {
       log.traceWarning("Unable to apply guidePath to non-vector parent object.");
@@ -2363,7 +2371,7 @@ static bool place_on_clone(const svgState &State, const XTag &Use, const XTag &S
 
 void svgState::proc_use(XTag &Tag, OBJECTPTR Parent, OBJECTID *ViewportID) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
 
    std::string ref;
    for (int a=1; (a < std::ssize(Tag.Attribs)) and ref.empty(); a++) {
@@ -2551,8 +2559,10 @@ void svgState::proc_use(XTag &Tag, OBJECTPTR Parent, OBJECTID *ViewportID) noexc
                break;
             case SVF_id: break; // Ignore (already processed).
             default:
-               if (not is_conditional_attrib(tagref->Attribs[a].Name)) {
-                  log.warning("Not processing attribute '%s'", tagref->Attribs[a].Name.c_str());
+               if (const auto &name = tagref->Attribs[a].Name; not (is_conditional_attrib(name) or
+                   is_general_attrib(Self, *tagref, name))) {
+                  log.warning("<%s> attribute '%s' unrecognised @ line %d", tagref->name(), name.c_str(),
+                     tagref->LineNo);
                }
                break;
          }
@@ -2811,7 +2821,7 @@ void svgState::proc_switch(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noe
 
 void svgState::proc_group(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
 
    log.traceBranch("Tag: %d", Tag.ID);
 
@@ -2832,12 +2842,39 @@ void svgState::proc_group(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noex
 }
 
 //********************************************************************************************************************
+// Paint servers can be declared later in the document, supplied by the host scene or loaded from a collection.
+// A layer with a fallback colour does not require its paint server to exist.
+
+static void check_paint_references(extSVG *Self, const std::string &Name, std::string_view Value)
+{
+   for (auto pos = Value.find("url(#"); pos != Value.npos; pos = Value.find("url(#", pos)) {
+      const auto start = pos;
+      pos += 5;
+      const auto close = Value.find(')', pos);
+      if (close IS Value.npos) return;
+      const auto id = Value.substr(pos, close - pos);
+      pos = close + 1;
+
+      const auto remaining = Value.substr(pos);
+      if (not trim_ws(remaining.substr(0, find_painter_separator(remaining))).empty()) continue;
+
+      if (auto it = Self->IDs.find(id); it != Self->IDs.end()) {
+         const auto &tag = *it->second;
+         if (is_gradient_tag(tag) or svg_tag_is(tag, SVF_pattern) or svg_tag_is(tag, SVF_image)) continue;
+      }
+      if (vec::CheckPainterList(Self->Scene, Value.substr(start, pos - start)) IS ERR::Okay) continue;
+      svg_log(__FUNCTION__).warning("Unable to find paint '#%.*s' for the %s attribute", int(id.size()), id.data(),
+         Name.c_str());
+   }
+}
+
+//********************************************************************************************************************
 // <svg/> tags can be embedded inside <svg/> tags - this establishes a new viewport.
 // Refer to section 7.9 of the SVG Specification for more information.
 
 void svgState::proc_svg(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    int a;
 
    if (!Parent) {
@@ -2878,7 +2915,9 @@ void svgState::proc_svg(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexce
    if (not document_root) viewport->setVisibility(VIS::INHERIT);
    if (not m_processing_definition) track_svg_input(Self, Tag, viewport, Self->Cloning);
 
+   std::map<OBJECTID, PendingFilter> pending_filters;
    auto state = *this;
+   if (not state.m_pending_filters) state.m_pending_filters = &pending_filters;
    register_style(Self, viewport->UID, m_style_parent, Tag, m_param_scope);
    state.m_style_parent = viewport->UID;
    state.applyTag(Tag, viewport->UID); // Apply all attribute values to the current state.
@@ -2970,21 +3009,8 @@ void svgState::proc_svg(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexce
          case SVF_xmlns: break; // Ignored
          case SVF_baseProfile: break; // The minimum required SVG standard that is required for rendering the document.
 
-         case SVF_mask: {
-            OBJECTPTR clip;
-            auto ref = uri_name(val);
-            if (!Self->Scene->findDef(ref, &clip)) viewport->setMask(clip);
-            else log.warning("Unable to find mask '%s'", val.c_str());
-            break;
-         }
-
-         case SVF_clip_path: {
-            OBJECTPTR clip;
-            auto ref = uri_name(val);
-            if (!Self->Scene->findDef(ref, &clip)) viewport->setMask(clip);
-            else log.warning("Unable to find clip-path '%s'", val.c_str());
-            break;
-         }
+         case SVF_mask:
+         case SVF_clip_path: state.set_property(viewport, hash, Tag, val); break;
 
          case SVF_filter: break; // Applied after the child tags, as they can define the filter.
 
@@ -2994,11 +3020,22 @@ void svgState::proc_svg(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexce
          case SVF_paint_order:
          case SVF_xml_space: break; // Element-scoped state is resolved by applyTag().
 
+         // Inherited properties have no effect on the viewport itself, and are resolved by applyTag().
+
+         case SVF_fill: case SVF_stroke: check_paint_references(Self, name, val); break;
+         case SVF_color: case SVF_colour:
+         case SVF_fill_opacity: case SVF_fill_rule:
+         case SVF_shape_rendering:
+         case SVF_stop_color: case SVF_stop_colour: case SVF_stop_opacity:
+         case SVF_stroke_dasharray: case SVF_stroke_dashoffset: case SVF_stroke_innerjoin:
+         case SVF_stroke_linecap: case SVF_stroke_linejoin: case SVF_stroke_miterlimit: case SVF_stroke_opacity:
+         case SVF_stroke_width: break;
+
          default: {
             // Print a warning unless this was a reference to some other namespace.
-            if ((val.find(':') IS std::string::npos) and
-                (kotuku_attrib(Self, Tag, Tag.Attribs[a].Name) != "compliance")) {
-               log.warning("Failed to parse attrib '%s' in <svg/> tag @ line %d", Tag.Attribs[a].Name.c_str(), Tag.LineNo);
+            if ((val.find(':') IS std::string::npos) and (not is_general_attrib(Self, Tag, name)) and
+                (kotuku_attrib(Self, Tag, name) != "compliance")) {
+               log.warning("Failed to parse attrib '%s' in <svg/> tag @ line %d", name.c_str(), Tag.LineNo);
             }
          }
       }
@@ -3064,10 +3101,22 @@ void svgState::proc_svg(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexce
          if (strhash(Tag.Attribs[a].Name) IS SVF_filter) {
             const auto &filter = Tag.Attribs[a].Value;
             if ((not filter.empty()) and ((filter != "none") or has_filter)) {
-               viewport->setFilter(filter);
+               state.set_property(viewport, SVF_filter, Tag, filter);
                has_filter = true;
             }
          }
+      }
+   }
+
+   // A filter can follow its clients, including those inside a nested viewport.  Retry after all definitions
+   // have been registered.  A client that failed to initialise may have been freed during parsing.
+
+   for (const auto &[id, pending] : pending_filters) {
+      kt::ScopedObjectLock<objVector> client(id);
+      if (not client.granted()) continue;
+      if (auto error = client->setFilter(pending.Value); error != ERR::Okay) {
+         log.warning("Unable to apply filter '%s' at line %d: %s", pending.Value.c_str(), pending.Line,
+            GetErrorMsg(error));
       }
    }
 
@@ -3082,7 +3131,7 @@ void svgState::proc_svg(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexce
 
 ERR svgState::proc_animate_transform(XTag &Tag, OBJECTPTR Parent) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
 
    if (auto href = animation_href(Tag)) {
       if (auto target = find_href_tag(Self, uri_name(*href))) {
@@ -3143,7 +3192,7 @@ ERR svgState::proc_animate_transform(XTag &Tag, OBJECTPTR Parent) noexcept
 
 ERR svgState::proc_animate(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
 
    auto &new_anim = Self->Animations.emplace_back(anim_value { Self, Parent->UID, &ParentTag, Tag.ID });
    auto &anim = std::get<anim_value>(new_anim);
@@ -3307,7 +3356,7 @@ ERR svgState::proc_animate_motion(XTag &Tag, OBJECTPTR Parent) noexcept
           ((anim.calc_mode != CMODE::DISCRETE) and ((count < 2) or (anim.timing.back() != 1.0))) or
           ((anim.calc_mode IS CMODE::SPLINE) and (anim.spline_paths.size() != count - 1))) {
          Self->Animations.pop_back();
-         kt::Log log(__FUNCTION__);
+         svg_log log(__FUNCTION__);
          log.warning("Invalid keyPoints, keyTimes or keySplines in <animateMotion> at line %d.", Tag.LineNo);
          return ERR::InvalidValue;
       }
@@ -3343,7 +3392,8 @@ static std::optional<VPE> parse_pointer_events(std::string_view Value)
 
 void svgState::process_attrib(XTag &Tag, objVector *Vector) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
+   const bool image = svg_tag_is(Tag, SVF_image);
 
    // The renderer resolves inherited visibility against the live parent state.
    Vector->setVisibility(VIS::INHERIT);
@@ -3357,13 +3407,19 @@ void svgState::process_attrib(XTag &Tag, objVector *Vector) noexcept
 
       if (name.find(':') != std::string::npos) continue; // Do not interpret non-SVG attributes, e.g. 'inkscape:dx'
       if (name == "_id") continue; // Ignore temporary private attribs like '_id'
+      if ((name != "class") and is_general_attrib(Self, Tag, name)) continue; // Class is retained for styling
 
       // Resolved once by applyTag(), including on groups.
       if (text_property_initial(strhash(name)) or (strhash(name) IS SVF_font)) continue;
 
-      log.trace("%s = %.40s", name.c_str(), value.c_str());
+      // Consumed by proc_image()
+      if (image and ((strhash(name) IS SVF_href) or (strhash(name) IS SVF_preserveAspectRatio))) continue;
 
-      if (auto error = set_property(Vector, strhash(name), Tag, value); error != ERR::Okay) {
+      log.trace("%s = %.40s", name.c_str(), value.c_str());
+      const auto hash = strhash(name);
+      if ((hash IS SVF_fill) or (hash IS SVF_stroke)) check_paint_references(Self, name, value);
+
+      if (auto error = set_property(Vector, hash, Tag, value); error != ERR::Okay) {
          if (Vector->classID() != CLASSID::VECTORGROUP) {
             log.warning("Failed to set field '%s' with '%s' in %s; Error %s",
                name.c_str(), value.c_str(), Vector->Class->ClassName.c_str(), GetErrorMsg(error));
@@ -3484,7 +3540,7 @@ static ERR set_text_offsets(objVectorText &Text, uint32_t Axis, std::string_view
 
 ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const std::string StrValue) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
 
    // Ignore attributes handled during styling, text collection or conditional processing.
    if ((Hash IS SVF_class) or (Hash IS SVF_content_value) or is_svg_condition_attrib(Hash)) return ERR::Okay;
@@ -3874,7 +3930,17 @@ ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const st
       case SVF_marker_mid:   log.warning("marker-mid is not supported."); break;
       case SVF_marker_start: log.warning("marker-start is not supported."); break;
 
-      case SVF_filter:       Vector->setFilter(StrValue); break;
+      case SVF_filter: {
+         if (m_pending_filters) m_pending_filters->erase(Vector->UID);
+         const auto error = Vector->setFilter(StrValue);
+         if ((error IS ERR::Search) and m_pending_filters) {
+            (*m_pending_filters)[Vector->UID] = { StrValue, Tag.LineNo };
+         }
+         else if (error != ERR::Okay) {
+            log.warning("Unable to apply filter '%s' at line %d: %s", StrValue.c_str(), Tag.LineNo, GetErrorMsg(error));
+         }
+         break;
+      }
 
       case SVF_colour:
       case SVF_color:
@@ -3959,28 +4025,15 @@ ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const st
          else Vector->setDashOffset(SVGUnit(StrValue));
          break;
 
-      case SVF_mask: {
-         OBJECTPTR clip;
-         auto ref = uri_name(StrValue);
-         if (!Self->Scene->findDef(ref, &clip)) {
-            Vector->setMask(clip);
-         }
-         else {
-            log.warning("Unable to find mask '%s'", StrValue.c_str());
-            return ERR::Search;
-         }
-         break;
-      }
-
+      case SVF_mask:
       case SVF_clip_path: {
+         // Both properties share the vector's mask.  An explicit 'none' must leave the other property intact.
+         if (iequals(trim_ws(StrValue), "none")) break;
          OBJECTPTR clip;
          auto ref = uri_name(StrValue);
-         if (!Self->Scene->findDef(ref, &clip)) {
-            Vector->setMask(clip);
-         }
-         else {
-            log.warning("Unable to find clip-path '%s'", StrValue.c_str());
-            return ERR::Search;
+         if ((Self->Scene->findDef(ref, &clip) != ERR::Okay) or (Vector->setMask(clip) != ERR::Okay)) {
+            log.warning("Unable to apply %s '%s' at line %d", Hash IS SVF_mask ? "mask" : "clip-path",
+               StrValue.c_str(), Tag.LineNo);
          }
          break;
       }

@@ -29,9 +29,30 @@ struct svgState;
 struct image_output;
 
 bool svg_filter_hdr(objVectorFilter *);
+ERR filter_draw_error(OBJECTID);
 std::vector<std::pair<size_t, double>> & text_relative_offsets(objVectorText &, bool);
 bool svg_uses_dynamic_filter(objVector *, const std::set<OBJECTID> &);
 ERR draw_svg_scene_hdr(objVectorScene *, hdr_target &);
+
+//********************************************************************************************************************
+// The parser's warnings are also recorded in the Errors field of the document that is being parsed on this thread.
+
+void record_svg_error(std::string);
+
+class svg_log : public kt::Log {
+   private:
+      CSTRING label;
+
+   public:
+      svg_log(CSTRING Label = nullptr) : kt::Log(Label), label(Label) { }
+
+      void warning(CSTRING Message, ...) cmp_fmt((format(printf, 2, 3)));
+
+      ERR warning(ERR Code) {
+         record_svg_error(GetErrorMsg(Code));
+         return kt::Log::warning(Code);
+      }
+};
 
 #include "anim.h"
 
@@ -326,6 +347,12 @@ class extSVG : public svg_render_source {
    std::vector<std::string> ConditionParamNames; // Names read by valid requiredParams attributes
    std::vector<std::string> ParamNames; // Backing store for the ParamNames field
    std::vector<XvgParamDecl> ParamDecls;
+   struct FilterSource { std::string ID; int Line; };
+   std::map<OBJECTID, FilterSource> FilterSources; // Origin of each filter, for reporting those that cannot be drawn
+   std::vector<std::string> ParseErrors; // Problems found by the parser, including those in nested documents
+   std::vector<std::string> CopyErrors;  // Filters that failed in the last private copy, see create_private_copy()
+   std::vector<std::string> Errors;      // Backing store for the Errors field
+   const XTag *ErrorTag = nullptr;       // Element being parsed, for errors that do not state their location
    SVGStringLookupMap<size_t> ParamIndex;
    std::string ParamSchemaJSON;
    ankerl::unordered_dense::map<int, std::vector<UseCustomProp>> UseCustomProps; // By the XTag.ID of each <use>
@@ -386,6 +413,8 @@ struct svgState {
 private:
    extSVG *Self;
    objVectorScene *Scene;
+   struct PendingFilter { std::string Value; int Line; };
+   std::map<OBJECTID, PendingFilter> *m_pending_filters = nullptr; // Shared by descendants of the outermost <svg>
 
    // Physical units convert at the fixed CSS reference density (1in = 96px = 72pt), never the display density.  This
    // keeps all units coherent with each other and with VectorText, and makes rendering independent of the display.
@@ -484,7 +513,7 @@ private:
    void parse_radialgradient(const XTag &, objGradientRadial *, std::string &) noexcept;
    ERR  parse_gradient_href(const std::string &, objGradient *, bool &) noexcept;
    ERR  parse_gradient_hrefs(const XTag &, objGradient *, bool &) noexcept;
-   void parse_gradient_defaults(kt::Log &, const XTag &, objGradient *, uint32_t, const std::string &,
+   void parse_gradient_defaults(svg_log &, const XTag &, objGradient *, uint32_t, const std::string &,
       const std::string &, std::string &) noexcept;
    void set_gradient_stops(const XTag &, objGradient *, bool) noexcept;
 
@@ -509,7 +538,7 @@ private:
    void bind_direction_field(objFilterEffect *, XTag &, std::string_view) noexcept;
    ERR  parse_fe_gabor(objVectorFilter *, XTag &, bool &) noexcept;
    ERR  parse_fe_gradient_map(objVectorFilter *, XTag &) noexcept;
-   bool resolve_gradient_map_href(const std::string &, objGradientMapFX *, kt::Log &) noexcept;
+   bool resolve_gradient_map_href(const std::string &, objGradientMapFX *, svg_log &) noexcept;
    ERR  parse_fe_image(objVectorFilter *, XTag &) noexcept;
    ERR  configure_filter_image(const XTag &, image_output &, std::string_view, std::string_view, bool) noexcept;
    ERR  parse_fe_lighting(objVectorFilter *, XTag &, LT) noexcept;

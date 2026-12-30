@@ -66,7 +66,7 @@ static RQ shape_rendering_to_render_quality(const std::string_view Value)
    else if (iequals(Value, "geometricPrecision")) return RQ::PRECISE;
    else if (iequals(Value, "best")) return RQ::BEST;
    else {
-      kt::Log log;
+      svg_log log;
       log.warning("Unknown shape-rendering value '%s'", std::string(Value).c_str());
    }
 

@@ -56,7 +56,7 @@ static const std::string * find_filter_extension_attrib(extSVG *Self, const XTag
 
 static void apply_primitive_resolution(extSVG *Self, objFilterEffect *Effect, const XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    if (const auto value = find_filter_extension_attrib(Self, Tag, "resolutionScale")) {
       const auto number = kt::font_traits::parse_number(kt::font_traits::trim(std::string_view(*value)));
       if ((not number) or (Effect->setResolutionScale(*number) != ERR::Okay)) {
@@ -89,7 +89,7 @@ static std::optional<PCM> read_preserve_colour(std::string_view Value, bool Lega
 
 static void apply_primitive_profiles(extSVG *Self, objFilterEffect *Effect, const XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    auto assign = [&](std::string_view Field, std::string_view Attribute) {
       const auto value = find_filter_extension_attrib(Self, Tag, Attribute);
       if (not value) return;
@@ -166,7 +166,7 @@ static void parse_filter_resampling(extSVG *Self, const XTag &Tag, auto *Effect)
 
 ERR svgState::parse_fe_blur(objVectorFilter *Filter, XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    objBlurFX *fx;
 
    if (NewObject(CLASSID::BLURFX, &fx) != ERR::Okay) return ERR::NewObject;
@@ -311,7 +311,7 @@ ERR svgState::parse_fe_drop_shadow(objVectorFilter *Filter, XTag &Tag) noexcept
 
 ERR svgState::parse_fe_offset(objVectorFilter *Filter, XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    objTransformFX *fx;
 
    if (NewObject(CLASSID::TRANSFORMFX, &fx) != ERR::Okay) return ERR::NewObject;
@@ -354,7 +354,7 @@ ERR svgState::parse_fe_offset(objVectorFilter *Filter, XTag &Tag) noexcept
 
 ERR svgState::parse_fe_tile(objVectorFilter *Filter, XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    objTileFX *fx;
 
    if (NewObject(CLASSID::TILEFX, &fx) != ERR::Okay) return ERR::NewObject;
@@ -414,7 +414,7 @@ ERR svgState::parse_fe_tile(objVectorFilter *Filter, XTag &Tag) noexcept
 
 ERR svgState::parse_fe_merge(objVectorFilter *Filter, XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    objMergeFX *fx;
 
    if (NewObject(CLASSID::MERGEFX, &fx) != ERR::Okay) return ERR::NewObject;
@@ -559,7 +559,7 @@ static const std::array<double,20> glAchromatomaly = {
 
 ERR svgState::parse_fe_colour_matrix(objVectorFilter *Filter, XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    objColourFX *fx;
 
    if (NewObject(CLASSID::COLOURFX, &fx) != ERR::Okay) return ERR::NewObject;
@@ -646,7 +646,7 @@ ERR svgState::parse_fe_colour_matrix(objVectorFilter *Filter, XTag &Tag) noexcep
 
 ERR svgState::parse_fe_convolve_matrix(objVectorFilter *Filter, XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    objConvolveFX *fx;
 
    if (NewObject(CLASSID::CONVOLVEFX, &fx) != ERR::Okay) return ERR::NewObject;
@@ -832,7 +832,7 @@ static std::optional<std::array<double, 3>> read_matcap_axis(std::string_view Va
 
 static LFX read_lighting_features(std::string_view Value) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
 
    static const std::pair<std::string_view, LFX> names[] = {
       { "all", LFX::ALL }, { "none", LFX::NIL }, { "dequantise", LFX::DEQUANTISE }, { "sharpen", LFX::SHARPEN },
@@ -894,7 +894,7 @@ static ERR resolve_matcap_path(extSVG *Self, std::string_view Reference, std::st
 
 template <class T> static ERR parse_light_geometry(XTag &Child, T *Target, bool Append, const XTag &Parent) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
 
    if (svg_tag_is(Child, SVF_feDistantLight)) {
       double azimuth = 0, elevation = 0;
@@ -952,7 +952,7 @@ template <class T> static ERR parse_light_geometry(XTag &Child, T *Target, bool 
 
 static bool parse_light_options(extSVG *Self, XTag &Child, const auto &ReadColour, LightOptions &Options) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    bool extended = false;
    const bool distant = svg_tag_is(Child, SVF_feDistantLight);
 
@@ -1007,7 +1007,9 @@ static bool parse_light_options(extSVG *Self, XTag &Child, const auto &ReadColou
          }
          else invalid();
       }
-      else log.warning("Unknown %s attribute %s", Child.name(), Child.Attribs[a].Name.c_str());
+      else if (not is_general_attrib(Self, Child, Child.Attribs[a].Name)) {
+         log.warning("Unknown %s attribute %s", Child.name(), Child.Attribs[a].Name.c_str());
+      }
    }
 
    return extended;
@@ -1019,7 +1021,7 @@ static bool parse_light_options(extSVG *Self, XTag &Child, const auto &ReadColou
 
 ERR svgState::parse_fe_lighting(objVectorFilter *Filter, XTag &Tag, LT Type) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    objLightingFX *fx;
 
    if (NewObject(CLASSID::LIGHTINGFX, &fx) != ERR::Okay) return ERR::NewObject;
@@ -1262,7 +1264,10 @@ ERR svgState::parse_fe_lighting(objVectorFilter *Filter, XTag &Tag, LT Type) noe
                else log.warning("Invalid light '%s' on %s.", val.c_str(), Tag.name());
             }
             else if ((local IS "resolutionScale") or (local IS "scaleFilter")) { } // Shared primitive attributes
-            else log.warning("Unknown %s attribute %s", Tag.name(), Tag.Attribs[a].Name.c_str());
+            else if (not (is_general_attrib(Self, Tag, Tag.Attribs[a].Name) or
+                is_conditional_attrib(Tag.Attribs[a].Name))) {
+               log.warning("Unknown %s attribute %s", Tag.name(), Tag.Attribs[a].Name.c_str());
+            }
          }
       }
    }
@@ -1339,7 +1344,7 @@ ERR svgState::parse_fe_lighting(objVectorFilter *Filter, XTag &Tag, LT Type) noe
 
 void svgState::proc_lighting(XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
 
    if (Self->Cloning) return;
 
@@ -1443,7 +1448,9 @@ void svgState::proc_lighting(XTag &Tag) noexcept
          }
          else log.warning("Invalid matcapAxis '%s' on %s.", val.c_str(), Tag.name());
       }
-      else log.warning("Unknown %s attribute %s", Tag.name(), Tag.Attribs[a].Name.c_str());
+      else if (not is_general_attrib(Self, Tag, Tag.Attribs[a].Name)) {
+         log.warning("Unknown %s attribute %s", Tag.name(), Tag.Attribs[a].Name.c_str());
+      }
    }
 
    // ClearLights() marks the lights as configured, so that effects are left without direct light.
@@ -1495,7 +1502,7 @@ void svgState::proc_lighting(XTag &Tag) noexcept
 
 ERR svgState::parse_fe_displacement_map(objVectorFilter *Filter, XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    objDisplacementFX *fx;
 
    if (NewObject(CLASSID::DISPLACEMENTFX, &fx) != ERR::Okay) return ERR::NewObject;
@@ -1668,7 +1675,7 @@ bool svgState::parse_fe_param_maps(objVectorFilter *Filter, Object *Target, cons
    const bool is_transform = Target->classID() IS CLASSID::TRANSFORMFX;
    const bool allow_name = filter_param_name_alias(Target->classID());
 
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
 
    for (const auto &child : Tag.Children) {
       if (((child.NamespaceID != glKotukuNamespace) and (child.NamespaceID != glKotukuSVGNamespace)) or
@@ -1954,7 +1961,7 @@ static bool read_cellular_attribute(objCellStructureFX *FX, uint32_t Name, std::
 
 template<class FX> ERR svgState::parse_fe_cellular(objVectorFilter *Filter, XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    FX *fx;
 
    if (NewObject(FX::CLASS_ID, &fx) != ERR::Okay) return ERR::NewObject;
@@ -2107,7 +2114,7 @@ static std::optional<GEZ> read_easing(std::string_view Value) noexcept
 
 ERR svgState::parse_fe_paving(objVectorFilter *Filter, XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    objPavingFX *fx;
 
    if (NewObject(CLASSID::PAVINGFX, &fx) != ERR::Okay) return ERR::NewObject;
@@ -2312,7 +2319,7 @@ ERR svgState::parse_fe_paving(objVectorFilter *Filter, XTag &Tag) noexcept
 
 ERR svgState::parse_fe_halftone(objVectorFilter *Filter, XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    objHalftoneFX *fx;
    if (auto error = NewObject(CLASSID::HALFTONEFX, &fx); error != ERR::Okay) return error;
    if (auto error = SetOwner(fx, Filter); error != ERR::Okay) {
@@ -2481,7 +2488,7 @@ static bool is_scatter_particle(const XTag &Tag, uint32_t Hash) noexcept
 
 ERR svgState::parse_fe_scatter(objVectorFilter *Filter, XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    objScatterFX *fx;
 
    if (NewObject(CLASSID::SCATTERFX, &fx) != ERR::Okay) return ERR::NewObject;
@@ -2772,7 +2779,7 @@ void svgState::bind_direction_field(objFilterEffect *Effect, XTag &Tag, std::str
    else error = ERR::UnsupportedField;
 
    if (error != ERR::Okay) {
-      kt::Log(__FUNCTION__).warning("Invalid field '%.*s' on %s. %s", int(Source.size()), Source.data(), Tag.name(),
+      svg_log(__FUNCTION__).warning("Invalid field '%.*s' on %s. %s", int(Source.size()), Source.data(), Tag.name(),
          GetErrorMsg(error));
    }
 }
@@ -2792,7 +2799,7 @@ static bool set_effect_choice(objFilterEffect *Effect, std::string_view Name, st
 
 ERR svgState::parse_fe_flow(objVectorFilter *Filter, XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    objFlowFX *fx;
 
    if (NewObject(CLASSID::FLOWFX, &fx) != ERR::Okay) return ERR::NewObject;
@@ -2940,7 +2947,7 @@ ERR svgState::parse_fe_flow(objVectorFilter *Filter, XTag &Tag) noexcept
 
 ERR svgState::parse_fe_gabor(objVectorFilter *Filter, XTag &Tag, bool &Dynamic) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    objGaborFX *fx;
 
    if (NewObject(CLASSID::GABORFX, &fx) != ERR::Okay) return ERR::NewObject;
@@ -3077,7 +3084,7 @@ ERR svgState::parse_fe_gabor(objVectorFilter *Filter, XTag &Tag, bool &Dynamic) 
 
 ERR svgState::parse_fe_weave(objVectorFilter *Filter, XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    objWeaveFX *fx;
 
    if (NewObject(CLASSID::WEAVEFX, &fx) != ERR::Okay) return ERR::NewObject;
@@ -3267,7 +3274,7 @@ ERR svgState::parse_fe_weave(objVectorFilter *Filter, XTag &Tag) noexcept
 // and copies its resolved stops or colourmap into the effect at parse time.  Follows gradient href inheritance chains
 // with cycle protection and active SVG parameter scopes.
 
-bool svgState::resolve_gradient_map_href(const std::string &Value, objGradientMapFX *Effect, kt::Log &Log) noexcept
+bool svgState::resolve_gradient_map_href(const std::string &Value, objGradientMapFX *Effect, svg_log &Log) noexcept
 {
    if (Value.starts_with("url(#cmap:")) {
       const auto end = Value.find(')');
@@ -3333,7 +3340,7 @@ bool svgState::resolve_gradient_map_href(const std::string &Value, objGradientMa
 
 ERR svgState::parse_fe_gradient_map(objVectorFilter *Filter, XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    objGradientMapFX *fx;
 
    if (NewObject(CLASSID::GRADIENTMAPFX, &fx) != ERR::Okay) return ERR::NewObject;
@@ -3519,7 +3526,7 @@ static std::optional<MTH> read_math_operator(std::string_view Value) noexcept
 
 ERR svgState::parse_fe_math(objVectorFilter *Filter, XTag &Tag, bool &Dynamic) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    objMathFX *fx;
 
    if (NewObject(CLASSID::MATHFX, &fx) != ERR::Okay) return ERR::NewObject;
@@ -3647,7 +3654,7 @@ ERR svgState::parse_fe_math(objVectorFilter *Filter, XTag &Tag, bool &Dynamic) n
 
 ERR svgState::parse_fe_tonemap(objVectorFilter *Filter, XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    objToneMapFX *fx;
    if (NewObject(CLASSID::TONEMAPFX, &fx) != ERR::Okay) return ERR::NewObject;
    if (auto error = SetOwner(fx, Filter); error != ERR::Okay) {
@@ -3710,7 +3717,7 @@ ERR svgState::parse_fe_tonemap(objVectorFilter *Filter, XTag &Tag) noexcept
 
 ERR svgState::parse_fe_grade(objVectorFilter *Filter, XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    objGradeFX *fx;
 
    if (NewObject(CLASSID::GRADEFX, &fx) != ERR::Okay) return ERR::NewObject;
@@ -3839,7 +3846,7 @@ static std::optional<CHC> read_channel_component(CHM Model, std::string_view Val
 
 ERR svgState::parse_fe_channel(objVectorFilter *Filter, XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    objChannelFX *fx;
 
    if (NewObject(CLASSID::CHANNELFX, &fx) != ERR::Okay) return ERR::NewObject;
@@ -3975,7 +3982,7 @@ ERR svgState::parse_fe_channel(objVectorFilter *Filter, XTag &Tag) noexcept
 
 ERR svgState::parse_fe_lookup(objVectorFilter *Filter, XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    objLookupFX *fx;
 
    if (NewObject(CLASSID::LOOKUPFX, &fx) != ERR::Okay) return ERR::NewObject;
@@ -4123,7 +4130,7 @@ static bool set_transform_resampling(Effect *FX, std::string_view Text)
 
 ERR svgState::parse_fe_feedback(objVectorFilter *Filter, XTag &Tag, feedback_sources &Sources, bool &Dynamic) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    objFeedbackFX *fx;
 
    if (NewObject(CLASSID::FEEDBACKFX, &fx) != ERR::Okay) return ERR::NewObject;
@@ -4268,7 +4275,7 @@ ERR svgState::parse_fe_feedback(objVectorFilter *Filter, XTag &Tag, feedback_sou
 
 ERR svgState::parse_fe_refraction(objVectorFilter *Filter, XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    objRefractionFX *fx;
 
    if (NewObject(CLASSID::REFRACTIONFX, &fx) != ERR::Okay) return ERR::NewObject;
@@ -4400,7 +4407,7 @@ ERR svgState::parse_fe_refraction(objVectorFilter *Filter, XTag &Tag) noexcept
 
 ERR svgState::parse_fe_slopeblur(objVectorFilter *Filter, XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    objSlopeBlurFX *fx;
 
    if (NewObject(CLASSID::SLOPEBLURFX, &fx) != ERR::Okay) return ERR::NewObject;
@@ -4558,7 +4565,7 @@ ERR svgState::parse_fe_slopeblur(objVectorFilter *Filter, XTag &Tag) noexcept
 
 ERR svgState::parse_fe_symmetry(objVectorFilter *Filter, XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    objSymmetryFX *fx;
 
    if (NewObject(CLASSID::SYMMETRYFX, &fx) != ERR::Okay) return ERR::NewObject;
@@ -4676,7 +4683,7 @@ ERR svgState::parse_fe_symmetry(objVectorFilter *Filter, XTag &Tag) noexcept
 
 ERR svgState::parse_fe_contour(objVectorFilter *Filter, XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    objContourFX *fx;
 
    if (NewObject(CLASSID::CONTOURFX, &fx) != ERR::Okay) return ERR::NewObject;
@@ -4812,7 +4819,7 @@ static bool read_number_list(std::string_view Value, std::vector<double> &Values
 
 ERR svgState::parse_fe_isoline(objVectorFilter *Filter, XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    objIsoLineFX *fx;
 
    if (NewObject(CLASSID::ISOLINEFX, &fx) != ERR::Okay) return ERR::NewObject;
@@ -4956,7 +4963,7 @@ ERR svgState::parse_fe_isoline(objVectorFilter *Filter, XTag &Tag) noexcept
 
 ERR svgState::parse_fe_edge(objVectorFilter *Filter, XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    objEdgeFX *fx;
 
    if (NewObject(CLASSID::EDGEFX, &fx) != ERR::Okay) return ERR::NewObject;
@@ -5069,7 +5076,7 @@ ERR svgState::parse_fe_edge(objVectorFilter *Filter, XTag &Tag) noexcept
 
 ERR svgState::parse_fe_motion_blur(objVectorFilter *Filter, XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    objMotionBlurFX *fx;
 
    if (NewObject(CLASSID::MOTIONBLURFX, &fx) != ERR::Okay) return ERR::NewObject;
@@ -5144,7 +5151,7 @@ ERR svgState::parse_fe_motion_blur(objVectorFilter *Filter, XTag &Tag) noexcept
 
 ERR svgState::parse_fe_radial_blur(objVectorFilter *Filter, XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    objRadialBlurFX *fx;
 
    if (NewObject(CLASSID::RADIALBLURFX, &fx) != ERR::Okay) return ERR::NewObject;
@@ -5264,7 +5271,7 @@ static bool valid_filter_transform(std::string_view Value)
 
 ERR svgState::parse_fe_transform(objVectorFilter *Filter, XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    objTransformFX *fx;
    if (NewObject(CLASSID::TRANSFORMFX, &fx) != ERR::Okay) return ERR::NewObject;
    if (auto error = SetOwner(fx, Filter); error != ERR::Okay) {
@@ -5338,7 +5345,7 @@ ERR svgState::parse_fe_transform(objVectorFilter *Filter, XTag &Tag) noexcept
 
 ERR svgState::parse_fe_percentile(objVectorFilter *Filter, XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    objPercentileFX *fx;
 
    if (NewObject(CLASSID::PERCENTILEFX, &fx) != ERR::Okay) return ERR::NewObject;
@@ -5452,7 +5459,7 @@ ERR svgState::parse_fe_percentile(objVectorFilter *Filter, XTag &Tag) noexcept
 
 ERR svgState::parse_fe_component_xfer(objVectorFilter *Filter, XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    objRemapFX *fx;
 
    if (NewObject(CLASSID::REMAPFX, &fx) != ERR::Okay) return ERR::NewObject;
@@ -5509,7 +5516,7 @@ ERR svgState::parse_fe_component_xfer(objVectorFilter *Filter, XTag &Tag) noexce
                default: {
                   const auto local = kotuku_attrib(Self, child, child.Attribs[a].Name);
                   if (local IS "mask") svtonum(child.Attribs[a].Value, mask);
-                  else if (local != "type") {
+                  else if ((local != "type") and not is_general_attrib(Self, child, child.Attribs[a].Name)) {
                      log.warning("Unknown %s attribute %s", child.name(), child.Attribs[a].Name.c_str());
                   }
                   break;
@@ -5578,7 +5585,7 @@ static std::optional<CAM> read_composite_alpha_mode(std::string_view Value)
 
 ERR svgState::parse_fe_composite(objVectorFilter *Filter, XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    const auto compliance = Self->Scene->Compliance;
    const bool extended = compliance IS VSC::NONE;
    const bool blend = svg_tag_is(Tag, SVF_feBlend);
@@ -5709,7 +5716,7 @@ ERR svgState::parse_fe_composite(objVectorFilter *Filter, XTag &Tag) noexcept
 
 ERR svgState::parse_fe_flood(objVectorFilter *Filter, XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    objFloodFX *fx;
 
    if (NewObject(CLASSID::FLOODFX, &fx) != ERR::Okay) return ERR::NewObject;
@@ -5762,7 +5769,7 @@ ERR svgState::parse_fe_flood(objVectorFilter *Filter, XTag &Tag) noexcept
 
 ERR svgState::parse_fe_turbulence(objVectorFilter *Filter, XTag &Tag, bool &Dynamic) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    objTurbulenceFX *fx;
 
    if (NewObject(CLASSID::TURBULENCEFX, &fx) != ERR::Okay) return ERR::NewObject;
@@ -5843,7 +5850,7 @@ ERR svgState::parse_fe_turbulence(objVectorFilter *Filter, XTag &Tag, bool &Dyna
 
 ERR svgState::parse_fe_fractal_noise(objVectorFilter *Filter, XTag &Tag, bool &Dynamic) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    objTurbulenceFX *fx;
 
    if (NewObject(CLASSID::TURBULENCEFX, &fx) != ERR::Okay) return ERR::NewObject;
@@ -6001,7 +6008,7 @@ ERR svgState::parse_fe_fractal_noise(objVectorFilter *Filter, XTag &Tag, bool &D
 
 ERR svgState::parse_fe_morphology(objVectorFilter *Filter, XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    objMorphologyFX *fx;
 
    if (NewObject(CLASSID::MORPHOLOGYFX, &fx) != ERR::Okay) return ERR::NewObject;
@@ -6156,7 +6163,7 @@ ERR svgState::resolve_filter_source(XTag &Tag, std::string_view Reference) noexc
 
 ERR svgState::parse_fe_source(objVectorFilter *Filter, XTag &Tag, std::string_view Reference) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    objSourceFX *fx;
 
    if (NewObject(CLASSID::SOURCEFX, &fx) != ERR::Okay) return ERR::NewObject;
@@ -6203,8 +6210,9 @@ ERR svgState::parse_fe_source(objVectorFilter *Filter, XTag &Tag, std::string_vi
    }
 
    FreeResource(fx);
-   if (required) return log.warning(error);
-   return ERR::Okay; // Default behaviour is not to force a failure despite the error.
+   log.warning("Unable to use feImage source '%.*s' at line %d: %s", int(Reference.size()), Reference.data(),
+      Tag.LineNo, GetErrorMsg(error));
+   return required ? error : ERR::Okay; // Default behaviour is not to force a failure despite the error.
 }
 
 //********************************************************************************************************************
@@ -6293,7 +6301,7 @@ static std::string_view next_image_map(std::string_view &List)
 
 static std::vector<image_output> image_outputs(extSVG *Self, const XTag &Tag)
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    image_output primary;
    const auto result = Tag.attrib("result");
    if (result) primary.Name = *result;
@@ -6370,7 +6378,7 @@ static std::vector<image_output> image_outputs(extSVG *Self, const XTag &Tag)
 ERR svgState::configure_filter_image(const XTag &Tag, image_output &Output, std::string_view Reference,
    std::string_view Path, bool Required) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
    auto fx = Output.Effect;
 
    for (int a=1; a < std::ssize(Tag.Attribs); a++) {
@@ -6456,7 +6464,7 @@ ERR svgState::parse_fe_image(objVectorFilter *Filter, XTag &Tag) noexcept
    const auto reference = image_reference(Tag);
    if (reference.starts_with('#')) return parse_fe_source(Filter, Tag, reference);
    if (not reference.empty() and not safe_filter_path(reference)) {
-      return kt::Log(__FUNCTION__).warning(ERR::InvalidValue);
+      return svg_log(__FUNCTION__).warning(ERR::InvalidValue);
    }
 
    const auto path = reference.empty() ? std::string() : filter_image_path(Self, reference);
@@ -6572,7 +6580,7 @@ static objFilterCurve * parse_filter_curve(objVectorFilter *Filter, const XTag &
    const auto name = Tag.attrib("id");
    const auto expression = Tag.attrib("expression");
    if ((not name) or name->empty() or (not expression)) {
-      kt::Log(__FUNCTION__).warning("Expected id and expression on %s at line %d.", Tag.name(), Tag.LineNo);
+      svg_log(__FUNCTION__).warning("Expected id and expression on %s at line %d.", Tag.name(), Tag.LineNo);
       return nullptr;
    }
 
@@ -6590,7 +6598,7 @@ static objFilterCurve * parse_filter_curve(objVectorFilter *Filter, const XTag &
 
 static bool bind_surface_maps(extSVG *Self, objVectorFilter *Filter, const XTag &Tag)
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
 
 #ifndef DEBUG
    // Undo parse_svg()'s noise reduction so a missing export is visible with --log-warning.
@@ -6708,7 +6716,8 @@ static bool parse_filter_padding(objVectorFilter *Filter, std::string_view Value
 
 void svgState::proc_filter(XTag &Tag) noexcept
 {
-   kt::Log log(__FUNCTION__);
+   svg_log log(__FUNCTION__);
+   svg_error_tag error_tag(Self, Tag);
 
    objVectorFilter *filter;
    std::string id;
@@ -6791,6 +6800,7 @@ void svgState::proc_filter(XTag &Tag) noexcept
             }
 */
             default:
+               if (is_general_attrib(Self, Tag, Tag.Attribs[a].Name)) break;
                log.warning("<%s> attribute '%s' unrecognised @ line %d", Tag.name(),
                   Tag.Attribs[a].Name.c_str(), Tag.LineNo);
                break;
@@ -6840,43 +6850,46 @@ void svgState::proc_filter(XTag &Tag) noexcept
          for (const auto tag : primitives) {
             auto &child = *tag;
             log.trace("Parsing filter element '%s'", child.name());
+            svg_error_tag child_tag(Self, child);
+            ERR error = ERR::Okay;
 
             switch(svg_tag_hash(child)) {
-               case SVF_feBlur:              parse_fe_blur(filter, child); break;
-               case SVF_feGaussianBlur:      parse_fe_blur(filter, child); break;
-               case SVF_feOffset:            parse_fe_offset(filter, child); break;
-               case SVF_feMerge:             parse_fe_merge(filter, child); break;
+               case SVF_feBlur:              error = parse_fe_blur(filter, child); break;
+               case SVF_feGaussianBlur:      error = parse_fe_blur(filter, child); break;
+               case SVF_feOffset:            error = parse_fe_offset(filter, child); break;
+               case SVF_feMerge:             error = parse_fe_merge(filter, child); break;
                case SVF_feColorMatrix:       // American spelling
-               case SVF_feColourMatrix:      parse_fe_colour_matrix(filter, child); break;
-               case SVF_feConvolveMatrix:    parse_fe_convolve_matrix(filter, child); break;
-               case SVF_feDropShadow:        parse_fe_drop_shadow(filter, child); break;
+               case SVF_feColourMatrix:      error = parse_fe_colour_matrix(filter, child); break;
+               case SVF_feConvolveMatrix:    error = parse_fe_convolve_matrix(filter, child); break;
+               case SVF_feDropShadow:        error = parse_fe_drop_shadow(filter, child); break;
                case SVF_feBlend:             // Blend and composite share the same code.
-               case SVF_feComposite:         parse_fe_composite(filter, child); break;
-               case SVF_feFlood:             parse_fe_flood(filter, child); break;
-               case SVF_feTurbulence:        parse_fe_turbulence(filter, child, dynamic); break;
-               case SVF_feMorphology:        parse_fe_morphology(filter, child); break;
+               case SVF_feComposite:         error = parse_fe_composite(filter, child); break;
+               case SVF_feFlood:             error = parse_fe_flood(filter, child); break;
+               case SVF_feTurbulence:        error = parse_fe_turbulence(filter, child, dynamic); break;
+               case SVF_feMorphology:        error = parse_fe_morphology(filter, child); break;
                case SVF_feImage:
-                  parse_fe_image(filter, child);
+                  error = parse_fe_image(filter, child);
                   images.finish(Self, child);
                   break;
-               case SVF_feComponentTransfer: parse_fe_component_xfer(filter, child); break;
-               case SVF_feDiffuseLighting:   parse_fe_lighting(filter, child, LT::DIFFUSE); break;
-               case SVF_feSpecularLighting:  parse_fe_lighting(filter, child, LT::SPECULAR); break;
+               case SVF_feComponentTransfer: error = parse_fe_component_xfer(filter, child); break;
+               case SVF_feDiffuseLighting:   error = parse_fe_lighting(filter, child, LT::DIFFUSE); break;
+               case SVF_feSpecularLighting:  error = parse_fe_lighting(filter, child, LT::SPECULAR); break;
                case SVF_kotuku_maps:
                   if (maps) log.warning("Duplicate map declaration at line %d.", child.LineNo);
                   else maps = &child;
                   break;
 
                case SVF_kotuku_feLighting:
-                  if (parse_fe_lighting(filter, child, LT::COMBINED) IS ERR::Okay) combined = true;
+                  error = parse_fe_lighting(filter, child, LT::COMBINED);
+                  if (error IS ERR::Okay) combined = true;
                   break;
-               case SVF_kotuku_feNormalMap:  parse_fe_lighting(filter, child, LT::NORMAL); break;
-               case SVF_feDisplacementMap:   parse_fe_displacement_map(filter, child); break;
-               case SVF_feTile:              parse_fe_tile(filter, child); break;
+               case SVF_kotuku_feNormalMap:  error = parse_fe_lighting(filter, child, LT::NORMAL); break;
+               case SVF_feDisplacementMap:   error = parse_fe_displacement_map(filter, child); break;
+               case SVF_feTile:              error = parse_fe_tile(filter, child); break;
 
                case SVF_kotuku_feCellular:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     parse_fe_cellular<objCellularFX>(filter, child);
+                     error = parse_fe_cellular<objCellularFX>(filter, child);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());
@@ -6884,7 +6897,7 @@ void svgState::proc_filter(XTag &Tag) noexcept
 
                case SVF_kotuku_feCellStructure:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     parse_fe_cellular<objCellStructureFX>(filter, child);
+                     error = parse_fe_cellular<objCellStructureFX>(filter, child);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());
@@ -6892,7 +6905,7 @@ void svgState::proc_filter(XTag &Tag) noexcept
 
                case SVF_kotuku_fePaving:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     parse_fe_paving(filter, child);
+                     error = parse_fe_paving(filter, child);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());
@@ -6900,7 +6913,7 @@ void svgState::proc_filter(XTag &Tag) noexcept
 
                case SVF_kotuku_feHalftone:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     parse_fe_halftone(filter, child);
+                     error = parse_fe_halftone(filter, child);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());
@@ -6908,7 +6921,7 @@ void svgState::proc_filter(XTag &Tag) noexcept
 
                case SVF_kotuku_feScatter:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     parse_fe_scatter(filter, child);
+                     error = parse_fe_scatter(filter, child);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());
@@ -6916,7 +6929,7 @@ void svgState::proc_filter(XTag &Tag) noexcept
 
                case SVF_kotuku_feFlow:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     parse_fe_flow(filter, child);
+                     error = parse_fe_flow(filter, child);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());
@@ -6924,7 +6937,7 @@ void svgState::proc_filter(XTag &Tag) noexcept
 
                case SVF_kotuku_feGabor:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     parse_fe_gabor(filter, child, dynamic);
+                     error = parse_fe_gabor(filter, child, dynamic);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());
@@ -6932,7 +6945,7 @@ void svgState::proc_filter(XTag &Tag) noexcept
 
                case SVF_kotuku_feWeave:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     parse_fe_weave(filter, child);
+                     error = parse_fe_weave(filter, child);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());
@@ -6940,7 +6953,7 @@ void svgState::proc_filter(XTag &Tag) noexcept
 
                case SVF_kotuku_feGradientMap:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     parse_fe_gradient_map(filter, child);
+                     error = parse_fe_gradient_map(filter, child);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());
@@ -6948,7 +6961,7 @@ void svgState::proc_filter(XTag &Tag) noexcept
 
                case SVF_kotuku_feChannel:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     parse_fe_channel(filter, child);
+                     error = parse_fe_channel(filter, child);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());
@@ -6956,7 +6969,7 @@ void svgState::proc_filter(XTag &Tag) noexcept
 
                case SVF_kotuku_feGrade:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     parse_fe_grade(filter, child);
+                     error = parse_fe_grade(filter, child);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());
@@ -6964,7 +6977,7 @@ void svgState::proc_filter(XTag &Tag) noexcept
 
                case SVF_kotuku_feToneMap:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     parse_fe_tonemap(filter, child);
+                     error = parse_fe_tonemap(filter, child);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());
@@ -6972,7 +6985,7 @@ void svgState::proc_filter(XTag &Tag) noexcept
 
                case SVF_kotuku_feMath:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     parse_fe_math(filter, child, dynamic);
+                     error = parse_fe_math(filter, child, dynamic);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());
@@ -6980,7 +6993,7 @@ void svgState::proc_filter(XTag &Tag) noexcept
 
                case SVF_kotuku_feLookup:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     parse_fe_lookup(filter, child);
+                     error = parse_fe_lookup(filter, child);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());
@@ -6988,7 +7001,7 @@ void svgState::proc_filter(XTag &Tag) noexcept
 
                case SVF_kotuku_feRefraction:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     parse_fe_refraction(filter, child);
+                     error = parse_fe_refraction(filter, child);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());
@@ -6996,7 +7009,7 @@ void svgState::proc_filter(XTag &Tag) noexcept
 
                case SVF_kotuku_feSlopeBlur:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     parse_fe_slopeblur(filter, child);
+                     error = parse_fe_slopeblur(filter, child);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());
@@ -7004,7 +7017,7 @@ void svgState::proc_filter(XTag &Tag) noexcept
 
                case SVF_kotuku_feSymmetry:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     parse_fe_symmetry(filter, child);
+                     error = parse_fe_symmetry(filter, child);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());
@@ -7012,7 +7025,7 @@ void svgState::proc_filter(XTag &Tag) noexcept
 
                case SVF_kotuku_feContour:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     parse_fe_contour(filter, child);
+                     error = parse_fe_contour(filter, child);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());
@@ -7020,7 +7033,7 @@ void svgState::proc_filter(XTag &Tag) noexcept
 
                case SVF_kotuku_feIsoLine:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     parse_fe_isoline(filter, child);
+                     error = parse_fe_isoline(filter, child);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());
@@ -7028,7 +7041,7 @@ void svgState::proc_filter(XTag &Tag) noexcept
 
                case SVF_kotuku_feEdge:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     parse_fe_edge(filter, child);
+                     error = parse_fe_edge(filter, child);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());
@@ -7037,7 +7050,7 @@ void svgState::proc_filter(XTag &Tag) noexcept
                case SVF_kotuku_feFeedback:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
                      Self->HasFeedback = true;
-                     parse_fe_feedback(filter, child, feedback, dynamic);
+                     error = parse_fe_feedback(filter, child, feedback, dynamic);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());
@@ -7045,7 +7058,7 @@ void svgState::proc_filter(XTag &Tag) noexcept
 
                case SVF_kotuku_feMotionBlur:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     parse_fe_motion_blur(filter, child);
+                     error = parse_fe_motion_blur(filter, child);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());
@@ -7053,7 +7066,7 @@ void svgState::proc_filter(XTag &Tag) noexcept
 
                case SVF_kotuku_fePercentile:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     parse_fe_percentile(filter, child);
+                     error = parse_fe_percentile(filter, child);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());
@@ -7061,7 +7074,7 @@ void svgState::proc_filter(XTag &Tag) noexcept
 
                case SVF_kotuku_feRadialBlur:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     parse_fe_radial_blur(filter, child);
+                     error = parse_fe_radial_blur(filter, child);
                      break;
                   }
                   log.warning("Filter element '%s' not recognised.", child.name());
@@ -7069,20 +7082,24 @@ void svgState::proc_filter(XTag &Tag) noexcept
 
                case SVF_kotuku_feTransform:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     parse_fe_transform(filter, child);
+                     error = parse_fe_transform(filter, child);
                   }
                   else log.warning("Filter element '%s' not recognised.", child.name());
                   break;
 
                case SVF_kotuku_feFractalNoise:
                   if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     parse_fe_fractal_noise(filter, child, dynamic);
+                     error = parse_fe_fractal_noise(filter, child, dynamic);
                      break;
                   }
                   [[fallthrough]];
                default:
                   log.warning("Filter element '%s' not recognised.", child.name());
                   break;
+            }
+
+            if (error != ERR::Okay) {
+               log.warning("<%s> at line %d was ignored: %s", child.name(), child.LineNo, GetErrorMsg(error));
             }
          }
 
@@ -7103,6 +7120,7 @@ void svgState::proc_filter(XTag &Tag) noexcept
          for (const auto &[tag, curve] : curves) parse_fe_param_maps(filter, curve, *tag);
          const bool explicit_maps = maps and bind_surface_maps(Self, filter, *maps);
 
+         Self->FilterSources.emplace(filter->UID, extSVG::FilterSource { id, Tag.LineNo });
          auto &results = Self->FilterResults[filter->UID];
          for (const auto &[name, effect] : Self->Effects) results.emplace(name, effect->UID);
          Self->Effects = std::move(outer_results);

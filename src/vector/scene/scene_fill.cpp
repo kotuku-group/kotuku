@@ -49,8 +49,7 @@ void SceneRenderer::render_height_fill(VectorState &State, extVector &Vector, ag
 
    if ((Painter.Colour.Alpha > 0) and (not Vector.DisableFillColour)) {
       const double paint_alpha = Painter.Colour.Alpha * Vector.FillOpacity * State.mOpacity;
-      const bool binary = (Vector.PathQuality IS RQ::CRISP) or (Vector.PathQuality IS RQ::FAST);
-      render_height_solid(Raster, paint_alpha, binary);
+      render_height_solid(Raster, paint_alpha, is_aliased(Vector.PathQuality));
    }
 
    if (Painter.Image) {

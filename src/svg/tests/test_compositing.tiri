@@ -181,6 +181,74 @@ end
    end
 end
 
+-- The aliased qualities (crispEdges and optimizeSpeed) skip anti-aliasing, but must still observe the clip stack.
+
+SHAPE_RENDERING <const> = array<str> { 'auto', 'optimizeSpeed', 'crispEdges', 'geometricPrecision', 'best' }
+
+@Test function ClipsAndMasksApplyToEveryShapeRendering()
+   local defs = '<defs><clipPath id="cp"><rect width="20" height="40"/></clipPath>' ..
+      '<clipPath id="soft"><rect width="20.5" height="40"/></clipPath>' ..
+      '<clipPath id="top"><rect width="40" height="20"/></clipPath>' ..
+      '<mask id="half" maskUnits="userSpaceOnUse" x="0" y="0" width="40" height="40">' ..
+      '<rect width="20" height="40" fill="white" fill-opacity="0.5"/></mask></defs>'
+   local rect = '<rect width="40" height="40"/>'
+
+   -- Each case lists the expected red channel at (10,10), (20,10), (30,10) and (10,30).  Black is drawn over white.
+
+   for quality in values(SHAPE_RENDERING) do
+      local attrib = f'shape-rendering="{quality}"'
+      for case in values(array<table> {
+         { 'Unclipped fill', rect, 0, 0, 0, 0 },
+         { 'Clipped shape', '<rect clip-path="url(#cp)" width="40" height="40"/>', 0, 255, 255, 0 },
+         { 'Clipped group', f'<g clip-path="url(#cp)">{rect}</g>', 0, 255, 255, 0 },
+         { 'Partially covered clip edge', f'<g clip-path="url(#soft)">{rect}</g>', 0, 127, 255, 0 },
+         { 'Nested clips', f'<g clip-path="url(#cp)"><g clip-path="url(#top)">{rect}</g></g>', 0, 255, 255, 255 },
+         { 'Clipped stroke', '<path d="M0 20H40" fill="none" stroke="black" stroke-width="40" ' ..
+            'clip-path="url(#cp)"/>', 0, 255, 255, 0 },
+         { 'Masked fill', '<rect mask="url(#half)" width="40" height="40"/>', 127, 255, 255, 127 },
+         { 'Masked stroke', '<path d="M0 20H40" fill="none" stroke="black" stroke-width="40" mask="url(#half)"/>',
+            127, 255, 255, 127 },
+         { 'Masked translucent fill', '<rect mask="url(#half)" width="40" height="40" fill-opacity="0.5"/>',
+            191, 255, 255, 191 }
+      }) do
+         for content in values(array<str> {
+            compositeDocument(f'{defs}<g {attrib}>{case[1]}</g>'), compositeDocument(defs .. case[1], attrib)
+         }) do
+            local svg <close> = obj<SVG> { statement=content }
+            local bmp <close> = obj<Bitmap> { width=40, height=40, bitsPerPixel=32, bkgd='255,255,255,255' }
+            bmp.acClear()
+            check svg.mtRender(bmp, 0, 0, 40, 40)
+            for i, pos in array<table> { { 10, 10 }, { 20, 10 }, { 30, 10 }, { 10, 30 } } do
+               local red = mGfx.ReadRGBPixel(bmp, pos[0], pos[1]).red
+               assert(math.abs(red - case[i + 2]) <= 1,
+                  f'{case[0]} with {attrib} at {pos[0]},{pos[1]}: expected red {case[i + 2]}, got {red}')
+            end
+         end
+      end
+   end
+end
+
+@Test function MasksApplyToEveryShapeRenderingInHeightCaptures()
+   for quality in values(SHAPE_RENDERING) do
+      for shape in values(array<str> { '<rect width="40" height="40"/>',
+         '<path d="M0 20H40" fill="none" stroke="black" stroke-width="40"/>'
+      }) do
+         local px = renderStatementPixel([[<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"
+               xmlns:xvg="http://www.kotuku.dev/xmlns/svg">
+            <defs><mask id="half" maskUnits="userSpaceOnUse" x="0" y="0" width="40" height="40">
+               <rect width="40" height="40" fill="white" fill-opacity="0.5"/></mask>
+            <g id="art" shape-rendering="]] .. quality .. [["><g mask="url(#half)">]] .. shape .. [[</g></g></defs>
+            <filter id="f" filterUnits="userSpaceOnUse" x="0" y="0" width="40" height="40"
+               color-interpolation-filters="sRGB">
+               <feImage href="#art" x="0" y="0" width="40" height="40" xvg:outputMode="height" result="h"/>
+               <xvg:feGradientMap in="h"/>
+            </filter>
+            <rect width="40" height="40" filter="url(#f)"/></svg>]])
+         assertRed(px, 126, 129, f'Masked height capture with {quality} of {shape}')
+      end
+   end
+end
+
 @Test function GroupLayerPreservesColourSpace()
    local linear_rect = '<rect width="40" height="40" color-interpolation="linearRGB"/>'
    local srgb_rect = '<rect width="40" height="40" color-interpolation="sRGB"/>'

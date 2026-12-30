@@ -1,6 +1,6 @@
 -- Off-screen rendering and saving for Vuepoint, shared by Save As and the command-line export modes.
 
-   import './formats'
+   import './formats', './info', './render'
 
    include 'svg', 'image', 'display'
 
@@ -34,33 +34,30 @@ end
 The document is loaded independently of any on-screen copy, so the window size and animation state do not affect
 the output.  Params is an optional table of document parameters (name = value), set before the document is parsed.
 OutputMode optionally selects one of the document's SVGM outputs, such as `SVGM_NORMAL`, in place of the final image.
+If Problems is given, the entries of the SVG object's Errors field are added to it after drawing.
 ]])
-vpe.renderSVG = function(Path:str!, Params:table, OutputMode:num):obj
+vpe.renderSVG = function(Path:str!, Params:table, OutputMode:num, Problems:array<str>):obj
    local svg <close> = obj.new('svg')
    svg.path = Path
    if Params then
       for name, value in pairs(Params) do check svg.acSetKey(name, value) end
    end
    check svg.init()
-   if (OutputMode != nil) and (OutputMode != SVGM_FINAL) then svg.outputMode = OutputMode end
+   if (OutputMode != nil) and (OutputMode != SVGM_FINAL) then
+      if not (svg.availableMaps has OutputMode) then
+         raise ERR_NoSupport, f'"{Path}" has no {vpi.outputLabel(OutputMode) ?? OutputMode} output.'
+      end
+      svg.outputMode = OutputMode
+   end
    scene = svg.scene
 
    width, height = vpe.svgSize(svg.viewport)
    scene.pageWidth  = width
    scene.pageHeight = height
-
-   -- New bitmap data is uninitialised, and BMF_CLEAR cannot be used because it clears before the bitmap is
-   -- initialised (and Clear makes the alpha opaque anyway).  An unblended fill of 0 makes it transparent.
-
-   local bmp <close> = obj.new('bitmap', { width=width, height=height, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL })
-   bmp.mtDrawRectangle(0, 0, width, height, 0, BAF_FILL)
-   scene.bitmap = bmp
-   check scene.acDraw()
-
-   pic = obj.new('image', {
-      width = width, height = height, bitsPerPixel = 32, flags = PCF_NEW|PCF_FORCE_ALPHA_32
-   })
-   check bmp.acCopyData(pic.bitmap)
+   local pic = vpo.capture(scene, width, height)
+   if Problems then
+      for message in values(svg.errors) do Problems.push(message) end
+   end
    return pic
 end
 
@@ -122,31 +119,125 @@ end
 
 ----------------------------------------------------------------------------------------------------------------------
 
+SHEET_MAX_SIZE <const> = 512 -- Default size limit for each picture in a contact sheet
+
+-- Load an image, or render an SVG document.  The document's problems are added to Problems, preceded by its path.
+
+function loadPicture(Path:str!, OutputMode:num, Problems:array<str>!):obj
+   kind = vpf.resolveViewer(Path)
+   if kind is 'svg' then
+      local found = array<str>
+      local pic = vpe.renderSVG(Path, nil, OutputMode, found)
+      for message in values(found) do Problems.push(f'{Path}: {message}') end
+      return pic
+   end
+   if kind is 'image' then return vpe.loadImage(Path) end
+   raise ERR_NoSupport, f'Input file "{Path}" is not supported for direct rendering.'
+end
+
+-- Add parameters to the query of an SVG path.  They override parameters of the same name that are already there.
+
+function addQuery(Path:str!, Query:str):str
+   Query ?! return Path
+   return Path .. ((vpf.sourcePath(Path) is Path) ? '?' : '&') .. Query
+end
+
 @Doc(text=[[
-@desc Render a source file to an image file.  The source may be any image format or an SVG file.  The output
-format follows Output's extension, and `.png` is appended if it has none.  Raises an exception on failure.
+@desc Render a source file to an image file.  The source may be any image format or an SVG file, and an SVG path can
+carry a parameter query.  The output format follows Output's extension, and `.png` is appended if it has none.  Output
+can be nil if the picture is only to be compared.  Raises an exception on failure.
 
-@return The output path, and the width and height of the saved image.
+Options can hold:
+
+* `outputMode`: Render one of an SVG document's SVGM outputs, such as `SVGM_NORMAL`, in place of the final image.
+* `maxSize`: Shrink the picture to fit within this many pixels each way.
+* `background`: A CSS colour, or `checkerboard`, to draw behind the picture.
+* `variants`: An array of SVG parameter queries, such as `colour=red&size=4`.  The source is rendered once for each and
+  the results are saved as a contact sheet.  Each picture is limited to 512 pixels unless `maxSize` is set.
+* `columns`: The number of columns in the contact sheet.
+* `labels`: Set to false to omit the variants' queries from the contact sheet.
+* `compare`: The path of an image or SVG file to compare with the picture, before it is resized or given a background.
+  An SVG reference with no query uses that of the source, and is rendered with the same output and variants.
+* `tolerance`: The difference to allow in each pixel when comparing, from 0 to 255.  The default is 0.
+
+@return The output path, the width and height of the saved image, an array with the result of each comparison (see
+`vpo.compare()`), each with the `reference` it was compared to, and an array of the problems found in SVG documents.
+Neither a mismatch nor a problem is raised as an exception.
 ]])
-vpe.convert = function(Source:str!, Output:str!):<str, num, num>
-   path, class_id = vpf.outputTarget(Output)
+vpe.convert = function(Source:str!, Output:str, Options:table):<str, num, num, array<table>, array<str>>
+   Options ?= { }
+   local path:str, class_id:num
+   if Output then path, class_id = vpf.outputTarget(Output) end
 
-   local pic:obj
-   kind = vpf.resolveViewer(Source)
-   if kind is 'image' then
-      pic = vpe.loadImage(Source)
-   elseif kind is 'svg' then
-      pic = vpe.renderSVG(Source)
-   else
-      raise ERR_NoSupport, f'Input file "{Source}" is not supported for direct rendering.'
+   local is_svg = vpf.resolveViewer(Source) is 'svg'
+   if (Options.variants or Options.outputMode) and not is_svg then
+      raise ERR_NoSupport, 'Variants and surface maps require an SVG or XVG file.'
    end
 
+   local reference:str = Options.compare
+   if reference then
+      if vpf.resolveViewer(reference) is 'svg' then
+         query_pos = #vpf.sourcePath(Source)
+         if is_svg and (vpf.sourcePath(reference) is reference) and (query_pos < #Source) then
+            reference = addQuery(reference, Source.sub(query_pos + 1))
+         end
+      elseif Options.variants then
+         raise ERR_Args, 'Variants can only be compared with an SVG or XVG file.'
+      end
+   end
+
+   local pictures = array<obj>
    defer
-      pic.free()
+      for pic in values(pictures) do pic.free() end
    end
 
-   vpe.saveImage(pic, path, class_id)
-   return path, pic.bitmap.width, pic.bitmap.height
+   local comparisons = array<table>
+   local problems = array<str>
+   local max_size = Options.maxSize ?? (Options.variants and SHEET_MAX_SIZE or nil)
+   local queries = Options.variants ?? array<str> { '' }
+
+   for query in values(queries) do
+      local pic:obj = loadPicture(addQuery(Source, query), Options.outputMode, problems)
+      if reference then
+         local ref_path = addQuery(reference, query)
+         local ref_pic <close> = loadPicture(ref_path, Options.outputMode, problems)
+         local result:table = vpo.compare(pic, ref_pic, Options.tolerance)
+         result.reference = ref_path
+         comparisons.push(result)
+      end
+
+      if not path then
+         pic.free()
+         continue
+      end
+
+      -- A contact sheet draws the background itself.  A picture that needs no changes is saved without redrawing it.
+
+      local background = (not Options.variants) and Options.background or nil
+      local too_large = max_size and (math.max(pic.bitmap.width, pic.bitmap.height) > max_size)
+      if too_large or background then
+         local original <close> = pic
+         pic = vpo.fit(original, max_size, background)
+      end
+      pictures.push(pic)
+   end
+
+   if not path then return nil, nil, nil, comparisons, problems end
+
+   if Options.variants then
+      local labels:array<str>
+      if Options.labels != false then
+         labels = array<str>
+         for query in values(queries) do labels.push(query ?? 'default') end
+      end
+      pictures.push(vpo.contactSheet(pictures, {
+         labels = labels, columns = Options.columns, background = Options.background
+      }))
+   end
+
+   result = pictures.last()
+   vpe.saveImage(result, path, class_id)
+   return path, result.bitmap.width, result.bitmap.height, comparisons, problems
 end
 
 ----------------------------------------------------------------------------------------------------------------------

@@ -210,6 +210,14 @@ class objSVG : public Object {
       return error;
    }
 
+   inline ERR getErrors(std::span<std::string> &Value) noexcept {
+      auto field = &this->Class->Dictionary[24];
+      SetObjectContext(this, field, AC::NIL);
+      auto error = field->GetValue(this, &Value);
+      RestoreObjectContext();
+      return error;
+   }
+
    inline ERR getFrameCallback(FUNCTION * &Value) noexcept {
       auto field = &this->Class->Dictionary[10];
       return field->GetValue(this, &Value);

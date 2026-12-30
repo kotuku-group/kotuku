@@ -251,6 +251,7 @@ static ERR SVG_GetKey(extSVG *Self, struct acGetKey *Args)
    if ((not Args) or (not Args->Value)) return ERR::Args;
 
    if (Self->DerivedParamsDirty) {
+      svg_error_scope errors(Self);
       auto materials = cache_material_docs(Self);
       eval_document_lets(Self);
    }
@@ -353,6 +354,7 @@ static ERR SVG_ParseSymbol(extSVG *Self, struct svg::ParseSymbol *Args)
    if (Self->IsEffect) return log.warning(ERR::NoSupport); // The definitions aren't available to the client's scene
 
    if (auto tagref = find_href_tag(Self, Args->ID)) {
+      svg_error_scope errors(Self);
       auto materials = cache_material_docs(Self);
       if ((not Self->LetDecls.empty()) or (not Self->ParamDecls.empty())) eval_document_lets(Self);
       ParamScope scope;
@@ -416,6 +418,39 @@ static ERR create_private_copy(extSVG *Self, extSVG **Result, SVGM Mode = SVGM::
 }
 
 //********************************************************************************************************************
+// Describes the filters that failed when they were last drawn, in document order.  Filters can be drawn by the scene
+// without the involvement of the SVG object, so the outcome is read from the filters.
+
+static std::vector<std::string> draw_errors(extSVG *Self)
+{
+   std::vector<std::string> errors;
+   for (const auto &[id, source] : Self->FilterSources) {
+      if (auto error = filter_draw_error(id); error != ERR::Okay) {
+         errors.push_back(std::format("Filter '{}' at line {} was not drawn: {}", source.ID, source.Line,
+            GetErrorMsg(error)));
+      }
+   }
+   return errors;
+}
+
+//********************************************************************************************************************
+// Report the outcome of drawing Document, which is either the client's document or a private copy of it.  If another
+// document is being parsed then it is loading this one as an image, and won't have access to it later.
+
+static void report_draw_errors(extSVG *Client, extSVG *Document)
+{
+   const bool nested = glErrorDocument and (glErrorDocument != Client);
+   if ((not nested) and (Client IS Document)) return;
+
+   auto errors = draw_errors(Document);
+   if (nested) {
+      const auto source = error_source(Client);
+      for (const auto &message : errors) add_parse_error(glErrorDocument, source + message);
+   }
+   if (Client != Document) Client->CopyErrors = std::move(errors);
+}
+
+//********************************************************************************************************************
 // Returns true if the SVG draws into a client's scene (#Target) rather than one that it owns.  This remains true
 // after the client's scene is freed, so that a private copy of the document can still be rendered.
 
@@ -455,11 +490,13 @@ static ERR render_document(extSVG *Self, objBitmap *Bitmap, int X, int Y, int Wi
    kt::Log log(__FUNCTION__);
 
    extSVG *copy = nullptr;
+   auto client = Self;
    if (is_targeted(Self)) {
       if (auto error = create_private_copy(Self, &copy); error != ERR::Okay) return error;
       Self = copy;
    }
    auto release = kt::Defer([&]() { if (copy) FreeResource(copy); });
+   auto report = kt::Defer([&]() { report_draw_errors(client, Self); });
 
    auto scene = Self->Scene;
    auto view  = Self->Viewport;
@@ -633,6 +670,7 @@ static ERR SVG_SaveImage(extSVG *Self, struct acSaveImage *Args)
       extSVG *copy;
       if (auto error = create_private_copy(Self, &copy); error != ERR::Okay) return error;
       auto error = SVG_SaveImage(copy, Args);
+      report_draw_errors(Self, copy);
       FreeResource(copy);
       return error;
    }
@@ -1002,6 +1040,49 @@ static ERR GET_Duration(extSVG *Self, double *Value)
    resolve_animations(Self);
    if (std::isfinite(Self->AnimationDuration)) *Value = std::max(0.0, Self->AnimationDuration);
    else *Value = -1;
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+Errors: Lists the problems found while parsing and drawing the document.
+
+An SVG document can load and draw successfully even though part of it was ignored.  Errors describes each such problem
+so that authoring tools and tests can detect them.  The list is empty if none were found.  It includes:
+
+<list type="bullet">
+<li>Elements, attributes and values that are unrecognised, invalid or unsupported.</li>
+<li>References and files that could not be resolved.</li>
+<li>XVG expressions that could not be compiled or evaluated.</li>
+<li>Filters that were not drawn because one of their primitives failed, or because a processing limit was
+exceeded.</li>
+</list>
+
+Each entry is a sentence for display to the author of the document, and in most cases states the line number of the
+element concerned.  The wording is not fixed and should not be interpreted by the client.  Problems in other SVG
+documents that are loaded as images are included, and start with the path of the document.  If such a document is
+drawn again at a higher resolution, filters that only fail in the later draw are not reported.
+
+Filters are only checked when they are drawn, so read this field after drawing the document.  The entry for a filter is
+removed once it has been drawn successfully.  All other entries are discarded when a new document is parsed.  No more
+than 256 parsing problems are recorded.
+
+Entries reflect the level of support in this SVG implementation, and don't necessarily mean that the document is
+invalid.
+
+*********************************************************************************************************************/
+
+static ERR GET_Errors(extSVG *Self, std::span<std::string> &Value)
+{
+   auto &errors = Self->Errors;
+   errors = Self->ParseErrors;
+   for (const auto &list : { draw_errors(Self), Self->CopyErrors }) {
+      for (const auto &message : list) {
+         if (std::ranges::find(errors, message) IS errors.end()) errors.push_back(message);
+      }
+   }
+   Value = std::span<std::string>(errors.data(), errors.size());
    return ERR::Okay;
 }
 
@@ -1470,6 +1551,7 @@ static const FieldArray clSVGFields[] = {
    // Virtual Fields
    { "AvailableMaps", FDF_VIRTUAL|FDF_INTFLAGS|FDF_R, GET_AvailableMaps, nullptr, &clSVGSVGM },
    { "BumpDepth",     FDF_VIRTUAL|FDF_DOUBLE|FDF_R, GET_BumpDepth, nullptr },
+   { "Errors",        FDF_VIRTUAL|FDF_VECTOR|FDF_CPPSTRING|FDF_R, GET_Errors },
    { "FrameCallback", FDF_VIRTUAL|FDF_FUNCTION|FDF_RW|FDF_PURE, GET_FrameCallback, SET_FrameCallback },
    { "OutputMode",    FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW, GET_OutputMode, SET_OutputMode, &clSVGSVGM },
    { "ParamNames",    FDF_VIRTUAL|FDF_VECTOR|FDF_CPPSTRING|FDF_R, GET_ParamNames },

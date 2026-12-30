@@ -14,21 +14,21 @@ RX_PAGE      <const> = r'<page(\s|\/|>)'
 -- The outputs that an SVG document can render, in menu order (see SVG.AvailableMaps).
 
 OUTPUT_MAPS <const> = array<table> {
-   { flag = SVGM_FINAL,        label = 'Final' },
-   { flag = SVGM_DIFFUSE,      label = 'Diffuse' },
-   { flag = SVGM_BUMP,         label = 'Bump' },
-   { flag = SVGM_NORMAL,       label = 'Normal' },
-   { flag = SVGM_AO,           label = 'Ambient Occlusion' },
-   { flag = SVGM_ROUGHNESS,    label = 'Roughness' },
-   { flag = SVGM_METALLIC,     label = 'Metallic' },
-   { flag = SVGM_REFLECTIVITY, label = 'Reflectivity' }
+   { flag = SVGM_FINAL,        name = 'final',        label = 'Final' },
+   { flag = SVGM_DIFFUSE,      name = 'diffuse',      label = 'Diffuse' },
+   { flag = SVGM_BUMP,         name = 'bump',         label = 'Bump' },
+   { flag = SVGM_NORMAL,       name = 'normal',       label = 'Normal' },
+   { flag = SVGM_AO,           name = 'ao',           label = 'Ambient Occlusion' },
+   { flag = SVGM_ROUGHNESS,    name = 'roughness',    label = 'Roughness' },
+   { flag = SVGM_METALLIC,     name = 'metallic',     label = 'Metallic' },
+   { flag = SVGM_REFLECTIVITY, name = 'reflectivity', label = 'Reflectivity' }
 }
 
 ----------------------------------------------------------------------------------------------------------------------
 
 @Doc(text=[[
-@desc Return the outputs present in Maps, an SVGM bit mask from SVG.AvailableMaps, as an array of `{ flag, label }`
-tables in menu order.
+@desc Return the outputs present in Maps, an SVGM bit mask from SVG.AvailableMaps, as an array of
+`{ flag, name, label }` tables in menu order.
 ]])
 vpi.outputMaps = function(Maps:num):array<table>
    local result = array<table>
@@ -46,6 +46,24 @@ end
 vpi.outputLabel = function(Mode:num):str
    for entry in values(OUTPUT_MAPS) do
       if entry.flag is Mode then return entry.label end
+   end
+end
+
+@Doc(text=[[
+@desc Return the names that identify SVG outputs on the command line, e.g. `normal`, in menu order.
+]])
+vpi.outputNames = function():array<str>
+   local names = array<str>
+   for entry in values(OUTPUT_MAPS) do names.push(entry.name) end
+   return names
+end
+
+@Doc(text=[[
+@desc Return the SVGM flag for a name from `vpi.outputNames()`, or nil if the name is unknown.
+]])
+vpi.outputMode = function(Name:str):num
+   for entry in values(OUTPUT_MAPS) do
+      if entry.name is Name then return entry.flag end
    end
 end
 

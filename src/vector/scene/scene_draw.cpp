@@ -465,6 +465,26 @@ using span_reflect_xy = span_wrap<wrap_mode_reflect_auto_pow2, wrap_mode_reflect
 } // namespace
 
 //********************************************************************************************************************
+// A masked scanline for aliased paths.  Every pixel touched by the path is fully covered before the mask is combined,
+// so the mask's own coverage is retained.
+
+class scanline_aliased_am : public agg::scanline_u8_am<scene_alpha_mask> {
+public:
+   scanline_aliased_am(const scene_alpha_mask &Mask) : agg::scanline_u8_am<scene_alpha_mask>(Mask) { }
+
+   void finalize(int Y) {
+      auto span = begin();
+      for (unsigned count = num_spans(); count; --count, ++span) memset(span->covers, agg::cover_full, span->len);
+      agg::scanline_u8_am<scene_alpha_mask>::finalize(Y);
+   }
+};
+
+static bool is_aliased(RQ Quality)
+{
+   return (Quality IS RQ::CRISP) or (Quality IS RQ::FAST);
+}
+
+//********************************************************************************************************************
 // Solid paints reuse the renderer's packed scanline.  Span generators normally use an unpacked scanline.
 
 static void with_scanline(SceneRenderer *Render, auto &Scanline, auto Draw)
@@ -487,18 +507,26 @@ static void with_scanline(SceneRenderer *Render, auto Draw)
 
 void SceneRenderer::render_solid(agg::rasterizer_scanline_aa<> &Raster, const agg::rgba &Colour, RQ Quality)
 {
-   auto draw = [&](auto &Renderer) {
-      Renderer.color(Colour);
-      with_scanline(this, mScanLine, [&](auto &Line) { agg::render_scanlines(Raster, Line, Renderer); });
-   };
+   if (is_aliased(Quality)) {
+      if (clip_stack_empty()) {
+         agg::renderer_scanline_bin_solid renderer(mRenderBase);
+         renderer.color(Colour);
+         agg::render_scanlines(Raster, mScanLine, renderer);
+      }
+      else {
+         // The binary renderer ignores coverage, which is where the mask is applied.
 
-   if ((Quality IS RQ::CRISP) or (Quality IS RQ::FAST)) {
-      agg::renderer_scanline_bin_solid renderer(mRenderBase);
-      draw(renderer);
+         auto mask = clip_stack_top().mask();
+         scanline_aliased_am scanline(mask);
+         agg::renderer_scanline_aa_solid renderer(mRenderBase);
+         renderer.color(Colour);
+         agg::render_scanlines(Raster, scanline, renderer);
+      }
    }
    else {
       agg::renderer_scanline_aa_solid renderer(mRenderBase);
-      draw(renderer);
+      renderer.color(Colour);
+      with_scanline(this, mScanLine, [&](auto &Line) { agg::render_scanlines(Raster, Line, renderer); });
    }
 }
 
@@ -831,6 +859,14 @@ void SceneRenderer::render_height_solid(agg::rasterizer_scanline_aa<> &Raster, d
 {
    const double alpha = std::clamp(PaintAlpha, 0.0, 1.0);
    if (alpha <= 0.0) return;
+
+   if (Binary and not clip_stack_empty()) {
+      auto mask = clip_stack_top().mask();
+      scanline_aliased_am scanline(mask);
+      height_solid_renderer renderer { mHeightTarget, mRenderBase.clip_box(), alpha, false };
+      agg::render_scanlines(Raster, scanline, renderer);
+      return;
+   }
 
    height_solid_renderer renderer { mHeightTarget, mRenderBase.clip_box(), alpha, Binary };
 
@@ -1437,8 +1473,7 @@ void SceneRenderer::render_height_stroke(VectorState &State, extVector &Vector,
    }
 
    const double paint_alpha = Vector.Stroke.Colour.Alpha * Vector.StrokeOpacity * State.mOpacity;
-   const bool binary = (Vector.PathQuality IS RQ::CRISP) or (Vector.PathQuality IS RQ::FAST);
-   render_height_solid(Raster, paint_alpha, binary);
+   render_height_solid(Raster, paint_alpha, is_aliased(Vector.PathQuality));
 }
 
 //********************************************************************************************************************
@@ -2420,6 +2455,7 @@ void SceneRenderer::render_vector_filters(extVector *Shape, VectorState &State)
 
       filter_render_result output;
       error = container ? filter->Interface->render(filter, request, output) : ERR::InvalidState;
+      if ((error IS ERR::Okay) or (error IS ERR::NothingDone)) filter->DrawErrors.erase(Shape->UID);
       if ((error IS ERR::NothingDone) and intermediate) {
          // A height capture that needs the backdrop will retry the whole chain in colour.
          if (request.NeedsBackdrop and *request.NeedsBackdrop) break;
@@ -2455,6 +2491,12 @@ void SceneRenderer::render_vector_filters(extVector *Shape, VectorState &State)
 
    if ((error != ERR::Okay) and (error != ERR::NothingDone)) {
       log.warning("Filter #%d for vector #%d skipped: %s.", filter_id, Shape->UID, GetErrorMsg(error));
+      for (size_t i = 0; i < Shape->filter_count(); ++i) {
+         auto filter = Shape->filter_at(i);
+         if (filter->UID != filter_id) continue;
+         if (ScopedObjectAccess access(filter); access.granted()) filter->DrawErrors[Shape->UID] = error;
+         break;
+      }
       if (auto capture = Scene->FilterCapture; capture and (capture->Error IS ERR::Okay)) {
          capture->Error = error;
       }

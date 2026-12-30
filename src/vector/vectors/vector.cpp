@@ -107,10 +107,17 @@ static void assign_filters(extVector *Self, std::span<extVectorFilter *const> Fi
 {
    if ((not Self->Filter) and Filters.empty()) return;
    kt::SwitchContext context(Self);
+   auto detach = [Self, Freed](extVectorFilter *Filter) {
+      if (Filter IS Freed) return;
+      ScopedObjectAccess access(Filter);
+      if (access.granted()) Filter->DrawErrors.erase(Self->UID);
+      UnsubscribeAction(Filter, AC::Free);
+   };
+
    if ((Self->filter_count() <= 1) and (Filters.size() <= 1)) {
       auto filter = Filters.empty() ? nullptr : Filters.front();
       if (Self->Filter IS filter) return;
-      if (Self->Filter and (Self->Filter != Freed)) UnsubscribeAction(Self->Filter, AC::Free);
+      if (Self->Filter) detach(Self->Filter);
       Self->Filter = filter;
       if (filter) SubscribeAction(filter, AC::Free, C_FUNCTION(notify_filter_free));
       return;
@@ -120,7 +127,7 @@ static void assign_filters(extVector *Self, std::span<extVectorFilter *const> Fi
    for (size_t i = 0; i < Self->filter_count(); ++i) old.insert(Self->filter_at(i));
    std::unordered_set<extVectorFilter *> current(Filters.begin(), Filters.end());
    for (auto filter : old) {
-      if ((filter != Freed) and (not current.contains(filter))) UnsubscribeAction(filter, AC::Free);
+      if (not current.contains(filter)) detach(filter);
    }
    for (auto filter : current) {
       if (not old.contains(filter)) SubscribeAction(filter, AC::Free, C_FUNCTION(notify_filter_free));
