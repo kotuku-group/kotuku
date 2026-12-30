@@ -41,7 +41,7 @@ class XPathFunctionLibrary {
 
    enum class Parameter {
       Any, ItemOpt, Atomic, AtomicOpt, String, StringOpt, Number, NumberOpt, Integer, Integers,
-      Node, NodeOpt, Element, QNameOpt
+      Node, NodeOpt, Element, QName, QNameOpt
    };
 
    struct Signature {
@@ -65,7 +65,7 @@ class XPathFunctionLibrary {
 
    bool has_function(std::string_view Name) const;
    XPathVal call_function(std::string_view Name, std::vector<XPathVal> &Args, const XPathContext &Context,
-      const XPathNode *FuncNode = nullptr, uint32_t CurrentPrefix = 0) const;
+      const XPathNode *FuncNode = nullptr, uint32_t CurrentPrefix = 0, bool CheckOnly = false) const;
 
    private:
    // Only call_function() may invoke these after checking the registered signature.

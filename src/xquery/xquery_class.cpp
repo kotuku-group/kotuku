@@ -28,8 +28,12 @@ and `return` clauses) for advanced querying, sequence operations for constructin
 sequences of nodes and values, and a comprehensive type system supporting strings, numbers, booleans, node sets,
 dates, durations, and QNames.
 
-XQuery 3.0 features include version declarations, variable and function visibility annotations, and typed
-context item declarations. General higher-order functions are not yet supported.
+XQuery 3.0 features include version declarations, variable and function visibility annotations, typed context item
+declarations and try/catch expressions. General higher-order functions are not yet supported.
+
+Use `try { 10 div $n } catch err:FOAR0001 { 0 }` to recover from division by zero. The first matching handler
+receives the error QName in `$err:code` and any description and payload in `$err:description` and `$err:value`.
+Static errors and errors raised by the selected handler propagate to the caller.
 
 <header>Function Library</>
 
@@ -191,6 +195,8 @@ static ERR build_query(extXQuery *Self)
             "XPST0003: Expected a result expression without a prolog";
          return ERR::Syntax;
       }
+      auto &calls = Self->ParseResult.try_calls;
+      calls.insert(calls.end(), compiled.try_calls.begin(), compiled.try_calls.end());
       Self->ParseResult.result_expression = std::move(compiled.expression);
       Self->ParseResult.result_free_variables = std::move(compiled.free_variables);
    }

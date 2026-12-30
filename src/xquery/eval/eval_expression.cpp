@@ -1167,6 +1167,10 @@ ERR XPathEvaluator::resolve_variable_value(std::string_view QName, uint32_t Curr
       }
    }
 
+   // A lazy global belongs to the module, outside any try target that happens to read it first.
+   auto caller_target = std::exchange(error_target, nullptr);
+   auto restore_target = kt::Defer([&] { error_target = caller_target; });
+
    // A host can supply typed parameters in its shared prolog. Resolve the initialiser in that scope and
    // check the local external declaration's type without changing the cached value of the shared variable.
    const XQueryVariable *external = nullptr;
@@ -2161,7 +2165,7 @@ XPathVal XPathEvaluator::handle_conditional(const XPathNode *Node, uint32_t Curr
 //
 // **Returns**:
 // - On success: XPathVal identical to the operand result.
-// - On failure: Empty XPathVal with `expression_unsupported` set after recording XPTY errors.
+// - On failure: Empty XPathVal with `expression_unsupported` set after recording the type mismatch.
 //
 // **Examples**:
 // - `$value treat as element()?` ensures optional element result.
@@ -2192,8 +2196,9 @@ XPathVal XPathEvaluator::handle_treat_as_expression(const XPathNode *Node, uint3
    auto matches = matches_sequence_type(operand_value, *sequence_info, Node);
    if (not matches) return XPathVal();
    if (not *matches) {
-      auto message = std::format("XPTY0004: Treat as '{}' failed for {} ({} items).",
-         node_value, describe_value_type(operand_value), for_sequence_length(operand_value));
+      auto code = language IS XQL::AUTO ? "XPTY0004" : "XPDY0050";
+      auto message = std::format("{}: Treat as '{}' failed for {} ({} items).",
+         code, node_value, describe_value_type(operand_value), for_sequence_length(operand_value));
       record_error(message, Node, true);
       return XPathVal();
    }
@@ -2257,6 +2262,62 @@ XPathVal XPathEvaluator::handle_instance_of_expression(const XPathNode *Node, ui
    auto match_result = matches_sequence_type(operand_value, *sequence_info, Node);
    if (not match_result.has_value()) return XPathVal();
    return XPathVal(*match_result);
+}
+
+//********************************************************************************************************************
+// A wildcard may replace the entire name, the namespace or the local part.
+
+static bool matches_error(const XPathNode &Clause, const ParsedQName &Code)
+{
+   for (size_t i = 1; i < Clause.child_count(); ++i) {
+      auto test = Clause.get_child(i)->get_value_view();
+      if (test IS "*") return true;
+      if (test.starts_with("*:") and (test.substr(2) IS Code.local)) return true;
+      auto name = split_expanded_name(test);
+      if (name and (name->uri IS Code.namespace_uri) and
+          ((name->lexical IS "*") or (name->lexical IS Code.local))) return true;
+   }
+   return false;
+}
+
+//********************************************************************************************************************
+// Evaluate the complete target before exposing any results. Restore the enclosing handler before running the
+// selected body so a second error can only propagate outwards.
+
+XPathVal XPathEvaluator::handle_try_catch(const XPathNode *Node, uint32_t CurrentPrefix)
+{
+   auto xml_error = xml ? xml->ErrorMsg : std::string();
+   std::unique_ptr<XPathDynamicError> error;
+   auto outer = std::exchange(error_target, &error);
+   auto result = evaluate_expression(Node->get_child(0), CurrentPrefix);
+   error_target = outer;
+   if (not expression_unsupported) return result;
+   if (not error or sandbox_error) return XPathVal();
+
+   auto code = parse_qname(error->code, true);
+   for (size_t i = 1; i < Node->child_count(); ++i) {
+      auto clause = Node->get_child(i);
+      if (not matches_error(*clause, code)) continue;
+
+      expression_unsupported = false;
+      parse_context->error_msg.clear();
+      if (xml) xml->ErrorMsg = std::move(xml_error);
+
+      XPathVal name(std::move(error->code));
+      name.set_schema_type(xml::schema::registry().find_descriptor(xml::schema::SchemaType::XSQName));
+      auto number = [](uint32_t N) { return N ? integer_result(double(N)) : XPathVal(NODES{}); };
+      auto description = error->description ? XPathVal(*error->description) : XPathVal(NODES{});
+      auto module = error->module.empty() ? XPathVal(NODES{}) : XPathVal(error->module);
+      std::array values = { std::move(name), std::move(description), std::move(error->value), std::move(module),
+         number(error->location.line), number(error->location.column), std::move(error->additional) };
+      std::array<std::optional<VariableBindingGuard>, glErrorVariables.size()> bindings;
+      for (size_t j = 0; j < bindings.size(); ++j) {
+         bindings[j].emplace(context, std::string(glErrorVariables[j]), std::move(values[j]));
+      }
+      return evaluate_expression(clause->get_child(0), CurrentPrefix);
+   }
+   if (outer) *outer = std::move(error);
+   return XPathVal();
 }
 
 //********************************************************************************************************************
@@ -2967,9 +3028,14 @@ static XPathVal numeric_arithmetic(XPathEvaluator &Evaluator, const XPathVal &Le
       Evaluator.record_error("FOAR0002: Integer arithmetic exceeds the supported magnitude.", Node, true);
       return XPathVal();
    };
-   if (((Operation IS Op::IDIV) or ((Operation IS Op::MOD) and (type IS Type::XSInteger))) and
-       (Right.NumberValue IS 0)) {
-      Evaluator.record_error("FOAR0001: Integer division by zero.", Node, true);
+   // Automatic XML expressions historically use IEEE division even with integer literals.
+   bool exact = (type IS Type::XSInteger) or (type IS Type::XSDecimal);
+   bool zero_error = (Operation IS Op::IDIV) or ((Operation IS Op::MOD) and (type IS Type::XSInteger));
+   if (exact and (Evaluator.language != XQL::AUTO) and ((Operation IS Op::DIV) or (Operation IS Op::MOD))) {
+      zero_error = true;
+   }
+   if (zero_error and (Right.NumberValue IS 0)) {
+      Evaluator.record_error("FOAR0001: Division by zero.", Node, true);
       return XPathVal();
    }
 
@@ -4062,6 +4128,8 @@ XPathVal XPathEvaluator::evaluate_expression(const XPathNode *ExprNode, uint32_t
          return handle_treat_as_expression(ExprNode, CurrentPrefix);
       case XQueryNodeType::INSTANCE_OF_EXPRESSION:
          return handle_instance_of_expression(ExprNode, CurrentPrefix);
+      case XQueryNodeType::TRY_CATCH_EXPRESSION:
+         return handle_try_catch(ExprNode, CurrentPrefix);
       case XQueryNodeType::TYPESWITCH_EXPRESSION:
          return handle_typeswitch_expression(ExprNode, CurrentPrefix);
       case XQueryNodeType::DIRECT_ELEMENT_CONSTRUCTOR:

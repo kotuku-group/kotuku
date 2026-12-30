@@ -70,7 +70,9 @@ enums('XQueryNodeType', { type='int', start=0 },
   'CASTABLE_EXPRESSION',
   'TYPESWITCH_EXPRESSION',
   'TYPESWITCH_CASE',
-  'TYPESWITCH_DEFAULT_CASE'
+  'TYPESWITCH_DEFAULT_CASE',
+  'TRY_CATCH_EXPRESSION',
+  'CATCH_CLAUSE'
 )
 
 enums('XQL', { type='int', start=0, comment='Language and version for query compilation.' },

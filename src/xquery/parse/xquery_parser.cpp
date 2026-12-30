@@ -124,25 +124,32 @@ XQF CompiledXQuery::feature_flags() const
 
 struct VariableName {
    std::string_view spelling;
-   const std::string *uri = nullptr;
+   std::optional<std::string_view> uri;
+
+   std::string_view local() const {
+      if (auto name = split_expanded_name(spelling)) return name->lexical;
+      return spelling.substr(spelling.find(':') + 1);
+   }
 
    bool matches(const VariableName &Other) const {
       if (not uri or not Other.uri) return (uri IS Other.uri) and (spelling IS Other.spelling);
-      return (*uri IS *Other.uri) and
-         (spelling.substr(spelling.find(':') + 1) IS Other.spelling.substr(Other.spelling.find(':') + 1));
+      return (*uri IS *Other.uri) and (local() IS Other.local());
    }
 };
 
 static VariableName variable_name(const XQueryProlog &Prolog, std::string_view Name,
    std::span<const XPathConstructorAttribute *const> Namespaces = {})
 {
+   if (auto expanded = split_expanded_name(Name)) return { Name, expanded->uri };
    auto colon = Name.find(':');
    if (colon IS Name.npos) return { Name };
    auto prefix = Name.substr(0, colon);
    for (auto it = Namespaces.rbegin(); it != Namespaces.rend(); ++it) {
-      if ((*it)->name IS prefix) return { Name, &(*it)->namespace_uri };
+      if ((*it)->name IS prefix) return { Name, (*it)->namespace_uri };
    }
-   return { Name, Prolog.find_namespace_uri(prefix) };
+   if (auto uri = Prolog.find_namespace_uri(prefix)) return { Name, *uri };
+   if (prefix IS "err") return { Name, glErrorNamespace };
+   return { Name };
 }
 
 static bool same_variable_name(const XQueryProlog &Prolog, std::string_view Left, std::string_view Right)
@@ -182,6 +189,7 @@ void XPathParser::collect_variable_references(CompiledXQuery &Query, XPathNode *
    std::vector<VariableName> scope;
    std::vector<const XPathConstructorAttribute *> namespaces;
    auto clause = Node::EXPRESSION;
+   bool inside_try = false;
    const XQueryVariable *initialising = nullptr;
    const auto &prolog = *Query.prolog;
    auto declarations = &prolog;
@@ -211,10 +219,22 @@ void XPathParser::collect_variable_references(CompiledXQuery &Query, XPathNode *
          return;
       }
 
+      bool enclosing_try = inside_try;
+      if (Current->type IS Node::TRY_CATCH_EXPRESSION) {
+         inside_try = true;
+         if (not Shared and (Query.language IS XQL::AUTO)) Query.language = XQL::XQ30;
+      }
+      if (inside_try and (Current->type IS Node::FUNCTION_CALL) and not Current->inline_function) {
+         Query.try_calls.push_back(Current);
+      }
+
       const size_t outer = scope.size();
       const size_t outer_namespaces = namespaces.size();
       auto previous = clause;
       if ((Current->type IS Node::GROUP_KEY) or (Current->type IS Node::PREDICATE)) clause = Current->type;
+      if (Current->type IS Node::CATCH_CLAUSE) {
+         for (auto name : glErrorVariables) scope.push_back({ name, glErrorNamespace });
+      }
       if (auto info = Current->get_typeswitch_case_info(); info and not info->variable_name.empty()) {
          bind(info->variable_name);
       }
@@ -279,6 +299,7 @@ void XPathParser::collect_variable_references(CompiledXQuery &Query, XPathNode *
       }
       scope.resize(outer);
       namespaces.resize(outer_namespaces);
+      inside_try = enclosing_try;
       clause = previous;
    };
 
@@ -301,6 +322,13 @@ void XPathParser::collect_variable_references(CompiledXQuery &Query, XPathNode *
          visit(visit, variable.initializer.get(), shared);
          initialising = nullptr;
       }
+   }
+
+   // A try expression can appear after any of the declarations. Apply the detected mode to this module only.
+   if ((language IS XQL::AUTO) and (Query.language IS XQL::XQ30) and (&prolog != Base)) {
+      for (auto &[key, function] : Query.prolog->functions) function.language = Query.language;
+      for (auto &[name, variable] : Query.prolog->variables) variable.language = Query.language;
+      if (Query.prolog->context_item) Query.prolog->context_item->language = Query.language;
    }
 }
 
@@ -666,6 +694,22 @@ std::optional<std::string> XPathParser::type_namespace_uri(std::string_view Name
 }
 
 //********************************************************************************************************************
+// Resolve declarations and the types in potentially skipped handlers in their original namespace scope.
+
+std::optional<std::string> XPathParser::resolve_atomic_type(std::string_view Name)
+{
+   auto uri = type_namespace_uri(Name);
+   if (not uri) return std::nullopt;
+   auto local = Name.substr(Name.find(':') + 1);
+   auto type = xml::schema::registry().find_descriptor(*uri, local);
+   if (not type or not type->is_derived_from(xml::schema::SchemaType::XSAnyAtomicType)) {
+      report_error(std::format("XPST0051: Unknown atomic type '{}'.", Name));
+      return std::nullopt;
+   }
+   return type->type_name;
+}
+
+//********************************************************************************************************************
 // Unprefixed node tests use the child axis even when they look like a function call.
 
 static bool is_simple_node_test(std::string_view Name)
@@ -761,7 +805,7 @@ std::optional<std::string> XPathParser::parse_kind_test()
 
 //********************************************************************************************************************
 
-std::optional<std::string> XPathParser::collect_sequence_type(TypeContext Context)
+std::optional<std::string> XPathParser::collect_sequence_type(TypeContext Context, bool ItemOnly)
 {
    if (check(XPathTokenType::PERCENT)) {
       Annotations annotations;
@@ -785,7 +829,30 @@ std::optional<std::string> XPathParser::collect_sequence_type(TypeContext Contex
    int paren_depth = 0;
    bool has_base_name = false;
    bool finished_parens = false;
+   bool resolve_types = (Context IS TypeContext::Declaration) or parsing_try;
    XPathTokenType previous_type = XPathTokenType::UNKNOWN;
+
+   // Grouping parentheses enclose an item type. Resolve it in the same scope before reading its occurrence.
+   if (match(XPathTokenType::LPAREN)) {
+      if ((language IS XQL::XP20) or (language IS XQL::XQ10)) {
+         report_error("XPST0003: Parenthesised item types require version 3.0");
+         return std::nullopt;
+      }
+      size_t depth = 1;
+      while (match(XPathTokenType::LPAREN)) ++depth;
+      auto item = collect_sequence_type(Context, true);
+      if (not item or (*item IS "empty-sequence()")) {
+         if (not has_errors()) report_error("XPST0003: Expected an item type inside parentheses");
+         return std::nullopt;
+      }
+      for (; depth; --depth) {
+         if (not consume_token(XPathTokenType::RPAREN, "XPST0003: Expected ')' after item type")) return std::nullopt;
+      }
+      collected = std::move(*item);
+      has_base_name = true;
+      finished_parens = true;
+      previous_type = XPathTokenType::RPAREN;
+   }
 
    while (not is_at_end()) {
       const auto &token = peek();
@@ -802,7 +869,7 @@ std::optional<std::string> XPathParser::collect_sequence_type(TypeContext Contex
             bool is_occurrence = (token.type IS XPathTokenType::QUESTION_MARK) or
                (token.type IS XPathTokenType::WILDCARD) or (token.type IS XPathTokenType::MULTIPLY) or
                (token.type IS XPathTokenType::PLUS);
-            if (is_occurrence) {
+            if (is_occurrence and not ItemOnly) {
                if (token.type != XPathTokenType::QUESTION_MARK) collected.push_back(' ');
                collected.append(std::string(token.text));
                advance();
@@ -837,7 +904,7 @@ std::optional<std::string> XPathParser::collect_sequence_type(TypeContext Contex
       // Reuse axis tests so PI targets are validated as NCNames instead of schema types.
       bool pi_test = (token.text IS "processing-instruction") and (current_token + 1 < tokens.size()) and
          (tokens[current_token + 1].type IS XPathTokenType::LPAREN);
-      if ((collected.empty() or (Context IS TypeContext::Declaration)) and (pi_test or kind_test_ahead())) {
+      if ((collected.empty() or resolve_types) and (pi_test or kind_test_ahead())) {
          auto test = parse_node_test();
          if (not test) return std::nullopt;
          if (pi_test) collected += "processing-instruction(" + test->value + ")";
@@ -852,19 +919,14 @@ std::optional<std::string> XPathParser::collect_sequence_type(TypeContext Contex
 
       // Store canonical names so a caller's namespace bindings cannot change a declared type. This also
       // resolves the key and member types of nested map and array declarations.
-      if ((Context IS TypeContext::Declaration) and is_identifier_token(token) and
+      if (resolve_types and is_identifier_token(token) and
+          not ((previous_type IS XPathTokenType::RPAREN) and check_keyword("as")) and
           ((current_token + 1 >= tokens.size()) or (tokens[current_token + 1].type != XPathTokenType::LPAREN))) {
          auto name = parse_qname_string();
          if (not name) return std::nullopt;
-         auto uri = type_namespace_uri(*name);
-         if (not uri) return std::nullopt;
-         auto local = std::string_view(*name).substr(name->find(':') + 1);
-         auto type = xml::schema::registry().find_descriptor(*uri, local);
-         if (not type or not type->is_derived_from(xml::schema::SchemaType::XSAnyAtomicType)) {
-            report_error(std::format("XPST0051: Unknown atomic type '{}'.", *name));
-            return std::nullopt;
-         }
-         collected += type->type_name;
+         auto type = resolve_atomic_type(*name);
+         if (not type) return std::nullopt;
+         collected += *type;
          previous_type = XPathTokenType::IDENTIFIER;
          if (not paren_depth) has_base_name = true;
          continue;
@@ -1799,6 +1861,7 @@ std::unique_ptr<XPathNode> XPathParser::create_binary_op(std::unique_ptr<XPathNo
    }
 
    auto binary_op = std::make_unique<XPathNode>(XQueryNodeType::BINARY_OP, std::string(Op.text));
+   binary_op->location = token_storage->location(Op.position);
    binary_op->add_child(std::move(Left));
    binary_op->add_child(std::move(Right));
    if (auto cached_kind = lookup_binary_operator_kind(binary_op->get_value_view()); cached_kind.has_value()) {
@@ -2081,6 +2144,17 @@ std::unique_ptr<XPathNode> XPathParser::parse_expr_single()
    if (check(XPathTokenType::IF) and (current_token + 1 < tokens.size()) and
        (tokens[current_token + 1].type IS XPathTokenType::LPAREN)) return parse_if_expr();
 
+   if (((language IS XQL::XQ30) or (language IS XQL::AUTO)) and check_keyword("try") and
+       (current_token + 1 < tokens.size()) and (tokens[current_token + 1].type IS XPathTokenType::LBRACE)) {
+      return parse_try_catch_expr();
+   }
+
+   if (not is_xpath(language) and check_keyword("validate") and (current_token + 1 < tokens.size()) and
+       (tokens[current_token + 1].type IS XPathTokenType::LBRACE)) {
+      report_error("XQST0075: Schema validation is not supported");
+      return nullptr;
+   }
+
    if (check_keyword("typeswitch") and not is_xpath(language)) return parse_typeswitch_expr();
 
    if ((check(XPathTokenType::FOR) or check_keyword("let")) and (current_token + 1 < tokens.size()) and
@@ -2093,6 +2167,54 @@ std::unique_ptr<XPathNode> XPathParser::parse_expr_single()
    }
 
    return parse_or_expr();
+}
+
+//********************************************************************************************************************
+// The first child of each clause is its body. Resolve the remaining name tests once, even for skipped handlers.
+
+std::unique_ptr<XPathNode> XPathParser::parse_try_catch_expr()
+{
+   advance();
+   auto previous = std::exchange(parsing_try, true);
+   auto restore = kt::Defer([&] { parsing_try = previous; });
+   auto target = parse_enclosed_expr();
+   if (not target) return nullptr;
+   auto result = std::make_unique<XPathNode>(XQueryNodeType::TRY_CATCH_EXPRESSION);
+   result->add_child(std::move(target));
+
+   while (match_keyword("catch")) {
+      auto clause = std::make_unique<XPathNode>(XQueryNodeType::CATCH_CLAUSE);
+      do {
+         auto test = parse_qname_string(true);
+         if (not test) return nullptr;
+         if (auto name = split_expanded_name(*test)) {
+            std::string uri;
+            if ((decode_references(XMF::WELL_FORMED, name->uri, uri) != ERR::Okay) or
+                ((name->lexical != "*") and not is_valid_ncname(name->lexical))) {
+               report_error("XPST0003: Invalid expanded catch name");
+               return nullptr;
+            }
+            *test = canonicalise_qname_value(trim_view(uri), {}, name->lexical);
+         }
+         else if (not test->starts_with('*')) {
+            auto uri = type_namespace_uri(*test);
+            if (not uri) return nullptr;
+            auto local = std::string_view(*test).substr(test->find(':') + 1);
+            *test = canonicalise_qname_value(*uri, {}, local);
+         }
+         clause->add_child(std::make_unique<XPathNode>(XQueryNodeType::NAME_TEST, std::move(*test)));
+      } while (match(XPathTokenType::PIPE));
+
+      auto body = parse_enclosed_expr();
+      if (not body) return nullptr;
+      clause->children.insert(clause->children.begin(), std::move(body));
+      result->add_child(std::move(clause));
+   }
+   if (result->child_count() < 2) {
+      report_error("XPST0003: Expected at least one catch clause");
+      return nullptr;
+   }
+   return result;
 }
 
 //********************************************************************************************************************
@@ -2694,6 +2816,14 @@ std::unique_ptr<XPathNode> XPathParser::parse_cast_expr()
       return nullptr;
    }
 
+   if (parsing_try) {
+      type_name = resolve_atomic_type(*type_name);
+      if (not type_name) return nullptr;
+      if ((*type_name IS "xs:NOTATION") or (*type_name IS "xs:anyAtomicType")) {
+         report_error(std::format("XPST0080: Cannot cast to '{}'.", *type_name));
+         return nullptr;
+      }
+   }
    std::string target_type(trim_view(*type_name));
    if (target_type.empty()) {
       if (is_cast) report_error("XPST0003: Cast expression requires a target type.");
@@ -3354,6 +3484,7 @@ bool XPathParser::parse_arguments(XPathNode &Call)
 
 std::unique_ptr<XPathNode> XPathParser::parse_function_call()
 {
+   auto location = token_storage->location(peek().position);
    auto function_name = parse_qname_string();
    if (not function_name) return nullptr;
 
@@ -3371,6 +3502,7 @@ std::unique_ptr<XPathNode> XPathParser::parse_function_call()
 
    auto function_node = std::make_unique<XPathNode>(XQueryNodeType::FUNCTION_CALL, std::move(canonical_name));
 
+   function_node->location = location;
    if (not parse_arguments(*function_node)) return nullptr;
 
    // Retain the cached unary operation for not#1 once the argument list has been parsed.
@@ -3569,7 +3701,7 @@ std::unique_ptr<XPathNode> XPathParser::parse_direct_constructor()
       for (size_t index = 0; index < attribute.value_parts.size(); ++index) {
          const auto &part = attribute.value_parts[index];
          if (not part.is_expression) continue;
-         auto expr = parse_embedded_expr(part.text);
+         auto expr = parse_embedded_expr(part);
          if (not expr) return nullptr;
          attribute.set_expression_for_part(index, std::move(expr));
       }
@@ -3704,12 +3836,14 @@ std::unique_ptr<XPathNode> XPathParser::parse_enclosed_expr(bool AllowEmpty)
 //********************************************************************************************************************
 // Bind variables once in the outer tree, where the enclosing function parameters and local bindings are visible.
 
-std::unique_ptr<XPathNode> XPathParser::parse_embedded_expr(std::string_view Source)
+std::unique_ptr<XPathNode> XPathParser::parse_embedded_expr(const XPathAttributeValuePart &Part)
 {
    XPathTokeniser embedded_tokeniser(language, xml_edition);
    XPathParser embedded_parser;
-   embedded_parser.prepare_tokens(embedded_tokeniser.tokenize(Source));
+   embedded_parser.prepare_tokens(embedded_tokeniser.tokenize(Part.text));
+   embedded_parser.token_storage->origin = token_storage->location(Part.position);
    embedded_parser.xquery_literals = true;
+   embedded_parser.parsing_try = parsing_try;
    embedded_parser.active_prolog = active_prolog;
    auto expr = embedded_parser.parse_expr();
    if (embedded_parser.has_errors()) {
@@ -3733,8 +3867,8 @@ std::unique_ptr<XPathNode> XPathParser::parse_computed_constructor(XQueryNodeTyp
    advance();
    auto node = std::make_unique<XPathNode>(Type);
    bool allow_empty = (Type IS XQueryNodeType::COMPUTED_ELEMENT_CONSTRUCTOR) or
-      (Type IS XQueryNodeType::COMPUTED_ATTRIBUTE_CONSTRUCTOR);
-   if (allow_empty or (Type IS XQueryNodeType::PI_CONSTRUCTOR)) {
+      (Type IS XQueryNodeType::COMPUTED_ATTRIBUTE_CONSTRUCTOR) or (Type IS XQueryNodeType::PI_CONSTRUCTOR);
+   if (allow_empty) {
       XPathConstructorInfo info;
       if (check(XPathTokenType::LBRACE)) {
          auto name_expr = parse_enclosed_expr();

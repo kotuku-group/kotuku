@@ -78,7 +78,6 @@ static constexpr std::string_view xmlns_namespace_uri("http://www.w3.org/2000/xm
 static constexpr std::string_view math_namespace_uri("http://www.w3.org/2005/xpath-functions/math");
 static constexpr std::string_view map_namespace_uri("http://www.w3.org/2005/xpath-functions/map");
 static constexpr std::string_view array_namespace_uri("http://www.w3.org/2005/xpath-functions/array");
-static constexpr std::string_view error_namespace_uri("http://www.w3.org/2005/xqt-errors");
 
 enum class ConstructorLookupStatus
 {
@@ -148,7 +147,7 @@ struct ConstructorLookupResult
        (namespace_uri IS math_namespace_uri) or
        (namespace_uri IS map_namespace_uri) or
        (namespace_uri IS array_namespace_uri) or
-       (namespace_uri IS error_namespace_uri) or
+       (namespace_uri IS glErrorNamespace) or
        (namespace_uri IS xquery_local_namespace_uri) or
        (namespace_uri IS xml_namespace_uri) or
        (namespace_uri IS xmlns_namespace_uri));
@@ -220,7 +219,7 @@ std::optional<std::string> resolve_namespace_uri(const XPathContext &Context, st
    if (Prefix IS "math") return std::string(math_namespace_uri);
    if (Prefix IS "map") return std::string(map_namespace_uri);
    if (Prefix IS "array") return std::string(array_namespace_uri);
-   if (Prefix IS "err") return std::string(error_namespace_uri);
+   if (Prefix IS "err") return std::string(glErrorNamespace);
    if (Prefix IS std::string_view("local")) return std::string(xquery_local_namespace_uri);
    if (Prefix IS std::string_view("xml")) return std::string(xml_namespace_uri);
    if (Prefix IS std::string_view("xmlns")) return std::string(xmlns_namespace_uri);
@@ -351,7 +350,7 @@ bool XPathEvaluator::evaluate_arguments(const XPathNode *FuncNode, uint32_t Curr
 // Attempts to resolve a function call against the prolog before consulting the built-in library.
 
 std::optional<XPathVal> XPathEvaluator::resolve_user_defined_function(std::string_view FunctionName,
-   uint32_t CurrentPrefix, const XPathNode *FuncNode)
+   uint32_t CurrentPrefix, const XPathNode *FuncNode, bool CheckOnly)
 {
    auto prolog = context.prolog;
    if (not prolog) return std::nullopt;
@@ -359,6 +358,7 @@ std::optional<XPathVal> XPathEvaluator::resolve_user_defined_function(std::strin
    auto arity = FuncNode->child_count();
    const XQueryFunction *function = prolog->find_function(FunctionName, arity);
    if (function) {
+      if (CheckOnly) return XPathVal();
       if (function->is_external) {
          auto message = std::format("External function '{}' is not supported.", function->qname);
          record_error(message, FuncNode, true);
@@ -422,6 +422,8 @@ std::optional<XPathVal> XPathEvaluator::resolve_user_defined_function(std::strin
       return XPathVal();
    }
 
+   if (CheckOnly) return XPathVal();
+
    // Arguments belong to the caller's prolog, even when the function lives in an imported module.
    std::vector<XPathVal> args;
    if (not evaluate_arguments(FuncNode, CurrentPrefix, args)) return XPathVal();
@@ -444,7 +446,7 @@ std::optional<XPathVal> XPathEvaluator::resolve_user_defined_function(std::strin
 // Invokes a function registered directly on the XQuery object instance.
 
 static std::optional<XPathVal> resolve_registered_function(XPathEvaluator &Evaluator,
-   std::string_view FunctionName, uint32_t CurrentPrefix, const XPathNode *FuncNode)
+   std::string_view FunctionName, uint32_t CurrentPrefix, const XPathNode *FuncNode, bool CheckOnly)
 {
    if ((not Evaluator.query) or (Evaluator.query->RegisteredFunctions.empty())) return std::nullopt;
 
@@ -470,6 +472,8 @@ static std::optional<XPathVal> resolve_registered_function(XPathEvaluator &Evalu
       Evaluator.query->RegisteredFunctions.erase(callback);
       return std::nullopt;
    }
+
+   if (CheckOnly) return XPathVal();
 
    // A callback in an argument may change the registration table and invalidate the iterator.
    auto key = callback->first;
@@ -538,7 +542,8 @@ XPathVal XPathEvaluator::evaluate_user_defined_function(const XQueryFunction &Fu
    parameters.reserve(parameters.size() + Function.parameter_names.size());
    auto caller = std::exchange(context.variables, &parameters);
    auto caller_scope = std::exchange(constructor_scope, nullptr);
-   auto caller_language = std::exchange(language, Function.language);
+   auto caller_language = language;
+   if (not FuncNode->inline_function) language = Function.language;
    auto restore = kt::Defer([&] {
       language = caller_language;
       context.variables = caller;
@@ -740,6 +745,8 @@ uint32_t XPathEvaluator::register_constructor_namespace(const std::string &URI) 
 
 bool XPathEvaluator::release_constructed_nodes(size_t Count)
 {
+   // Constructor unwinding must leave nodes in an error payload alive until the handler has consumed them.
+   if (error_target and *error_target) return false;
    constructed_nodes.resize(std::max(Count, retained_constructed_nodes));
    return constructed_nodes.size() IS Count;
 }
@@ -1491,13 +1498,13 @@ XPathVal XPathEvaluator::evaluate_pi_constructor(const XPathNode *Node, uint32_t
 
    target = trim_constructor_whitespace(target);
 
-   if (target.empty()) {
-      record_error("Processing-instruction constructor requires a target name.", Node, true);
+   if (kt::iequals(target, "xml")) {
+      record_error("XQDY0064: Reserved processing-instruction target XML.", Node, true);
       return XPathVal();
    }
 
    if (not is_valid_ncname(target)) {
-      record_error("Processing-instruction target must be an NCName.", Node, true);
+      record_error("XQDY0041: Processing-instruction target must be an NCName.", Node, true);
       return XPathVal();
    }
 
@@ -1702,12 +1709,14 @@ ERR XPathEvaluator::evaluate_top_level_expression(const XPathNode *Node, uint32_
 
 //********************************************************************************************************************
 
-XPathVal XPathEvaluator::evaluate_function_call(const XPathNode *FuncNode, uint32_t CurrentPrefix) {
+XPathVal XPathEvaluator::evaluate_function_call(const XPathNode *FuncNode, uint32_t CurrentPrefix, bool CheckOnly)
+{
    if (not FuncNode or FuncNode->type != XQueryNodeType::FUNCTION_CALL) {
       return XPathVal();
    }
 
    if (FuncNode->inline_function) {
+      if (CheckOnly) return XPathVal();
       std::vector<XPathVal> args;
       if (not evaluate_arguments(FuncNode, CurrentPrefix, args)) return XPathVal();
       return evaluate_user_defined_function(*FuncNode->inline_function, args, CurrentPrefix, FuncNode);
@@ -1723,11 +1732,12 @@ XPathVal XPathEvaluator::evaluate_function_call(const XPathNode *FuncNode, uint3
    auto constructor_lookup = resolve_constructor_descriptor(function_name, context);
 
    if (constructor_lookup.status IS ConstructorLookupStatus::Resolved) {
+      if (CheckOnly and (FuncNode->child_count() IS 1)) return XPathVal();
       return evaluate_type_constructor(constructor_lookup.descriptor, FuncNode, CurrentPrefix);
    }
 
    if (constructor_lookup.status IS ConstructorLookupStatus::UnknownNamespace) {
-      if (auto registered = resolve_registered_function(*this, function_name, CurrentPrefix, FuncNode)) {
+      if (auto registered = resolve_registered_function(*this, function_name, CurrentPrefix, FuncNode, CheckOnly)) {
          return *registered;
       }
 
@@ -1744,11 +1754,11 @@ XPathVal XPathEvaluator::evaluate_function_call(const XPathNode *FuncNode, uint3
       return XPathVal();
    }
 
-   if (auto user_result = resolve_user_defined_function(function_name, CurrentPrefix, FuncNode)) {
+   if (auto user_result = resolve_user_defined_function(function_name, CurrentPrefix, FuncNode, CheckOnly)) {
       return *user_result;
    }
 
-   if (auto registered_result = resolve_registered_function(*this, function_name, CurrentPrefix, FuncNode)) {
+   if (auto registered_result = resolve_registered_function(*this, function_name, CurrentPrefix, FuncNode, CheckOnly)) {
       return *registered_result;
    }
 
@@ -1783,5 +1793,5 @@ XPathVal XPathEvaluator::evaluate_function_call(const XPathNode *FuncNode, uint3
    }
 
    std::vector<XPathVal> args;
-   return library.call_function(builtin_lookup_name, args, context, FuncNode, CurrentPrefix);
+   return library.call_function(builtin_lookup_name, args, context, FuncNode, CurrentPrefix, CheckOnly);
 }

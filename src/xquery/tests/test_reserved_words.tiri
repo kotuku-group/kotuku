@@ -461,3 +461,14 @@ end
    check query.acActivate()
    assert(query.resultString is 'ok', 'Binding keywords should remain valid names and path steps')
 end
+
+@Test function TryCatchNames()
+   local xml <close> = obj.new('xml', { statement='<try><catch>ok</catch></try>' })
+   check xml.mtSearch('/try/catch')
+   local query <close> = obj.new('xquery', { language=XQL_XQ30, statement=[[
+      let $try := <try><catch>ok</catch></try>, $catch := $try/catch
+      return try { string($catch) } catch * { "failed" }
+   ]] })
+   check query.acActivate()
+   assert(query.resultString is 'ok', 'Try and catch should remain valid element, variable and step names')
+end

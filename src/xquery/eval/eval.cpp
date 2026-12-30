@@ -118,6 +118,7 @@ void XPathEvaluator::initialise_query_context(const XPathNode *Root)
    generated_ids.clear();
    query_date_time.reset();
    eval_depth = 0;
+   error_target = nullptr;
    context.prolog = nullptr;
    context.module_cache = nullptr;
    prolog_variable_cache.clear();
@@ -203,6 +204,27 @@ std::string XPathEvaluator::build_ast_signature(const XPathNode *Node) const
 }
 
 //********************************************************************************************************************
+// Engine diagnostics start with their standard error code. Only dynamic and type errors can reach a handler.
+// fn:error supplies its own expanded QName and payload, even when the name looks like a static error code.
+
+void XPathEvaluator::capture_error(std::string_view Message, const XPathNode *Node)
+{
+   if (not error_target or *error_target or sandbox_error) return;
+   if ((Message.size() < 9) or (Message[8] != ':')) return;
+   auto code = Message.substr(0, 8);
+   if (not code.starts_with("FO") and not code.starts_with("SE") and not code.starts_with("XPDY") and
+       not code.starts_with("XQDY") and not code.starts_with("XPTY") and not code.starts_with("XQTY")) return;
+
+   auto &dynamic_error = *error_target;
+   dynamic_error = std::make_unique<XPathDynamicError>();
+   dynamic_error->code = canonicalise_qname_value(glErrorNamespace, "err", code);
+   dynamic_error->description = trim_view(Message.substr(9));
+   if (not Node) Node = calling_function;
+   if (Node) dynamic_error->location = Node->location;
+   if (context.prolog) dynamic_error->module = context.prolog->module_location;
+}
+
+//********************************************************************************************************************
 // Records an error for the XML object & sets the expression_unsupported flag.
 // Setting Force will override existing error_msg.
 // Additionally, if a Node is provided, a detailed stack trace is logged.
@@ -210,6 +232,7 @@ std::string XPathEvaluator::build_ast_signature(const XPathNode *Node) const
 void XPathEvaluator::record_error(std::string_view Message, bool Force)
 {
    expression_unsupported = true;
+   capture_error(Message, nullptr);
    kt::Log("XPath").warning("%.*s", (int)Message.size(), Message.data());
    if (Force or parse_context->error_msg.empty()) parse_context->error_msg.assign(Message);
 }
@@ -219,6 +242,8 @@ void XPathEvaluator::record_error(std::string_view Message, const XPathNode *Nod
    kt::Log log("XPath");
 
    expression_unsupported = true;
+
+   capture_error(Message, Node);
 
    // Expression signature (compact AST fingerprint)
 
@@ -285,7 +310,28 @@ static bool check_variable_references(XPathEvaluator &Evaluator, bool ResultExpr
 {
    auto compiled = Evaluator.parse_context;
    auto query = Evaluator.query;
-   if (not compiled or not query or query->ResolveVariable.defined()) return true;
+   if (not compiled or not query) return true;
+
+   // Resolve signatures in all branches without executing arguments, user functions or callbacks.
+   if (not ResultExpression) {
+      auto check_calls = [&](const CompiledXQuery &Module) {
+         if (Module.try_calls.empty()) return true;
+         auto caller = std::exchange(Evaluator.context.prolog, Module.prolog);
+         auto restore = kt::Defer([&] { Evaluator.context.prolog = std::move(caller); });
+         for (auto call : Module.try_calls) {
+            Evaluator.evaluate_function_call(call, 0, true);
+            if (Evaluator.expression_unsupported) return false;
+         }
+         return true;
+      };
+      if (not check_calls(*compiled)) return false;
+      if (auto &cache = Evaluator.context.module_cache) {
+         for (const auto &[path, module] : cache->modules) {
+            if (not check_calls(*module)) return false;
+         }
+      }
+   }
+   if (query->ResolveVariable.defined()) return true;
 
    const auto &context = Evaluator.context;
    const auto &references = ResultExpression ? compiled->result_free_variables : compiled->free_variables;
