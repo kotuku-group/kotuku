@@ -1222,7 +1222,10 @@ static ERR execute_filter_pass(extVectorFilter *Self, const filter_render_reques
       Self->Render = nullptr;
    });
 
-   if (Self->Effects.empty()) return log.warning(ERR::FieldNotSet);
+   // SVG conditions can omit every primitive.  An empty scene pass contributes transparent pixels to the
+   // chain or parent capture.  Off-scene callers still require a final effect to deliver.
+   if (Self->Effects.empty()) return OffScene ? log.warning(ERR::FieldNotSet) : ERR::NothingDone;
+
    auto &plan = render.Plan;
    auto format = OffScene ? OffScene->Output : filter_output_format::RGBA8;
    if (Request and (not Request->Intermediate) and Request->ScalarOutput and is_scalar_map(Self->OutputMode)) {
@@ -1476,7 +1479,7 @@ static ERR measure_filter_chain(extVectorFilter *Self, const filter_render_reque
    if ((not Request.Vector) or (not Request.Viewport) or (not Request.Services)) return ERR::NullArgs;
    if (Self->collecting()) return ERR::MarkedForDeletion;
    if (Self->Composing) return ERR::Recursion;
-   if (Self->Effects.empty()) return ERR::FieldNotSet;
+   if (Self->Effects.empty()) return ERR::NothingDone;
 
    auto parent = Self->Render;
    if (parent) {

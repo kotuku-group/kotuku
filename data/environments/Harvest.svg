@@ -136,7 +136,7 @@ Rows of round bales climb the hill towards the oak at x = 539.  Low sunlight com
         return concat('M', string-join($line, ' '), 'V512H0Z')
       };
       declare function local:hedge($a, $b, $height, $seed) {
-        let $count := round(($b - $a) div 3)
+        let $count := xs:integer(round(($b - $a) div 3))
         let $crowns := for $i in 0 to $count
           let $x := $a + $i * 3
           let $y := local:ridge($x)

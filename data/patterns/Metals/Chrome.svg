@@ -218,7 +218,7 @@
         )
       </xvg:query>
 
-      <feBlend in="colour" in2="chrome" mode="color" xvg:amount="{0.55 * $tinted}"/>
+      <feBlend xvg:if="$tinted" in="colour" in2="chrome" mode="color" xvg:amount="{0.55 * $tinted}"/>
     </filter>
 
     <pattern id="pidMetalsChrome" patternUnits="objectBoundingBox" x="0" y="0" width="1" height="1"
