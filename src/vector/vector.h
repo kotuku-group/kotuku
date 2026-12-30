@@ -65,6 +65,7 @@ using namespace kt;
 #include "../link/linear_rgb.h"
 #include "../link/unicode.h"
 #include "easing.h"
+#include "painters/gradient_diffusion_grid.h"
 
 #include <math.h>
 #define __STDC_FORMAT_MACROS
@@ -436,10 +437,6 @@ struct DiffusionCurve {
 
 constexpr double DIFFUSION_SOURCE_DISTANCE = 1.5;  // Solve-texel offset from centre line to left/right lanes
 constexpr double DIFFUSION_LANE_RADIUS     = 0.75; // Half-width of each lane (> 0.5 prevents 4-connected leaks)
-constexpr int    DIFFUSION_GUARD_TEXELS    = 3;    // Guard band on each side (>= ceil(source_distance) + 1)
-constexpr int    DIFFUSION_MIN_MAJOR       = 128;
-constexpr int    DIFFUSION_MIN_MINOR       = 16;
-constexpr int    DIFFUSION_MAX_AXIS        = 2048;
 
 struct DiffusionVertex {
    agg::point_d pos;          // Position in solve-grid coordinates (texel centres at ix + 0.5, iy + 0.5)
@@ -454,7 +451,7 @@ struct DiffusionFlattenedCurve {
 };
 
 struct DiffusionField {
-   uint64_t hash; // Geometry, solve rectangle, grid dimensions, palette, colour space and output format
+   uint64_t hash; // Geometry, solve rectangle, grid dimensions, palette, colour space, blur and output format
    int width, height;
    std::vector<agg::rgba16> pixels; // Premultiplied until the renderer converts the filtered span
 };
@@ -684,6 +681,7 @@ class extGradientDiffusion : public extGradient {
    using create = kt::Create<extGradientDiffusion>;
 
    std::vector<DiffusionCurve> Curves;
+   double MaximumBlur = 0;
 
    // Cached flattened geometry in solve-grid space.  Invalidated only when control points, units, solve rectangle
    // or grid dimensions change; palette-only edits reuse this stage.
@@ -695,7 +693,7 @@ class extGradientDiffusion : public extGradient {
    extGradientDiffusion(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extGradient(ClassPtr, ObjectID) { }
 
    // Borrow the solved field for the duration of a fill.
-   std::span<agg::rgba16> get_field(int GridWidth, int GridHeight, const TClipRectangle<double> &SolveRect);
+   std::span<agg::rgba16> get_field(const diffusion::Grid &Grid, const TClipRectangle<double> &SolveRect);
 };
 
 class extGradientDistal : public extGradient {

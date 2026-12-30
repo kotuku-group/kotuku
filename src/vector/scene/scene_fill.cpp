@@ -1603,31 +1603,26 @@ static void fill_diffusion(const TClipRectangle<double> &Bounds, const TClipRect
    const double target = std::max(footprint_x, footprint_y) * density;
    const int major = int(std::round(std::clamp(target, double(DIFFUSION_MIN_MAJOR), double(inner_max))));
 
-   int inner_width, inner_height;
-   if (footprint_x >= footprint_y) {
-      inner_width  = major;
-      inner_height = std::max(DIFFUSION_MIN_MINOR, int(std::round(major * (footprint_y / footprint_x))));
-   }
-   else {
-      inner_height = major;
-      inner_width  = std::max(DIFFUSION_MIN_MINOR, int(std::round(major * (footprint_x / footprint_y))));
-   }
+   // Bounding-box blur is relative to the longest local axis, before gradient and scene transforms.
+   const bool box = Gradient.Units IS VUNIT::BOUNDING_BOX;
+   const double longest = std::max(Bounds.width(), Bounds.height());
+   const auto grid = diffusion::resolve_grid(major, footprint_x, footprint_y,
+      box ? Bounds.width() / longest : rect_width, box ? Bounds.height() / longest : rect_height,
+      Gradient.MaximumBlur);
 
-   // The guard band retains both colour lanes for curves on the edge of the shared viewport or unit square.
-
-   const double texel_w = rect_width  / double(inner_width);
-   const double texel_h = rect_height / double(inner_height);
+   const double texel_w = rect_width  / double(grid.width);
+   const double texel_h = rect_height / double(grid.height);
    const TClipRectangle<double> solve_rect = {
-      base_rect.left   - (double(pad) * texel_w),
-      base_rect.top    - (double(pad) * texel_h),
-      base_rect.right  + (double(pad) * texel_w),
-      base_rect.bottom + (double(pad) * texel_h)
+      base_rect.left   - (double(grid.pad_x) * texel_w),
+      base_rect.top    - (double(grid.pad_y) * texel_h),
+      base_rect.right  + (double(grid.pad_x) * texel_w),
+      base_rect.bottom + (double(grid.pad_y) * texel_h)
    };
 
-   const int grid_width  = inner_width  + (2 * pad);
-   const int grid_height = inner_height + (2 * pad);
+   const int grid_width  = grid.padded_width();
+   const int grid_height = grid.padded_height();
 
-   auto field = Gradient.get_field(grid_width, grid_height, solve_rect);
+   auto field = Gradient.get_field(grid, solve_rect);
    if (field.empty()) return;
 
    // Build the grid-to-scene transform, then invert it for span sampling - the same sequence as fill_image().
