@@ -395,9 +395,8 @@ std::optional<XPathVal> XPathEvaluator::resolve_user_defined_function(std::strin
       }
    }
 
-   std::string module_uri;
-   auto import_owner = prolog->find_import_owner(namespace_hash, module_uri);
-   if (not import_owner) return std::nullopt;
+   auto import = prolog->find_import(namespace_hash);
+   if (not import) return std::nullopt;
 
    auto module_cache = context.module_cache;
    if (!module_cache) {
@@ -406,34 +405,19 @@ std::optional<XPathVal> XPathEvaluator::resolve_user_defined_function(std::strin
       return XPathVal();
    }
 
-   (void)module_cache->fetch_or_load(module_uri, *import_owner, *this);
-
-   auto module_info = module_cache->find_module(module_uri);
-   if (!module_info) {
-      auto message = std::format("Module '{}' could not be loaded for function '{}'.", module_uri, FunctionName);
-      // Do not force override; preserve earlier, more specific loader diagnostics
-      record_error(message, FuncNode, false);
-      return XPathVal();
+   std::shared_ptr<XQueryProlog> module_prolog;
+   const XQueryFunction *module_function = nullptr;
+   for (const auto &library : module_cache->libraries_for(*import)) {
+      auto candidate = library->find_function(FunctionName, arity);
+      if (not candidate or candidate->is_private) continue;
+      module_prolog = library;
+      module_function = candidate;
+      break;
    }
 
-   auto module_prolog = module_info->prolog;
-   if (!module_prolog) {
-      auto message = std::format("Module '{}' does not expose a prolog.", module_uri);
-      record_error(message, FuncNode, true);
-      return XPathVal();
-   }
-
-   auto module_function = module_prolog->find_function(FunctionName, arity);
-   if (!module_function) {
-      auto alternative_name = module_prolog->normalise_function_qname(FunctionName);
-      if (alternative_name != FunctionName) {
-         module_function = module_prolog->find_function(alternative_name, arity);
-      }
-   }
-
-   if (!module_function) {
+   if (not module_function) {
       auto message = std::format("XPST0017: Module function '{}' is not exported by namespace '{}'.",
-         FunctionName, module_uri);
+         FunctionName, import->target_namespace);
       record_error(message, FuncNode, true);
       return XPathVal();
    }
@@ -550,7 +534,8 @@ XPathVal XPathEvaluator::evaluate_user_defined_function(const XQueryFunction &Fu
 
    // Named functions see their own parameters and the prolog, independently of the caller's local bindings.
    decltype(variable_storage) parameters;
-   parameters.reserve(Function.parameter_names.size());
+   if (FuncNode->inline_function and context.variables) parameters = *context.variables;
+   parameters.reserve(parameters.size() + Function.parameter_names.size());
    auto caller = std::exchange(context.variables, &parameters);
    auto caller_scope = std::exchange(constructor_scope, nullptr);
    auto restore = kt::Defer([&] {
@@ -562,12 +547,14 @@ XPathVal XPathEvaluator::evaluate_user_defined_function(const XQueryFunction &Fu
       auto value = Args[index];
       if ((index < Function.parameter_types.size()) and
           not convert_function_value(*this, value, Function.parameter_types[index], FuncNode)) return XPathVal();
-      parameters.emplace(Function.parameter_names[index], std::move(value));
+      parameters.insert_or_assign(Function.parameter_names[index], std::move(value));
    }
 
    // Arguments use the caller's focus. The function body starts without one, even when XML is available.
    ContextGuard focus(*this, nullptr, 0, 0);
+   auto previous_function = std::exchange(active_function, &Function);
    auto result = evaluate_expression(Function.body.get(), CurrentPrefix);
+   active_function = previous_function;
    if (expression_unsupported) {
       auto message = std::format("Function '{}' evaluation failed.", Function.qname);
       record_error(message, FuncNode);
@@ -594,12 +581,7 @@ void XPathEvaluator::normalise_path_nodes(std::vector<AxisMatch> &Matches)
 
    if (prolog_ordering_is_ordered()) {
       auto before = [this](const AxisMatch &Left, const AxisMatch &Right) {
-         if (Left.node IS Right.node) {
-            if (not Left.attribute or not Right.attribute) return not Left.attribute and Right.attribute;
-            return std::less<const XMLAttrib *>{}(Left.attribute, Right.attribute);
-         }
-         if (not Left.node or not Right.node) return not Left.node;
-         return axis_evaluator.is_before_in_document_order(Left.node, Right.node);
+         return axis_evaluator.is_before_in_document_order(Left.node, Right.node, Left.attribute, Right.attribute);
       };
 
       // Forward axes usually produce their matches in document order.
@@ -1628,10 +1610,7 @@ ERR XPathEvaluator::process_expression_node_set(const XPathVal &Value)
    }
    else {
       std::stable_sort(entries.begin(), entries.end(), [this](const NodeEntry &Left, const NodeEntry &Right) {
-         if (Left.node IS Right.node) return Left.original_index < Right.original_index;
-         if (not Left.node) return false;
-         if (not Right.node) return true;
-         return axis_evaluator.is_before_in_document_order(Left.node, Right.node);
+         return axis_evaluator.is_before_in_document_order(Left.node, Right.node, Left.attribute, Right.attribute);
       });
 
       auto unique_end = std::unique(entries.begin(), entries.end(), [](const NodeEntry &Left, const NodeEntry &Right) {
@@ -1718,6 +1697,11 @@ XPathVal XPathEvaluator::evaluate_function_call(const XPathNode *FuncNode, uint3
       return XPathVal();
    }
 
+   if (FuncNode->inline_function) {
+      std::vector<XPathVal> args;
+      if (not evaluate_arguments(FuncNode, CurrentPrefix, args)) return XPathVal();
+      return evaluate_user_defined_function(*FuncNode->inline_function, args, CurrentPrefix, FuncNode);
+   }
    std::string function_name = FuncNode->value;
 
    // Canonicalise function QName using prolog/document mappings so built-ins and module functions resolve

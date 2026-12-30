@@ -111,6 +111,8 @@ std::vector<XPathEvaluator::AxisMatch> XPathEvaluator::dispatch_axis(AxisType Ax
          if (not ContextNode or detached or (attribute_context and not context_in_scope)) break;
          if (attribute_context) matches.push_back({ ContextNode, nullptr });
          append_axis(AxisType::ANCESTOR, ContextNode);
+         if (not scope_active and ((ContextNode->Flags & XTF::NAMESPACE) != XTF::NIL) and
+             xml and (resolve_document_for_node(ContextNode) IS xml)) matches.push_back({ nullptr, nullptr });
          break;
 
       case AxisType::FOLLOWING_SIBLING:
@@ -135,7 +137,7 @@ std::vector<XPathEvaluator::AxisMatch> XPathEvaluator::dispatch_axis(AxisType Ax
       }
 
       case AxisType::NAMESPACE: {
-         record_error("XPST0134: The namespace axis is not supported.", true);
+         if (not attribute_context and context_in_scope) append_axis(Axis, ContextNode);
          break;
       }
    }
@@ -202,6 +204,15 @@ bool XPathEvaluator::match_node_test(const XPathNode *NodeTest, AxisType Axis, X
    if (not NodeTest) {
       if (attribute_axis) return Attribute != nullptr;
       return Candidate != nullptr;
+   }
+
+   if (Candidate and ((Candidate->Flags & XTF::NAMESPACE) != XTF::NIL)) {
+      if (NodeTest->type IS XQueryNodeType::NODE_TYPE_TEST) {
+         return (NodeTest->value IS "node") or (NodeTest->value IS "namespace-node");
+      }
+      if (Axis != AxisType::NAMESPACE) return false;
+      return (NodeTest->type IS XQueryNodeType::WILDCARD) or
+         ((NodeTest->type IS XQueryNodeType::NAME_TEST) and (NodeTest->value IS Candidate->Attribs.front().Name));
    }
 
    // Match the declaration as the document node without losing the storage tag from the axis result.

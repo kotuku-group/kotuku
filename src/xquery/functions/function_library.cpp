@@ -21,6 +21,11 @@ XPathFunctionLibrary::XPathFunctionLibrary()
    register_function("count", function_count, {1}); // XP1.0
    register_function("id", function_id, optional_node, {Any, Node}); // XP1.0
    register_function("idref", function_idref, optional_node, {Any, Node}); // XP2.0
+   register_function("serialize", function_serialize, {1});
+   register_function("generate-id", function_generate_id, optional_item, {NodeOpt});
+   register_function("path", function_path, optional_item, {NodeOpt});
+   register_function("innermost", function_innermost, {1});
+   register_function("outermost", function_outermost, {1});
    register_function("root", function_root, optional_item, {NodeOpt}); // XP2.0
 
    // Document Functions
@@ -254,7 +259,7 @@ bool XPathFunctionLibrary::accepts_argument(Parameter Expected, XPathVal &Value,
       auto node = Value.node_set.empty() ? nullptr : Value.node_set.front();
       if (Expected != Element) return node or Value.node_set_string_values.empty();
       return node and not node->Attribs.empty() and node->isTag() and (node->Attribs[0].Name != "#document") and
-         ((node->Flags & (XTF::COMMENT | XTF::INSTRUCTION)) IS XTF::NIL);
+         ((node->Flags & (XTF::COMMENT | XTF::INSTRUCTION | XTF::NAMESPACE)) IS XTF::NIL);
    }
 
    if (Value.Type IS XPVT::NodeSet) Value = atomise_sequence_item(Value, 0);

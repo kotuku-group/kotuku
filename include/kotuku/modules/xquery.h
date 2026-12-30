@@ -85,6 +85,17 @@ enum class XQueryNodeType : int {
    TYPESWITCH_DEFAULT_CASE = 56,
 };
 
+// Language and version for query compilation.
+
+enum class XQL : int {
+   NIL = 0,
+   AUTO = 0,
+   XP20 = 1,
+   XP30 = 2,
+   XQ10 = 3,
+   XQ30 = 4,
+};
+
 // Flags indicating the features of a compiled XQuery expression.
 
 enum class XQF : uint32_t {
@@ -153,10 +164,13 @@ class objXQuery : public Object {
    using create = kt::Create<objXQuery>;
    objXQuery(objMetaClass *pClass, OBJECTID pUID) noexcept : Object(pClass, pUID) {}
 
-   std::string ErrorMsg;    // A readable description of the last parse or execution error.
-   std::string Path;        // Base path for resolving relative references.
-   std::string Statement;   // XQuery statements are specified here.
-   int64_t MemoryUsage;     // The total amount of memory allocated by the last compilation or evaluation.
+   std::string ErrorMsg;            // A readable description of the last parse or execution error.
+   std::string Path;                // Base path for resolving relative references.
+   std::string Statement;           // XQuery statements are specified here.
+   int64_t MemoryUsage;             // The total amount of memory allocated by the last compilation or evaluation.
+   std::string ResultExpression;    // Optional XQuery 3.0 expression applied to the typed result.
+   XQL     Language;                // Selects the language and version before tokenisation.
+   int     XmlEdition;              // Controls XML 1.0 name syntax.
 
    // Action stubs
 
@@ -218,6 +232,21 @@ class objXQuery : public Object {
       return ERR::Okay;
    }
 
+   inline ERR getResultExpression(std::string_view &Value) noexcept {
+      Value = this->ResultExpression;
+      return ERR::Okay;
+   }
+
+   inline ERR getLanguage(XQL &Value) noexcept {
+      Value = this->Language;
+      return ERR::Okay;
+   }
+
+   inline ERR getXmlEdition(int &Value) noexcept {
+      Value = this->XmlEdition;
+      return ERR::Okay;
+   }
+
    inline ERR getResult(struct XPathValue * &Value) noexcept {
       auto field = &this->Class->Dictionary[3];
       return field->GetValue(this, &Value);
@@ -232,7 +261,7 @@ class objXQuery : public Object {
    }
 
    inline ERR getResultString(std::string_view &Value) noexcept {
-      auto field = &this->Class->Dictionary[5];
+      auto field = &this->Class->Dictionary[7];
       SetObjectContext(this, field, AC::NIL);
       auto error = field->GetValue(this, &Value);
       RestoreObjectContext();
@@ -240,22 +269,22 @@ class objXQuery : public Object {
    }
 
    inline ERR getFeatureFlags(int &Value) noexcept {
-      auto field = &this->Class->Dictionary[13];
-      return field->GetValue(this, &Value);
-   }
-
-   inline ERR getResultType(int &Value) noexcept {
-      auto field = &this->Class->Dictionary[9];
-      return field->GetValue(this, &Value);
-   }
-
-   inline ERR getResolveVariable(FUNCTION * &Value) noexcept {
       auto field = &this->Class->Dictionary[15];
       return field->GetValue(this, &Value);
    }
 
+   inline ERR getResultType(int &Value) noexcept {
+      auto field = &this->Class->Dictionary[11];
+      return field->GetValue(this, &Value);
+   }
+
+   inline ERR getResolveVariable(FUNCTION * &Value) noexcept {
+      auto field = &this->Class->Dictionary[18];
+      return field->GetValue(this, &Value);
+   }
+
    inline ERR getFunctions(std::span<std::string> &Value) noexcept {
-      auto field = &this->Class->Dictionary[14];
+      auto field = &this->Class->Dictionary[17];
       SetObjectContext(this, field, AC::NIL);
       auto error = field->GetValue(this, &Value);
       RestoreObjectContext();
@@ -263,7 +292,7 @@ class objXQuery : public Object {
    }
 
    inline ERR getVariables(std::span<std::string> &Value) noexcept {
-      auto field = &this->Class->Dictionary[6];
+      auto field = &this->Class->Dictionary[8];
       SetObjectContext(this, field, AC::NIL);
       auto error = field->GetValue(this, &Value);
       RestoreObjectContext();
@@ -279,8 +308,23 @@ class objXQuery : public Object {
    }
 
    inline ERR setStatement(const std::string_view &Value) noexcept {
-      auto field = &this->Class->Dictionary[7];
+      auto field = &this->Class->Dictionary[9];
       return field->WriteValue(this, field, 0x00804300, &Value);
+   }
+
+   inline ERR setResultExpression(const std::string_view &Value) noexcept {
+      auto field = &this->Class->Dictionary[5];
+      return field->WriteValue(this, field, 0x00804300, &Value);
+   }
+
+   inline ERR setLanguage(const XQL Value) noexcept {
+      auto field = &this->Class->Dictionary[16];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setXmlEdition(const int Value) noexcept {
+      auto field = &this->Class->Dictionary[6];
+      return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setProlog(objXQuery * Value) noexcept {
@@ -289,7 +333,7 @@ class objXQuery : public Object {
    }
 
    inline ERR setResolveVariable(const FUNCTION Value) noexcept {
-      auto field = &this->Class->Dictionary[15];
+      auto field = &this->Class->Dictionary[18];
       return field->WriteValue(this, field, FD_FUNCTION, &Value);
    }
 

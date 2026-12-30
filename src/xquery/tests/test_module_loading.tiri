@@ -256,3 +256,98 @@ end
    assert(error_msg.find('library', 0, true),
       'Error message should mention library module requirement, got ' .. tostring(xq.errorMsg))
 end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function ModuleVisibility()
+   local query <close> = obj.new('xquery', { language=XQL_XQ30, path=glScriptFolder })
+   local declaration = 'import module namespace a = "urn:visibility" at "modules/visibility.xq"; '
+   query.statement = declaration .. 'a:answer()'
+   check query.acActivate()
+   assert(query.resultString is '42', 'An exported function must see private helpers')
+   query.statement = declaration .. 'a:increment(0)'
+   assert(query.acActivate() != ERR_Okay and query.errorMsg.find('XPST0017') != nil,
+      'An importer must not see private functions')
+   query.statement = declaration .. '$a:offset'
+   assert(query.acActivate() != ERR_Okay and query.errorMsg.find('XPST0008') != nil,
+      'An importer must not see private variables')
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function LibrariesSharingNamespace()
+   local query <close> = obj.new('xquery', { language=XQL_XQ30, path=glScriptFolder })
+   local declaration = [[import module namespace a = "urn:visibility"
+      at "modules/visibility.xq", "modules/visibility_peer.xq"; ]]
+   query.statement = declaration .. 'a:answer() + $a:peer'
+   check query.acActivate()
+   assert(query.resultString is '57', 'Each library must resolve its own private functions and variables')
+   query.statement = declaration .. 'declare variable $unused := $a:offset; 1'
+   assert(query.acActivate() != ERR_Okay and query.errorMsg.find('XPST0008') != nil,
+      'Private references must be rejected even in unused global variables')
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function PerQueryModuleHints()
+   local parent <close> = obj.new('xquery', { language=XQL_XQ30, statement=[[
+      import module namespace v = "urn:visibility";
+      ()
+   ]] })
+   local query <close> = obj.new('xquery')
+   query.language = XQL_XP30
+   query.prolog = parent
+   query.statement = 'v:answer()'
+   check query.acSetKey('module{urn:visibility}', glScriptFolder .. '/modules/visibility.xq')
+   query.init()
+   check query.acActivate()
+   assert(query.resultString is '42', 'An XPath caller should import library code under XQuery rules')
+
+   check query.acSetKey('module{urn:visibility}', glScriptFolder .. '/modules/visibility_peer.xq')
+   assert(query.acActivate() != ERR_Okay and query.errorMsg.find('XPST0017') != nil,
+      'Changing location must discard the cached library')
+   query.statement = '$v:peer'
+   check query.acActivate()
+   assert(query.resultString is '15', 'The replacement library has its own private scope')
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function ConflictingPublicDeclarations()
+   local query <close> = obj.new('xquery', { language=XQL_XQ30, path=glScriptFolder })
+   local declaration = 'import module namespace a = "urn:visibility" at "modules/visibility_collision.xq"'
+   for suffix, code in pairs({
+      [', "modules/visibility.xq"; 1'] = 'XQST0034',
+      [', "modules/visibility_peer.xq"; 1'] = 'XQST0049',
+      ['; declare function a:answer() { 1 }; 1'] = 'XQST0034',
+      ['; declare namespace b = "urn:visibility"; declare variable $b:peer := 2; 1'] = 'XQST0049'
+   }) do
+      query.statement = declaration .. suffix
+      assert(query.acActivate() is ERR_Syntax and query.errorMsg.find(code) != nil,
+         f'Expected {code} for {suffix}, got {query.errorMsg}')
+   end
+
+   query.statement = declaration .. '; declare function a:answer($x) { $x }; a:answer(42)'
+   check query.acActivate()
+   assert(query.resultString is '42', 'An overload with a different arity must remain valid')
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function CachedImportScope()
+   local query <close> = obj.new('xquery', { path=glScriptFolder, statement=[[
+      import module namespace a = "urn:visibility" at "modules/visibility.xq", "modules/visibility_peer.xq";
+      sum(for $i in 1 to 10 return a:answer() + $a:peer)
+   ]] })
+   for i in {0 to 2} do
+      check query.acActivate()
+      assert(query.resultString is '570', 'Both libraries must remain available across evaluations')
+   end
+   assert(query.mtEvaluate(nil, 0, XEF_SANDBOX) is ERR_Syntax, 'Sandbox checks must precede cached imports')
+   query.path = glScriptFolder .. '/modules/'
+   assert(query.acActivate() is ERR_Syntax and query.errorMsg.find('XQST0059') != nil,
+      'Changing the base path must invalidate relative imports')
+   query.path = glScriptFolder
+   check query.acActivate()
+   assert(query.resultString is '570', 'A failed lookup must not prevent later resolution')
+end

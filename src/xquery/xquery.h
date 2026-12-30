@@ -83,6 +83,7 @@ enum class XPathTokenType {
    SEMICOLON,         // ;
    PIPE,              // |
    CONCAT,            // ||
+   PERCENT,           // %
    BANG,              // !
 
    // Operators
@@ -284,6 +285,7 @@ struct XQueryFunction {
    std::vector<std::string> parameter_types;
    std::optional<std::string> return_type;
    std::unique_ptr<XPathNode> body;
+   bool is_private = false;
    bool is_external = false;
    mutable std::string cached_signature;
 
@@ -343,6 +345,7 @@ struct XQueryVariable {
    std::string qname;
    std::unique_ptr<XPathNode> initializer;
    std::optional<std::string> declared_type;
+   bool is_private = false;
    bool is_external = false;
 };
 
@@ -429,10 +432,14 @@ struct XPathTypeswitchCaseInfo {
    [[nodiscard]] bool has_sequence_type() const { return !sequence_type.empty(); }
 };
 
+struct SequenceTypeInfo;
+
 struct XPathNode {
    XQueryNodeType type;
    std::string value;
    std::string positional_variable;
+   std::unique_ptr<XQueryFunction> inline_function;
+   std::unique_ptr<SequenceTypeInfo> binding_type;
    std::vector<std::unique_ptr<XPathNode>> children;
    std::optional<XPathConstructorInfo> constructor_info;
    std::unique_ptr<XPathNode> name_expression;
@@ -588,7 +595,14 @@ struct XPathToken {
       : type(Type), text(Text), position(Position), length(Length), text_kind(Kind) {}
 };
 
+inline bool is_xpath(XQL Language)
+{
+   return (Language IS XQL::XP20) or (Language IS XQL::XP30);
+}
+
 struct TokenBlock {
+   XQL language = XQL::AUTO;
+   int xml_edition = 0;
    std::shared_ptr<TokenBuffer> storage = std::make_shared<TokenBuffer>();
    std::vector<XPathToken> tokens;
 
@@ -608,6 +622,8 @@ extern std::string_view keyword_from_token_type(XPathTokenType Type);
 
 class XPathTokeniser {
    private:
+   XQL language;
+   int xml_edition;
    std::string_view input;
    size_t position;
    size_t length;
@@ -631,7 +647,8 @@ class XPathTokeniser {
    [[nodiscard]] bool match(std::string_view Str);
 
    public:
-   XPathTokeniser() : position(0), length(0) {}
+   explicit XPathTokeniser(XQL Language = XQL::AUTO, int Edition = 0)
+      : language(Language), xml_edition(Edition), position(0), length(0) {}
 
    TokenBlock tokenize(std::string_view XPath);
    TokenBlock tokenize(std::string_view XPath, TokenBlock Block);
@@ -645,7 +662,10 @@ struct XQueryProlog;
 struct XQueryModuleCache;
 
 struct CompiledXQuery {
+   XQL language = XQL::AUTO;
+   std::unique_ptr<XPathNode> result_expression;
    std::vector<std::pair<std::string, XQueryNodeType>> free_variables;
+   std::vector<std::pair<std::string, XQueryNodeType>> result_free_variables;
    std::unique_ptr<XPathNode> expression;
    std::shared_ptr<XQueryProlog> prolog;
    std::weak_ptr<XQueryModuleCache> module_cache;  // weak_ptr to break circular reference with XQueryModuleCache::modules
@@ -661,7 +681,10 @@ struct CompiledXQuery {
 
       clear_xml_cache();
 
+      language = Source.language;
+      result_expression = std::move(Source.result_expression);
       free_variables = std::move(Source.free_variables);
+      result_free_variables = std::move(Source.result_free_variables);
       expression     = std::move(Source.expression);
       prolog         = std::move(Source.prolog);
       module_cache   = std::move(Source.module_cache);
@@ -696,11 +719,18 @@ class XPathEvaluator;
 
 struct XQueryModuleCache {
    extXQuery *query = nullptr;
-   mutable ankerl::unordered_dense::map<std::string, std::shared_ptr<CompiledXQuery>> modules;
-   mutable std::unordered_set<std::string> loading_in_progress;
+   std::string base_path;
+   ankerl::unordered_dense::map<std::string, std::shared_ptr<CompiledXQuery>> modules;
+   std::unordered_set<std::string> loading_in_progress;
 
-   CompiledXQuery * fetch_or_load(std::string_view, const struct XQueryProlog &, XPathEvaluator &) const;
-   const CompiledXQuery * find_module(std::string_view uri) const;
+   using Libraries = std::vector<std::shared_ptr<XQueryProlog>>;
+   ankerl::unordered_dense::map<const XQueryModuleImport *, Libraries> resolved_imports;
+   bool validate_imports(const XQueryProlog &, XPathEvaluator &);
+   std::span<const std::shared_ptr<XQueryProlog>> libraries_for(const XQueryModuleImport &) const;
+
+   private:
+   Libraries load_import(const XQueryModuleImport &, const XQueryProlog &, XPathEvaluator &);
+   CompiledXQuery * load_library(const std::string &, const std::string &, XPathEvaluator &);
 };
 
 //********************************************************************************************************************
@@ -710,6 +740,8 @@ class XPathParser {
    private:
    std::vector<XPathToken> tokens;
    size_t current_token;
+   XQL language = XQL::AUTO;
+   int xml_edition = 0;
    bool xquery_literals = false;
    void prepare_tokens(TokenBlock TokenList);
 
@@ -760,14 +792,24 @@ class XPathParser {
    std::unique_ptr<XPathNode> parse_embedded_expr(std::string_view Source);
 
    // Prolog parsing helpers
+   bool parse_version_decl();
+   bool parse_context_decl(XQueryProlog &Prolog);
    void parse_prolog(XQueryProlog &Prolog);
    bool parse_module_decl(XQueryProlog &prolog);
    bool parse_declare_statement(XQueryProlog &prolog);
    bool parse_namespace_decl(XQueryProlog &prolog);
    bool parse_default_namespace_decl(XQueryProlog &prolog, bool IsFunctionNamespace);
    bool parse_default_collation_decl(XQueryProlog &prolog);
-   bool parse_variable_decl(XQueryProlog &prolog);
-   bool parse_function_decl(XQueryProlog &prolog);
+   struct Annotations {
+      bool is_private = false;
+      unsigned visibility_count = 0;
+   };
+
+   bool parse_annotations(Annotations &Result);
+   bool parse_variable_decl(XQueryProlog &Prolog, bool Private);
+   bool parse_function_decl(XQueryProlog &Prolog, bool Private);
+   bool parse_function_body(XQueryFunction &Function);
+   bool parse_arguments(XPathNode &Call);
    bool parse_boundary_space_decl(XQueryProlog &prolog);
    bool parse_base_uri_decl(XQueryProlog &prolog);
    bool parse_construction_decl(XQueryProlog &prolog);
@@ -790,6 +832,7 @@ class XPathParser {
    // Consumes any declaration separators (semicolons) and returns true if any were found.
 
    inline bool consume_declaration_separator() {
+      if (language != XQL::AUTO) return match(XPathTokenType::SEMICOLON);
       bool consumed = false;
       while (match(XPathTokenType::SEMICOLON)) consumed = true;
       return consumed;
@@ -871,6 +914,7 @@ class XPathParser {
           type IS XPathTokenType::DOUBLE_DOT or
           type IS XPathTokenType::AT or
           type IS XPathTokenType::WILDCARD or
+          type IS XPathTokenType::MULTIPLY or
           type IS XPathTokenType::IDENTIFIER) {
          return true;
       }
@@ -886,7 +930,8 @@ class XPathParser {
    public:
    XPathParser() : current_token(0) {}
 
-   CompiledXQuery parse(TokenBlock TokenList, const std::shared_ptr<XQueryProlog> &BaseProlog = {});
+   CompiledXQuery parse(TokenBlock TokenList, const std::shared_ptr<XQueryProlog> &BaseProlog = {},
+      bool ResultExpression = false);
 
    // Error handling
 
@@ -905,6 +950,7 @@ class XPathParser {
 class extXQuery : public objXQuery {
 public:
    ankerl::unordered_dense::map<std::string, std::string, TransparentStringHash, TransparentStringEqual> Variables;
+   ankerl::unordered_dense::map<std::string, std::string> ModuleLocations;
    ankerl::unordered_dense::map<std::string, FUNCTION> RegisteredFunctions;
    FUNCTION Callback;
    FUNCTION ResolveVariable;
@@ -919,10 +965,14 @@ public:
    kt::vector<std::string> ListFunctions; // List of function names.
    std::string ResultString; // Cached string representation of the result.
    extXML *XML; // During query execution, the context XML document.
+   bool StatementSet = false;
    bool StaleBuild = true; // If true, the compiled query needs to be rebuilt.
 
-   extXQuery() noexcept : objXQuery(nullptr, 0) { }
-   extXQuery(objMetaClass *pClass, OBJECTID pUID) noexcept : objXQuery(pClass, pUID) { }
+   extXQuery() noexcept : extXQuery(nullptr, 0) { }
+   extXQuery(objMetaClass *Class, OBJECTID UID) noexcept : objXQuery(Class, UID) {
+      Language = XQL::AUTO;
+      XmlEdition = 0;
+   }
 
    ~extXQuery();
 };
@@ -960,6 +1010,7 @@ struct XQueryProlog {
    ankerl::unordered_dense::map<std::string, DecimalFormat> decimal_formats;
    ankerl::unordered_dense::map<std::string, std::string> options;
 
+   std::optional<XQueryVariable> context_item;
    std::vector<XQueryModuleImport> module_imports;
 
    std::optional<uint32_t> default_element_namespace;
@@ -990,7 +1041,8 @@ struct XQueryProlog {
    [[nodiscard]] ExportValidationResult validate_library_exports_detailed() const;
    [[nodiscard]] const XQueryFunction * find_function(std::string_view qname, size_t arity) const;
    [[nodiscard]] const XQueryVariable * find_variable(std::string_view qname) const;
-   [[nodiscard]] const XQueryProlog * find_import_owner(uint32_t NamespaceHash, std::string &URI) const;
+   [[nodiscard]] const XQueryVariable * exported_variable(std::string_view LocalName) const;
+   [[nodiscard]] const XQueryModuleImport * find_import(uint32_t NamespaceHash) const;
    [[nodiscard]] const std::string * find_namespace_uri(std::string_view Prefix) const;
    [[nodiscard]] uint32_t resolve_prefix(std::string_view prefix, const extXML *document) const;
    [[nodiscard]] std::string normalise_function_qname(std::string_view QName) const;
@@ -1095,6 +1147,8 @@ class AxisEvaluator {
    const std::vector<extXML *> *external_documents;
    const std::vector<std::unique_ptr<XTag>> *constructed_nodes;
    std::vector<std::unique_ptr<XTag>> namespace_node_storage;
+   ankerl::unordered_dense::map<XTag *, NODES> namespaces_by_owner;
+   ankerl::unordered_dense::map<XTag *, XTag *> namespace_owners;
 
    struct AncestorPathView {
       std::span<XTag *const> Path;
@@ -1110,6 +1164,7 @@ class AxisEvaluator {
    struct NamespaceDeclaration {
       std::string prefix;
       std::string uri;
+      bool inherited = false;
 
       bool operator<(const NamespaceDeclaration &other) const {
          return prefix < other.prefix;
@@ -1119,9 +1174,6 @@ class AxisEvaluator {
    // Reusable storage for namespace processing to avoid allocations
    std::vector<NamespaceDeclaration> namespace_declarations;
    std::vector<int> visited_node_ids;
-
-   // Namespace node pool for reuse to reduce allocations
-   std::vector<std::unique_ptr<XTag>> namespace_node_pool;
 
    // Helper methods for specific axes
    void evaluate_child_axis(XTag *ContextNode, NODES &Output);
@@ -1138,19 +1190,11 @@ class AxisEvaluator {
 
    void append_subtrees(std::span<XTag> Roots, NODES &Output);
 
-   // Optimized namespace collection
-   void collect_namespace_declarations(XTag *Node, std::vector<NamespaceDeclaration> &declarations);
-
-   // Namespace node pooling helpers
-   XTag * acquire_namespace_node();
-   void recycle_namespace_nodes();
-
    // Document order utilities
    AncestorPathView build_ancestor_path(XTag *Node);
    void release_ancestor_path(AncestorPathView &View);
 
    // Helper methods for tag lookup
-   XTag * find_parent(XTag *ReferenceNode);
    XTag * find_constructed_parent(XTag *ReferenceNode);
 
    public:
@@ -1162,12 +1206,17 @@ class AxisEvaluator {
 
    // Main evaluation method
    void evaluate_axis(AxisType Axis, XTag *ContextNode, NODES &Output);
+   std::span<const NamespaceDeclaration> collect_namespace_declarations(XTag *Node);
 
    // Evaluation lifecycle helpers
+   XTag * namespace_owner(XTag *Node) const;
+   XTag * find_parent(XTag *ReferenceNode);
    void reset_namespace_nodes();
+   void retain_namespace_nodes(std::vector<std::unique_ptr<XTag>> &Storage);
 
    // Node-set utilities
-   bool is_before_in_document_order(XTag *Node1, XTag *Node2);
+   bool is_before_in_document_order(XTag *Node1, XTag *Node2, const XMLAttrib *Attribute1 = nullptr,
+      const XMLAttrib *Attribute2 = nullptr);
 
    // Utility methods
    static std::optional<AxisType> lookup_axis_name(std::string_view AxisName);
@@ -1218,14 +1267,22 @@ class XPathEvaluator : public XPathErrorReporter {
    extXQuery *query;
    extXML *xml;
    const XPathNode * query_root = nullptr;
+   const XQueryFunction *active_function = nullptr;
    CompiledXQuery * parse_context = nullptr;
    XTag * absolute_root_node = nullptr;
    XTag * initial_context_node = nullptr;
+   const XMLAttrib *initial_attribute = nullptr;
+   std::optional<XPathVal> initial_atomic;
+   bool initial_focus = false;
+   bool document_focus = false;
+   bool resolving_context = false;
+   bool resolve_initial_focus();
    XPathContext context;
    XPathArena arena;
    std::vector<std::unique_ptr<kt::ScopedObjectLock<>>> external_document_locks;
    std::vector<extXML *> external_documents;
    AxisEvaluator axis_evaluator;
+   ankerl::unordered_dense::map<std::pair<XTag *, const XMLAttrib *>, size_t> generated_ids;
    bool expression_unsupported = false;
    bool trace_xpath_enabled = false;
 
@@ -1237,10 +1294,10 @@ class XPathEvaluator : public XPathErrorReporter {
 
    // Variable storage owned by the evaluator
    ankerl::unordered_dense::map<std::string, XPathVal> variable_storage;
-   ankerl::unordered_dense::map<std::string, XPathVal> prolog_variable_cache;
+   ankerl::unordered_dense::map<const XQueryVariable *, XPathVal> prolog_variable_cache;
    ankerl::unordered_dense::map<std::string, XPathVal> resolved_callback_variables;
    std::unordered_set<std::string> missing_callback_variables;
-   std::unordered_set<std::string> variables_in_evaluation;
+   std::unordered_set<const XQueryVariable *> variables_in_evaluation;
 
    // Tracks in-scope namespace declarations while building constructed nodes so nested
    // constructors inherit and override prefixes correctly.
@@ -1406,7 +1463,7 @@ class XPathEvaluator : public XPathErrorReporter {
    void fail_sandbox(CSTRING Message);
    bool charge_sandbox_steps(size_t Steps);
    bool charge_sandbox_constructed_node();
-   bool reject_sandbox_imports();
+   bool prepare_imports();
 
    void record_error(std::string_view Message, bool Force = false) override;
    void record_error(std::string_view Message, const XPathNode *Node, bool Force = false) override;

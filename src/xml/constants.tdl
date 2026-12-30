@@ -43,7 +43,8 @@ flags("XTF", { comment="Standard flags for XTag." },
   "CDATA: Tag represents `CDATA`.",
   "INSTRUCTION: Tag represents an instruction of the format `<?xml?>`.",
   "NOTATION: Tag represents a notation of the format `<!XML>`.",
-  "COMMENT: Tag represents a comment of the format `<!-- Comment -->`.")
+  "COMMENT: Tag represents a comment of the format `<!-- Comment -->`.",
+  "NAMESPACE: Synthetic XPath namespace node. The first attribute stores the prefix and URI.")
 
 enums('XPVT', { type='int', start=0, comment='Type descriptors for XPathValue' },
    'NodeSet',

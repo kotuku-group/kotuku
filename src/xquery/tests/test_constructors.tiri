@@ -1,6 +1,6 @@
 -- XPath constructor evaluation tests
 
-   include 'xml'
+   include 'xml', 'xquery'
 
 -----------------------------------------------------------------------------------------------------------------------
 -- Direct element constructors should evaluate expressions inside tags and attributes
@@ -687,4 +687,46 @@ end
    ]] })
    check query.acActivate()
    assert(query.resultString is 'urn:example', query.resultString)
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function ExplicitLiteralBoundaries()
+   local query <close> = obj.new('xquery', { language=XQL_XQ30, statement='"a\r\nb\rc&#xD;"' })
+   check query.acActivate()
+   assert(query.resultString is 'a\nb\nc\r', 'Normalise line endings before reference decoding')
+   query.language = XQL_XP30
+   check query.acActivate()
+   assert(query.resultString is 'a\r\nb\rc&#xD;', 'XPath must preserve incoming line endings')
+
+   query.language = XQL_XQ30
+   query.statement = [[string(<eggſ a="{'&amp;#65;'}"/>/@a)]]
+   check query.acActivate()
+   assert(query.resultString is '&#65;', 'Embedded expressions must decode references exactly once')
+   query.statement = 'string(<a><![CDATA[&amp;]]>&#x1D156;<!-- &amp; --><?p &amp;?></a>)'
+   check query.acActivate()
+   assert(query.resultString is '&amp;𝅖', 'Only ordinary direct content decodes character references')
+   query.statement = [[serialize(<a v="&#xD;&#xA;&#x9;">&#xD;</a>)]]
+   check query.acActivate()
+   assert(query.resultString is '<a v="&#13;&#10;&#9;">&#13;</a>', 'Serialisation must preserve XML whitespace')
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function SerialiseInheritedNamespaces()
+   local xml <close> = obj.new('xml', {
+      statement = [[<r xmlns="urn:d" xmlns:p="urn:a&amp;b"><p:x/><c p:a="1"><p:y/></c>
+         <s xmlns:p="urn:inner" xmlns=""><p:z/></s></r>]]
+   })
+   local query <close> = obj.new('xquery', { language=XQL_XQ30 })
+   for source, expected in pairs({
+      ['serialize(/*/*[1])'] = '<p:x xmlns="urn:d" xmlns:p="urn:a&amp;b"/>',
+      ['serialize(/*/*[2])'] = '<c xmlns="urn:d" xmlns:p="urn:a&amp;b" p:a="1"><p:y/></c>',
+      ['serialize(/*/*[3])'] = '<s xmlns:p="urn:inner" xmlns=""><p:z/></s>',
+      ['serialize(/*/*[3]/*)'] = '<p:z xmlns:p="urn:inner"/>'
+   }) do
+      query.statement = source
+      check query.mtEvaluate(xml)
+      assert(query.resultString is expected, f'{source} expected {expected}, got {query.resultString}')
+   end
 end

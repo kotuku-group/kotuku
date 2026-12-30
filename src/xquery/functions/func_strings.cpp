@@ -622,45 +622,19 @@ XPathVal XPathFunctionLibrary::function_string_join(const std::vector<XPathVal> 
 // Example: translate("abcdef", "abc", "123") returns "123def"
 
 XPathVal XPathFunctionLibrary::function_translate(const std::vector<XPathVal> &Args, const XPathContext &Context) {
-   std::string source = Args[0].to_string();
-   std::string from = Args[1].to_string();
-   std::string to = Args[2].to_string();
+   auto source = decode_codepoints(Args[0].to_string());
+   auto from = decode_codepoints(Args[1].to_string());
+   auto to = decode_codepoints(Args[2].to_string());
+   ankerl::unordered_dense::map<uint32_t, size_t> mapping;
+   for (size_t i = 0; i < from.size(); ++i) mapping.try_emplace(from[i], i);
 
-   if (source.empty()) return XPathVal(std::string());
-
-   // Pre-size result string based on input length (worst case: no characters removed)
    std::string result;
    result.reserve(source.size());
-
-   // Build character mapping for faster lookups if worth it
-   if (from.size() > 10) {
-      // Use array mapping for better performance with larger translation sets
-      std::array<int, 256> char_map;
-      char_map.fill(-1);
-
-      for (size_t i = 0; i < from.size() and i < 256; ++i) {
-         unsigned char ch = (unsigned char)from[i];
-         if (char_map[ch] IS -1) { // First occurrence takes precedence
-            char_map[ch] = (int)i;
-         }
-      }
-
-      for (char ch : source) {
-         unsigned char uch = (unsigned char)ch;
-         int index = char_map[uch];
-         if (index IS -1) result.push_back(ch);
-         else if (index < (int)to.length()) result.push_back(to[index]);
-      }
+   for (auto code : source) {
+      auto it = mapping.find(code);
+      if (it IS mapping.end()) append_codepoint_utf8(result, code);
+      else if (it->second < to.size()) append_codepoint_utf8(result, to[it->second]);
    }
-   else {
-      // Use simple find for small translation sets
-      for (char ch : source) {
-         size_t index = from.find(ch);
-         if (index IS std::string::npos) result.push_back(ch);
-         else if (index < to.length()) result.push_back(to[index]);
-      }
-   }
-
    return XPathVal(result);
 }
 

@@ -1,5 +1,7 @@
 -- XQuery prolog integration tests
 
+   include 'xquery'
+
 -----------------------------------------------------------------------------------------------------------------------
 -- User-defined functions declared in the prolog should execute during evaluation
 
@@ -1280,4 +1282,93 @@ end
    ]] })
    check query.acActivate()
    assert(query.resultString is 'true', 'Expected distinct comment and processing instruction types')
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function ContextItemReuse()
+   local first <close> = obj.new('xml', { statement='<a/>' })
+   local second <close> = obj.new('xml', { statement='<b/>' })
+   local query <close> = obj.new('xquery', { statement=[[
+      declare variable $n := name(/*);
+      declare context item as document-node() external;
+      $n
+   ]] })
+   check query.mtEvaluate(first)
+   assert(query.resultString is 'a', 'Expected the first document')
+   check query.mtEvaluate(second)
+   assert(query.resultString is 'b', 'Globals must use the new document')
+   assert(query.acActivate() != ERR_Okay and query.errorMsg.find('XPDY0002') != nil,
+      'An earlier document must not satisfy a later external declaration')
+
+   query.statement = 'declare context item external := 42; if (. instance of node()) then name(/*) else .'
+   check query.mtEvaluate(second)
+   assert(query.resultString is 'b', 'A supplied document must precede the default')
+   check query.acActivate()
+   assert(query.resultString is '42', 'Expected the atomic default')
+
+   query.statement = 'declare variable $v := . + 1; declare context item := 7; $v'
+   check query.acActivate()
+   assert(query.resultString is '8', 'A forward reference must use the initial focus')
+   query.statement = 'declare variable $v := .; declare context item := $v; .'
+   assert(query.acActivate() != ERR_Okay and query.errorMsg.find('XQDY0054') != nil, 'Expected a focus cycle')
+   query.statement = 'declare context item := 7; declare function local:f() { . }; local:f()'
+   assert(query.acActivate() != ERR_Okay and query.errorMsg.find('XPDY0002') != nil, 'Functions start without focus')
+end
+
+@Test function VersionAndAnnotationSyntax()
+   local query <close> = obj.new('xquery', { statement=[[
+      xquery encoding "UTF-8";
+      declare namespace a = 'urn:annotations';
+      declare %a:id(1, "x")%Q{urn:other}memo %private variable $v := 23;
+      declare %public function local:value() { $v };
+      local:value()
+   ]] })
+   check query.acActivate()
+   assert(query.resultString is '23', 'Annotations should preserve local visibility')
+   for source, code in pairs({
+      ['xquery version "2.0"; 1'] = 'XQST0031',
+      ['xquery version "1.0"; 1 ! .'] = 'XPST0003',
+      ['xquery version "1.0"; "a" || "b"'] = 'XPST0003',
+      ['xquery version "3.0";; 1'] = 'XPST0003',
+      ['xquery version "3.0" encoding "8bit"; 1'] = 'XQST0087',
+      ['xquery version "1.0"; declare context item := 1; .'] = 'XPST0003',
+      ['xquery version "3.0"; xquery encoding "UTF-8"; 1'] = 'XPST0003',
+      ['declare %public %private variable $v := 1; $v'] = 'XQST0116',
+      ['declare %private %private function local:f() { 1 }; local:f()'] = 'XQST0106',
+      ['declare %local:test(1+2) variable $v := 1; $v'] = 'XPST0003',
+      ['() instance of %xs:bad function(*)'] = 'XQST0045'
+   }) do
+      query.statement = source
+      assert(query.acActivate() != ERR_Okay and query.errorMsg.find(code) != nil,
+         f'{source} expected {code}, got {query.errorMsg}')
+   end
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function RecursiveFunctionFilter()
+   local query <close> = obj.new('xquery', { language=XQL_XQ30, statement=[[
+      declare function local:countdown($n) { $n, local:countdown($n - 1)[$n gt 1] };
+      deep-equal(local:countdown(3), (3, 2, 1)) and local:countdown(3)[position() eq 2] eq 2
+   ]] })
+   check query.acActivate()
+   assert(query.resultString is 'true', 'Local comparisons guard recursion while positions use the returned sequence')
+end
+
+-----------------------------------------------------------------------------------------------------------------------
+
+@Test function FilteredFunctionSignatures()
+   local query <close> = obj.new('xquery', { language=XQL_XQ30 })
+   for _, source in array<str> {
+      'unknown()[1 = 2]',
+      'count()[1 = 2]',
+      'declare function local:f($n) { local:f()[$n gt 1] }; local:f(1)',
+      'declare function local:f($n) { local:f(unknown())[$n gt 1] }; local:f(1)',
+      'declare function local:f($n) { local:missing()[$n gt 1] }; local:f(1)'
+   } do
+      query.statement = source
+      assert(query.acActivate() is ERR_Syntax and query.errorMsg.find('XPST0017') != nil,
+         f'Expected XPST0017 for {source}, got {query.errorMsg}')
+   end
 end

@@ -6,6 +6,7 @@
 
 #include "func_map_array_common.h"
 #include "accessor_support.h"
+#include "../../link/unicode.h"
 
 //********************************************************************************************************************
 // base-uri() as xs:anyURI?
@@ -104,7 +105,10 @@ XPathVal XPathFunctionLibrary::function_node_name(const std::vector<XPathVal> &A
    std::string prefix, local;
    if (not parse_qname_lexical_value(name, prefix, local)) return XPathVal(NODES{});
    std::string uri;
-   if (not prefix.empty() or not target_attribute) uri = find_in_scope_namespace(target_node, Context.xml, prefix);
+   if ((not prefix.empty() or not target_attribute) and
+       (not target_node or ((target_node->Flags & XTF::NAMESPACE) IS XTF::NIL))) {
+      uri = find_in_scope_namespace(target_node, Context.xml, prefix);
+   }
    XPathVal result(canonicalise_qname_value(uri, prefix, local));
    result.set_schema_type(xml::schema::registry().find_descriptor(xml::schema::SchemaType::XSQName));
    return result;
@@ -169,4 +173,101 @@ XPathVal XPathFunctionLibrary::function_default_collation(const std::vector<XPat
    }
 
    return XPathVal(std::string("http://www.w3.org/2005/xpath-functions/collation/codepoint"));
+}
+
+//********************************************************************************************************************
+// XML output for fn:serialize($arg). Protect characters that would change during XML input normalisation.
+
+static void append_xml_text(std::string &Output, std::string_view Text, bool Attribute = false)
+{
+   while (not Text.empty()) {
+      int width = 1;
+      uint32_t c = uint8_t(Text.front());
+      if (c >= 128) c = UTF8ReadValue(Text, &width);
+      if ((width < 1) or (size_t(width) > Text.size())) width = 1;
+      if (c IS '&') Output += "&amp;";
+      else if (c IS '<') Output += "&lt;";
+      else if (c IS '>') Output += "&gt;";
+      else if (Attribute and (c IS '"')) Output += "&quot;";
+      else if ((c IS '\r') or ((c >= 127) and (c <= 159)) or (c IS 0x2028) or
+               (Attribute and ((c IS '\t') or (c IS '\n')))) Output += std::format("&#{};", c);
+      else Output += Text.substr(0, width);
+      Text.remove_prefix(width);
+   }
+}
+
+static void append_xml_node(std::string &Output, XTag &Node, AxisEvaluator *Axis = nullptr)
+{
+   if (Node.Attribs.empty()) return;
+   const auto &first = Node.Attribs.front();
+   if (first.Name IS "#document") {
+      for (auto &child : Node.Children) append_xml_node(Output, child);
+   }
+   else if ((Node.Flags & XTF::COMMENT) != XTF::NIL) Output += "<!--" + first.Value + "-->";
+   else if ((Node.Flags & XTF::INSTRUCTION) != XTF::NIL) {
+      Output += "<" + first.Name;
+      if (not first.Value.empty()) Output += " " + first.Value;
+      Output += "?>";
+   }
+   else if (Node.isContent()) append_xml_text(Output, first.Value);
+   else {
+      Output += "<" + first.Name;
+      // Only the selected subtree root loses its ancestors. Descendants inherit from the serialised tree.
+      if (Axis and Node.ParentID) {
+         for (const auto &binding : Axis->collect_namespace_declarations(&Node)) {
+            if (not binding.inherited or binding.uri.empty()) continue;
+            Output += " xmlns";
+            if (not binding.prefix.empty()) Output += ":" + binding.prefix;
+            Output += "=\"";
+            append_xml_text(Output, binding.uri, true);
+            Output += '"';
+         }
+      }
+      for (size_t i = 1; i < Node.Attribs.size(); ++i) {
+         const auto &attribute = Node.Attribs[i];
+         Output += " " + attribute.Name + "=\"";
+         append_xml_text(Output, attribute.Value, true);
+         Output += '"';
+      }
+      if (Node.Children.empty()) Output += "/>";
+      else {
+         Output += '>';
+         for (auto &child : Node.Children) append_xml_node(Output, child);
+         Output += "</" + first.Name + ">";
+      }
+   }
+}
+
+XPathVal XPathFunctionLibrary::function_serialize(const std::vector<XPathVal> &Args, const XPathContext &Context)
+{
+   const auto &value = Args.front();
+   std::string output;
+   bool atomic = false;
+   for (size_t i = 0; i < for_sequence_length(value); ++i) {
+      if (not is_node_item(value, i)) {
+         auto item = extract_sequence_item(value, i);
+         if ((item.Type IS XPVT::Array) or (item.Type IS XPVT::Map)) {
+            Context.eval->record_error("SENR0001: Cannot serialise a function item", true);
+            return XPathVal();
+         }
+         if (atomic) output += ' ';
+         append_xml_text(output, xpath_lexical_string(item));
+         atomic = true;
+         continue;
+      }
+      atomic = false;
+      auto node = value.node_set[i];
+      if (((i < value.node_set_attributes.size()) and value.node_set_attributes[i]) or
+          (node and ((node->Flags & XTF::NAMESPACE) != XTF::NIL))) {
+         Context.eval->record_error("SENR0001: Cannot serialise a standalone attribute or namespace", true);
+         return XPathVal();
+      }
+      if (node and not is_xml_declaration(node)) append_xml_node(output, *node, &Context.eval->axis_evaluator);
+      else if (Context.xml) {
+         for (auto &tag : Context.xml->Tags) {
+            if (is_document_child(tag)) append_xml_node(output, tag);
+         }
+      }
+   }
+   return XPathVal(output);
 }

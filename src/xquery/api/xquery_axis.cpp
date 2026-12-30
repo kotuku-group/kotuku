@@ -13,6 +13,8 @@
 // into a set of XTag pointers and providing utility operations that encode XPath's ordering semantics.
 // The caller normalises nodes and attributes after applying predicates.
 
+#include "../eval/eval_detail.h"
+
 struct AxisNameMapping {
    AxisType Type;
    std::string_view Name;
@@ -40,6 +42,8 @@ constexpr static std::array axis_mappings {
 void AxisEvaluator::evaluate_axis(AxisType Axis, XTag *ContextNode, NODES &Output) {
    Output.clear();
    if (not ContextNode) return;
+   if (((Axis IS AxisType::FOLLOWING_SIBLING) or (Axis IS AxisType::PRECEDING_SIBLING)) and
+       ((ContextNode->Flags & XTF::NAMESPACE) != XTF::NIL)) return;
    Output.reserve(estimate_result_size(Axis, ContextNode));
 
    switch (Axis) {
@@ -86,7 +90,15 @@ void AxisEvaluator::evaluate_axis(AxisType Axis, XTag *ContextNode, NODES &Outpu
 // Clear any synthetic namespace nodes created by namespace axis evaluation.
 
 void AxisEvaluator::reset_namespace_nodes() {
-   recycle_namespace_nodes();
+   namespace_node_storage.clear();
+   namespaces_by_owner.clear();
+   namespace_owners.clear();
+}
+
+void AxisEvaluator::retain_namespace_nodes(std::vector<std::unique_ptr<XTag>> &Storage)
+{
+   for (auto &node : namespace_node_storage) Storage.push_back(std::move(node));
+   reset_namespace_nodes();
 }
 
 //********************************************************************************************************************
@@ -140,12 +152,22 @@ XTag * AxisEvaluator::find_constructed_parent(XTag *ReferenceNode)
 }
 
 //********************************************************************************************************************
+// Namespace nodes belong to an element without occupying a slot in its child array.
+
+XTag * AxisEvaluator::namespace_owner(XTag *Node) const
+{
+   auto owner = namespace_owners.find(Node);
+   return owner IS namespace_owners.end() ? nullptr : owner->second;
+}
+
+//********************************************************************************************************************
 // Perform an ID-based lookup with caching to avoid repeated depth-first scans.
-//
+
 XTag * AxisEvaluator::find_parent(XTag *ReferenceNode)
 {
    if (not ReferenceNode) return nullptr;
 
+   if ((ReferenceNode->Flags & XTF::NAMESPACE) != XTF::NIL) return namespace_owner(ReferenceNode);
    auto parent_id = ReferenceNode->ParentID;
    if (parent_id IS 0) return nullptr;
    if (parent_id < 0) return find_constructed_parent(ReferenceNode);
@@ -207,6 +229,7 @@ size_t AxisEvaluator::estimate_result_size(AxisType Axis, XTag *ContextNode)
 
       case AxisType::FOLLOWING_SIBLING:
       case AxisType::PRECEDING_SIBLING: {
+         if ((ContextNode->Flags & XTF::NAMESPACE) != XTF::NIL) return 0;
          XTag *parent = find_parent(ContextNode);
          return parent ? parent->Children.size() : 0;
       }
@@ -370,171 +393,103 @@ void AxisEvaluator::evaluate_preceding_sibling_axis(XTag *Node, NODES &Output)
 
 void AxisEvaluator::evaluate_document_axis(AxisType Axis, XTag *Node, NODES &Output)
 {
-   while (auto *parent = find_parent(Node)) {
-      std::span<XTag> siblings(parent->Children);
+   // A namespace precedes all the owner's children. Its preceding axis is the owner's preceding axis.
+   if ((Node->Flags & XTF::NAMESPACE) != XTF::NIL) {
+      Node = namespace_owner(Node);
+      if (not Node) return;
+      if (Axis IS AxisType::FOLLOWING) append_subtrees(Node->Children, Output);
+   }
+
+   while (Node) {
+      // The implicit document parent can have comments and processing instructions around the root.
+      auto *parent = find_parent(Node);
+      if (not parent and (not xml or (Node->ID < 0) or (xml->Tags.size() < 2))) break;
+      std::span<XTag> siblings(parent ? parent->Children : xml->Tags);
       auto self = std::ranges::find_if(siblings, [Node](XTag &Child) { return &Child IS Node; });
       if (self IS siblings.end()) break;
 
       auto index = size_t(self - siblings.begin());
-      if (Axis IS AxisType::FOLLOWING) append_subtrees(siblings.subspan(index + 1), Output);
+      auto range = (Axis IS AxisType::FOLLOWING) ? siblings.subspan(index + 1) : siblings.first(index);
+      auto start = Output.size();
+      if (parent) append_subtrees(range, Output);
       else {
-         auto start = Output.size();
-         append_subtrees(siblings.first(index), Output);
-         std::reverse(Output.begin() + start, Output.end());
+         for (auto &tag : range) {
+            if (is_document_child(tag)) append_subtrees({ &tag, 1 }, Output);
+         }
       }
+      if (Axis IS AxisType::PRECEDING) std::reverse(Output.begin() + start, Output.end());
       Node = parent;
    }
 }
 
 //********************************************************************************************************************
-// Collect namespace declarations using optimized flat vector approach
+// The returned bindings remain valid until the next namespace collection on this evaluator.
 
-void AxisEvaluator::collect_namespace_declarations(XTag *Node, std::vector<NamespaceDeclaration> &declarations)
+std::span<const AxisEvaluator::NamespaceDeclaration> AxisEvaluator::collect_namespace_declarations(XTag *Node)
 {
-   if (!Node) return;
+   if (not Node) return {};
 
    // Reuse storage vectors to avoid allocations
    visited_node_ids.clear();
    visited_node_ids.reserve(10); // Typical tree depth
 
+   auto &declarations = namespace_declarations;
    declarations.clear();
    declarations.reserve(8); // Typical namespace count
 
    // Add default xml namespace
    declarations.push_back({"xml", "http://www.w3.org/XML/1998/namespace"});
 
-   XTag *current = Node;
-   while (current) {
-      // Check if we've already processed this node to avoid cycles
-      bool already_visited = false;
-      for (int visited_id : visited_node_ids) {
-         if (visited_id IS current->ID) {
-            already_visited = true;
-            break;
+   for (auto current = Node; current; current = find_parent(current)) {
+      if (std::ranges::find(visited_node_ids, current->ID) != visited_node_ids.end()) break;
+      visited_node_ids.push_back(current->ID);
+
+      // The innermost declaration wins. Keep undeclarations until all ancestors have been visited.
+      for (size_t index = 1; index < current->Attribs.size(); ++index) {
+         const auto &attrib = current->Attribs[index];
+         std::string prefix;
+         if (attrib.Name.starts_with("xmlns:") and (attrib.Name.size() > 6)) prefix = attrib.Name.substr(6);
+         else if (attrib.Name != "xmlns") continue;
+
+         if (std::ranges::find(declarations, prefix, &NamespaceDeclaration::prefix) IS declarations.end()) {
+            declarations.push_back({std::move(prefix), attrib.Value, current != Node});
          }
       }
-
-      if (!already_visited) {
-         visited_node_ids.push_back(current->ID);
-
-         // Scan attributes for namespace declarations
-         for (size_t index = 1; index < current->Attribs.size(); ++index) {
-            const auto &attrib = current->Attribs[index];
-
-            if (attrib.Name.rfind("xmlns", 0) != 0) continue;
-
-            std::string prefix;
-            if (attrib.Name.length() IS 5) {
-               prefix.clear(); // Default namespace
-            }
-            else if ((attrib.Name.length() > 6) and (attrib.Name[5] IS ':')) {
-               prefix = attrib.Name.substr(6);
-            }
-            else continue;
-
-            // Check if prefix already exists (inner scopes override outer)
-            bool found_existing = false;
-            for (const auto &existing : declarations) {
-               if (existing.prefix IS prefix) {
-                  found_existing = true;
-                  break;
-               }
-            }
-
-            if (!found_existing) {
-               declarations.push_back({std::move(prefix), attrib.Value});
-            }
-         }
-      }
-
-      if (!current->ParentID) break;
-      current = find_parent(current);
+      if (not current->ParentID) break;
    }
 
-   // Sort declarations by prefix for consistent ordering and deduplication
    std::sort(declarations.begin(), declarations.end());
-
-   // Remove any duplicates (shouldn't happen but ensures correctness)
-   auto new_end = std::unique(declarations.begin(), declarations.end(),
-      [](const NamespaceDeclaration &a, const NamespaceDeclaration &b) {
-         // Lambda ensures that namespaces with the same prefix collapse to a single declaration.
-         return a.prefix IS b.prefix;
-      });
-   declarations.erase(new_end, declarations.end());
+   return declarations;
 }
 
 //********************************************************************************************************************
-// Acquire a namespace node from the pool or create a new one
+// Namespace identity is the owning element and prefix, even for inherited bindings.
 
-XTag * AxisEvaluator::acquire_namespace_node()
+void AxisEvaluator::evaluate_namespace_axis(XTag *Node, NODES &Output)
 {
-   if (!namespace_node_pool.empty()) {
-      auto node = std::move(namespace_node_pool.back());
-      namespace_node_pool.pop_back();
+   Output.clear();
+   if (not Node or Node->Attribs.empty() or not Node->isTag() or (Node->Flags != XTF::NIL) or
+       (Node->Attribs.front().Name IS "#document")) return;
 
-      // Reset the node for reuse
-      node->Attribs.clear();
-      node->Children.clear();
-
-      XTag *raw_ptr = node.get();
-      namespace_node_storage.push_back(std::move(node));
-      return raw_ptr;
-   }
-
-   // Create new node if pool is empty
-   auto node = std::make_unique<XTag>(0);
-   XTag *raw_ptr = node.get();
-   namespace_node_storage.push_back(std::move(node));
-   return raw_ptr;
-}
-
-//********************************************************************************************************************
-// Recycle namespace nodes back to the pool for reuse
-
-void AxisEvaluator::recycle_namespace_nodes()
-{
-   // Move nodes from storage back to pool for reuse
-   for (auto &node : namespace_node_storage) {
-      if (node) {
-         node->Attribs.clear();
-         node->Children.clear();
-         namespace_node_pool.push_back(std::move(node));
+   auto [it, fresh] = namespaces_by_owner.try_emplace(Node);
+   auto &bindings = it->second;
+   if (fresh) {
+      auto declarations = collect_namespace_declarations(Node);
+      bindings.reserve(declarations.size());
+      for (const auto &entry : declarations) {
+         // An undeclaration shadows an ancestor without producing a node.
+         if (entry.uri.empty()) continue;
+         auto id = std::numeric_limits<int>::min() + int(namespace_node_storage.size());
+         auto node = std::make_unique<XTag>(id);
+         node->Flags = XTF::NAMESPACE;
+         node->ParentID = Node->ID;
+         node->Attribs.emplace_back(entry.prefix, entry.uri);
+         namespace_owners.emplace(node.get(), Node);
+         bindings.push_back(node.get());
+         namespace_node_storage.push_back(std::move(node));
       }
    }
-   namespace_node_storage.clear();
-}
-
-//********************************************************************************************************************
-// Namespace axis is modelled with transient nodes that expose in-scope prefix mappings.
-// Optimized version using flat vector approach and node pooling.
-
-void AxisEvaluator::evaluate_namespace_axis(XTag *Node, NODES &Output) {
-   Output.clear();
-
-   if (!Node) return;
-
-   collect_namespace_declarations(Node, namespace_declarations);
-
-   Output.reserve(namespace_declarations.size());
-
-   auto emit_namespace = [&](const std::string &Prefix, const std::string &URI) {
-      // Lambda creates a transient namespace node for the specified prefix mapping.
-      XTag *node = acquire_namespace_node();
-
-      node->Attribs.emplace_back(Prefix, std::string());
-
-      XTag content_node(0);
-      content_node.Attribs.emplace_back(std::string(), URI);
-      node->Children.push_back(std::move(content_node));
-
-      node->NamespaceID = xml ? xml->registerNamespace(URI) : 0;
-
-      Output.push_back(node);
-   };
-
-   for (const auto &declaration : namespace_declarations) {
-      emit_namespace(declaration.prefix, declaration.uri);
-   }
+   Output = bindings;
 }
 
 //********************************************************************************************************************
@@ -636,8 +591,27 @@ void AxisEvaluator::release_ancestor_path(AncestorPathView &View)
 // The caches are avoided because they are keyed by address, and temporary constructed nodes can be freed and their
 // addresses reused during a query.
 
-bool AxisEvaluator::is_before_in_document_order(XTag *Node1, XTag *Node2) {
-   if ((!Node1) or (!Node2) or (Node1 IS Node2)) return false;
+bool AxisEvaluator::is_before_in_document_order(XTag *Node1, XTag *Node2, const XMLAttrib *Attribute1,
+   const XMLAttrib *Attribute2)
+{
+   if (Node1 IS Node2) {
+      if (not Attribute1 or not Attribute2) return not Attribute1 and Attribute2;
+      return std::less<const XMLAttrib *>{}(Attribute1, Attribute2);
+   }
+   if (not Node1 or not Node2) return not Node1;
+
+   // For a common owner the order is element, namespaces, attributes, then children.
+   if (((Node1->Flags | Node2->Flags) & XTF::NAMESPACE) != XTF::NIL) {
+      auto left = namespace_owner(Node1);
+      auto right = namespace_owner(Node2);
+      if (not left) left = Node1;
+      if (not right) right = Node2;
+      if ((left IS Node1) and (right IS Node2)) return Node1->ID < Node2->ID;
+      if (left != right) return is_before_in_document_order(left, right);
+      if (left IS Node1) return not Attribute1;
+      if (right IS Node2) return Attribute2 != nullptr;
+      return Node1->ID < Node2->ID;
+   }
 
    if ((Node1->ID IS 0) or (Node2->ID IS 0)) {
       if (Node1->ID IS Node2->ID) return Node1 < Node2;
