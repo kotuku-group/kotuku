@@ -164,6 +164,20 @@ void XPathTokeniser::skip_whitespace()
    }
 }
 
+// Comments can nest and may contain pragma delimiters, even inside an attribute template.
+
+bool XPathTokeniser::skip_comment()
+{
+   position += 2;
+   size_t depth = 1;
+   while ((position < length) and depth) {
+      if (match("(:")) { ++depth; position += 2; }
+      else if (match(":)")) { --depth; position += 2; }
+      else ++position;
+   }
+   return depth IS 0;
+}
+
 bool XPathTokeniser::match(std::string_view Str)
 {
    if (position + Str.size() > length) return false;
@@ -243,6 +257,18 @@ TokenBlock XPathTokeniser::tokenize(std::string_view XPath, TokenBlock block)
    auto &tokens = block.tokens;
    tokens.clear();
    tokens.reserve(XPath.size() / 6);  // Empirical analysis shows typical 1:6 char-to-token ratio
+   scan_tokens(block, 0);
+   return block;
+}
+
+//********************************************************************************************************************
+// An attribute expression uses the same lexical rules as a query. Stop before its unmatched closing brace.
+
+void XPathTokeniser::scan_tokens(TokenBlock &Block, unsigned TemplateDepth)
+{
+   auto &tokens = Block.tokens;
+   size_t braces = 0;
+
    // Each direct element starts in literal content, even inside another element's enclosed expression.
    std::vector<size_t> expression_depths;
    bool inside_direct_tag = false;
@@ -269,21 +295,19 @@ TokenBlock XPathTokeniser::tokenize(std::string_view XPath, TokenBlock block)
          skip_whitespace();
          if (position >= length) break;
 
+         if (not inside_direct_tag and not is_xpath(language) and match("(#")) {
+            tokens.push_back(scan_pragma());
+            continue;
+         }
+
          if ((not inside_direct_tag) and match("(:")) {
             size_t start = position;
-            position += 2;
-            size_t depth = 1;
-            while ((position < length) and depth) {
-               if (match("(:")) { ++depth; position += 2; }
-               else if (match(":)")) { --depth; position += 2; }
-               else ++position;
-            }
-            if (depth) tokens.emplace_back(XPathTokenType::UNKNOWN, input.substr(start, 2), start, 2);
+            if (not skip_comment()) tokens.emplace_back(XPathTokenType::UNKNOWN, input.substr(start, 2), start, 2);
             continue;
          }
       }
 
-      if (in_constructor_content and scan_constructor_text(block)) continue;
+      if (in_constructor_content and scan_constructor_text(Block)) continue;
 
       if (position >= length) break;
 
@@ -317,7 +341,7 @@ TokenBlock XPathTokeniser::tokenize(std::string_view XPath, TokenBlock block)
          continue;
       }
       else if (inside_direct_tag and (ch IS '\'' or ch IS '"')) {
-         XPathToken token = scan_attribute_value(ch, true, block);
+         XPathToken token = scan_attribute_value(ch, Block, TemplateDepth);
          tokens.push_back(std::move(token));
          continue;
       }
@@ -334,10 +358,15 @@ TokenBlock XPathTokeniser::tokenize(std::string_view XPath, TokenBlock block)
          size_t start = position;
          position++;
          tokens.emplace_back(XPathTokenType::LBRACE, input.substr(start, 1), start, 1);
-         if (not expression_depths.empty() and not inside_direct_tag) ++expression_depths.back();
+         if (expression_depths.empty()) ++braces;
+         else if (not inside_direct_tag) ++expression_depths.back();
          continue;
       }
       else if (ch IS '}') {
+         if (expression_depths.empty()) {
+            if (braces) --braces;
+            else if (TemplateDepth) break;
+         }
          size_t start = position;
          position++;
          tokens.emplace_back(XPathTokenType::RBRACE, input.substr(start, 1), start, 1);
@@ -480,7 +509,7 @@ TokenBlock XPathTokeniser::tokenize(std::string_view XPath, TokenBlock block)
          XPathToken token = scan_operator();
          if (token.type IS XPathTokenType::UNKNOWN) {
             if (current() IS '\'' or current() IS '"') {
-               token = scan_string(current(), block);
+               token = scan_string(current(), Block);
             }
             else if (is_digit(current())) {
                token = scan_number();
@@ -501,15 +530,14 @@ TokenBlock XPathTokeniser::tokenize(std::string_view XPath, TokenBlock block)
    }
 
    tokens.emplace_back(XPathTokenType::END_OF_INPUT, std::string_view(), position, 0);
-   return block;
 }
 
 //********************************************************************************************************************
-// Scans and tokenizes an identifier or keyword from the current position. Checks the scanned name against
-// the keyword mappings to determine if it's a reserved word (like 'and', 'or', 'if') or a regular identifier.
+// Scan a single name component without consuming a colon or classifying keywords.
 
-XPathToken XPathTokeniser::scan_identifier(const std::vector<XPathToken> &Tokens)
+bool XPathTokeniser::scan_ncname()
 {
+   if (not is_name_start_char(current())) return false;
    size_t start = position;
 
    while (position < length) {
@@ -531,7 +559,50 @@ XPathToken XPathTokeniser::scan_identifier(const std::vector<XPathToken> &Tokens
       if ((width < 2) or (position + width > length)) break;
       position += width;
    }
-   if (position IS start) {
+   return position > start;
+}
+
+//********************************************************************************************************************
+// Only the EQName is significant. After the required separator even quotes, braces and comments are raw text.
+
+XPathToken XPathTokeniser::scan_pragma()
+{
+   size_t start = position;
+   position += 2;
+   skip_whitespace();
+   size_t name = position;
+   bool valid;
+   if (match("Q{")) {
+      auto end = input.find_first_of("{}", position + 2);
+      valid = (end != input.npos) and (input[end] IS '}');
+      if (valid) {
+         position = end + 1;
+         valid = scan_ncname();
+      }
+   }
+   else {
+      valid = scan_ncname();
+      if (valid and (current() IS ':')) {
+         ++position;
+         valid = scan_ncname();
+      }
+   }
+   auto text = input.substr(name, position - name);
+   auto close = input.find("#)", position);
+   if ((close IS input.npos) or ((close != position) and not is_whitespace(current()))) valid = false;
+   position = close IS input.npos ? length : close + 2;
+   if (not valid) return XPathToken(XPathTokenType::UNKNOWN, input.substr(start, 2), start, position - start);
+   return XPathToken(XPathTokenType::PRAGMA, text, start, position - start);
+}
+
+//********************************************************************************************************************
+// Scans and tokenizes an identifier or keyword from the current position. Checks the scanned name against
+// the keyword mappings to determine if it's a reserved word (like 'and', 'or', 'if') or a regular identifier.
+
+XPathToken XPathTokeniser::scan_identifier(const std::vector<XPathToken> &Tokens)
+{
+   size_t start = position;
+   if (not scan_ncname()) {
       ++position;
       return XPathToken(XPathTokenType::UNKNOWN, input.substr(start, 1), start, 1);
    }
@@ -725,126 +796,59 @@ XPathToken XPathTokeniser::scan_string(char QuoteChar, TokenBlock &Block)
 }
 
 //********************************************************************************************************************
-// Scans an attribute value inside a direct constructor.  When template processing is enabled the function splits the
-// string into literal and expression parts so the parser can construct attribute value templates.
+// Keep template tokens in the outer source coordinates. Namespace declarations later on this tag may
+// affect the expression, so the parser consumes the tokens after reading all attributes.
 
-XPathToken XPathTokeniser::scan_attribute_value(char QuoteChar, bool ProcessTemplates, TokenBlock &Block)
+XPathToken XPathTokeniser::scan_attribute_value(char QuoteChar, TokenBlock &Block, unsigned TemplateDepth)
 {
-   size_t start = position;
-   position++;
+   size_t start = position++;
    std::vector<XPathAttributeValuePart> parts;
-   parts.reserve(4);
    std::string current_literal;
-   size_t expression_start = 0;
-   // Heuristic pre-sizing to reduce reallocations in typical short attributes
-   size_t remaining = (length > position) ? (length - position) : 0;
-   size_t hint = remaining > 128 ? 128 : remaining;
-   if (hint > 0) current_literal.reserve(hint);
-   bool in_expression = false;
-   int brace_depth = 0;
+   current_literal.reserve(std::min(length - position, size_t(128)));
+
+   auto literal = [&] {
+      auto &part = parts.emplace_back();
+      part.text = Block.write_copy(current_literal);
+      part.text_kind = TokenTextKind::ArenaOwned;
+      current_literal.clear();
+   };
 
    while (position < length) {
-      char ch = input[position];
-
-      if (not in_expression) {
-         if (ch IS QuoteChar) {
-            if (peek(1) != QuoteChar) break;
-            current_literal += QuoteChar;
-            position += 2;
-            continue;
-         }
-         if ((ch IS '<') or ((ch IS '}') and (peek(1) != '}'))) {
-            advance();
-            return XPathToken(XPathTokenType::UNKNOWN, input.substr(start, position - start), start, position - start);
-         }
-
-         if (ProcessTemplates and ch IS '{') {
-            if ((position + 1 < length) and (input[position + 1] IS '{')) {
-               current_literal += '{';
-               position += 2;
-               continue;
-            }
-
-            if (!current_literal.empty()) {
-               std::string_view literal_view = Block.write_copy(current_literal);
-               XPathAttributeValuePart literal_part;
-               literal_part.is_expression = false;
-               literal_part.text = literal_view;
-               literal_part.text_kind = TokenTextKind::ArenaOwned;
-               parts.push_back(literal_part);
-               current_literal.clear();
-            }
-
-            in_expression = true;
-            brace_depth = 1;
-            position++;
-            expression_start = position;
-            continue;
-         }
-         else if (ProcessTemplates and ch IS '}' and (position + 1 < length) and (input[position + 1] IS '}')) {
-            current_literal += '}';
-            position += 2;
-            continue;
-         }
-
+      char ch = current();
+      if (((ch IS QuoteChar) or (ch IS '{') or (ch IS '}')) and (peek(1) IS ch)) {
          current_literal += ch;
-         position++;
-         continue;
+         position += 2;
       }
-      else if (ch IS '\'' or ch IS '"') {
-         char expr_quote = ch;
-         position++;
-         while (position < length) {
-            char inner = input[position];
-            position++;
-            if (inner IS expr_quote) break;
-         }
-         continue;
+      else if (ch IS QuoteChar) break;
+      else if ((ch IS '<') or (ch IS '}')) {
+         advance();
+         return XPathToken(XPathTokenType::UNKNOWN, input.substr(start, position - start), start, position - start);
       }
       else if (ch IS '{') {
-         brace_depth++;
-         position++;
-         continue;
-      }
-      else if (ch IS '}') {
-         brace_depth--;
-         if (brace_depth IS 0) {
-            XPathAttributeValuePart expr_part;
-            expr_part.is_expression = true;
-            expr_part.position = expression_start;
-            expr_part.text = Block.write_copy(input.substr(expression_start, position - expression_start));
-            expr_part.text_kind = TokenTextKind::ArenaOwned;
-            parts.push_back(expr_part);
-            position++;
-            in_expression = false;
-            continue;
+         if (not current_literal.empty()) literal();
+         if (TemplateDepth >= 128) {
+            position = length;
+            break;
          }
-
-         position++;
-         continue;
+         ++position;
+         TokenBlock nested { language, xml_edition, Block.storage, {} };
+         scan_tokens(nested, TemplateDepth + 1);
+         if (position >= length) break;
+         auto &part = parts.emplace_back();
+         part.is_expression = true;
+         part.expression = std::move(nested.tokens);
+         ++position;
       }
-
-      position++;
+      else {
+         current_literal += ch;
+         ++position;
+      }
    }
 
-   if (in_expression or (position IS length)) {
-      return XPathToken(XPathTokenType::UNKNOWN, input.substr(start), start, position - start);
-   }
+   if (position >= length) return XPathToken(XPathTokenType::UNKNOWN, input.substr(start), start, position - start);
+   if (not current_literal.empty() or parts.empty()) literal();
 
-   if (!current_literal.empty() or parts.empty()) {
-      std::string_view literal_view = Block.write_copy(current_literal);
-      XPathAttributeValuePart literal_tail;
-      literal_tail.is_expression = false;
-      literal_tail.text = literal_view;
-      literal_tail.text_kind = TokenTextKind::ArenaOwned;
-      parts.push_back(literal_tail);
-      current_literal.clear();
-   }
-
-   size_t content_end = position;
-
-   if (position < length) position++;
-
+   size_t content_end = position++;
    auto content_view = input.substr(start + 1, content_end - (start + 1));
    XPathToken token(XPathTokenType::STRING, content_view, start, position - start);
    token.attribute_value_parts = std::move(parts);

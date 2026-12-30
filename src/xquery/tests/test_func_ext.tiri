@@ -595,6 +595,78 @@ end
    assert(query.resultString is '7', 'Qualified function names should still accept arguments')
 end
 
+@Test function PragmaFallback()
+   local query <close> = obj.new('xquery', { language=XQL_XQ30, statement='()' })
+   for source, expected in pairs({
+      ['(#local:first#)(: gap :)(# Q{urn:ex}second " (: } <x> #){ 3 + 4 } * 2'] = '14',
+      ['empty((#xs:ignored#){()})'] = 'true',
+      ['let $n := 3 return sum((#local:p#){$n, $n + 1})'] = '7',
+      ['try { (#xs:ignore#){1 idiv 0} } catch err:FOAR0001 { 9 }'] = '9',
+      ['string(<r v="{(#p:hint } #){42}}" xmlns:p="urn:ex"/>/@v)'] = '42',
+      ['string(<r v="{(: (# (: } :) :) 9}"/>/@v)'] = '9',
+      ['string(<a v="{<b>(#text</b>}"/>/@v)'] = '(#text',
+      ['string(<a v="{<b>(:text</b>}"/>/@v)'] = '(:text',
+      ['string(<a v="{<b>(#text{(#local:hint } #){42}}</b>}"/>/@v)'] = '(#text42',
+      ['string(<r>(#literal#){(#local:a#){(#local:b#){"ok"}}}</r>)'] = '(#literal#)ok',
+      ['string((#local:hint#){"(# text #)"})'] = '(# text #)'
+   }) do
+      query.statement = source
+      check query.acActivate()
+      assert(query.resultString is expected, f'{source} returned {query.resultString}, expected {expected}')
+   end
+end
+
+@Test function PragmaNodeIdentity()
+   local xml <close> = obj.new('xml', {
+      statement='<r><item>  <day/> </item></r>', flags=XMF_INCLUDE_WHITESPACE
+   })
+   local query <close> = obj.new('xquery', { language=XQL_XQ30, statement=[[
+      declare namespace hint = "urn:index";
+      for $x in (#hint:lookup#){/r/item}
+      return (#hint:copy#){$x}
+   ]] })
+   query.resultExpression = '$result is /r/item and deep-equal($result/text()/string(), ("  ", " "))'
+   check query.mtEvaluate(xml)
+   assert(query.resultString is 'true', 'A pragma fallback must preserve node identity and whitespace')
+end
+
+@Test function PragmaStaticErrors()
+   local query <close> = obj.new('xquery', { language=XQL_XQ30, statement='()' })
+   for source, code in pairs({
+      ['(#local:hint#)'] = 'XPST0003',
+      ['(#local:hint#) {'] = 'XPST0003',
+      ['(#local:hint(:text:)#){1}'] = 'XPST0003',
+      ['(#local:hint # ){1}'] = 'XPST0003',
+      ['(#local:hint:bad#){1}'] = 'XPST0003',
+      ['(#Q{urn:a}bad:name#){1}'] = 'XPST0003',
+      ['(#Q{http://www.w3.org/2000/xmlns/}hint#){1}'] = 'XQST0070',
+      ['(#Q{ http://www.w3.org/2000/xmlns&#47; }hint#){1}'] = 'XQST0070',
+      ['declare default element namespace "urn:ex"; (#hint#){1}'] = 'XPST0081',
+      ['declare namespace xs = ""; (#xs:hint#){1}'] = 'XPST0081',
+      ['(#local:hint#)(#no:binding#){1}'] = 'XPST0081',
+      ['(#local:hint#){(: empty :)}'] = 'XQST0079',
+      ['(#local:hint#){$undefined}'] = 'XPST0008'
+   }) do
+      query.statement = source
+      assert(query.acActivate() != ERR_Okay and query.errorMsg.find(code),
+         f'{source} expected {code}, got {query.errorMsg}')
+   end
+end
+
+@Test function PragmaLanguages()
+   for _, mode in array<int> { XQL_XP20, XQL_XP30, XQL_XQ10 } do
+      local query <close> = obj.new('xquery', { language=mode, statement='()' })
+      query.statement = '(#local:hint#){1}'
+      local err = query.acActivate()
+      if mode is XQL_XQ10 then
+         assert(err is ERR_Okay and query.resultString is '1', 'XQuery 1.0 accepts lexical pragma names')
+         query.statement = '(#Q{urn:hint}a#){1}'
+         err = query.acActivate()
+      end
+      assert(err != ERR_Okay and query.errorMsg.find('XPST0003'), f'Unexpected pragma syntax in mode {mode}')
+   end
+end
+
 @Test function DecimalTiePrecision()
    local query <close> = obj.new('xquery', { statement='1' })
    for source, expected in pairs({

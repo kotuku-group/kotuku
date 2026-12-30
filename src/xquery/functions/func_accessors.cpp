@@ -32,6 +32,7 @@ XPathVal XPathFunctionLibrary::function_data(const std::vector<XPathVal> &Args, 
    const XPathVal *value = Args.empty() ? Context.atomic_item : &Args.front();
    if (not value) {
       if (Context.context_node) focus.node_set.push_back(Context.context_node);
+      else if (Context.eval and Context.has_focus()) focus = Context.eval->path_node_value({{ nullptr, nullptr }});
       if (Context.attribute_node) focus.node_set_attributes.push_back(Context.attribute_node);
       value = &focus;
    }
@@ -68,6 +69,8 @@ XPathVal XPathFunctionLibrary::function_data(const std::vector<XPathVal> &Args, 
 
 XPathVal XPathFunctionLibrary::function_document_uri(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
+   // An empty argument has no node. A single null entry denotes the host document.
+   if (not Args.empty() and not for_sequence_length(Args.front())) return XPathVal(NODES{});
    auto target_node = node_target(Args, Context).node;
    auto uri = xpath::accessor::resolve_document_uri(Context, target_node);
    if (!uri.has_value()) return XPathVal(kt::vector<XTag *>());
@@ -265,6 +268,7 @@ XPathVal XPathFunctionLibrary::function_serialize(const std::vector<XPathVal> &A
          return XPathVal();
       }
       if (node and not is_xml_declaration(node)) append_xml_node(output, *node, &Context.eval->axis_evaluator);
+      else if (Context.eval->absolute_root_node) append_xml_node(output, *Context.eval->absolute_root_node);
       else if (Context.xml) {
          for (auto &tag : Context.xml->Tags) {
             if (is_document_child(tag)) append_xml_node(output, tag);

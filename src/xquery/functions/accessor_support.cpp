@@ -313,9 +313,7 @@ std::optional<std::string> build_base_uri_chain(const XPathContext &Context, XTa
 
 std::optional<std::string> resolve_document_uri(const XPathContext &Context, XTag *Node)
 {
-   if (not Node) return std::nullopt;
-
-   extXML *document = locate_node_document(Context, Node);
+   extXML *document = Node ? locate_node_document(Context, Node) : Context.xml;
    if (not document) return std::nullopt;
 
    // A mapped document's public URI is the cache key. Its local file path is only used to load it.

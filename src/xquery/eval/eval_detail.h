@@ -73,6 +73,7 @@ std::string_view trim_view(std::string_view Text);
 // QName construction and namespace resolution
 std::string xpath_lexical_string(const XPathVal &Value);
 std::string find_in_scope_namespace(const XTag *Node, extXML *Document, std::string_view Prefix);
+[[nodiscard]] std::optional<std::string_view> predefined_namespace_uri(std::string_view Prefix);
 [[nodiscard]] std::optional<std::string> resolve_namespace_uri(const XPathContext &Context, std::string_view Prefix);
 std::optional<std::string> resolve_default_element_namespace(const XPathContext &Context);
 bool is_valid_ncname(std::string_view Value);

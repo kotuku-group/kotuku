@@ -485,10 +485,11 @@ ERR XPathEvaluator::evaluate_xpath_expression(const XPathNode &XPath, XPathVal *
          return ERR::NoData;
       }
 
-      // Set context to document root if not already set
+      // At index zero XQuery 3.0 starts on the document, including when the file has no XML declaration.
+      // The null node with a present focus represents the document. Keep legacy searches on the first tag.
 
       document_focus = not context.context_node;
-      if (document_focus) root_guard.emplace(*this, &xml->Tags[0], 1, 1);
+      if (document_focus) root_guard.emplace(*this, language IS XQL::XQ30 ? nullptr : &xml->Tags[0], 1, 1);
    }
 
    // Evaluate the compiled AST and return the XPathVal directly

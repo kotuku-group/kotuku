@@ -185,6 +185,7 @@ enum class XPathTokenType {
    EMPTY_TAG_CLOSE,   // />
 
    // Special tokens
+   PRAGMA,            // (# EQName ... #)
    DIRECT_PI,         // direct processing instruction
    DIRECT_COMMENT,    // direct XML comment
    CDATA,             // literal content with no references or enclosed expressions
@@ -374,12 +375,13 @@ enum class XPathLookupSpecifierKind {
 };
 
 struct TokenBuffer;
+struct XPathToken;
 
 struct XPathAttributeValuePart {
    bool is_expression = false;
    std::string_view text;
    TokenTextKind text_kind = TokenTextKind::BorrowedInput;
-   size_t position = 0;
+   std::vector<XPathToken> expression;
 };
 
 struct XPathConstructorAttribute {
@@ -451,6 +453,18 @@ struct XPathSourceLocation {
    uint32_t column = 0;
 };
 
+// A window clause stores its input, start test and optional end test as consecutive children.
+
+struct XPathWindowClause {
+   struct Variables {
+      std::string current, position, previous, next;
+   };
+
+   Variables start, end;
+   bool sliding = false;
+   bool only = false;
+};
+
 struct XPathNode {
    XPathSourceLocation location;
    XQueryNodeType type;
@@ -458,6 +472,7 @@ struct XPathNode {
    std::string positional_variable;
    std::unique_ptr<XQueryFunction> inline_function;
    std::unique_ptr<SequenceTypeInfo> binding_type;
+   std::unique_ptr<XPathWindowClause> window;
    std::vector<std::unique_ptr<XPathNode>> children;
    std::optional<XPathConstructorInfo> constructor_info;
    std::unique_ptr<XPathNode> name_expression;
@@ -660,11 +675,15 @@ class XPathTokeniser {
    [[nodiscard]] bool is_name_start_char(char c) const;
    [[nodiscard]] bool is_name_char(char c) const;
 
+   void scan_tokens(TokenBlock &Block, unsigned TemplateDepth);
+   bool scan_ncname();
+   bool skip_comment();
    XPathToken scan_identifier(const std::vector<XPathToken> &Tokens);
+   XPathToken scan_pragma();
    XPathToken scan_number();
    XPathToken scan_string(char QuoteChar, TokenBlock &Block);
    bool scan_constructor_text(TokenBlock &Block);
-   XPathToken scan_attribute_value(char QuoteChar, bool ProcessTemplates, TokenBlock &Block);
+   XPathToken scan_attribute_value(char QuoteChar, TokenBlock &Block, unsigned TemplateDepth);
    XPathToken scan_operator();
 
    [[nodiscard]] char peek(size_t offset = 0) const;
@@ -781,6 +800,7 @@ class XPathParser {
    std::unique_ptr<XPathNode> parse_expr();
    std::unique_ptr<XPathNode> parse_expr_single();
    std::unique_ptr<XPathNode> parse_binding(XQueryNodeType Kind);
+   std::unique_ptr<XPathNode> parse_window_clause();
    std::unique_ptr<XPathNode> parse_flwor_expr();
    std::unique_ptr<XPathNode> parse_where_clause();
    std::unique_ptr<XPathNode> parse_group_clause();
@@ -801,6 +821,7 @@ class XPathParser {
    std::unique_ptr<XPathNode> parse_intersect_expr();
    std::unique_ptr<XPathNode> parse_union_expr();
    std::unique_ptr<XPathNode> parse_simple_map_expr();
+   std::unique_ptr<XPathNode> parse_extension_expr();
    std::unique_ptr<XPathNode> parse_path_expr();
    std::unique_ptr<XPathNode> parse_filter_expr();
    std::unique_ptr<XPathNode> parse_if_expr();
@@ -823,7 +844,7 @@ class XPathParser {
    std::unique_ptr<XPathNode> parse_array_constructor();
    std::unique_ptr<XPathNode> parse_lookup_expression(std::unique_ptr<XPathNode> Base);
    std::unique_ptr<XPathNode> parse_enclosed_expr(bool AllowEmpty = false);
-   std::unique_ptr<XPathNode> parse_embedded_expr(const XPathAttributeValuePart &Part);
+   std::unique_ptr<XPathNode> parse_embedded_expr(XPathAttributeValuePart &Part);
 
    // Prolog parsing helpers
    bool parse_version_decl();

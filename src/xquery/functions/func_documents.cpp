@@ -287,19 +287,15 @@ static std::vector<std::string> enumerate_collection(const std::string &Director
 
 XPathVal XPathFunctionLibrary::function_root(const std::vector<XPathVal> &Args, const XPathContext &Context)
 {
-   XTag *node = nullptr;
+   if (Args.empty() ? not Context.has_focus() : not is_node_item(Args.front(), 0)) return XPathVal(NODES{});
+   auto node = node_target(Args, Context).node;
+   auto document = node ? xpath::accessor::locate_node_document(Context, node) : Context.xml;
+   if (not document) return XPathVal(NODES{});
 
-   if (!Args.empty()) {
-      const XPathVal &value = Args[0];
-      if ((value.Type IS XPVT::NodeSet) and (not value.node_set.empty())) node = value.node_set[0];
-      else return XPathVal(kt::vector<XTag *>());
+   // The host document and its descendants share the same root, including with a restricted subtree.
+   if (Context.eval and (document IS Context.xml) and (not node or (Context.eval->language IS XQL::XQ30))) {
+      return Context.eval->path_node_value({{ nullptr, nullptr }});
    }
-   else node = Context.context_node;
-
-   if (!node) return XPathVal(kt::vector<XTag *>());
-
-   extXML *document = xpath::accessor::locate_node_document(Context, node);
-   if (!document) return XPathVal(kt::vector<XTag *>());
 
    XTag *root = locate_root_node(document, node);
    if (!root) return XPathVal(kt::vector<XTag *>());

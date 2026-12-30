@@ -214,15 +214,24 @@ std::optional<std::string> resolve_namespace_uri(const XPathContext &Context, st
       if (auto uri = Context.prolog->find_namespace_uri(Prefix)) return *uri;
    }
 
-   if (Prefix IS std::string_view("xs")) return std::string(xml_schema_namespace_uri);
-   if (Prefix IS std::string_view("fn")) return std::string(xpath_functions_namespace_uri);
-   if (Prefix IS "math") return std::string(math_namespace_uri);
-   if (Prefix IS "map") return std::string(map_namespace_uri);
-   if (Prefix IS "array") return std::string(array_namespace_uri);
-   if (Prefix IS "err") return std::string(glErrorNamespace);
-   if (Prefix IS std::string_view("local")) return std::string(xquery_local_namespace_uri);
-   if (Prefix IS std::string_view("xml")) return std::string(xml_namespace_uri);
-   if (Prefix IS std::string_view("xmlns")) return std::string(xmlns_namespace_uri);
+   if (auto uri = predefined_namespace_uri(Prefix)) return std::string(*uri);
+   return std::nullopt;
+}
+
+//********************************************************************************************************************
+
+std::optional<std::string_view> predefined_namespace_uri(std::string_view Prefix)
+{
+   if (Prefix IS "xsi") return "http://www.w3.org/2001/XMLSchema-instance";
+   if (Prefix IS std::string_view("xs")) return xml_schema_namespace_uri;
+   if (Prefix IS std::string_view("fn")) return xpath_functions_namespace_uri;
+   if (Prefix IS "math") return math_namespace_uri;
+   if (Prefix IS "map") return map_namespace_uri;
+   if (Prefix IS "array") return array_namespace_uri;
+   if (Prefix IS "err") return glErrorNamespace;
+   if (Prefix IS std::string_view("local")) return xquery_local_namespace_uri;
+   if (Prefix IS std::string_view("xml")) return xml_namespace_uri;
+   if (Prefix IS std::string_view("xmlns")) return xmlns_namespace_uri;
    return std::nullopt;
 }
 
@@ -841,11 +850,8 @@ bool XPathEvaluator::append_constructor_sequence(XTag &Parent, const XPathVal &V
    };
 
    auto append_item = [&](const XPathVal &Sequence, size_t Index) {
-      // Typed atomic items can carry placeholder text nodes.  Empty strings still count towards separator placement.
-
-      auto *node = Index < Sequence.node_set.size() ? Sequence.node_set[Index] : nullptr;
-      const auto &items = Sequence.node_set_composite_values;
-      if ((not node) or ((Index < items.size()) and items[Index])) {
+      // Typed atomic items can carry placeholder text nodes. A null document entry is still a node.
+      if (not is_node_item(Sequence, Index)) {
          if (atomic_text) atomic_text->push_back(' ');
          else atomic_text.emplace();
          *atomic_text += xpath_lexical_string(atomise_sequence_item(Sequence, Index));
@@ -853,6 +859,24 @@ bool XPathEvaluator::append_constructor_sequence(XTag &Parent, const XPathVal &V
       }
 
       if (not flush_text()) return false;
+      auto append_node = [&](const XTag &Source) {
+         auto clone = clone_node_subtree(Source, Parent.ID);
+         if (not clone) return false;
+         Parent.Children.push_back(std::move(*clone));
+         return true;
+      };
+
+      auto *node = Sequence.node_set[Index];
+      if (not node or is_xml_declaration(node)) {
+         if (absolute_root_node) return append_node(*absolute_root_node);
+         if (xml) {
+            for (const auto &tag : xml->Tags) {
+               if (is_document_child(tag) and not append_node(tag)) return false;
+            }
+         }
+         return true;
+      }
+
       auto *attribute = Index < Sequence.node_set_attributes.size() ? Sequence.node_set_attributes[Index] : nullptr;
       if (attribute) {
          if (attribute->Name.empty()) return true;
@@ -868,13 +892,7 @@ bool XPathEvaluator::append_constructor_sequence(XTag &Parent, const XPathVal &V
       }
 
       // A document contributes its children, never an extra element around them.
-      auto append_node = [&](const XTag &Source) {
-         auto clone = clone_node_subtree(Source, Parent.ID);
-         if (not clone) return false;
-         Parent.Children.push_back(std::move(*clone));
-         return true;
-      };
-      if (node->Attribs.empty() or (node->Attribs[0].Name != "#document")) return append_node(*node);
+      if (not is_document_wrapper(node)) return append_node(*node);
       for (auto &child : node->Children) {
          if (not append_node(child)) return false;
       }
