@@ -54,7 +54,7 @@
     (: A horizontal line projects to an arc.  Sample it uniformly in angle near the observer. :)
     declare function local:arc($span, $y, $z) {
       let $a := math:atan($span div $z)
-      let $n := ceiling(32 * abs($a))
+      let $n := xs:integer(ceiling(32 * abs($a)))
       return string-join(for $i in -$n to $n
         let $t := $i * $a div $n
         return concat(xvg:fmt($t * 512 div math:pi(), 2), ' ',

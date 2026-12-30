@@ -339,6 +339,106 @@ end
    assertPixel(zero, 90, 10, 0, 255, 0)
 end
 
+@Test function FilterPrimitiveConditions()
+   -- Each square uses one filter.  A skipped primitive must not replace an earlier result, supply an implicit input or
+   -- become the output.
+   local body = [[
+      <xvg:params><xvg:param name="v" type="number" default="1"/></xvg:params>
+      <defs>
+         <filter id="named" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">
+            <feFlood flood-color="red" result="paint"/>
+            <feFlood flood-color="blue" result="paint" xvg:if="$v = 0"/>
+            <feFlood flood-color="black"/>
+            <feOffset in="paint"/>
+         </filter>
+         <filter id="implicit" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">
+            <feFlood flood-color="red"/>
+            <feFlood flood-color="blue" xvg:requiredParams="v=0"/>
+            <feOffset/>
+         </filter>
+         <filter id="last" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">
+            <feFlood flood-color="red"/>
+            <xvg:feMath operator="add" in="none" valueA="0 0 1 1" valueB="0 0 0 0" outputMode="image" xvg:if="$v = 0"/>
+         </filter>
+         <filter id="empty" x="0" y="0" width="1" height="1">
+            <feFlood flood-color="blue" xvg:if="$v = 0"/>
+         </filter>
+         <filter id="standard" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">
+            <feFlood flood-color="red" requiredExtensions="urn:unknown" systemLanguage=""/>
+         </filter>
+      </defs>
+      <rect width="20" height="20" fill="lime" filter="url(#named)"/>
+      <rect x="20" width="20" height="20" fill="lime" filter="url(#implicit)"/>
+      <rect x="40" width="20" height="20" fill="lime" filter="url(#last)"/>
+      <rect x="60" width="20" height="20" fill="lime" filter="url(#empty)"/>
+      <rect x="80" width="20" height="20" fill="lime" filter="url(#standard)"/>
+   ]]
+   local scene <close>, svg <close> = openSVG(body)
+   local bmp <close> = draw(scene)
+   assertPixel(bmp, 10, 10, 255, 0, 0)
+   assertPixel(bmp, 30, 10, 255, 0, 0)
+   assertPixel(bmp, 50, 10, 255, 0, 0)
+   assertPixel(bmp, 70, 10, 255, 255, 255)
+   assertPixel(bmp, 90, 10, 255, 0, 0)
+
+   local zero_scene <close>, zero_svg <close> = openSVG(body, { v='0' })
+   local zero <close> = draw(zero_scene)
+   assertPixel(zero, 10, 10, 0, 0, 255)
+   assertPixel(zero, 30, 10, 0, 0, 255)
+   assertPixel(zero, 50, 10, 0, 0, 255)
+   assertPixel(zero, 70, 10, 0, 0, 255)
+   assertPixel(zero, 90, 10, 255, 0, 0)
+end
+
+@Test function EmptyConditionalFilterInChainAndGroup()
+   local scene <close>, svg <close> = openSVG([[
+      <defs>
+         <filter id="empty"><feFlood flood-color="red" xvg:if="false()"/></filter>
+         <filter id="blue"><feFlood flood-color="blue"/></filter>
+         <filter id="copy"><feOffset in="SourceGraphic"/></filter>
+      </defs>
+      <rect width="20" height="20" filter="url(#empty) url(#blue)"/>
+      <rect x="20" width="20" height="20" filter="url(#blue) url(#empty) url(#copy)"/>
+      <g filter="url(#copy)">
+         <rect x="40" width="20" height="20" filter="url(#empty)"/>
+         <rect x="60" width="20" height="20" fill="lime"/>
+      </g>
+   ]])
+   local bmp <close> = draw(scene)
+   -- An empty pass supplies transparent input and leaves later passes and siblings free to draw.
+   assertPixel(bmp, 10, 10, 0, 0, 255)
+   assertPixel(bmp, 30, 10, 255, 255, 255)
+   assertPixel(bmp, 50, 10, 255, 255, 255)
+   assertPixel(bmp, 70, 10, 0, 255, 0)
+end
+
+@Test function FilterResourceConditions()
+   -- Alternative curves can share an ID, and a filter can choose between map declarations.
+   local body = [[
+      <xvg:params><xvg:param name="v" type="number" default="1"/></xvg:params>
+      <defs>
+         <filter id="surface" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">
+            <xvg:maps xvg:if="$v = 0" diffuse="tone"/>
+            <xvg:maps xvg:if="$v = 1" bump="height"/>
+            <xvg:curve id="shape" expression="ThreePoint(y=0.25)" xvg:if="$v = 0"/>
+            <xvg:curve id="shape" expression="ThreePoint(y=0.75)" xvg:if="$v = 1"/>
+            <xvg:feMath operator="add" in="none" valueA="0.5" valueB="0" result="height"/>
+            <xvg:feGradientMap in="height" profile="#shape" result="tone"/>
+         </filter>
+      </defs>
+      <rect width="20" height="20" filter="url(#surface)"/>
+   ]]
+   local scene <close>, svg <close> = openSVG(body)
+   local bmp <close> = draw(scene)
+   assertPixel(bmp, 10, 10, 191, 191, 191)
+   assert(svg.availableMaps is (SVGM_FINAL | SVGM_BUMP | SVGM_NORMAL), 'Only the active declaration supplies maps')
+
+   local zero_scene <close>, zero_svg <close> = openSVG(body, { v='0' })
+   local zero <close> = draw(zero_scene)
+   assertPixel(zero, 10, 10, 64, 64, 64)
+   assert(zero_svg.availableMaps is (SVGM_FINAL | SVGM_DIFFUSE), 'Only the active declaration supplies maps')
+end
+
 @Test function PatternUseConditions()
    local scene <close>, svg <close> = openSVG([[
       <defs>

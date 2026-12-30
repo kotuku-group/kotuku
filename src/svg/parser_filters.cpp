@@ -6235,16 +6235,16 @@ struct filter_image_scope {
    const Field *Release;
    std::map<std::string_view, const XTag *> Last;
 
-   filter_image_scope(extSVG *Self, objVectorFilter *Owner, const XTag &Tag) : Filter(Owner),
+   filter_image_scope(extSVG *Self, objVectorFilter *Owner, const std::vector<XTag *> &Primitives) : Filter(Owner),
       Share(FindField(Owner, kt::fieldhash("ShareImages"), nullptr)),
       ShareDoc(FindField(Owner, kt::fieldhash("ShareDocument"), nullptr)),
       Release(FindField(Owner, kt::fieldhash("ReleaseImage"), nullptr))
    {
-      for (const auto &child : Tag.Children) {
-         if (not child.isTag() or (svg_tag_hash(child) != SVF_feImage)) continue;
-         const auto ref = image_reference(child);
+      for (const auto child : Primitives) {
+         if (svg_tag_hash(*child) != SVF_feImage) continue;
+         const auto ref = image_reference(*child);
          if (ref.starts_with('#') or not filter_svg_file(ref.substr(0, filter_file_length(ref)))) continue;
-         if (safe_filter_path(ref)) Last[ref] = &child;
+         if (safe_filter_path(ref)) Last[ref] = child;
       }
       if (Share and not Last.empty()) {
          Filter->set(Share, 1);
@@ -6806,11 +6806,22 @@ void svgState::proc_filter(XTag &Tag) noexcept
          Self->CurveIDs.clear();
          scan_definition_animations(Tag, filter);
 
+         // Test the conditions of each child once.  A child that fails is treated as if it were absent, so an omitted
+         // 'in' refers to the previous active primitive.  The standard SVG tests do not apply to primitives.
+
+         std::vector<XTag *> curve_tags, primitives;
+         for (auto &child : Tag.Children) {
+            if (not child.isTag() or is_value_animation(svg_tag_hash(child))) continue;
+            if (not conditions_pass(child, false)) continue;
+            if (is_filter_curve_tag(child)) curve_tags.push_back(&child);
+            else primitives.push_back(&child);
+         }
+
          // Create the resources before binding any primitives.  Their map producers are known after this filter
          // has registered its results.
          std::vector<std::pair<const XTag *, objFilterCurve *>> curves;
-         for (auto &child : Tag.Children) {
-            if (not is_filter_curve_tag(child)) continue;
+         for (const auto tag : curve_tags) {
+            const auto &child = *tag;
             const auto name = child.attrib("id");
             if (name and Self->CurveIDs.contains(*name)) {
                log.warning("Duplicate curve '%s' at line %d.", name->c_str(), child.LineNo);
@@ -6821,13 +6832,13 @@ void svgState::proc_filter(XTag &Tag) noexcept
             }
          }
 
-         filter_image_scope images(Self, filter, Tag);
+         filter_image_scope images(Self, filter, primitives);
          feedback_sources feedback;
          const XTag *maps = nullptr;
          bool combined = false;
          bool dynamic = false;
-         for (auto &child : Tag.Children) {
-            if (not child.isTag() or is_filter_curve_tag(child) or is_value_animation(svg_tag_hash(child))) continue;
+         for (const auto tag : primitives) {
+            auto &child = *tag;
             log.trace("Parsing filter element '%s'", child.name());
 
             switch(svg_tag_hash(child)) {

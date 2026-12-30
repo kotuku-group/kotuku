@@ -8,30 +8,21 @@
 
   <xvg:params>
     <xvg:group label="Tread">
-      <xvg:param name="seed" type="int" default="1" label="Seed"/>
-      <xvg:param name="seamless" type="bool" default="true" label="Seamless Tiling"/>
+      <xvg:param name="seed" type="int" default="1" min="1" max="99999" label="Seed"/>
       <xvg:param name="divotRepeat" type="int" default="3" min="1" max="8" step="1" clamp="true" label="Divot Repeat"/>
-      <xvg:param name="divotSize" type="number" default="82" min="1" max="100" step="1" clamp="true"
-        label="Divot Size" expr="($divotSize - 1) div 99"/>
-      <xvg:param name="divotRoundness" type="number" default="24" min="1" max="100" step="1" clamp="true"
-        label="Divot Roundness" expr="($divotRoundness - 1) div 99"/>
-      <xvg:param name="divotIndent" type="number" default="10" min="1" max="100" step="1" clamp="true"
-        label="Divot Indent" expr="($divotIndent - 1) div 99"/>
-      <xvg:param name="bevel" type="number" default="25" min="1" max="100" step="1" clamp="true" label="Bevel"
-        expr="($bevel - 1) div 99"/>
+      <xvg:param name="divotSize" type="number" default="82" min="1" max="100" step="1" clamp="true" label="Divot Size" expr="($divotSize - 1) div 99"/>
+      <xvg:param name="divotRoundness" type="number" default="24" min="1" max="100" step="1" clamp="true" label="Divot Roundness" expr="($divotRoundness - 1) div 99"/>
+      <xvg:param name="divotIndent" type="number" default="10" min="1" max="100" step="1" clamp="true" label="Divot Indent" expr="($divotIndent - 1) div 99"/>
+      <xvg:param name="bevel" type="number" default="25" min="1" max="100" step="1" clamp="true" label="Bevel" expr="($bevel - 1) div 99"/>
     </xvg:group>
 
     <xvg:group label="Surface">
       <xvg:param name="metal" type="colour" default="#c1bcb3" label="Metal"/>
       <xvg:param name="rust" type="colour" default="#af7660" label="Rust"/>
-      <xvg:param name="metalGrain" type="number" default="25" min="1" max="100" step="1" clamp="true"
-        label="Metal Grain" expr="($metalGrain - 1) div 99"/>
-      <xvg:param name="rustVisibility" type="number" default="72" min="1" max="100" step="1" clamp="true"
-        label="Rust Visibility" expr="($rustVisibility - 1) div 99"/>
-      <xvg:param name="plateSheen" type="number" default="0.801587" min="0" max="1" step="0.01" clamp="true"
-        label="Plate Sheen"/>
-      <xvg:param name="relief" type="number" default="0.2" min="0" max="1" step="0.01" label="Relief"
-        expr="256 * $relief"/>
+      <xvg:param name="metalGrain" type="number" default="25" min="1" max="100" step="1" clamp="true" label="Metal Grain" expr="($metalGrain - 1) div 99"/>
+      <xvg:param name="rustVisibility" type="number" default="72" min="1" max="100" step="1" clamp="true" label="Rust Visibility" expr="($rustVisibility - 1) div 99"/>
+      <xvg:param name="plateSheen" type="number" default="0.801587" min="0" max="1" step="0.01" clamp="true" label="Plate Sheen"/>
+      <xvg:param name="relief" type="number" default="0.2" min="0" max="1" step="0.01" label="Relief" expr="256 * $relief"/>
     </xvg:group>
 
     <xvg:group label="Lighting">
@@ -51,8 +42,6 @@
   <xvg:let name="cut" expr="0.9 - 0.45 * $rustVisibility"/>
   <xvg:let name="soft" expr="0.9 - 0.65 * $rustVisibility"/>
 
-  <xvg:let name="edge" expr="if ($seamless) then 'repeat' else 'clamp'"/>
-
   <xvg:let name="scene" expr="if (lower-case($environment) = ('', 'none')) then '#metalsDiamondPlateNeutralEnvironment'
     else if (contains($environment, ':') or contains($environment, '.')) then $environment
     else concat('environments:', $environment, '.svg')"/>
@@ -69,25 +58,23 @@
       <xvg:feMath operator="position" outputMode="vector" result="uv"/>
       <xvg:feMath in="uv" operator="multiply" valueB="{2 * $divotRepeat} {2 * $divotRepeat}"
         outputMode="vector" result="grid"/>
-      <xvg:feMath in="grid" operator="vecX" result="x"/>
-      <xvg:feMath in="grid" operator="vecY" result="y"/>
-      <xvg:curve id="metalsDiamondPlateRib" expression="Gain(gain=0.25,start={0.6 * (1 - $divotSize)})"/>
-      <xvg:feMath in="x" operator="fract" result="u"/>
-      <xvg:feGrade in="u" contrast="1" brightness="-0.5" result="ux"/>
-      <xvg:feMath in="ux" operator="abs" result="ax"/>
-      <xvg:feMath in="none" valueA="1" operator="subtract" in2="ax" result="rampX"/>
-      <feComponentTransfer in="rampX" xvg:profile="#metalsDiamondPlateRib" result="vertical"/>
-      <xvg:feMath in="y" operator="fract" result="v"/>
-      <xvg:feGrade in="v" contrast="1" brightness="-0.5" result="vy"/>
-      <xvg:feMath in="vy" operator="abs" result="ay"/>
-      <xvg:feMath in="none" valueA="1" operator="subtract" in2="ay" result="rampY"/>
-      <feComponentTransfer in="rampY" xvg:profile="#metalsDiamondPlateRib" result="horizontal"/>
+      <xvg:feMath in="grid" operator="fract" outputMode="vector" result="local"/>
+      <xvg:feMath in="local" operator="multiply" valueB="2" outputMode="vector" result="doubled"/>
+      <xvg:feMath in="doubled" operator="subtract" valueB="1" outputMode="vector" result="centre"/>
+      <xvg:feMath in="centre" operator="abs" outputMode="vector" result="distance"/>
+      <xvg:feMath in="none" valueA="1" operator="subtract" in2="distance" outputMode="vector" result="ramps"/>
+      <xvg:feMath in="ramps" operator="vecX" result="rampX"/>
+      <xvg:feMath in="ramps" operator="vecY" result="rampY"/>
 
-      <!-- The checker selects the background, and the two profiles are multiplied. -->
-      <xvg:feMath in="x" operator="floor" result="column"/>
-      <xvg:feMath in="y" operator="floor" result="row"/>
-      <xvg:feMath in="column" operator="add" in2="row" result="index"/>
-      <xvg:feMath in="index" operator="modulo" valueB="2" result="odd"/>
+      <!-- Alternate the tread direction with the parity of the row and column sum. -->
+      <xvg:feMath in="grid" operator="floor" outputMode="vector" result="cell"/>
+      <xvg:feMath in="cell" operator="dot" valueB="0.5 0.5" result="pairs"/>
+      <xvg:feMath in="pairs" operator="fract" result="parity"/>
+      <xvg:feMath in="parity" operator="multiply" valueB="2" result="odd"/>
+
+      <xvg:curve id="metalsDiamondPlateRib" expression="Gain(gain=0.25,start={0.6 * (1 - $divotSize)})"/>
+      <feComponentTransfer in="rampX" xvg:profile="#metalsDiamondPlateRib" result="vertical"/>
+      <feComponentTransfer in="rampY" xvg:profile="#metalsDiamondPlateRib" result="horizontal"/>
       <xvg:feMath in="vertical" operator="lerp" in2="horizontal" in3="odd" result="checker"/>
       <xvg:feMath in="vertical" operator="multiply" in2="horizontal" result="product"/>
       <xvg:feMath in="checker" operator="multiply" in2="product" result="rounded"/>
@@ -105,11 +92,11 @@
       <xvg:feGrade in="tone" contrast="-0.21" result="reduced"/>
       <feGaussianBlur in="reduced" stdDeviation="{if ($bevel = 0) then 0 else 0.85 + 1.45 * $bevel}"
         edgeMode="wrap" xvg:outputMode="height" result="bevel"/>
-      <xvg:feMath in="tone" operator="multiply" in2="bevel" result="raised"/>
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.41" seed="{$seed}" numOctaves="4"
-        period="{if ($seamless) then 209.92 else 0}" blend="true" persistence="0.5" normalise="true"
+        period="209.92" blend="true" persistence="0.5" normalise="true"
         amplitude="0.73" offset="0.194" octaveProfile="Linear(start=0.6,end=0.86,minimum=0.73)"
         outputMode="height" result="texture"/>
+      <xvg:feMath in="tone" operator="multiply" in2="bevel" result="raised"/>
       <xvg:feMath in="none" valueA="{0.9 - 0.15 * $metalGrain}" operator="lerp" valueB="0.9"
         in3="texture" result="base"/>
       <xvg:feMath in="base" operator="lerp" valueB="1" in3="raised" result="height"/>
@@ -123,7 +110,7 @@
       <feFlood flood-color="param(metal)" result="metal"/>
       <xvg:feChannel in="metal" operation="replace" colourModel="hsv" channel="value"
         firstValue="0.5" result="ground"/>
-      <xvg:feCellular mode="f2-f1" cellSize="64" period="{if ($seamless) then 8 else 0}"
+      <xvg:feCellular mode="f2-f1" cellSize="64" period="8"
         seed="{$seed}" numOctaves="5" persistence="0.8" outputMode="height" result="cells"/>
       <xvg:feGrade in="cells" contrast="-0.1" brightness="0.18" result="stones"/>
       <feComposite in="metal" in2="ground" operator="over" xvg:amountMask="stones" result="alloy"/>
@@ -132,10 +119,10 @@
         signed gamma for the rust saturation. -->
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="{7 div 512}" seed="{$seed}"
         numOctaves="8" persistence="0.69" amplitude="1.27" offset="-0.135" blend="true"
-        period="{if ($seamless) then 7 else 0}" outputMode="height" result="oxide"/>
+        period="7" outputMode="height" result="oxide"/>
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="{7 div 512}" seed="{$seed}"
         numOctaves="8" persistence="0.8" amplitude="0.45" offset="0.275" blend="true"
-        period="{if ($seamless) then 7 else 0}" outputMode="height" result="pitting"/>
+        period="7" outputMode="height" result="pitting"/>
       <xvg:feMath in="highPass" operator="multiply" valueB="2" result="twice"/>
       <xvg:feMath in="twice" operator="subtract" valueB="1" result="signed"/>
       <xvg:feMath in="none" valueA="10" operator="pow" in2="signed" result="exponent"/>
@@ -161,7 +148,7 @@
       <!-- Broad haze noise drives both Overlay blends, for colour and for reflectivity. -->
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="{1.4 div 512}" seed="{$seed}"
         amplitude="{$sheenGain}" offset="{0.5 + $sheenBias - 0.5 * $sheenGain}" blend="true"
-        period="{if ($seamless) then 1.4 else 0}" outputMode="height" result="haze"/>
+        period="1.4" outputMode="height" result="haze"/>
       <xvg:feGradientMap in="haze" result="cloud"/>
       <feBlend in="cloud" in2="pitted" mode="overlay" xvg:amount="{$plateSheen}" result="albedo"/>
       <feBlend in="cloud" in2="rim" mode="overlay" xvg:amount="{$plateSheen}" result="reflectivity"/>
@@ -175,14 +162,14 @@
 
       <!-- Nearby raised treads occlude the valleys. The blur radius follows the tread spacing. -->
       <feGaussianBlur in="height" stdDeviation="{512 div (12 * $divotRepeat)}"
-        edgeMode="{if ($seamless) then 'wrap' else 'duplicate'}" xvg:outputMode="height" result="nearbyHeight"/>
+        edgeMode="wrap" xvg:outputMode="height" result="nearbyHeight"/>
       <xvg:feMath in="nearbyHeight" operator="subtract" in2="height" result="heightAbove"/>
       <xvg:feMath in="heightAbove" operator="multiply" valueB="{24 * $relief * $divotRepeat div 512}"
         result="occlusion"/>
       <xvg:feMath in="none" valueA="1" operator="subtract" in2="occlusion" result="exposureUnclamped"/>
       <xvg:feMath in="exposureUnclamped" operator="clamp" valueB="0" valueC="1" result="exposure"/>
 
-      <xvg:feEdge in="height" method="central" edgeMode="{$edge}" heightScale="{2 * $relief}"
+      <xvg:feEdge in="height" method="central" edgeMode="repeat" heightScale="{2 * $relief}"
         outputMode="normal" result="normals"/>
       <feImage href="{$scene}" width="512" height="256" preserveAspectRatio="none"
         xvg:outputMode="hdr" result="panorama"/>
@@ -194,7 +181,7 @@
         <feDistantLight azimuth="{$rotation + 180}" elevation="45" xvg:intensity="0.6"/>
       </xvg:feLighting>
       <xvg:feMath in="albedo" operator="lerp" in2="reflections" valueC="0.45" outputMode="image" result="lit"/>
-      <xvg:feMath in="lit" operator="multiply" valueB="{$brightness}" outputMode="image"/>
+      <xvg:feMath xvg:if="$brightness != 1" in="lit" operator="multiply" valueB="{$brightness}" outputMode="image"/>
     </filter>
 
     <pattern id="pidMetalsDiamondPlate" patternUnits="userSpaceOnUse" width="48" height="48" viewBox="0 0 512 512">

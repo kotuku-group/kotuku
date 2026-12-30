@@ -188,7 +188,7 @@ Look down the grassy tramline at x = 256 or 768. The heads of the nearest plants
         abs(math:sin($i * 31.72 + $seed * 1.19) * 41923) mod 1
       };
       declare function local:copse($start, $end, $height) {
-        let $count := round(($end - $start) div 3)
+        let $count := xs:integer(round(($end - $start) div 3))
         let $tips := for $i in 0 to $count
           let $x := $start + 3 * $i
           let $h := $height * (0.39 + 0.48 * math:sin(math:pi() * $i div $count) + 0.36 * local:rand($x, 9))
