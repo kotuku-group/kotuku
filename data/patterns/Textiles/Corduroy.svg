@@ -86,17 +86,16 @@
         seed="{$seed + 13}" outputMode="height" result="rough"/>
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.0125 0.0078125" period="8 5" numOctaves="4"
         persistence="0.55" seed="{$seed + 19}" outputMode="height" resolutionScale="0.5" result="stroke"/>
-      <xvg:feMath operator="position" outputMode="vector" result="spot"/>
-      <xvg:feMath in="spot" outputMode="vector" expression="a * 672" result="place"/>
+      <xvg:feMath outputMode="vector" result="place" expression="pos * 672"/>
       <xvg:feMath in="place" outputMode="vector" expression="a - 16" result="point"/>
-      <xvg:feMath in="point" operator="vecX" result="px"/>
-      <xvg:feMath in="point" operator="vecY" result="py"/>
+      <xvg:feMath in="point" expression="a.x" result="px"/>
+      <xvg:feMath in="point" expression="a.y" result="py"/>
       <xvg:feMath in="rough" expression="a - 0.5" result="rg"/>
-      <xvg:feMath in="point" operator="dot" valueB="0.0098175 0.0196350" result="w1a"/>
+      <xvg:feMath in="point" expression="dot(a, b)" valueB="0.0098175 0.0196350" result="w1a"/>
       <xvg:feMath in="w1a" expression="a + {0.31 * $salt}" result="w1b"/>
-      <xvg:feMath in="point" operator="dot" valueB="-0.0196350 0.0490874" result="w2a"/>
+      <xvg:feMath in="point" expression="dot(a, b)" valueB="-0.0196350 0.0490874" result="w2a"/>
       <xvg:feMath in="w2a" expression="a + {0.77 * $salt}" result="w2b"/>
-      <xvg:feMath in="point" operator="dot" valueB="0.0294524 0.0883573" result="w3a"/>
+      <xvg:feMath in="point" expression="dot(a, b)" valueB="0.0294524 0.0883573" result="w3a"/>
       <xvg:feMath in="w3a" expression="a + {0.53 * $salt}" result="w3b"/>
       <xvg:feMath in="w1b" in2="w2b" in3="w3b" expression="sin(a) * 0.09 + sin(b) * 0.06 + sin(c) * 0.035" result="sw"/>
       <xvg:feMath in="sw" expression="a * {(0.25 * $pitch + 5) * $irregularity}" result="sw2"/>

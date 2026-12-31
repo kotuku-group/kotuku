@@ -222,8 +222,8 @@
           <xvg:feMath in="slopeX" operator="pack" in2="slopeY" outputMode="vector" result="slope"/>,
 
           (: Light the relief from the same side and at the same strength as Watercolour Wash. :)
-          <xvg:feMath in="slope" operator="dot" valueB="0 0.108" result="window"/>,
-          <xvg:feMath in="slope" operator="dot" in2="slope" result="squared"/>,
+          <xvg:feMath in="slope" expression="dot(a, b)" valueB="0 0.108" result="window"/>,
+          <xvg:feMath in="slope" expression="dot(a, b)" in2="slope" result="squared"/>,
           <xvg:feMath in="window" in2="squared" expression="a - 0.0224 * b + 0.921" result="illumination"/>,
 
           (: Export the normals at the adjusted relief. :)

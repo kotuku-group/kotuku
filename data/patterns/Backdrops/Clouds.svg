@@ -59,11 +59,8 @@
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="{$warpCells div 512}" seed="{$seed + 1}"
         numOctaves="7" persistence="0.54" blend="true" period="{$warpCells * $seamless}" outputMode="height"
         result="dy"/>
-      <xvg:feMath in="dx" in2="dy" operator="pack" outputMode="vector" result="noise"/>
-      <xvg:feMath in="noise" valueB="{0.35 div $size} {-0.35 div $size}" expression="(a - 0.5) * b"
-        outputMode="vector" result="warp"/>
-      <xvg:feMath operator="position" outputMode="vector" result="uv"/>
-      <xvg:feMath in="uv" in2="warp" operator="add" outputMode="vector" result="sample"/>
+      <xvg:feMath in="dx" in2="dy" outputMode="vector" result="sample"
+        expression="pos + (vec2(a, b) - 0.5) * vec2({0.35 div $size}, {-0.35 div $size})"/>
 
       <!-- The isolated cloud fades linearly from each cell centre. Its three channels are identical, so one
         circular arc suffices. The field uses a padded lattice for non-tiled sampling and an arc per channel.
@@ -71,8 +68,7 @@
       <xvg:curve id="arc" expression="CircularArc(sector=1,start={0.75 * (1 - $coverage)})"/>
       <xvg:query><![CDATA[
         if ($singular) then (
-          <xvg:feMath in="sample" expression="fract(a * {$size}) - 0.5" outputMode="vector" result="radial"/>,
-          <xvg:feMath in="radial" operator="length" result="radius"/>,
+          <xvg:feMath in="sample" expression="length(fract(a * {$size}) - 0.5)" result="radius"/>,
           <xvg:feMath in="radius" expression="mix({$light}, 1, max(1 - 2 * a, 0))" result="mean"/>,
           <feComponentTransfer in="mean" xvg:profile="#arc" result="tone"/>
         )

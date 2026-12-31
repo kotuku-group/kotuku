@@ -138,7 +138,7 @@
         x="240" y="240" width="32" height="32" result="step"/>
       <xvg:feLookup in="step" antialias="false" scaleX="0" scaleY="0" offsetX="0.5" offsetY="0.5"
         x="0" y="0" width="512" height="512" resolutionScale="0.125" result="sample"/>
-      <xvg:feMath in="sample" operator="length" resolutionScale="0.125" result="pixel"/>
+      <xvg:feMath in="sample" expression="length(a)" resolutionScale="0.125" result="pixel"/>
       <xvg:feMath in="pixel" expression="a * {512 * $sizeFactor}" resolutionScale="0.125" result="pitch"/>
       <xvg:feMath in="pitch" expression="exp(-0.116 * a)" resolutionScale="0.125" result="weight"/>
       <xvg:feMath in="pitch" expression="(0.0002 * a + 0.0325) * a + 0.351" resolutionScale="0.125" result="divisor"/>

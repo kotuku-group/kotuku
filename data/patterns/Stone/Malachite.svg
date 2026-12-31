@@ -109,7 +109,7 @@
           color-interpolation-filters="{$space}" result="v"/>,
         <xvg:feMath in="v" outputMode="vector" expression="a - round(a)" color-interpolation-filters="{$space}"
           result="e"/>,
-        <xvg:feMath in="e" operator="length" color-interpolation-filters="{$space}" result="q"/>,
+        <xvg:feMath in="e" expression="length(a)" color-interpolation-filters="{$space}" result="q"/>,
         <xvg:feMath in="{$out}" in2="q" expression="min(a, b + {$late})" color-interpolation-filters="{$space}"
           result="{$out}"/>
       };
@@ -127,7 +127,8 @@
           <xvg:feMath in="v" outputMode="vector" expression="a - round(a)" color-interpolation-filters="{$space}"
             result="e"/>
           ),
-          (<xvg:feMath in="e" operator="dot" valueB="{$across}" color-interpolation-filters="{$space}" result="q"/>,
+          (<xvg:feMath in="e" expression="dot(a, b)" valueB="{$across}" color-interpolation-filters="{$space}"
+            result="q"/>,
           <xvg:feMath in="edge" in2="q" expression="min(a, b)" color-interpolation-filters="{$space}" result="edge"/>
           )
         )
@@ -225,19 +226,16 @@
         seed="{$seed + 14}" outputMode="height" result="foldY"/>
       <xvg:feCellular mode="cell" cellSize="{1024 div 3}" period="3" seed="{$seed + 31}" outputMode="height"
         result="blocks"/>
-      <xvg:feMath outputMode="vector" in="bendX" operator="pack" in2="bendY" result="bend0"/>
-      <xvg:feMath in="bend0" outputMode="vector" expression="a - 0.5" result="bend1"/>
+      <xvg:feMath in="bendX" in2="bendY" outputMode="vector" result="bend1" expression="vec2(a, b) - 0.5"/>
       <xvg:feMath in="bend1" outputMode="vector" expression="a * {0.32 * $buckle}" result="bend"/>
-      <xvg:feMath outputMode="vector" in="foldX" operator="pack" in2="foldY" result="fold0"/>
-      <xvg:feMath in="fold0" outputMode="vector" expression="a - 0.5" result="fold1"/>
+      <xvg:feMath in="foldX" in2="foldY" outputMode="vector" result="fold1" expression="vec2(a, b) - 0.5"/>
       <xvg:feMath in="fold1" outputMode="vector" expression="a * {0.07 * $buckle}" result="fold"/>
-      <xvg:feMath outputMode="vector" operator="position" result="place"/>
-      <xvg:feMath in="place" in2="bend" outputMode="vector" expression="a + b" result="p0"/>
+      <xvg:feMath in2="bend" outputMode="vector" result="p0" expression="pos + b"/>
       <xvg:feMath in="p0" in2="fold" outputMode="vector" expression="a + b" result="p1"/>
       <xvg:feMath in="blocks" expression="a * 43.7" result="turn"/>
       <xvg:feMath in="turn" expression="cos(a)" result="turnX"/>
       <xvg:feMath in="turn" expression="sin(a)" result="turnY"/>
-      <xvg:feMath outputMode="vector" in="turnX" operator="pack" in2="turnY" result="shift0"/>
+      <xvg:feMath outputMode="vector" in="turnX" expression="vec2(a, b)" in2="turnY" result="shift0"/>
       <xvg:feMath in="blocks" expression="a > 0.6 ? {0.06 * $faults} : 0" result="moved"/>
       <xvg:feMath in="shift0" in2="moved" outputMode="vector" expression="a * b" result="shift"/>
       <xvg:feMath in="p1" in2="{if ($faults = 0) then 'none' else 'shift'}" valueB="0" outputMode="vector"

@@ -81,11 +81,10 @@
         persistence="0.6" seed="{$seed + 11}" outputMode="height" resolutionScale="0.5" result="swayA"/>
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="{$drift div 640}" period="{$drift}" numOctaves="3"
         persistence="0.6" seed="{$seed + 12}" outputMode="height" resolutionScale="0.5" result="swayB"/>
-      <xvg:feMath operator="position" outputMode="vector" result="spot"/>
-      <xvg:feMath in="spot" outputMode="vector" expression="a * 672" result="place"/>
+      <xvg:feMath outputMode="vector" result="place" expression="pos * 672"/>
       <xvg:feMath in="place" outputMode="vector" expression="a - 16" result="point"/>
-      <xvg:feMath in="point" operator="vecX" result="px"/>
-      <xvg:feMath in="point" operator="vecY" result="py"/>
+      <xvg:feMath in="point" expression="a.x" result="px"/>
+      <xvg:feMath in="point" expression="a.y" result="py"/>
       <xvg:feMath in="swayA" expression="a - 0.5" result="sa"/>
       <xvg:feMath in="swayB" expression="a - 0.5" result="sb"/>
       <xvg:feMath in="px" expression="a / {$across}" result="u0"/>
@@ -223,7 +222,7 @@
         expression="a * 1.5707963 + ((b - 0.5) * {0.7 * $irregularity} + c * 0.5)" result="angle"/>
       <xvg:feMath in="angle" expression="cos(a)" result="dirX"/>
       <xvg:feMath in="angle" expression="sin(a)" result="dirY"/>
-      <xvg:feMath in="dirX" operator="pack" in2="dirY" outputMode="vector" result="dir"/>
+      <xvg:feMath in="dirX" expression="vec2(a, b)" in2="dirY" outputMode="vector" result="dir"/>
 
       <!-- Shade: each thread and each knuckle has its own shade, and pale and dark fibres run through it. -->
 

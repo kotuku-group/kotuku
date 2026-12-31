@@ -171,8 +171,8 @@
       <xvg:feMath in="leanY" in2="layerY" expression="a + b" result="plateY"/>
       <xvg:feMath in="plateX" in2="polishX" expression="a + b" result="normalX"/>
       <xvg:feMath in="plateY" in2="polishY" expression="a + b" result="normalY"/>
-      <xvg:feMath in="normalX" in2="normalY" operator="pack" outputMode="vector" result="slope"/>
-      <xvg:feMath in="slope" operator="dot" in2="slope" result="slopeSquared"/>
+      <xvg:feMath in="normalX" in2="normalY" expression="vec2(a, b)" outputMode="vector" result="slope"/>
+      <xvg:feMath in="slope" expression="dot(a, b)" in2="slope" result="slopeSquared"/>
       <xvg:feMath in="slopeSquared" expression="sqrt(max(1 - a, 0.01))" result="normalZ"/>
       <xvg:feChannel operation="assemble" colourModel="normal" first="normalX" second="normalY" third="normalZ"
         result="facets"/>

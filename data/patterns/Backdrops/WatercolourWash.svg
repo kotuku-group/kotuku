@@ -369,9 +369,9 @@
 
           (: The lighting tints a flat surface slightly blue. Only the surface supplies relief. The light is soft enough
                to give the default paper the same contrast here as in its own document. :)
-          <xvg:feMath in="slope" operator="dot" result="window"
+          <xvg:feMath in="slope" expression="dot(a, b)" result="window"
             valueB="{0.108 * math:sin($light)} {0.108 * math:cos($light)}"/>,
-          <xvg:feMath in="slope" operator="dot" in2="slope" result="squared"/>,
+          <xvg:feMath in="slope" expression="dot(a, b)" in2="slope" result="squared"/>,
           <xvg:feMath in="window" in2="squared" expression="a - 0.0224 * b + 0.921" result="illumination"/>,
 
           (: Export the normals at the adjusted relief. :)

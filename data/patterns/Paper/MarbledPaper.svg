@@ -87,7 +87,7 @@
              expression="a - b" result="d"/>,
           <xvg:feMath color-interpolation-filters="{$c}" in="d" outputMode="vector" expression="a - round(a)"
             result="e"/>,
-          <xvg:feMath color-interpolation-filters="{$c}" in="e" operator="dot" in2="e" result="q"/>,
+          <xvg:feMath color-interpolation-filters="{$c}" in="e" expression="dot(a, b)" in2="e" result="q"/>,
           <xvg:feMath color-interpolation-filters="{$c}" in="q" in2="{$h}"
             expression="a * {1 div ($r * $r)} + b * 1000000" result="u"/>,
           <xvg:feMath color-interpolation-filters="{$c}" in="u" expression="1 - a" result="v"/>),
@@ -142,8 +142,7 @@
            comb and the stirring, and then lift the drops one at a time from the last to the first.  The point belongs
            to the first drop found to cover it, or to a vein if there is none. -->
 
-      <xvg:feMath operator="position" outputMode="vector" result="unit"/>
-      <xvg:feMath in="unit" outputMode="vector" expression="a * 656" result="user"/>
+      <xvg:feMath outputMode="vector" result="user" expression="pos * 656"/>
       <xvg:feMath in="user" outputMode="vector" expression="a - 8" result="at0"/>
 
       <!-- Each tooth of the comb drags the paint into a sharp point.  It is drawn up and then down, half a tooth
@@ -153,7 +152,7 @@
         for $i in 1 to (if ($comb = 0) then 0 else 2)
         let $drag := (if ($i = 1) then 1 else -1) * 110 * $comb * math:sqrt(8 div $teeth)
         return (
-          <xvg:feMath in="{concat('at', $i - 1)}" operator="vecX" result="tooth0"/>,
+          <xvg:feMath in="{concat('at', $i - 1)}" expression="a.x" result="tooth0"/>,
           <xvg:feMath in="tooth0" expression="a * {$teeth div 640}" result="tooth1"/>,
           <xvg:feMath in="tooth1" expression="a + {0.5 * $i}" result="tooth2"/>,
           <xvg:feMath in="tooth2" expression="-7 * abs(fract(a) - 0.5)" result="tooth3"/>,

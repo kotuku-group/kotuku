@@ -126,10 +126,12 @@
           <xvg:feToneMap in="coatSmear" x="0" y="0" width="640" height="320" operator="pbrNeutral"
             exposure="{math:log(max((0.001, $brightness))) div math:log(2)}" result="coatRoom"/>,
           <xvg:feMath operator="position" outputMode="vector" resolutionScale="0.5" result="ct0"/>,
-          <xvg:feMath in="ct0" operator="dot" valueB="6.5973446 13.1946891" resolutionScale="0.5" result="ct1"/>,
+          <xvg:feMath in="ct0" expression="dot(a, b)" valueB="6.5973446 13.1946891" resolutionScale="0.5"
+            result="ct1"/>,
           <xvg:feMath in="ct1" resolutionScale="0.5" expression="a + {0.31 * $salt - 0.4712}" result="ct2"/>,
           <xvg:feMath in="ct2" resolutionScale="0.5" expression="cos(a)" result="ct3"/>,
-          <xvg:feMath in="ct0" operator="dot" valueB="13.1946891 -6.5973446" resolutionScale="0.5" result="ct4"/>,
+          <xvg:feMath in="ct0" expression="dot(a, b)" valueB="13.1946891 -6.5973446" resolutionScale="0.5"
+            result="ct4"/>,
           <xvg:feMath in="ct4" resolutionScale="0.5" expression="a + {0.77 * $salt - 0.1571}" result="ct5"/>,
           <xvg:feMath in="ct5" resolutionScale="0.5" expression="cos(a)" result="ct6"/>
         )
@@ -169,20 +171,18 @@
         numOctaves="2" persistence="0.36" outputMode="height" resolutionScale="0.5" result="shiftX"/>
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.0125" period="8" seed="{$seed + 17}"
         numOctaves="2" persistence="0.36" outputMode="height" resolutionScale="0.5" result="shiftY"/>
-      <xvg:feMath in="shiftX" operator="pack" in2="shiftY" outputMode="vector" result="shifts"/>
-      <xvg:feMath in="shifts" outputMode="vector" expression="a - 0.5" result="offsets"/>
+      <xvg:feMath in="shiftX" in2="shiftY" outputMode="vector" result="offsets" expression="vec2(a, b) - 0.5"/>
       <xvg:feMath in="offsets" outputMode="vector" expression="a * {0.4 * min((40, $pitch)) * $irregularity}"
         result="wander"/>
 
       <!-- X counts the warp from left to right and Y counts the weft from top to bottom. -->
 
-      <xvg:feMath operator="position" outputMode="vector" result="spot"/>
-      <xvg:feMath in="spot" outputMode="vector" expression="a * 672" result="place"/>
+      <xvg:feMath outputMode="vector" result="place" expression="pos * 672"/>
       <xvg:feMath in="place" valueB="16.21 16.13" outputMode="vector" expression="a - b" result="grid"/>
       <xvg:feMath in="grid" in2="wander" outputMode="vector" expression="a + b" result="point"/>
-      <xvg:feMath in="point" operator="dot" valueB="{concat($columns div 640, ' ', $bias * $columns div 640)}"
+      <xvg:feMath in="point" expression="dot(a, b)" valueB="{concat($columns div 640, ' ', $bias * $columns div 640)}"
         result="X"/>
-      <xvg:feMath in="point" operator="dot" valueB="{concat(-$bias * $columns div 640, ' ', $columns div 640)}"
+      <xvg:feMath in="point" expression="dot(a, b)" valueB="{concat(-$bias * $columns div 640, ' ', $columns div 640)}"
         result="Y"/>
       <xvg:feMath in="X" expression="floor(a)" result="i"/>
       <xvg:feMath in="Y" expression="floor(a)" result="j"/>
@@ -269,7 +269,7 @@
       <xvg:feMath in="s2" in2="across" expression="a * b" result="g4"/>
       <xvg:feMath in="g4" expression="a * {-0.095 * $bent * $pitch div 640}" result="g5"/>
       <xvg:feMath in="g3" in2="g5" expression="a - b" result="g6"/>
-      <xvg:feMath in="g2" operator="pack" in2="g6" outputMode="vector" result="lineAt"/>
+      <xvg:feMath in="g2" expression="vec2(a, b)" in2="g6" outputMode="vector" result="lineAt"/>
 
       <!-- Trace strands along the sheet and add fine grain to break up long reflections.  The seeding lattice
            spans 20 by 160 cells in one tile and both wavelengths divide the tile evenly. -->
@@ -288,17 +288,18 @@
       <!-- Drape: the slope of gentle waves that each fit the tile a whole number of times. -->
 
       <xvg:feMath operator="position" outputMode="vector" result="m0"/>
-      <xvg:feMath in="m0" operator="dot" valueB="6.5973446 13.1946891" result="m1"/>
+      <xvg:feMath in="m0" expression="dot(a, b)" valueB="6.5973446 13.1946891" result="m1"/>
       <xvg:feMath in="m1" expression="a + {0.31 * $salt - 0.4712}" result="m2"/>
       <xvg:feMath in="m2" expression="cos(a)" result="m3"/>
-      <xvg:feMath in="m0" operator="dot" valueB="13.1946891 -6.5973446" result="m4"/>
+      <xvg:feMath in="m0" expression="dot(a, b)" valueB="13.1946891 -6.5973446" result="m4"/>
       <xvg:feMath in="m4" expression="a + {0.77 * $salt - 0.1571}" result="m5"/>
       <xvg:feMath in="m5" expression="cos(a)" result="m6"/>
       <xvg:feMath in="m3" valueB="{$sway * 0.45} {$sway * 0.9}" outputMode="vector" expression="a * b" result="m7"/>
       <xvg:feMath in="m6" valueB="{$sway * 0.7} {$sway * -0.35}" outputMode="vector" expression="a * b" result="m8"/>
       <xvg:feMath in="m7" in2="m8" outputMode="vector" expression="a + b" result="slope"/>
-      <xvg:feMath in="slope" operator="dot" valueB="{if ($bias = 1) then '0.7071 0.7071' else '1 0'}" result="slopeX"/>
-      <xvg:feMath in="slope" operator="dot" valueB="{if ($bias = 1) then '-0.7071 0.7071' else '0 1'}"
+      <xvg:feMath in="slope" expression="dot(a, b)" valueB="{if ($bias = 1) then '0.7071 0.7071' else '1 0'}"
+        result="slopeX"/>
+      <xvg:feMath in="slope" expression="dot(a, b)" valueB="{if ($bias = 1) then '-0.7071 0.7071' else '0 1'}"
         result="slopeY"/>
 
       <!-- A slight twist across each float shifts the reflection along one edge.  Each filament adds its
@@ -316,7 +317,7 @@
       <xvg:feMath in="n5" expression="a + {0.5 + $rotation div 360}" result="roomX"/>
       <xvg:feMath in="n4" expression="a * 0.6366" result="n6"/>
       <xvg:feMath in="n6" in2="isWeft" expression="(clamp(a + 0.47, 0.02, 0.98) + b) * 0.5" result="roomY"/>
-      <xvg:feMath in="roomX" operator="pack" in2="roomY" outputMode="vector" result="seenAt"/>
+      <xvg:feMath in="roomX" expression="vec2(a, b)" in2="roomY" outputMode="vector" result="seenAt"/>
 
       <!-- Most filaments are faint, and a few catch the light. -->
 

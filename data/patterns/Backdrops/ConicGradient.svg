@@ -183,20 +183,17 @@
             <xvg:feFractalNoise type="fractalNoise" baseFrequency="{0.8 div $grainSize}" numOctaves="2"
               seed="{$seed}" outputMode="height" result="noise"/> else (),
 
-          <xvg:feMath in="rulerX" in2="rulerY" operator="pack" outputMode="vector" result="rulers"/>,
-          <xvg:feMath in="rulers" operator="subtract" valueB="0.5" outputMode="vector" result="centred"/>,
+          <xvg:feMath in="rulerX" outputMode="vector" result="centred" expression="vec2(a, b) - 0.5" in2="rulerY"/>,
           <xvg:feMath in="centred" operator="multiply" valueB="{16384 * $squeeze} {16384 div $squeeze}"
             outputMode="vector" result="place"/>,
-          <xvg:feMath in="place" operator="vecX" result="placeX"/>,
-          <xvg:feMath in="place" operator="vecY" result="placeY"/>,
-          <xvg:feMath in="placeY" in2="placeX" operator="atan2" result="angle"/>,
+          <xvg:feMath in="place" expression="atan2(a.y, a.x)" result="angle"/>,
           <xvg:feMath in="angle" expression="a * {$rays div $turn} - {$rays * $rotation div 360}" result="fan"/>,
 
           (: The share of a ray that one pixel crosses. :)
 
-          <xvg:feMath in="place" operator="dot" in2="place" result="square"/>,
+          <xvg:feMath in="place" expression="dot(a, b)" in2="place" result="square"/>,
           <xvg:feMath in="square" operator="max" valueB="0.01" result="squareSafe"/>,
-          <xvg:feMath in="centred" operator="length" result="straight"/>,
+          <xvg:feMath in="centred" expression="length(a)" result="straight"/>,
           <xvg:feMath in="straight" in2="squareSafe" expression="a * {16384 * $rays div $turn} / b"
             result="{if ($spin != 0) then 'pixelFan' else 'pixel'}"/>,
 
@@ -211,9 +208,9 @@
 
           if ($warp > 0) then (
             <xvg:feMath operator="position" outputMode="vector" result="spot"/>,
-            <xvg:feMath in="spot" operator="dot" result="sway"
+            <xvg:feMath in="spot" expression="dot(a, b)" result="sway"
               valueB="{-0.55 * $detail} {0.9 * $detail}"/>,
-            <xvg:feMath in="spot" operator="dot" result="swell"
+            <xvg:feMath in="spot" expression="dot(a, b)" result="swell"
               valueB="{-0.8 * $detail} {0.25 * $detail}"/>,
             (: Round each seeded phase before taking its sine, especially for large seeds. :)
             <xvg:feMath in="sway" expression="a + {$seed * 2.399963}" result="swayPhase"/>,

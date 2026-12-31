@@ -186,11 +186,11 @@
       <feGaussianBlur in="body" stdDeviation="{80 div $sizeFactor}" edgeMode="duplicate" xvg:outputMode="height"
         xvg:resolutionScale="{$coarse}" result="hill"/>
       <xvg:feEdge in="hill" outputMode="gradient" resolutionScale="{$coarse}" result="slope"/>
-      <xvg:feMath in="slope" operator="length" resolutionScale="{$coarse}" result="steepness"/>
+      <xvg:feMath in="slope" expression="length(a)" resolutionScale="{$coarse}" result="steepness"/>
       <xvg:feMath in="steepness" operator="add" valueB="0.00001" resolutionScale="{$coarse}" result="divisor"/>
       <xvg:feMath in="slope" in2="divisor" expression="a / b * 0.002" outputMode="vector"
         resolutionScale="{$coarse}" result="step"/>
-      <xvg:feMath operator="position" outputMode="vector" resolutionScale="{$coarse}" result="place"/>
+      <xvg:feMath expression="pos" outputMode="vector" resolutionScale="{$coarse}" result="place"/>
       <xvg:feMath in="place" in2="step" operator="add" outputMode="vector" resolutionScale="{$coarse}"
         result="climb0"/>
       <xvg:query><![CDATA[

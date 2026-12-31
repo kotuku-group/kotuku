@@ -960,8 +960,7 @@
             seed="{$seed * 2 + 1}" outputMode="height" result="nx"/>,
           <xvg:feFractalNoise baseFrequency="{$freq}" numOctaves="{$distortionOctaves}"
             seed="{$seed * 2 + 2}" outputMode="height" result="ny"/>,
-          <xvg:feMath in="nx" in2="ny" operator="pack" outputMode="vector" result="flow"/>,
-          <xvg:feMath in="flow" expression="a - 0.5" outputMode="vector" result="off"/>,
+          <xvg:feMath in="nx" in2="ny" outputMode="vector" result="off" expression="vec2(a, b) - 0.5"/>,
           <feDisplacementMap in="SourceGraphic" scale="{$warpScale}" xvg:vectorMap="off"
             xvg:edgeMode="clamp" result="warped"/>
         ) else (),

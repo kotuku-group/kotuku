@@ -69,11 +69,10 @@
         seed="{$seed + 11}" outputMode="height" resolutionScale="0.25" result="swayA"/>
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.00625" period="4" numOctaves="3" persistence="0.45"
         seed="{$seed + 12}" outputMode="height" resolutionScale="0.25" result="swayB"/>
-      <xvg:feMath operator="position" outputMode="vector" result="spot"/>
-      <xvg:feMath in="spot" outputMode="vector" expression="a * 672" result="place"/>
+      <xvg:feMath outputMode="vector" result="place" expression="pos * 672"/>
       <xvg:feMath in="place" outputMode="vector" expression="a - 16" result="point"/>
-      <xvg:feMath in="point" operator="vecX" result="px"/>
-      <xvg:feMath in="point" operator="vecY" result="py"/>
+      <xvg:feMath in="point" expression="a.x" result="px"/>
+      <xvg:feMath in="point" expression="a.y" result="py"/>
       <xvg:feMath in="swayA" expression="a - 0.5" result="sa"/>
       <xvg:feMath in="swayB" expression="a - 0.5" result="sb"/>
       <xvg:feMath in="sa" expression="a * {$pull div $across}" result="ua"/>
@@ -169,33 +168,27 @@
       <!-- Weave: each thread rises over one crossing and dips under the next, wherever the threads that it meets have
            strayed to. -->
 
-      <xvg:feMath in="weftFar" operator="vecX" result="riseWarpEven"/>
-      <xvg:feMath in="weftFar" operator="vecY" result="riseWarpOdd"/>
-      <xvg:feMath in="riseWarpOdd" in2="riseWarpEven" expression="sin((a - b) / (a + b) * 1.5707963)"
-        result="riseWarpE"/>
-      <xvg:feMath in="warpFar" operator="vecX" result="riseWeftEven"/>
-      <xvg:feMath in="warpFar" operator="vecY" result="riseWeftOdd"/>
-      <xvg:feMath in="riseWeftOdd" in2="riseWeftEven" expression="sin((a - b) / (a + b) * 1.5707963)"
-        result="riseWeftE"/>
+      <xvg:feMath in="weftFar" expression="sin((a.y - a.x) / (a.y + a.x) * 1.5707963)" result="riseWarpE"/>
+      <xvg:feMath in="warpFar" expression="sin((a.y - a.x) / (a.y + a.x) * 1.5707963)" result="riseWeftE"/>
       <xvg:feMath in="warpRound" in2="riseWarpE" valueC="0.2 -0.2" outputMode="vector" expression="a + b * c"
         result="warpLift"/>
       <xvg:feMath in="warpLift" in2="warpCover" outputMode="vector" expression="a * b" result="warpTop"/>
-      <xvg:feMath in="warpTop" operator="vecX" result="warpTopEven"/>
-      <xvg:feMath in="warpTop" operator="vecY" result="warpTopOdd"/>
+      <xvg:feMath in="warpTop" expression="a.x" result="warpTopEven"/>
+      <xvg:feMath in="warpTop" expression="a.y" result="warpTopOdd"/>
       <xvg:feMath in="warpTopOdd" in2="warpTopEven" expression="a > b" result="warpPick"/>
       <xvg:feMath in="warpTopOdd" in2="warpTopEven" expression="max(a, b)" result="warpBody"/>
-      <xvg:feMath in="warpChanceC" operator="vecX" result="warpShadeEven"/>
-      <xvg:feMath in="warpChanceC" operator="vecY" result="warpShadeOdd"/>
+      <xvg:feMath in="warpChanceC" expression="a.x" result="warpShadeEven"/>
+      <xvg:feMath in="warpChanceC" expression="a.y" result="warpShadeOdd"/>
       <xvg:feMath in="warpPick" in2="warpShadeOdd" in3="warpShadeEven" expression="select(a, b, c)" result="warpShade"/>
       <xvg:feMath in="weftRound" in2="riseWeftE" valueC="-0.2 0.2" outputMode="vector" expression="a + b * c"
         result="weftLift"/>
       <xvg:feMath in="weftLift" in2="weftCover" outputMode="vector" expression="a * b" result="weftTop"/>
-      <xvg:feMath in="weftTop" operator="vecX" result="weftTopEven"/>
-      <xvg:feMath in="weftTop" operator="vecY" result="weftTopOdd"/>
+      <xvg:feMath in="weftTop" expression="a.x" result="weftTopEven"/>
+      <xvg:feMath in="weftTop" expression="a.y" result="weftTopOdd"/>
       <xvg:feMath in="weftTopOdd" in2="weftTopEven" expression="a > b" result="weftPick"/>
       <xvg:feMath in="weftTopOdd" in2="weftTopEven" expression="max(a, b)" result="weftBody"/>
-      <xvg:feMath in="weftChanceC" operator="vecX" result="weftShadeEven"/>
-      <xvg:feMath in="weftChanceC" operator="vecY" result="weftShadeOdd"/>
+      <xvg:feMath in="weftChanceC" expression="a.x" result="weftShadeEven"/>
+      <xvg:feMath in="weftChanceC" expression="a.y" result="weftShadeOdd"/>
       <xvg:feMath in="weftPick" in2="weftShadeOdd" in3="weftShadeEven" expression="select(a, b, c)" result="weftShade"/>
       <xvg:feMath in="warpBody" in2="weftBody" expression="a > b" result="warp"/>
       <xvg:feMath in="warpBody" in2="weftBody" expression="max(a, b)" result="body"/>
@@ -210,7 +203,7 @@
         expression="a * 1.5707963 + ((b - 0.5) * 0.9 + c * {0.25 * $twist}) + {0.3 * $twist}" result="angle"/>
       <xvg:feMath in="angle" expression="cos(a)" result="dirX"/>
       <xvg:feMath in="angle" expression="sin(a)" result="dirY"/>
-      <xvg:feMath in="dirX" operator="pack" in2="dirY" outputMode="vector" result="dir"/>
+      <xvg:feMath in="dirX" expression="vec2(a, b)" in2="dirY" outputMode="vector" result="dir"/>
       <xvg:feMath in="chance" expression="(a - 0.5) * {0.2 * $heather} + 0.96" result="t3"/>
       <xvg:feMath in="warp" expression="1 - a" result="weftMix"/>
       <feGaussianBlur in="body" stdDeviation="0.5" edgeMode="duplicate" xvg:outputMode="height" result="rounded"/>

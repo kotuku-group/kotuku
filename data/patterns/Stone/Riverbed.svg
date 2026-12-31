@@ -64,7 +64,7 @@
           color-interpolation-filters="{$cs}"/>
       };
       declare function local:pack($x, $y, $out, $cs) {
-        <xvg:feMath in="{$x}" in2="{$y}" operator="pack" outputMode="vector" result="{$out}"
+        <xvg:feMath in="{$x}" in2="{$y}" expression="vec2(a, b)" outputMode="vector" result="{$out}"
           color-interpolation-filters="{$cs}"/>
       };
       declare function local:component($op, $a, $out, $cs) {
@@ -83,8 +83,10 @@
             color-interpolation-filters="{$cs}"/>,
           <xvg:feMath in="cell" valueB="{$cols} {$rows}" expression="a % b" outputMode="vector" result="w"
             color-interpolation-filters="{$cs}"/>,
-          <xvg:feMath in="w" operator="dot" valueB="12.9898 78.233" result="h1" color-interpolation-filters="{$cs}"/>,
-          <xvg:feMath in="w" operator="dot" valueB="39.3468 11.135" result="h2" color-interpolation-filters="{$cs}"/>,
+          <xvg:feMath in="w" expression="dot(a, b)" valueB="12.9898 78.233" result="h1"
+            color-interpolation-filters="{$cs}"/>,
+          <xvg:feMath in="w" expression="dot(a, b)" valueB="39.3468 11.135" result="h2"
+            color-interpolation-filters="{$cs}"/>,
           local:pack('h1', 'h2', 'h', $cs),
           <xvg:feMath in="h" valueB="{$seed mod 977 + $cols} {$seed mod 1013 + 3 * $rows}" outputMode="vector"
             expression="a + b" result="h" color-interpolation-filters="{$cs}"/>
@@ -108,14 +110,15 @@
             result="l" color-interpolation-filters="{$cs}"/>
         ),
         (local:vector('r2', 'a - 0.5', 'a', $cs),
-          <xvg:feMath in="a" operator="normalise" outputMode="vector" result="a" color-interpolation-filters="{$cs}"/>,
+          <xvg:feMath in="a" expression="normalise(a)" outputMode="vector" result="a"
+            color-interpolation-filters="{$cs}"/>,
           local:component('vecX', 'a', 'ax', $cs),
           local:component('vecY', 'a', 'ay', $cs),
           local:scalar('ay', '-a', 'ay', $cs),
           local:pack('ay', 'ax', 'b', $cs)
         ),
-        (<xvg:feMath in="l" operator="dot" in2="a" result="u" color-interpolation-filters="{$cs}"/>,
-          <xvg:feMath in="l" operator="dot" in2="b" result="v" color-interpolation-filters="{$cs}"/>,
+        (<xvg:feMath in="l" expression="dot(a, b)" in2="a" result="u" color-interpolation-filters="{$cs}"/>,
+          <xvg:feMath in="l" expression="dot(a, b)" in2="b" result="v" color-interpolation-filters="{$cs}"/>,
           local:pack('u', 'v', 'at', $cs)
         )),
 
@@ -137,7 +140,7 @@
           local:pack('qx', 'qy', 'q', $cs)
         ),
         (local:vector('q', 'a^2', 'q2', $cs),
-          <xvg:feMath in="q" in2="q" operator="dot" result="round" color-interpolation-filters="{$cs}"/>,
+          <xvg:feMath in="q" in2="q" expression="dot(a, b)" result="round" color-interpolation-filters="{$cs}"/>,
           local:component('length', 'q2', 'box', $cs),
           local:component('vecX', 'r2', 't', $cs),
           local:scalar('t', 'a * 0.4', 't', $cs),
@@ -166,7 +169,7 @@
             color-interpolation-filters="{$cs}"/>
         ),
         if ($odds lt 1) then (
-          <xvg:feMath in="r" operator="dot" valueB="1 7.31" result="n" color-interpolation-filters="{$cs}"/>,
+          <xvg:feMath in="r" expression="dot(a, b)" valueB="1 7.31" result="n" color-interpolation-filters="{$cs}"/>,
           <xvg:feMath in="n" in2="in" expression="lt(fract(a), {$odds}) ? b : -100" result="in"
             color-interpolation-filters="{$cs}"/>
         ) else ()),
@@ -259,9 +262,7 @@
         seed="{$seed + 12}" numOctaves="2" persistence="0.35" outputMode="height" result="bendY"/>
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="{0.25 * $sizeFactor}" period="{128 * $sizeFactor}"
         seed="{$seed + 13}" numOctaves="2" persistence="0.6" outputMode="height" result="sand"/>
-      <xvg:feMath in="bendX" in2="bendY" operator="pack" outputMode="vector" result="bend"
-        color-interpolation-filters="linearRGB"/>
-      <xvg:feMath in="bend" outputMode="vector" expression="a * {7 div $sizeFactor}"
+      <xvg:feMath in="bendX" in2="bendY" outputMode="vector" expression="vec2(a, b) * {7 div $sizeFactor}"
         color-interpolation-filters="linearRGB" result="bend"/>
       <xvg:feMath operator="position" outputMode="vector" result="user" color-interpolation-filters="linearRGB"/>
       <xvg:feMath in="user" outputMode="vector" expression="a * 544" color-interpolation-filters="linearRGB"
@@ -333,8 +334,8 @@
 
       <xvg:feMath in="id" valueB="71.93 47.39" outputMode="vector" expression="a * b" result="across"/>
       <xvg:feMath in="across" outputMode="vector" expression="fract(a) - 0.5" result="across"/>
-      <xvg:feMath in="across" operator="normalise" outputMode="vector" result="across"/>
-      <xvg:feMath in="place" in2="across" operator="dot" result="a"/>
+      <xvg:feMath in="across" expression="normalise(a)" outputMode="vector" result="across"/>
+      <xvg:feMath in="place" in2="across" expression="dot(a, b)" result="a"/>
       <xvg:feMath in="a" in2="mottle" in3="chanceB" expression="abs(a * {$sizeFactor} + (b - c) * 12)"
         result="veinDistance"/>
       <xvg:feMath in="id" expression="a * 71.93" result="chanceC"/>
@@ -483,7 +484,7 @@
       <xvg:feMath in="coverage" in2="px" expression="-a / b / 544" result="share"/>
       <xvg:feMath in="gx" in2="across" expression="sign(a) * b" result="gx"/>
       <xvg:feMath in="gy" in2="across" expression="sign(a) * (1 - b)" result="gy"/>
-      <xvg:feMath in="gx" in2="gy" operator="pack" outputMode="vector" result="shift"/>
+      <xvg:feMath in="gx" in2="gy" expression="vec2(a, b)" outputMode="vector" result="shift"/>
       <xvg:feMath in="shift" in2="share" outputMode="vector" expression="a * b" result="shift"/>
       <xvg:feMath operator="position" outputMode="vector" result="soft"/>
       <xvg:feMath in="soft" in2="shift" outputMode="vector" expression="a + b" result="soft"/>

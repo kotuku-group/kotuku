@@ -100,8 +100,8 @@
         over a full cosine period. -->
 
       <xvg:feMath operator="position" outputMode="vector" result="uv"/>
-      <xvg:feMath in="uv" operator="dot" valueB="{$axisA}" result="u"/>
-      <xvg:feMath in="uv" operator="dot" valueB="{$axisB}" result="v"/>
+      <xvg:feMath in="uv" expression="dot(a, b)" valueB="{$axisA}" result="u"/>
+      <xvg:feMath in="uv" expression="dot(a, b)" valueB="{$axisB}" result="v"/>
       <xvg:feMath in="u" expression="a * {$phase}" result="phaseA"/>
       <xvg:feMath in="v" expression="a * {$phase}" result="phaseB"/>
       <xvg:feMath in="phaseA" expression="0.5 - 0.5 * cos(a)" result="profileA"/>
@@ -129,8 +129,7 @@
 
       <xvg:feLookup in="uv" scaleX="0" scaleY="0" edgeMode="clamp" antialias="false"
         resolutionScale="0.125" result="first"/>
-      <xvg:feMath in="first" operator="vecX" resolutionScale="0.125" result="start"/>
-      <xvg:feMath in="start" resolutionScale="0.125" expression="pow(a * 1024, 0.78)" result="spacing"/>
+      <xvg:feMath in="first" resolutionScale="0.125" expression="pow(a.x * 1024, 0.78)" result="spacing"/>
 
       <feConvolveMatrix in="surface" order="2 1" targetX="0" kernelMatrix="1 -1" divisor="1"
         edgeMode="wrap" result="riseX"/>

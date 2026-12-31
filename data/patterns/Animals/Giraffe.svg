@@ -59,16 +59,12 @@
         persistence="0.35" seed="{$seed + 3}" outputMode="height" resolutionScale="0.5" result="bendX"/>
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="{$patches div 640}" period="{$patches}" numOctaves="2"
         persistence="0.35" seed="{$seed + 9}" outputMode="height" resolutionScale="0.5" result="bendY"/>
-      <xvg:feMath operator="position" outputMode="vector" resolutionScale="0.5" result="unit"/>
-      <xvg:feMath in="unit" outputMode="vector" resolutionScale="0.5" result="user"
-        expression="a * {640 + 2 * $margin} - {$margin}"/>
-      <xvg:feMath in="bendX" operator="pack" in2="bendY" outputMode="vector" resolutionScale="0.5" result="bend"/>
-      <xvg:feMath in="user" in2="bend" outputMode="vector" resolutionScale="0.5" result="warped"
-        expression="a + (b - 0.5) * {0.6 * $irregular * $cell}"/>
-      <xvg:feMath in="warped" operator="vecX" resolutionScale="0.5" result="atX"/>
-      <xvg:feMath in="warped" operator="vecY" resolutionScale="0.5" result="atY"/>
-      <xvg:feMath in="{if ($seed mod 2 = 1) then 'atX' else 'atY'}" operator="pack"
-        in2="{if ($seed mod 2 = 1) then 'atY' else 'atX'}" outputMode="vector" resolutionScale="0.5" result="at"/>
+      <xvg:feMath outputMode="vector" resolutionScale="0.5" result="user"
+        expression="pos * {640 + 2 * $margin} - {$margin}"/>
+      <xvg:feMath in="user" in2="bendX" in3="bendY" outputMode="vector" resolutionScale="0.5" result="warped"
+        expression="a + (vec2(b, c) - 0.5) * {0.6 * $irregular * $cell}"/>
+      <xvg:feMath in="warped" outputMode="vector" resolutionScale="0.5" result="at"
+        expression="{if ($seed mod 2 = 1) then 'a' else 'a.yx'}"/>
 
       <!-- The cells rise from 0 at their sides to 1 in the middle, whatever their size.  Dividing by the slope gives
            the distance from the nearest side, which makes the net equally wide everywhere. -->
@@ -82,15 +78,13 @@
         offsetY="{(0.193 * $seed) mod 1}" edgeMode="repeat" antialias="false" resolutionScale="0.5" result="plate"/>
       <xvg:feEdge in="plate" method="central" kernelUnitLength="2" outputMode="gradient" resolutionScale="0.5"
         result="plateFall"/>
-      <xvg:feMath in="plateFall" operator="length" resolutionScale="0.5" result="plateSlope"/>
-      <xvg:feMath in="plate" in2="plateSlope" resolutionScale="0.5" result="plateReach"
-        expression="a / max(b, {0.5 div $cell})"/>
+      <xvg:feMath in="plate" in2="plateFall" resolutionScale="0.5" result="plateReach"
+        expression="a / max(length(b), {0.5 div $cell})"/>
 
       <!-- Sample spur length at the nearest point on the net so each pale spur starts at a patch edge. -->
 
-      <xvg:feMath in="plateFall" operator="normalise" outputMode="vector" resolutionScale="0.5" result="uphill"/>
-      <xvg:feMath in="user" in2="uphill" in3="plateReach" outputMode="vector" resolutionScale="0.5" result="root"
-        expression="a - b * c"/>
+      <xvg:feMath in="user" in2="plateFall" in3="plateReach" outputMode="vector" resolutionScale="0.5" result="root"
+        expression="a - normalise(b) * c"/>
       <xvg:feFractalNoise x="0" y="0" width="640" height="640" type="fractalNoise"
         baseFrequency="{8 * $patches div 640}" period="{8 * $patches}" numOctaves="2" persistence="0.4"
         seed="{$seed + 17}" outputMode="height" resolutionScale="0.5" result="spikes"/>

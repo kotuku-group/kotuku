@@ -89,8 +89,8 @@
       declare function local:grid($nx, $ny, $id) {
         <xvg:feMath in="uv" valueB="{$nx} {$ny}" outputMode="vector" expression="a * b" result="{$id}Grid"/>,
         <xvg:feMath in="{$id}Grid" outputMode="vector" expression="abs(a - round(a))" result="{$id}Axes"/>,
-        <xvg:feMath in="{$id}Axes" operator="vecX" result="{$id}X"/>,
-        <xvg:feMath in="{$id}Axes" operator="vecY" result="{$id}Y"/>
+        <xvg:feMath in="{$id}Axes" expression="a.x" result="{$id}X"/>,
+        <xvg:feMath in="{$id}Axes" expression="a.y" result="{$id}Y"/>
       };
     ]]></xvg:prolog>
 
@@ -156,8 +156,10 @@
         if ($printed) then (
           <xvg:feEdge in="height" outputMode="gradient" kernelUnitLength="{2.5 div $repeat}"
             strength="{0.25 div $repeat}" edgeMode="{$edge}" result="warp"/>,
-          <xvg:feMath operator="position" outputMode="vector" result="position"/>,
-          <xvg:feMath in="position" outputMode="vector" expression="a * {$repeat}" result="sheet"/>,
+          (: Round the position before scaling so the ruling stays aligned at arbitrary page sizes. :)
+          <xvg:feMath operator="position" outputMode="vector" result="sheet"/>,
+          if ($repeat != 1) then
+            <xvg:feMath in="sheet" outputMode="vector" expression="a * {$repeat}" result="sheet"/> else (),
           <xvg:feMath in="sheet" in2="warp" outputMode="vector" expression="a - b" result="uv"/>)
         else ()
       ]]></xvg:query>
@@ -167,13 +169,13 @@
 
       <xvg:query><![CDATA[
         if ($printed and $ruling = ('ruled', 'ledger')) then (
-          <xvg:feMath in="uv" operator="vecY" result="y"/>,
+          <xvg:feMath in="uv" expression="a.y" result="y"/>,
           <xvg:feMath in="y" expression="a * {local:period(31)}" result="rows"/>,
           <xvg:feMath in="rows" expression="fract(a)" result="row"/>,
           <feComponentTransfer in="row" result="line"
             xvg:profile="Impulse(position=-0.666666,width=0.175,plateau=0.125,balance=0.33)"/>,
           if ($accented) then (
-            <xvg:feMath in="uv" operator="vecX" result="x"/>,
+            <xvg:feMath in="uv" expression="a.x" result="x"/>,
             if ($ruling = 'ledger') then (
               <xvg:feMath in="x" expression="a * {local:period(5)}" result="columns"/>,
               <xvg:feMath in="columns" expression="abs(abs(fract(a) - 0.5) - 0.125)" result="gap"/>,
@@ -191,7 +193,7 @@
 
       <xvg:query><![CDATA[
         if ($printed and $ruling = 'manuscript') then (
-          <xvg:feMath in="uv" operator="vecY" result="y"/>,
+          <xvg:feMath in="uv" expression="a.y" result="y"/>,
           <xvg:feMath in="y" expression="a * {local:period(8)}" result="staves"/>,
           <xvg:feMath in="staves" expression="(fract(a) - 0.5) * 10" result="steps"/>,
           <xvg:feMath in="steps" expression="abs(a - clamp(round(a), -2, 2))" result="gap"/>,
@@ -209,7 +211,7 @@
             local:grid(5 * local:period(7), 5 * local:period(7), 'cell'))
           else local:grid(local:period(28), local:period(28), 'cell'),
           if ($ruling = 'dotted') then (
-            <xvg:feMath in="cellAxes" operator="length" result="radius"/>,
+            <xvg:feMath in="cellAxes" expression="length(a)" result="radius"/>,
             <xvg:feMath in="radius" expression="smoothstep({0.1 * $pen}, 0.035, a)" result="line"/>)
           else (
             <xvg:feMath in="cellX" in2="cellY" result="line"
@@ -232,7 +234,7 @@
       <xvg:query><![CDATA[
         if ($printed and $ruling = 'hexagonal') then (
           local:grid(local:period(19), local:period(11), 'cell'),
-          <xvg:feMath in="cellAxes" operator="dot" valueB="0.5 1.5" result="projection"/>,
+          <xvg:feMath in="cellAxes" expression="dot(a, b)" valueB="0.5 1.5" result="projection"/>,
           <xvg:feMath in="projection" expression="a - 0.5" result="diagonal"/>,
           <xvg:feMath in="diagonal" in2="cellX" expression="min(abs(a), select(gt(a, 0), b, 0.5 - b))" result="gap"/>,
           <xvg:feMath in="gap" expression="smoothstep({0.055 * $pen}, -0.005, a)" result="line"/>)

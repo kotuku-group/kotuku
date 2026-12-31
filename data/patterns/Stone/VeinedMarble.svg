@@ -74,13 +74,10 @@
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="{local:rate(18, 44)}" period="{local:period(18, 44)}"
         numOctaves="5" persistence="0.58" angle="{$direction}" seed="{$seed + 17}" outputMode="height"
         result="tearY"/>
-      <xvg:feMath outputMode="vector" in="bendX" operator="pack" in2="bendY" result="bends"/>
-      <xvg:feMath outputMode="vector" in="tearX" operator="pack" in2="tearY" result="tears"/>
-      <xvg:feMath outputMode="vector" operator="position" result="place0"/>
-      <xvg:feMath in="place0" outputMode="vector" expression="a * 1024" result="place1"/>
-      <xvg:feMath in="bends" outputMode="vector" expression="a - 0.5" result="bends1"/>
+      <xvg:feMath outputMode="vector" result="place1" expression="pos * 1024"/>
+      <xvg:feMath in="bendX" in2="bendY" outputMode="vector" expression="vec2(a, b) - 0.5" result="bends1"/>
       <xvg:feMath in="bends1" outputMode="vector" expression="a * {420 * $bend * $size}" result="bends2"/>
-      <xvg:feMath in="tears" outputMode="vector" expression="a - 0.5" result="tears1"/>
+      <xvg:feMath in="tearX" in2="tearY" outputMode="vector" expression="vec2(a, b) - 0.5" result="tears1"/>
       <xvg:feMath in="tears1" outputMode="vector" expression="a * {52 * $ragged * $size}" result="tears2"/>
       <xvg:feMath in="place1" in2="bends2" outputMode="vector" expression="a + b" result="place2"/>
       <xvg:feMath in="place2" in2="tears2" outputMode="vector" expression="a + b" result="place"/>
@@ -91,8 +88,8 @@
       <xvg:feCellular mode="edge" cellSize="{local:cell(4, 11)}" period="{local:period(4, 11)}" angle="{$direction}"
         seed="{$seed + 21}" outputMode="height" result="largeCells"/>
       <xvg:feEdge in="largeCells" outputMode="gradient" edgeMode="wrap" result="largeOpenSlope"/>
-      <xvg:feMath outputMode="vector" in="largeOpenSlope" operator="normalise" result="largeOpenFacing"/>
-      <xvg:feMath in="largeOpenFacing" operator="dot" valueB="{$along}" result="largeOpenTurn"/>
+      <xvg:feMath outputMode="vector" in="largeOpenSlope" expression="normalise(a)" result="largeOpenFacing"/>
+      <xvg:feMath in="largeOpenFacing" expression="dot(a, b)" valueB="{$along}" result="largeOpenTurn"/>
       <xvg:feMath in="largeOpenTurn" expression="a^2 * {0.26 * (1 - $fragments)}" result="largeOpenShift"/>
       <xvg:feMath in="largeCells" in2="largeOpenShift" expression="a + b" result="largeOpen"/>
       <xvg:feLookup in="{if ($fragments = 1) then 'largeCells' else 'largeOpen'}" coordinates="place"
@@ -100,8 +97,8 @@
       <xvg:feCellular mode="edge" cellSize="{local:cell(9, 28)}" period="{local:period(9, 28)}" angle="{$direction}"
         seed="{$seed + 22}" outputMode="height" result="mediumCells"/>
       <xvg:feEdge in="mediumCells" outputMode="gradient" edgeMode="wrap" result="mediumOpenSlope"/>
-      <xvg:feMath outputMode="vector" in="mediumOpenSlope" operator="normalise" result="mediumOpenFacing"/>
-      <xvg:feMath in="mediumOpenFacing" operator="dot" valueB="{$along}" result="mediumOpenTurn"/>
+      <xvg:feMath outputMode="vector" in="mediumOpenSlope" expression="normalise(a)" result="mediumOpenFacing"/>
+      <xvg:feMath in="mediumOpenFacing" expression="dot(a, b)" valueB="{$along}" result="mediumOpenTurn"/>
       <xvg:feMath in="mediumOpenTurn" expression="a^2 * {0.15 * (1 - $fragments)}" result="mediumOpenShift"/>
       <xvg:feMath in="mediumCells" in2="mediumOpenShift" expression="a + b" result="mediumOpen"/>
       <xvg:feLookup in="{if ($fragments = 1) then 'mediumCells' else 'mediumOpen'}" coordinates="place"

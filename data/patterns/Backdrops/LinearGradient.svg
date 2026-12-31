@@ -144,8 +144,8 @@
               seed="{$seed}" outputMode="height" result="noise"/> else (),
 
           <xvg:feMath operator="position" outputMode="vector" result="place"/>,
-          <xvg:feMath in="place" operator="dot" valueB="{$dirX div ($reach * $scale)} {$dirY div ($reach * $scale)}"
-            result="slope"/>,
+          <xvg:feMath in="place" expression="dot(a, b)"
+            valueB="{$dirX div ($reach * $scale)} {$dirY div ($reach * $scale)}" result="slope"/>,
           <xvg:feMath in="slope" result="straight"
             expression="a + {(0.5 - 0.5 * ($dirX + $dirY) div $reach - $offset) div $scale}"/>,
 
@@ -153,9 +153,9 @@
              Tighter waves are shallower, so they ripple instead of folding over. :)
 
           if ($warp > 0) then (
-            <xvg:feMath in="place" operator="dot" result="sway"
+            <xvg:feMath in="place" expression="dot(a, b)" result="sway"
               valueB="{$detail * (0.9 * $dirX - 0.55 * $dirY)} {$detail * (0.9 * $dirY + 0.55 * $dirX)}"/>,
-            <xvg:feMath in="place" operator="dot" result="swell"
+            <xvg:feMath in="place" expression="dot(a, b)" result="swell"
               valueB="{$detail * (0.25 * $dirX - 0.8 * $dirY)} {$detail * (0.25 * $dirY + 0.8 * $dirX)}"/>,
             (: Round each seeded phase before taking its sine, especially for large seeds. :)
             <xvg:feMath in="sway" expression="a + {$seed * 2.399963}" result="swayPhase"/>,

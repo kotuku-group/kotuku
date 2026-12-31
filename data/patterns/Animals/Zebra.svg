@@ -175,12 +175,10 @@
         numOctaves="2" persistence="0.5" seed="{$seed + 23}" outputMode="height" resolutionScale="0.5"
         result="kinkNoise"/>
 
-      <xvg:feMath in="swayX" operator="pack" in2="swayY" outputMode="vector" resolutionScale="0.5" result="swayField"/>
       <xvg:feMath in="kinkNoise" resolutionScale="0.5" result="kinkX"
         expression="(a - 0.5) * {0.14 * $cell * $wobble}"/>
-      <xvg:feMath in="kinkX" operator="pack" valueB="0" outputMode="vector" resolutionScale="0.5" result="kinks"/>
-      <xvg:feMath in="swayField" in2="kinks" outputMode="vector" resolutionScale="0.5" result="wander"
-        expression="(a - 0.5) * {$sway} + b"/>
+      <xvg:feMath in="swayX" in2="swayY" in3="kinkX" outputMode="vector" resolutionScale="0.5" result="wander"
+        expression="(vec2(a, b) - 0.5) * {$sway} + vec2(c, 0)"/>
 
       <feDisplacementMap in="SourceGraphic" scale="1" xvg:vectorMap="wander" xvg:resolutionScale="0.5"
         result="wandering"/>

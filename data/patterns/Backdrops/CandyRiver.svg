@@ -165,9 +165,9 @@
 
       <xvg:feEdge in="height" method="central" strength="{$slope}" edgeMode="repeat"
         outputMode="gradient" result="gradient"/>
-      <xvg:feMath in="gradient" operator="length" result="steepness"/>
+      <xvg:feMath in="gradient" expression="length(a)" result="steepness"/>
       <xvg:feMath in="steepness" operator="hypot" valueB="1" result="norm"/>
-      <xvg:feMath in="gradient" operator="dot" valueB="{$keyX} {$keyY}" result="side"/>
+      <xvg:feMath in="gradient" expression="dot(a, b)" valueB="{$keyX} {$keyY}" result="side"/>
       <xvg:feMath in="side" in2="norm" expression="(a + {$keyZ}) / b" result="direct"/>
 
       <!-- Reflection blur widens the highlight and lowers its peak. Metallic glaze takes the colour
@@ -175,7 +175,7 @@
 
       <xvg:query><![CDATA[
         if ($shine > 0) then (
-          <xvg:feMath in="gradient" operator="dot" valueB="{$wx} {$wy}" result="tilt"/>,
+          <xvg:feMath in="gradient" expression="dot(a, b)" valueB="{$wx} {$wy}" result="tilt"/>,
           <xvg:feMath in="tilt" in2="norm" expression="(a + {$wz}) / b" result="facing"/>,
           <xvg:feMath in="facing" expression="clamp(a / {$halfLength}, 0, 1)" result="visible"/>,
           <xvg:feMath in="visible" expression="a^{$power} * {$peak}" result="glint"/>,

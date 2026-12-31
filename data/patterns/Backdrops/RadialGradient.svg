@@ -203,9 +203,9 @@
 
           if ($warp > 0) then (
             <xvg:feMath operator="position" outputMode="vector" result="place"/>,
-            <xvg:feMath in="place" operator="dot" result="sway"
+            <xvg:feMath in="place" expression="dot(a, b)" result="sway"
               valueB="{-0.55 * $detail} {0.9 * $detail}"/>,
-            <xvg:feMath in="place" operator="dot" result="swell"
+            <xvg:feMath in="place" expression="dot(a, b)" result="swell"
               valueB="{-0.8 * $detail} {0.25 * $detail}"/>,
             (: Round each seeded phase before taking its sine, especially for large seeds. :)
             <xvg:feMath in="sway" expression="a + {$seed * 2.399963}" result="swayPhase"/>,

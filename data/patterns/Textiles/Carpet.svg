@@ -122,12 +122,9 @@
       <!-- Rows: the position across the rows and along them, counted in rows and in loops, and wandering a little
            as tufted rows do. -->
 
-      <xvg:feMath operator="position" outputMode="vector" result="spot"/>
-      <xvg:feMath in="spot" valueB="{672 div $sizeX} {672 div $sizeY}" outputMode="vector" expression="a * b"
-        result="place"/>
-      <xvg:feMath in="{if ($flat) then 'swayB' else 'swayA'}" operator="pack"
-        in2="{if ($flat) then 'swayA' else 'swayB'}" outputMode="vector" result="sway"/>
-      <xvg:feMath in="sway" outputMode="vector" expression="a - 0.5" result="stray"/>
+      <xvg:feMath outputMode="vector" valueB="{672 div $sizeX} {672 div $sizeY}" result="place" expression="pos * b"/>
+      <xvg:feMath in="{if ($flat) then 'swayB' else 'swayA'}" in2="{if ($flat) then 'swayA' else 'swayB'}"
+        outputMode="vector" result="stray" expression="vec2(a, b) - 0.5"/>
       <xvg:feMath in="stray" valueB="{$strayX} {$strayY}" outputMode="vector" expression="a * b" result="wander"/>
       <xvg:feMath in="place" in2="wander" outputMode="vector" expression="a + b" result="point"/>
       <xvg:feMath in="point" valueB="{16 div $sizeX} {16 div $sizeY}" outputMode="vector" expression="a - b"
@@ -140,7 +137,7 @@
       <xvg:query><![CDATA[
         if ($swell gt 0) then (
           <xvg:feMath in="v0" expression="a * {6.2831853 div 8}" result="swellPhase0"/>,
-          <xvg:feMath in="stray" operator="vecX" result="strayA"/>,
+          <xvg:feMath in="stray" expression="a.x" result="strayA"/>,
           <xvg:feMath in="strayA" expression="a * {5 * $irregularity}" result="swellStray"/>,
           <xvg:feMath in="swellPhase0" in2="swellStray" expression="a + b" result="swellPhase"/>,
           <xvg:feMath in="swellPhase" expression="cos(a)" result="swellV"/>,
@@ -234,21 +231,21 @@
 
       <!-- Whichever loop stands higher at each point is the one that is seen. -->
 
-      <xvg:feMath in="{if ($swell gt 0) then 'bodyB' else 'bodyA'}" operator="vecX" result="bodyEven"/>
-      <xvg:feMath in="{if ($swell gt 0) then 'bodyB' else 'bodyA'}" operator="vecY" result="bodyOdd"/>
+      <xvg:feMath in="{if ($swell gt 0) then 'bodyB' else 'bodyA'}" expression="a.x" result="bodyEven"/>
+      <xvg:feMath in="{if ($swell gt 0) then 'bodyB' else 'bodyA'}" expression="a.y" result="bodyOdd"/>
       <xvg:feMath in="bodyOdd" in2="bodyEven" expression="a > b" result="over"/>
       <xvg:feMath in="bodyOdd" in2="bodyEven" expression="max(a, b)" result="body"/>
-      <xvg:feMath in="aPair" operator="vecX" result="aEven"/>
-      <xvg:feMath in="aPair" operator="vecY" result="aOdd"/>
+      <xvg:feMath in="aPair" expression="a.x" result="aEven"/>
+      <xvg:feMath in="aPair" expression="a.y" result="aOdd"/>
       <xvg:feMath in="over" in2="aOdd" in3="aEven" expression="select(a, b, c)" result="a"/>
-      <xvg:feMath in="bPair" operator="vecX" result="bEven"/>
-      <xvg:feMath in="bPair" operator="vecY" result="bOdd"/>
+      <xvg:feMath in="bPair" expression="a.x" result="bEven"/>
+      <xvg:feMath in="bPair" expression="a.y" result="bOdd"/>
       <xvg:feMath in="over" in2="bOdd" in3="bEven" expression="select(a, b, c)" result="b"/>
-      <xvg:feMath in="leanPair" operator="vecX" result="leanRandomEven"/>
-      <xvg:feMath in="leanPair" operator="vecY" result="leanRandomOdd"/>
+      <xvg:feMath in="leanPair" expression="a.x" result="leanRandomEven"/>
+      <xvg:feMath in="leanPair" expression="a.y" result="leanRandomOdd"/>
       <xvg:feMath in="over" in2="leanRandomOdd" in3="leanRandomEven" expression="select(a, b, c)" result="leanRandom"/>
-      <xvg:feMath in="chancePair" operator="vecX" result="chanceEven"/>
-      <xvg:feMath in="chancePair" operator="vecY" result="chanceOdd"/>
+      <xvg:feMath in="chancePair" expression="a.x" result="chanceEven"/>
+      <xvg:feMath in="chancePair" expression="a.y" result="chanceOdd"/>
       <xvg:feMath in="over" in2="chanceOdd" in3="chanceEven" expression="select(a, b, c)" result="chance"/>
 
       <!-- Yarn: the plies and the fibres wind across each loop at an angle. -->
@@ -259,16 +256,16 @@
         result="angle"/>
       <xvg:feMath in="angle" expression="sin(a)" result="along"/>
       <xvg:feMath in="angle" expression="cos(a)" result="across"/>
-      <xvg:feMath in="{if ($flat) then 'along' else 'across'}" operator="pack"
+      <xvg:feMath in="{if ($flat) then 'along' else 'across'}" expression="vec2(a, b)"
         in2="{if ($flat) then 'across' else 'along'}" outputMode="vector" result="dir"/>
-      <xvg:feMath in="{if ($flat) then 'a' else 'b'}" operator="pack" in2="{if ($flat) then 'b' else 'a'}"
+      <xvg:feMath in="{if ($flat) then 'a' else 'b'}" expression="vec2(a, b)" in2="{if ($flat) then 'b' else 'a'}"
         outputMode="vector" result="ab"/>
       <xvg:feMath in="ab" valueB="{$windX} {$windY}" outputMode="vector" expression="a * b" result="wind"/>
-      <xvg:feMath in="dir" operator="dot" in2="wind" result="p1"/>
+      <xvg:feMath in="dir" expression="dot(a, b)" in2="wind" result="p1"/>
       <xvg:feMath in="chance" expression="a * 419.9" result="spinMany"/>
       <xvg:feMath in="spinMany" expression="fract(a)" result="spin"/>
-      <xvg:feMath in="frizzle" operator="pack" in2="spin" outputMode="vector" result="fh"/>
-      <xvg:feMath in="fh" operator="dot" valueB="{$unravel} 6.283" result="p2"/>
+      <xvg:feMath in="frizzle" expression="vec2(a, b)" in2="spin" outputMode="vector" result="fh"/>
+      <xvg:feMath in="fh" expression="dot(a, b)" valueB="{$unravel} 6.283" result="p2"/>
       <xvg:feMath in="p1" in2="p2" expression="abs(sin(a + b - {0.5 * $unravel}))" result="ply"/>
 
       <!-- Shade: every loop takes its own shade from the blend, and pale and dark fibres run through it.  The tone
@@ -285,17 +282,17 @@
       <xvg:feMath in="toneMany" expression="fract(a)" result="toneRandom"/>
       <xvg:feMath in="chance" expression="a * 419.9" result="hueMany"/>
       <xvg:feMath in="hueMany" expression="fract(a)" result="hueRandom"/>
-      <xvg:feMath in="fibres" operator="pack" in2="strands" outputMode="vector" result="fs"/>
-      <xvg:feMath in="fs" operator="dot" valueB="{$fibreTone} {0.4 * $heather}" result="tone4"/>
-      <xvg:feMath in="toneRandom" operator="pack" in2="ply" outputMode="vector" result="tp"/>
-      <xvg:feMath in="tp" operator="dot" valueB="{0.22 * $heather} {0.24 * $strandDepth}" result="tone5"/>
+      <xvg:feMath in="fibres" expression="vec2(a, b)" in2="strands" outputMode="vector" result="fs"/>
+      <xvg:feMath in="fs" expression="dot(a, b)" valueB="{$fibreTone} {0.4 * $heather}" result="tone4"/>
+      <xvg:feMath in="toneRandom" expression="vec2(a, b)" in2="ply" outputMode="vector" result="tp"/>
+      <xvg:feMath in="tp" expression="dot(a, b)" valueB="{0.22 * $heather} {0.24 * $strandDepth}" result="tone5"/>
       <xvg:feMath in="tone4" in2="tone5" expression="a + b" result="yarnTone"/>
-      <xvg:feMath in="fibres" operator="pack" in2="ply" outputMode="vector" result="fp"/>
-      <xvg:feMath in="fp" operator="dot" valueB="{0.4 * $grain div $pile} {0.75 * $strandDepth div $pile}"
+      <xvg:feMath in="fibres" expression="vec2(a, b)" in2="ply" outputMode="vector" result="fp"/>
+      <xvg:feMath in="fp" expression="dot(a, b)" valueB="{0.4 * $grain div $pile} {0.75 * $strandDepth div $pile}"
         result="relief1"/>
       <xvg:feMath in="relief1" expression="a - {0.2 * $grain div $pile}" result="yarnRelief"/>
-      <xvg:feMath in="strands" operator="pack" in2="hueRandom" outputMode="vector" result="sh"/>
-      <xvg:feMath in="sh" operator="dot" valueB="2.2 1" result="blend1"/>
+      <xvg:feMath in="strands" expression="vec2(a, b)" in2="hueRandom" outputMode="vector" result="sh"/>
+      <xvg:feMath in="sh" expression="dot(a, b)" valueB="2.2 1" result="blend1"/>
       <xvg:feMath in="blend1" expression="smoothstep(1.45, 2.05, a) * {min((1, 0.8 * $heather))}" result="mixBlend"/>
       <xvg:query><![CDATA[
         if ($flecks gt 0) then (
