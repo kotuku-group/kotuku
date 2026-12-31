@@ -821,6 +821,7 @@ CODEC_FIELD_TYPES <const> = {
    length        = array<str> { 'UNIT' },
    angle         = array<str> { 'DOUBLE', 'FLOAT' },
    ['number-list'] = array<str> { 'DOUBLE []' },
+   ['aspect-ratio'] = array<str> { 'ARF' },
    colour        = array<str> { 'FRGB', 'struct FRGB' },
    string        = array<str> { 'STRING' },
    ['url-ref']   = array<str> { 'STRING' },
@@ -830,7 +831,7 @@ CODEC_FIELD_TYPES <const> = {
 -- Codecs implemented generically by the runtime.  Any other codec needs a hook.
 
 GENERIC_CODECS <const> = array<str> { 'number', 'integer', 'int64', 'length', 'angle', 'number-list', 'string',
-      'url-ref', 'enum', 'flags', 'bool', 'colour', 'effect-ref', 'filter-input',
+   'url-ref', 'enum', 'flags', 'bool', 'colour', 'effect-ref', 'filter-input', 'aspect-ratio',
    'number-opt-pair', 'number-pair', 'int-opt-pair', 'length-pair', 'length-opt-pair', 'transform' }
 
 function animgen.validate(IR:table!, Meta:table!):array<str>

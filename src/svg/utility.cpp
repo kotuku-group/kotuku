@@ -87,7 +87,7 @@ static void parse_input_mix(extSVG *Self, objFilterEffect *Effect, std::string_v
 //********************************************************************************************************************
 // Note that all offsets are percentages.
 
-static std::vector<Transition> process_transition_stops(extSVG *Self, const objXML::TAGS &Tags)
+static std::vector<Transition> process_transition_stops(const objXML::TAGS &Tags)
 {
    svg_log log("process_stops");
 

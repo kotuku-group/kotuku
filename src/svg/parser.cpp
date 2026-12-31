@@ -923,7 +923,7 @@ void svgState::proc_pathtransition(XTag &Tag) noexcept
       }
 
       if (!id.empty()) {
-         auto stops = process_transition_stops(Self, Tag.Children);
+         auto stops = process_transition_stops(Tag.Children);
          if (stops.size() >= 2) {
             trans->setStops(stops);
 

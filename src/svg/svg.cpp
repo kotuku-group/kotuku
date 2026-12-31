@@ -177,7 +177,7 @@ static ERR  init_rsvg(void);
 static void prepare_styles(extSVG *, objXML::TAGS &);
 static bool split_svg_query(std::string_view, std::string_view &, std::string_view &) noexcept;
 
-static ERR  save_svg_scan(extSVG *, objXML *, objVector *, int);
+static ERR  save_svg_scan(objXML *, objVector *, int);
 
 //********************************************************************************************************************
 

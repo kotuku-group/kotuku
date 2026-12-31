@@ -87,6 +87,8 @@ public:
    static double mod_seek(double, int) noexcept;
    static double spline_seek(const spline_path &, double) noexcept;
    size_t value_interval(size_t Count, double &Progress) const noexcept;
+   size_t select_interval(size_t Count, double &Progress, std::span<const double> Distances = {},
+      bool SkipTies = false) const noexcept;
    size_t discrete_index(size_t Count) const noexcept;
    double range_progress() const noexcept;
    template <class DISTANCE> void select_values(DISTANCE &&, size_t &From, size_t &To, double &Progress,
@@ -192,6 +194,8 @@ class anim_value : public anim_base {
    using number_list = std::vector<double>;
    std::vector<number_list> list_frames;
    std::vector<double> list_distances;
+   number_list list_original;
+   number_list list_scratch;
    bool list_prepared = false;
    text_position_metrics list_metrics;
 
@@ -229,6 +233,8 @@ public:
 struct AnimSample {
    anim_value *anim = nullptr;
    std::string_view value;
+   std::vector<double> &list; // Scratch space owned by the animation or the frame restoring its base value
+
    [[nodiscard]] bool restoring() const noexcept { return not anim; }
 };
 

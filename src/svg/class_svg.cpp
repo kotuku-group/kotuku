@@ -760,9 +760,7 @@ static ERR SVG_SaveToObject(extSVG *Self, struct acSaveToObject *Args)
    else {
       // The artwork that uses an effect is in the scene of the target.
 
-      auto saved_scene = Self->Scene;
-      if (Self->IsEffect) Self->Scene = ((objVector *)Self->Target)->Scene;
-      auto restore_scene = kt::Defer([&] { Self->Scene = saved_scene; });
+      auto root_scene = Self->IsEffect ? ((objVector *)Self->Target)->Scene : Self->Scene;
 
       // Seed the document with the XML header and root <svg> element in a single statement.  The XML API requires
       // an existing anchor tag for InsertXML(), so an empty document cannot be populated incrementally - the initial
@@ -776,93 +774,46 @@ static ERR SVG_SaveToObject(extSVG *Self, struct acSaveToObject *Args)
       auto xml = objXML::create { fl::Flags(XMF::NEW|XMF::READABLE), fl::Statement(root_doc) };
 
       if (xml.ok()) {
-         ERR error = ERR::Okay;
-
-         // Locate the root <svg> tag; child content and definitions are attached beneath it.
+         // Locate the root <svg> tag.  Child content and definitions are attached beneath it.
 
          XTag *tag = nullptr;
          for (auto &scan : xml->Tags) {
-            if ((scan.isTag()) and (kt::iequals(scan.name(), "svg"))) { tag = &scan; break; }
+            if (scan.isTag() and kt::iequals(scan.name(), "svg")) {
+               tag = &scan;
+               break;
+            }
          }
-         if (not tag) error = ERR::Search;
+         if (not tag) return ERR::Search;
+         const int index = tag->ID;
 
-         int index = (tag) ? tag->ID : 0;
+         // Filter sources and definitions without a viewport are saved below in <defs>.
+         std::vector<objVector *> roots;
+         for (auto scan=(objVector *)root_scene->Viewport; scan; scan=scan->Next) {
+            if (scan->CreatorMeta IS &glSourceGroupMarker) continue;
+            if ((not branch_has_viewport(*scan)) and (not scene_reference_id(root_scene, scan).empty())) continue;
+            roots.push_back(scan);
+         }
 
-         if (!error) {
-            // Filter sources and definitions without a viewport are saved below in <defs>.
-            std::vector<objVector *> roots;
-            for (auto scan=(objVector *)Self->Scene->Viewport; scan; scan=scan->Next) {
-               if (scan->CreatorMeta IS &glSourceGroupMarker) continue;
-               if ((not branch_has_viewport(*scan)) and
-                   (not scene_reference_id(Self->Scene, scan).empty())) continue;
-               roots.push_back(scan);
+         if (roots.size() <= 1) {
+            auto error = save_svg_viewport_attribs(tag, Self->Viewport, true);
+            if (error != ERR::Okay) return error;
+         }
+
+         auto error = save_svg_defs(root_scene, *xml, root_scene, index);
+         if (error != ERR::Okay) return error;
+
+         if (roots.size() > 1) {
+            for (auto scan : roots) {
+               if (scan->Child) save_svg_scan(*xml, scan, index);
             }
-
-            if (roots.size() > 1) {
-               if (!(error = save_svg_defs(Self, *xml, Self->Scene, index))) {
-                  for (auto scan : roots) {
-                     if (!scan->Child) continue; // Ignore dummy viewports with no content
-                     save_svg_scan(Self, *xml, scan, index);
-                  }
-
-                  error = save_svg_document(Self, *xml, index, Args->Dest);
-               }
-            }
-            else {
-               double x, y, width, height;
-
-               if (!error) error = Self->Viewport->getViewX(x);
-               if (!error) error = Self->Viewport->getViewY(y);
-               if (!error) error = Self->Viewport->getViewWidth(width);
-               if (!error) error = Self->Viewport->getViewHeight(height);
-
-               if (!error) {
-                  char buffer[80];
-                  snprintf(buffer, sizeof(buffer), "%g %g %g %g", x, y, width, height);
-                  xml::NewAttrib(tag, "viewBox", buffer);
-                  set_viewport_aspect_ratio(tag, Self->Viewport);
-               }
-
-               if (!error) {
-                  Unit unit(0, FD_PURE); // Request original client setting
-
-                  if ((!error) and (!Self->Viewport->getX(unit))) set_dimension(tag, "x", unit);
-                  if ((!error) and (!Self->Viewport->getY(unit))) set_dimension(tag, "y", unit);
-                  if ((!error) and (!Self->Viewport->getWidth(unit))) set_dimension(tag, "width", unit);
-                  if ((!error) and (!Self->Viewport->getHeight(unit))) set_dimension(tag, "height", unit);
-
-                  // The parser clips each axis of the root that has a dimension.
-
-                  set_viewport_overflow(tag, Self->Viewport, tag->attrib("width") ? VOF::HIDDEN : VOF::VISIBLE,
-                     tag->attrib("height") ? VOF::HIDDEN : VOF::VISIBLE);
-               }
-
-               if (!error) {
-                  set_vector_visibility(tag, Self->Viewport);
-                  set_vector_filter(tag, Self->Viewport);
-               }
-
-               // The root composites in sRGB by default when the document is parsed, so only linearRGB is written.
-
-               VCS colour_space;
-               if ((!error) and (!Self->Viewport->getColourSpace(colour_space)) and
-                   (colour_space IS VCS::LINEAR_RGB)) {
-                  xml::NewAttrib(tag, "color-interpolation", "linearRGB");
-               }
-
-               if (!error) {
-                  if (!(error = save_svg_defs(Self, *xml, Self->Scene, index))) {
-                     for (auto scan=((objVector *)Self->Viewport)->Child; scan; scan=scan->Next) {
-                        save_svg_scan(Self, *xml, scan, index);
-                     }
-
-                     error = save_svg_document(Self, *xml, index, Args->Dest);
-                  }
-               }
+         }
+         else {
+            for (auto scan=Self->Viewport->Child; scan; scan=scan->Next) {
+               save_svg_scan(*xml, scan, index);
             }
          }
 
-         return error;
+         return save_svg_document(root_scene, *xml, index, Args->Dest);
       }
       else return ERR::CreateObject;
    }

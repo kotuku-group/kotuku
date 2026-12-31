@@ -5,6 +5,13 @@ static std::string anim_sample_text(const AnimSample &Sample)
    return Sample.anim ? Sample.anim->get_string() : std::string(Sample.value);
 }
 
+static std::optional<bool> parse_anim_bool(std::string_view Token, bool Numeric = true)
+{
+   if ((Token IS "true") or (Numeric and (Token IS "1"))) return true;
+   if ((Token IS "false") or (Numeric and (Token IS "0"))) return false;
+   return std::nullopt;
+}
+
 static std::optional<double> anim_sample_number(const AnimSample &Sample, const AnimAttrDesc &Attr)
 {
    auto parse = [](std::string_view Value) { return kt::font_traits::parse_number(Value); };
@@ -26,11 +33,11 @@ static bool anim_sample_length(Object &Target, const AnimAttrDesc &Attr, const A
    return false;
 }
 
-static bool anim_sample_list(const AnimSample &Sample, const AnimAttrDesc &Attr, std::vector<double> &Values)
+static bool anim_sample_list(const AnimSample &Sample, const AnimAttrDesc &Attr)
 {
-   if (Sample.anim) return Sample.anim->sample_list(strhash(Attr.name), Values);
-   auto values = read_array(std::string(Sample.value));
-   Values.assign(values.begin(), values.end());
+   if (Sample.anim) return Sample.anim->sample_list(strhash(Attr.name), Sample.list);
+   auto values = read_array(Sample.value);
+   Sample.list.assign(values.begin(), values.end());
    return true;
 }
 
@@ -267,53 +274,17 @@ static bool apply_anim_slots(Object *Target, const AnimAttrDesc &Attr, const Ani
 
    for (size_t i=0; i < Attr.slot_count; i++) {
       const auto &slot = glAnimSlots[Attr.first_slot + i];
-      auto parse = [&](std::string_view Text) -> std::optional<double> {
-         const auto token = anim_slot_value(Text, Attr, i);
-         if (lengths) {
-            if (auto unit = parse_anim_length(token, 16, 16, false)) {
-               return unit->percent ? unit->value * anim_reference_length(*Target, slot.unit_ctx) : unit->value;
-            }
-            return std::nullopt;
-         }
-         return kt::font_traits::parse_number(token);
-      };
-
+      auto token = [&](std::string_view Text) { return anim_slot_value(Text, Attr, i); };
       if (lengths) {
          AnimAttrDesc component = Attr;
          component.unit_ctx = slot.unit_ctx;
+         component.field_hash = slot.field_hash;
          if (Sample.anim and not Sample.anim->non_interpolating) {
-            auto &animation = *Sample.anim;
-            bool percent = false, fixed = false;
-            auto inspect = [&](std::string_view Text) {
-               if (auto unit = parse_anim_length(anim_slot_value(Text, Attr, i), 16, animation.root_font_size, false)) {
-                  (unit->percent ? percent : fixed) = true;
-               }
-            };
-
-            if (not animation.values.empty()) {
-               for (const auto &value : animation.values) inspect(value);
-            }
-            else {
-               inspect(animation.from);
-               inspect(animation.to);
-               inspect(animation.by);
-               if (animation.from.empty()) inspect(animation.target_attrib_orig);
-            }
-            if (animation.additive IS ADD::SUM) inspect(animation.target_attrib_orig);
-
-            if (percent and not fixed) {
-               const auto scaled = animation.sample_scalar([&](std::string_view Text) -> std::optional<double> {
-                  auto unit = parse_anim_length(anim_slot_value(Text, Attr, i), 16, animation.root_font_size, false);
-                  return unit ? std::optional(unit->value) : std::nullopt;
-               });
-
-               values[i] = Unit(scaled, FD_SCALED);
-            }
-            else values[i] = Unit(animation.sample_scalar(parse));
+            if (not sample_anim_length(*Sample.anim, *Target, component, values[i], token)) return false;
          }
          else {
-            auto text = anim_sample_text(Sample);
-            auto value = parse_fixed_length(*Target, component, anim_slot_value(text, Attr, i), 16);
+            const double root_size = Sample.anim ? Sample.anim->root_font_size : 16;
+            auto value = parse_fixed_length(*Target, component, token(anim_sample_text(Sample)), root_size);
             if (not value) return false;
             values[i] = *value;
          }
@@ -321,6 +292,7 @@ static bool apply_anim_slots(Object *Target, const AnimAttrDesc &Attr, const Ani
          if (Target->get(slot.field_hash, previous[i]) != ERR::Okay) return false;
       }
       else {
+         auto parse = [&](std::string_view Text) { return kt::font_traits::parse_number(token(Text)); };
          auto value = (Sample.anim and not Sample.anim->non_interpolating) ?
             std::optional(Sample.anim->sample_scalar(parse)) : parse(anim_sample_text(Sample));
          if (not value) return false;
@@ -713,8 +685,8 @@ static bool apply_anim_subfield(extSVG *SVG, Object *Target, const AnimTarget &L
             return true;
          }
          else if constexpr (sizeof...(Count) > 0) {
-            std::vector<double> values;
-            if (not anim_sample_list(Sample, Attr, values) or (values.size() > std::size(Value))) return false;
+            auto &values = Sample.list;
+            if (not anim_sample_list(Sample, Attr) or (values.size() > std::size(Value))) return false;
             ((Count = int(values.size())), ...);
             std::copy(values.begin(), values.end(), Value);
             return true;
@@ -733,9 +705,7 @@ static bool apply_anim_subfield(extSVG *SVG, Object *Target, const AnimTarget &L
                if (anim_sample_length(*Target, Attr, Sample, unit)) number = unit.Value;
             }
             else if (Attr.codec IS AnimCodec::BOOL) {
-               const auto text = anim_sample_text(Sample);
-               if ((text IS "true") or (text IS "1")) number = 1;
-               else if ((text IS "false") or (text IS "0")) number = 0;
+               number = parse_anim_bool(anim_sample_text(Sample));
             }
             else number = anim_sample_number(Sample, Attr);
 
@@ -817,8 +787,8 @@ static bool read_layer_input(extSVG *SVG, Object *Target, const AnimTarget &Loc,
 static bool apply_particle_rect(extSVG *, Object *Target, const AnimTarget &Loc, const AnimAttrDesc &Attr,
    const AnimSample &Sample) noexcept
 {
-   std::vector<double> values;
-   if (not anim_sample_list(Sample, Attr, values) or (values.size() != 4)) return false;
+   auto &values = Sample.list;
+   if (not anim_sample_list(Sample, Attr) or (values.size() != 4)) return false;
    return visit_anim_array<ScatterParticle>(Target, Loc, kt::fieldhash("Particles"), true, [&](auto &Particle) {
       Particle.X = values[0];
       Particle.Y = values[1];
@@ -854,10 +824,10 @@ static bool apply_light_option(extSVG *SVG, Object *Target, const AnimTarget &Lo
       else return false;
    }
    else if (Attr.name IS "shadows") {
-      const auto text = anim_sample_text(Sample);
-      if (text IS "true") options.Flags &= ~LOF::NO_SHADOWS;
-      else if (text IS "false") options.Flags |= LOF::NO_SHADOWS;
-      else return false;
+      const auto enabled = parse_anim_bool(anim_sample_text(Sample), false);
+      if (not enabled) return false;
+      if (*enabled) options.Flags &= ~LOF::NO_SHADOWS;
+      else options.Flags |= LOF::NO_SHADOWS;
    }
    else {
       auto value = anim_sample_number(Sample, Attr);
@@ -946,13 +916,8 @@ static bool apply_definition_transform(extSVG *SVG, Object *Target, const AnimTa
    if (read_definition_transform(SVG, Target, Loc, Attr, current) and (current IS text)) return true;
    if (Target->classID() IS CLASSID::VECTORCLIP) {
       auto viewport = ((objVectorClip *)Target)->Viewport;
-      VectorMatrix *existing = nullptr;
-      viewport->getMatrices(existing);
-      while (existing and (unsigned(existing->Tag) != MTAG_SVG_TRANSFORM)) existing = existing->Next;
-      if (not existing) {
-         if (viewport->newMatrix(&existing, false) != ERR::Okay) return false;
-         existing->Tag = MTAG_SVG_TRANSFORM;
-      }
+      auto existing = find_svg_transform_matrix(*viewport, true);
+      if (not existing) return false;
       vec::ResetMatrix(existing);
       vec::MultiplyMatrix(existing, &matrix);
       vec::FlushMatrix(existing);
@@ -963,48 +928,39 @@ static bool apply_definition_transform(extSVG *SVG, Object *Target, const AnimTa
 
 //********************************************************************************************************************
 
+static bool apply_viewport_viewbox(objVectorViewport &Viewport, const AnimAttrDesc &Attr, const AnimSample &Sample)
+{
+   auto &values = Sample.list;
+   if (not anim_sample_list(Sample, Attr) or (values.size() != 4)) return false;
+   if (not Sample.restoring() and ((values[2] <= 0) or (values[3] <= 0))) return false;
+   Viewport.setViewX(values[0]);
+   Viewport.setViewY(values[1]);
+   Viewport.setViewWidth(values[2]);
+   Viewport.setViewHeight(values[3]);
+   return true;
+}
+
+static bool read_viewport_viewbox(objVectorViewport &Viewport, std::string &Out)
+{
+   std::array<double, 4> values;
+   if (Viewport.getViewX(values[0]) != ERR::Okay) return false;
+   if (Viewport.getViewY(values[1]) != ERR::Okay) return false;
+   if (Viewport.getViewWidth(values[2]) != ERR::Okay) return false;
+   if (Viewport.getViewHeight(values[3]) != ERR::Okay) return false;
+   Out = format_anim_list(values);
+   return true;
+}
+
 static bool apply_pattern_viewbox(extSVG *, Object *Target, const AnimTarget &, const AnimAttrDesc &Attr,
    const AnimSample &Sample) noexcept
 {
-   std::vector<double> values;
-   if (not anim_sample_list(Sample, Attr, values) or (values.size() != 4)) return false;
-   auto viewport = ((objVectorPattern *)Target)->Viewport;
-   viewport->setViewX(values[0]);
-   viewport->setViewY(values[1]);
-   viewport->setViewWidth(values[2]);
-   viewport->setViewHeight(values[3]);
-   return true;
+   return apply_viewport_viewbox(*((objVectorPattern *)Target)->Viewport, Attr, Sample);
 }
 
 static bool read_pattern_viewbox(extSVG *, Object *Target, const AnimTarget &, const AnimAttrDesc &,
    std::string &Out) noexcept
 {
-   auto viewport = ((objVectorPattern *)Target)->Viewport;
-   std::array<double, 4> values;
-   viewport->getViewX(values[0]);
-   viewport->getViewY(values[1]);
-   viewport->getViewWidth(values[2]);
-   viewport->getViewHeight(values[3]);
-   Out = format_anim_list(values);
-   return true;
-}
-
-//********************************************************************************************************************
-
-static bool apply_filter_aspect(extSVG *, Object *Target, const AnimTarget &, const AnimAttrDesc &Attr,
-   const AnimSample &Sample) noexcept
-{
-   return Target->set(FindField(Target, Attr.field_hash, nullptr), int(parse_aspect_ratio(anim_sample_text(Sample))))
-      IS ERR::Okay;
-}
-
-static bool read_filter_aspect(extSVG *, Object *Target, const AnimTarget &, const AnimAttrDesc &Attr,
-   std::string &Out) noexcept
-{
-   int value;
-   if (Target->get(Attr.field_hash, value) != ERR::Okay) return false;
-   Out = save_aspect_ratio(ARF(value));
-   return true;
+   return read_viewport_viewbox(*((objVectorPattern *)Target)->Viewport, Out);
 }
 
 //********************************************************************************************************************
@@ -1082,8 +1038,8 @@ static bool read_stitch(extSVG *, Object *Target, const AnimTarget &, const Anim
 static bool apply_matrix_values(extSVG *, Object *Target, const AnimTarget &, const AnimAttrDesc &Attr,
    const AnimSample &Sample) noexcept
 {
-   std::vector<double> values;
-   if (not anim_sample_list(Sample, Attr, values) or (values.size() > 20)) return false;
+   auto &values = Sample.list;
+   if (not anim_sample_list(Sample, Attr) or (values.size() > 20)) return false;
    return ((objColourFX *)Target)->setValues(values) IS ERR::Okay;
 }
 

@@ -166,8 +166,6 @@ struct AnimElementDesc {
 // Hand-written hooks named in animation.xml.
 static bool apply_animated_class(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
    const AnimSample &) noexcept;
-static bool apply_aspect_ratio(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
-   const AnimSample &) noexcept;
 static bool apply_clip_units(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
    const AnimSample &) noexcept;
 static bool apply_composite_operator(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
@@ -175,8 +173,6 @@ static bool apply_composite_operator(extSVG *, Object *, const AnimTarget &, con
 static bool apply_dash_array(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
    const AnimSample &) noexcept;
 static bool apply_definition_transform(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
-   const AnimSample &) noexcept;
-static bool apply_filter_aspect(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
    const AnimSample &) noexcept;
 static bool apply_filter_image(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
    const AnimSample &) noexcept;
@@ -228,8 +224,6 @@ static bool apply_view_box(extSVG *, Object *, const AnimTarget &, const AnimAtt
    const AnimSample &) noexcept;
 static bool read_animated_class(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
    std::string &) noexcept;
-static bool read_aspect_ratio(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
-   std::string &) noexcept;
 static bool read_clip_units(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
    std::string &) noexcept;
 static bool read_composite_operator(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
@@ -237,8 +231,6 @@ static bool read_composite_operator(extSVG *, Object *, const AnimTarget &, cons
 static bool read_definition_transform(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
    std::string &) noexcept;
 static bool read_fill_opacity(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
-   std::string &) noexcept;
-static bool read_filter_aspect(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
    std::string &) noexcept;
 static bool read_filter_image(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &,
    std::string &) noexcept;

@@ -4130,7 +4130,7 @@ static constexpr std::array<AnimAttrDesc, 1648> glAnimAttrs = {{
    { "preserveAspectRatio", kt::fieldhash("AspectRatio"), kt::fieldhash("AspectRatio"), 0, AnimCodec::ASPECT_RATIO,
      AnimNsRule::SVG, AnimDomain::XML, AnimUnitCtx::NONE, AnimEvalOrder::DEFINITION, AnimPropagate::CHILDREN,
      AnimInvalidate::NIL, AnimSpec::SVG1_1, AnimStatus::SUPPORTED, false, false, false, -ANIM_INF, ANIM_INF, -1, 20, 0,
-     18, 0, "", apply_filter_aspect, read_filter_aspect, nullptr },
+     18, 0, "", nullptr, nullptr, nullptr },
    // mask
    { "maskUnits", kt::fieldhash("Units"), kt::fieldhash("Units"), 0, AnimCodec::ENUM, AnimNsRule::SVG,
      AnimDomain::XML, AnimUnitCtx::NONE, AnimEvalOrder::DEFINITION, AnimPropagate::CHILDREN,
@@ -5241,7 +5241,7 @@ static constexpr std::array<AnimAttrDesc, 1648> glAnimAttrs = {{
    { "preserveAspectRatio", kt::fieldhash("AspectRatio"), kt::fieldhash("AspectRatio"), 0, AnimCodec::ASPECT_RATIO,
      AnimNsRule::SVG, AnimDomain::XML, AnimUnitCtx::NONE, AnimEvalOrder::NORMAL, AnimPropagate::CHILDREN,
      AnimInvalidate::NIL, AnimSpec::SVG1_1, AnimStatus::SUPPORTED, false, false, false, -ANIM_INF, ANIM_INF, -1, 26, 0,
-     31, 0, "", apply_aspect_ratio, read_aspect_ratio, nullptr },
+     31, 0, "", nullptr, nullptr, nullptr },
    // ellipse
    { "class", 0xba4b3215, 0, 0, AnimCodec::STRING, AnimNsRule::SVG, AnimDomain::XML, AnimUnitCtx::NONE,
      AnimEvalOrder::CLASS, AnimPropagate::NONE, AnimInvalidate::STYLE_CASCADE, AnimSpec::SVG1_1, AnimStatus::SUPPORTED,
@@ -6181,7 +6181,7 @@ static constexpr std::array<AnimAttrDesc, 1648> glAnimAttrs = {{
    { "preserveAspectRatio", kt::fieldhash("AspectRatio"), kt::fieldhash("AspectRatio"), 0, AnimCodec::ASPECT_RATIO,
      AnimNsRule::SVG, AnimDomain::XML, AnimUnitCtx::NONE, AnimEvalOrder::DEFINITION, AnimPropagate::CHILDREN,
      AnimInvalidate::NIL, AnimSpec::SVG1_1, AnimStatus::SUPPORTED, false, false, false, -ANIM_INF, ANIM_INF, -1, 32, 0,
-     34, 0, "", apply_filter_aspect, read_filter_aspect, nullptr },
+     34, 0, "", nullptr, nullptr, nullptr },
    // xvg:feLookup
    { "x", kt::fieldhash("X"), kt::fieldhash("X"), 0, AnimCodec::LENGTH, AnimNsRule::ANY, AnimDomain::XML,
      AnimUnitCtx::PRIMITIVE_X, AnimEvalOrder::DEFINITION, AnimPropagate::CHILDREN, AnimInvalidate::NIL, AnimSpec::XVG,
@@ -6660,7 +6660,7 @@ static constexpr std::array<AnimAttrDesc, 1648> glAnimAttrs = {{
    { "preserveAspectRatio", kt::fieldhash("AspectRatio"), kt::fieldhash("AspectRatio"), 0, AnimCodec::ASPECT_RATIO,
      AnimNsRule::SVG, AnimDomain::XML, AnimUnitCtx::NONE, AnimEvalOrder::DEFINITION, AnimPropagate::CHILDREN,
      AnimInvalidate::PATTERN_TILE, AnimSpec::SVG1_1, AnimStatus::SUPPORTED, false, false, false, -ANIM_INF, ANIM_INF,
-     -1, 42, 0, 37, 0, "", apply_filter_aspect, read_filter_aspect, nullptr },
+     -1, 42, 0, 37, 0, "", nullptr, nullptr, nullptr },
    { "opacity", kt::fieldhash("Opacity"), kt::fieldhash("Opacity"), 0, AnimCodec::NUMBER, AnimNsRule::ANY,
      AnimDomain::XML, AnimUnitCtx::NONE, AnimEvalOrder::DEFINITION, AnimPropagate::CHILDREN,
      AnimInvalidate::PATTERN_TILE, AnimSpec::SVG1_1, AnimStatus::SUPPORTED, false, true, false, 0.0, 1.0, -1, 42, 0, 37,
