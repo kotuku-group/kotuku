@@ -39,9 +39,11 @@
         <xvg:param name="tows" type="int" default="16" min="8" max="64" step="4" clamp="true" label="Tows"/>
         <xvg:param name="crimp" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Crimp"/>
         <xvg:param name="gap" type="number" default="1" min="0" max="3" step="0.05" clamp="true" label="Gaps"/>
-        <xvg:param name="filament" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Filaments"/>
+        <xvg:param name="filament" type="number" default="1" min="0" max="2" step="0.05" clamp="true"
+          label="Filaments"/>
         <xvg:param name="drape" type="number" default="0.5" min="0" max="2" step="0.05" clamp="true" label="Drape"/>
-        <xvg:param name="irregularity" type="number" default=".3" min="0" max="2" step="0.05" clamp="true" label="Irregularity"/>
+        <xvg:param name="irregularity" type="number" default=".3" min="0" max="2" step="0.05" clamp="true"
+          label="Irregularity"/>
         <xvg:param name="seed" type="int" default="1" min="0" max="9999" step="1" label="Seed"/>
       </xvg:group>
 
@@ -125,29 +127,27 @@
             exposure="{math:log(max((0.001, $brightness))) div math:log(2)}" result="coatRoom"/>,
           <xvg:feMath operator="position" outputMode="vector" resolutionScale="0.5" result="ct0"/>,
           <xvg:feMath in="ct0" operator="dot" valueB="6.5973446 13.1946891" resolutionScale="0.5" result="ct1"/>,
-          <xvg:feMath in="ct1" operator="add" valueB="{0.31 * $salt - 0.4712}" resolutionScale="0.5" result="ct2"/>,
-          <xvg:feMath in="ct2" operator="cos" resolutionScale="0.5" result="ct3"/>,
+          <xvg:feMath in="ct1" resolutionScale="0.5" expression="a + {0.31 * $salt - 0.4712}" result="ct2"/>,
+          <xvg:feMath in="ct2" resolutionScale="0.5" expression="cos(a)" result="ct3"/>,
           <xvg:feMath in="ct0" operator="dot" valueB="13.1946891 -6.5973446" resolutionScale="0.5" result="ct4"/>,
-          <xvg:feMath in="ct4" operator="add" valueB="{0.77 * $salt - 0.1571}" resolutionScale="0.5" result="ct5"/>,
-          <xvg:feMath in="ct5" operator="cos" resolutionScale="0.5" result="ct6"/>
+          <xvg:feMath in="ct4" resolutionScale="0.5" expression="a + {0.77 * $salt - 0.1571}" result="ct5"/>,
+          <xvg:feMath in="ct5" resolutionScale="0.5" expression="cos(a)" result="ct6"/>
         )
       </xvg:query>
       <xvg:query>
         if ($coat = 0) then () else (
-          <xvg:feMath in="ct3" operator="multiply" valueB="{$sway * 0.1432} {$sway * 0.573}" outputMode="vector"
-            resolutionScale="0.5" result="ct7"/>,
-          <xvg:feMath in="ct6" operator="multiply" valueB="{$sway * 0.2228} {$sway * -0.2228}" outputMode="vector"
-            resolutionScale="0.5" result="ct8"/>,
-          <xvg:feMath in="ct7" operator="add" in2="ct8" outputMode="vector" resolutionScale="0.5" result="ct9"/>,
-          <xvg:feMath in="ct9" operator="add" valueB="{0.5 + $rotation div 360} 0.47" outputMode="vector"
-            resolutionScale="0.5" result="coatAt"/>,
+          <xvg:feMath in="ct3" valueB="{$sway * 0.1432} {$sway * 0.573}" outputMode="vector" resolutionScale="0.5"
+            expression="a * b" result="ct7"/>,
+          <xvg:feMath in="ct6" valueB="{$sway * 0.2228} {$sway * -0.2228}" outputMode="vector" resolutionScale="0.5"
+            expression="a * b" result="ct8"/>,
+          <xvg:feMath in="ct7" in2="ct8" valueC="{0.5 + $rotation div 360} 0.47" outputMode="vector"
+            resolutionScale="0.5" expression="a + b + c" result="coatAt"/>,
           <xvg:feLookup in="coatRoom" coordinates="coatAt" edgeMode="repeat" antialias="false" resolutionScale="0.5"
             result="gloss0"/>,
           <feColorMatrix in="gloss0" type="saturate" values="{$saturation}" xvg:resolutionScale="0.5"
             result="gloss1"/>,
-          <xvg:feMath in="gloss1" operator="multiply" valueB="{0.06 * $coat * $reflectivity}"
-            color-interpolation-filters="linearRGB" outputMode="image" alphaMode="opaque" resolutionScale="0.5"
-            result="gloss"/>
+          <xvg:feMath in="gloss1" outputMode="image" alphaMode="opaque" resolutionScale="0.5"
+            expression="a * {0.06 * $coat * $reflectivity}" color-interpolation-filters="linearRGB" result="gloss"/>
         )
       </xvg:query>
       <xvg:feToneMap in="warpSmear" x="0" y="0" width="640" height="320" operator="pbrNeutral"
@@ -170,136 +170,105 @@
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.0125" period="8" seed="{$seed + 17}"
         numOctaves="2" persistence="0.36" outputMode="height" resolutionScale="0.5" result="shiftY"/>
       <xvg:feMath in="shiftX" operator="pack" in2="shiftY" outputMode="vector" result="shifts"/>
-      <xvg:feMath in="shifts" operator="subtract" valueB="0.5" outputMode="vector" result="offsets"/>
-      <xvg:feMath in="offsets" operator="multiply" valueB="{0.4 * min((40, $pitch)) * $irregularity}"
-        outputMode="vector" result="wander"/>
+      <xvg:feMath in="shifts" outputMode="vector" expression="a - 0.5" result="offsets"/>
+      <xvg:feMath in="offsets" outputMode="vector" expression="a * {0.4 * min((40, $pitch)) * $irregularity}"
+        result="wander"/>
 
       <!-- X counts the warp from left to right and Y counts the weft from top to bottom. -->
 
       <xvg:feMath operator="position" outputMode="vector" result="spot"/>
-      <xvg:feMath in="spot" operator="multiply" valueB="672" outputMode="vector" result="place"/>
-      <xvg:feMath in="place" operator="subtract" valueB="16.21 16.13" outputMode="vector" result="grid"/>
-      <xvg:feMath in="grid" operator="add" in2="wander" outputMode="vector" result="point"/>
+      <xvg:feMath in="spot" outputMode="vector" expression="a * 672" result="place"/>
+      <xvg:feMath in="place" valueB="16.21 16.13" outputMode="vector" expression="a - b" result="grid"/>
+      <xvg:feMath in="grid" in2="wander" outputMode="vector" expression="a + b" result="point"/>
       <xvg:feMath in="point" operator="dot" valueB="{concat($columns div 640, ' ', $bias * $columns div 640)}"
         result="X"/>
       <xvg:feMath in="point" operator="dot" valueB="{concat(-$bias * $columns div 640, ' ', $columns div 640)}"
         result="Y"/>
-      <xvg:feMath in="X" operator="floor" result="i"/>
-      <xvg:feMath in="Y" operator="floor" result="j"/>
-      <xvg:feMath in="X" operator="subtract" in2="i" result="fx"/>
-      <xvg:feMath in="Y" operator="subtract" in2="j" result="fy"/>
-      <xvg:feMath in="i" operator="multiply" valueB="{$step}" result="q0"/>
-      <xvg:feMath in="q0" operator="add" in2="j" result="q1"/>
-      <xvg:feMath in="q1" operator="add" valueB="{8 * $columns}" result="q2"/>
-      <xvg:feMath in="q2" operator="modulo" valueB="{$repeat}" result="q"/>
-      <xvg:feMath in="q" operator="less" valueB="{$float - 0.5}" result="warp"/>
+      <xvg:feMath in="X" expression="floor(a)" result="i"/>
+      <xvg:feMath in="Y" expression="floor(a)" result="j"/>
+      <xvg:feMath in="X" in2="i" expression="a - b" result="fx"/>
+      <xvg:feMath in="Y" in2="j" expression="a - b" result="fy"/>
+      <xvg:feMath in="i" in2="j" expression="a * {$step} + b + {8 * $columns}" result="q2"/>
+      <xvg:feMath in="q2" expression="a % {$repeat}" result="q"/>
+      <xvg:feMath in="q" expression="lt(a, {$float - 0.5})" result="warp"/>
 
       <!-- For the upper tow, find its number, where its float starts and the positions across the tow
            and along the float.  Both positions run from -1 to 1. -->
 
-      <xvg:feMath in="i" operator="add" valueB="{4 * $columns}" result="iw0"/>
-      <xvg:feMath in="iw0" operator="modulo" valueB="{$columns}" result="iw"/>
-      <xvg:feMath in="j" operator="add" valueB="{4 * $columns}" result="jw0"/>
-      <xvg:feMath in="jw0" operator="modulo" valueB="{$columns}" result="jw1"/>
-      <xvg:feMath in="jw1" operator="add" valueB="131" result="jw"/>
-      <xvg:feMath in="warp" operator="select" in2="iw" in3="jw" result="tow"/>
-      <xvg:feMath in="q" operator="subtract" valueB="{$float}" result="tf0"/>
-      <xvg:feMath in="warp" operator="select" in2="jw0" in3="iw0" result="cr0"/>
-      <xvg:feMath in="warp" operator="select" in2="q" in3="tf0" result="cr1"/>
-      <xvg:feMath in="cr0" operator="subtract" in2="cr1" result="cr2"/>
-      <xvg:feMath in="cr2" operator="modulo" valueB="{$columns}" result="start"/>
-      <xvg:feMath in="warp" operator="select" in2="fx" in3="fy" result="ac0"/>
-      <xvg:feMath in="ac0" operator="multiply" valueB="2" result="ac1"/>
-      <xvg:feMath in="ac1" operator="subtract" valueB="1" result="across"/>
-      <xvg:feMath in="q" operator="add" in2="fy" result="tw0"/>
-      <xvg:feMath in="tw0" operator="divide" valueB="{$float}" result="tw"/>
-      <xvg:feMath in="tf0" operator="add" in2="fx" result="tf1"/>
-      <xvg:feMath in="tf1" operator="divide" valueB="{$under}" result="tf"/>
-      <xvg:feMath in="warp" operator="select" in2="tw" in3="tf" result="t0"/>
-      <xvg:feMath in="t0" operator="multiply" valueB="2" result="t1"/>
-      <xvg:feMath in="t1" operator="subtract" valueB="1" result="s"/>
+      <xvg:feMath in="i" expression="a + {4 * $columns}" result="iw0"/>
+      <xvg:feMath in="iw0" expression="a % {$columns}" result="iw"/>
+      <xvg:feMath in="j" expression="a + {4 * $columns}" result="jw0"/>
+      <xvg:feMath in="jw0" expression="a % {$columns}" result="jw1"/>
+      <xvg:feMath in="warp" in2="iw" in3="jw1" expression="select(a, b, c + 131)" result="tow"/>
+      <xvg:feMath in="q" expression="a - {$float}" result="tf0"/>
+      <xvg:feMath in="warp" in2="jw0" in3="iw0" expression="select(a, b, c)" result="cr0"/>
+      <xvg:feMath in="warp" in2="q" in3="tf0" expression="select(a, b, c)" result="cr1"/>
+      <xvg:feMath in="cr0" in2="cr1" expression="a - b" result="cr2"/>
+      <xvg:feMath in="cr2" expression="a % {$columns}" result="start"/>
+      <xvg:feMath in="warp" in2="fx" in3="fy" expression="select(a, b, c) * 2 - 1" result="across"/>
+      <xvg:feMath in="q" in2="fy" expression="(a + b) / {$float}" result="tw"/>
+      <xvg:feMath in="tf0" in2="fx" expression="(a + b) / {$under}" result="tf"/>
+      <xvg:feMath in="warp" in2="tw" in3="tf" expression="select(a, b, c) * 2 - 1" result="s"/>
 
       <!-- Each tow has random numbers, taken from the sine of its place in the tile. -->
 
-      <xvg:feMath in="tow" operator="multiply" valueB="78.233" result="k0"/>
-      <xvg:feMath in="k0" operator="add" valueB="{$salt}" result="k1"/>
-      <xvg:feMath in="k1" operator="sin" result="k2"/>
-      <xvg:feMath in="k2" operator="multiply" valueB="4375.85" result="k3"/>
-      <xvg:feMath in="k3" operator="fract" result="r1"/>
-      <xvg:feMath in="r1" operator="multiply" valueB="61.7" result="r2a"/>
-      <xvg:feMath in="r2a" operator="fract" result="r2"/>
-      <xvg:feMath in="start" operator="multiply" valueB="12.9898" result="k4"/>
-      <xvg:feMath in="k4" operator="add" in2="k1" result="k5"/>
-      <xvg:feMath in="k5" operator="sin" result="k6"/>
-      <xvg:feMath in="k6" operator="multiply" valueB="4375.85" result="k7"/>
-      <xvg:feMath in="k7" operator="fract" result="r3"/>
+      <xvg:feMath in="tow" expression="a * 78.233" result="k0"/>
+      <xvg:feMath in="k0" expression="a + {$salt}" result="k1"/>
+      <xvg:feMath in="k1" expression="sin(a)" result="k2"/>
+      <xvg:feMath in="k2" expression="a * 4375.85" result="k3"/>
+      <xvg:feMath in="k3" expression="fract(a)" result="r1"/>
+      <xvg:feMath in="r1" expression="a * 61.7" result="r2a"/>
+      <xvg:feMath in="r2a" expression="fract(a)" result="r2"/>
+      <xvg:feMath in="start" expression="a * 12.9898" result="k4"/>
+      <xvg:feMath in="k4" in2="k1" expression="a + b" result="k5"/>
+      <xvg:feMath in="k5" expression="sin(a)" result="k6"/>
+      <xvg:feMath in="k6" expression="a * 4375.85" result="k7"/>
+      <xvg:feMath in="k7" expression="fract(a)" result="r3"/>
 
       <!-- Tilt: a float is nearly level in the middle and dives at its ends. -->
 
-      <xvg:feMath in="s" operator="multiply" in2="s" result="s2"/>
-      <xvg:feMath in="s2" operator="multiply" in2="s2" result="s4"/>
-      <xvg:feMath in="s4" operator="multiply" valueB="0.44" result="b0"/>
-      <xvg:feMath in="b0" operator="add" valueB="0.56" result="b1"/>
-      <xvg:feMath in="b1" operator="multiply" in2="s" result="b2"/>
-      <xvg:feMath in="b2" operator="multiply" valueB="{$tilt}" result="b3"/>
-      <xvg:feMath in="r2" operator="subtract" valueB="0.5" result="b4"/>
-      <xvg:feMath in="b4" operator="multiply" valueB="{0.1 * $irregularity}" result="b5"/>
-      <xvg:feMath in="b3" operator="add" in2="b5" result="bend"/>
+      <xvg:feMath in="s" expression="a^2" result="s2"/>
+      <xvg:feMath in="r2" expression="a - 0.5" result="b4"/>
+      <xvg:feMath in="s2" in2="s" in3="b4" expression="(a^2 * 0.44 + 0.56) * b * {$tilt} + c * {0.1 * $irregularity}"
+        result="bend"/>
 
       <!-- Relief: the crown of each float, with rounded sides that narrow a little at the ends. -->
 
-      <xvg:feMath in="across" operator="abs" result="a0"/>
-      <xvg:feMath in="s2" operator="multiply" valueB="{-0.03 * min((1, $gap)) * $bent}" result="e0"/>
-      <xvg:feMath in="r1" operator="multiply" valueB="{-0.03 * $irregularity * min((1, $gap))}" result="e1"/>
-      <xvg:feMath in="e0" operator="add" in2="e1" result="e2"/>
-      <xvg:feMath in="e2" operator="add" valueB="{$width}" result="edge"/>
-      <xvg:feMath in="edge" operator="subtract" in2="a0" result="e3"/>
-      <xvg:feMath in="e3" operator="multiply" valueB="{$pitch div 2}" result="inset"/>
-      <xvg:feMath in="inset" operator="smoothstep" valueB="-0.5" valueC="0.5" result="solid"/>
-      <xvg:feMath in="inset" operator="smoothstep" valueB="-1" valueC="{0.25 * $pitch}" result="round"/>
-      <xvg:feMath in="s2" operator="multiply" valueB="{0.3 * min((1, $crimp)) * $bent}" result="c0"/>
-      <xvg:feMath in="none" valueA="1" operator="subtract" in2="c0" result="c1"/>
-      <xvg:feMath in="round" operator="multiply" valueB="0.35" result="c2"/>
-      <xvg:feMath in="c2" operator="add" valueB="0.6" result="c3"/>
-      <xvg:feMath in="c1" operator="multiply" in2="c3" result="c4"/>
-      <xvg:feMath in="c4" operator="multiply" in2="solid" result="crown"/>
+      <xvg:feMath in="r1" expression="a * {-0.03 * $irregularity * min((1, $gap))}" result="e1"/>
+      <xvg:feMath in="s2" in2="e1" in3="across"
+        expression="a * {-0.03 * min((1, $gap)) * $bent} + b + {$width} - abs(c)" result="e3"/>
+      <xvg:feMath in="e3" expression="a * {$pitch div 2}" result="inset"/>
+      <xvg:feMath in="inset" expression="smoothstep(-0.5, 0.5, a)" result="solid"/>
+      <xvg:feMath in="inset" expression="smoothstep(-1, {0.25 * $pitch}, a)" result="round"/>
+      <xvg:feMath in="s2" in2="round" in3="solid"
+        expression="(1 - a * {0.3 * min((1, $crimp)) * $bent}) * (b * 0.35 + 0.6) * c" result="crown"/>
 
       <!-- Little light reaches the gaps, or the ends of a float beside the tow that crosses it. -->
 
-      <xvg:feMath in="s" operator="abs" result="d0"/>
-      <xvg:feMath in="none" valueA="1" operator="subtract" in2="d0" result="d1"/>
-      <xvg:feMath in="warp" operator="select" valueB="{$float * $pitch div 2}" valueC="{$under * $pitch div 2}"
-        result="d2"/>
-      <xvg:feMath in="d1" operator="multiply" in2="d2" result="d3"/>
-      <xvg:feMath in="d3" operator="smoothstep" valueB="-1" valueC="{0.425 * $pitch}" result="d4"/>
-      <xvg:feMath in="d4" operator="lerp" valueB="1" valueC="{1 - 0.7 * min((1, $bent)) * min((1, $crimp))}"
-        result="d5a"/>
-      <xvg:feMath in="d3" operator="smoothstep" valueB="-0.3" valueC="0.9" result="d5b"/>
-      <xvg:feMath in="d5b" operator="lerp" valueB="1" valueC="{1 - 0.85 * min((1, $bent))}" result="d5c"/>
-      <xvg:feMath in="d5a" operator="multiply" in2="d5c" result="d5"/>
-      <xvg:feMath in="round" operator="multiply" valueB="0.31" result="d6"/>
-      <xvg:feMath in="d6" operator="add" valueB="0.69" result="d7"/>
-      <xvg:feMath in="d5" operator="multiply" in2="d7" result="d8"/>
-      <xvg:feMath in="solid" operator="multiply" valueB="0.9" result="d9"/>
-      <xvg:feMath in="d9" operator="add" valueB="0.1" result="d10"/>
-      <xvg:feMath in="d8" operator="multiply" in2="d10" result="exposure"/>
-      <xvg:feMath in="r3" operator="subtract" valueB="0.5" result="floatOffset"/>
-      <xvg:feMath in="floatOffset" operator="multiply" valueB="{0.24 * $irregularity * min((1, $bent))}" result="v1"/>
-      <xvg:feMath in="b4" operator="multiply" valueB="{0.12 * $irregularity}" result="v2"/>
-      <xvg:feMath in="v1" operator="add" in2="v2" result="towTone"/>
+      <xvg:feMath in="s" in2="warp"
+        expression="(1 - abs(a)) * select(b, {$float * $pitch div 2}, {$under * $pitch div 2})" result="d3"/>
+      <xvg:feMath in="d3" expression="smoothstep(-1, {0.425 * $pitch}, a)" result="d4"/>
+      <xvg:feMath in="d3" expression="mix(smoothstep(-0.3, 0.9, a), 1, {1 - 0.85 * min((1, $bent))})" result="d5c"/>
+      <xvg:feMath in="round" expression="a * 0.31 + 0.69" result="d7"/>
+      <xvg:feMath in="d4" in2="d5c" in3="d7"
+        expression="mix(a, 1, {1 - 0.7 * min((1, $bent)) * min((1, $crimp))}) * b * c" result="d8"/>
+      <xvg:feMath in="d8" in2="solid" expression="a * (b * 0.9 + 0.1)" result="exposure"/>
+      <xvg:feMath in="r3" expression="a - 0.5" result="floatOffset"/>
+      <xvg:feMath in="floatOffset" in2="b4"
+        expression="a * {0.24 * $irregularity * min((1, $bent))} + b * {0.12 * $irregularity}" result="towTone"/>
 
       <!-- Each tow samples a different strip of the same sheet along its length.  Draw the outer filaments
            closer together where the tow narrows at a crossing. -->
 
-      <xvg:feMath in="X" operator="divide" valueB="{$columns}" result="X1"/>
-      <xvg:feMath in="Y" operator="divide" valueB="{$columns}" result="Y1"/>
-      <xvg:feMath in="warp" operator="select" in2="Y1" in3="X1" result="g0"/>
-      <xvg:feMath in="warp" operator="select" in2="X1" in3="Y1" result="g1"/>
-      <xvg:feMath in="g0" operator="add" in2="r2" result="g2"/>
-      <xvg:feMath in="g1" operator="add" in2="r1" result="g3"/>
-      <xvg:feMath in="s2" operator="multiply" in2="across" result="g4"/>
-      <xvg:feMath in="g4" operator="multiply" valueB="{-0.095 * $bent * $pitch div 640}" result="g5"/>
-      <xvg:feMath in="g3" operator="subtract" in2="g5" result="g6"/>
+      <xvg:feMath in="X" expression="a / {$columns}" result="X1"/>
+      <xvg:feMath in="Y" expression="a / {$columns}" result="Y1"/>
+      <xvg:feMath in="warp" in2="Y1" in3="X1" expression="select(a, b, c)" result="g0"/>
+      <xvg:feMath in="warp" in2="X1" in3="Y1" expression="select(a, b, c)" result="g1"/>
+      <xvg:feMath in="g0" in2="r2" expression="a + b" result="g2"/>
+      <xvg:feMath in="g1" in2="r1" expression="a + b" result="g3"/>
+      <xvg:feMath in="s2" in2="across" expression="a * b" result="g4"/>
+      <xvg:feMath in="g4" expression="a * {-0.095 * $bent * $pitch div 640}" result="g5"/>
+      <xvg:feMath in="g3" in2="g5" expression="a - b" result="g6"/>
       <xvg:feMath in="g2" operator="pack" in2="g6" outputMode="vector" result="lineAt"/>
 
       <!-- Trace strands along the sheet and add fine grain to break up long reflections.  The seeding lattice
@@ -312,24 +281,22 @@
         peakHeight="1" taper="0.42" profile="parabola" result="sheet"/>
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.125 0.5" period="80 320" seed="{$seed + 7}"
         x="0" y="0" width="640" height="640" numOctaves="2" persistence="0.7" outputMode="height" result="grain"/>
-      <xvg:feMath in="grain" operator="subtract" valueB="0.5" result="detail"/>
-      <xvg:feMath in="detail" operator="multiply" valueB="0.62" result="spark"/>
-      <xvg:feMath in="sheet" operator="add" in2="spark" result="fibres"/>
+      <xvg:feMath in="sheet" in2="grain" expression="a + (b - 0.5) * 0.62" result="fibres"/>
       <xvg:feLookup in="fibres" coordinates="lineAt" edgeMode="repeat" antialias="false" result="lines"/>
-      <xvg:feMath in="lines" operator="subtract" valueB="0.5" result="line"/>
+      <xvg:feMath in="lines" expression="a - 0.5" result="line"/>
 
       <!-- Drape: the slope of gentle waves that each fit the tile a whole number of times. -->
 
       <xvg:feMath operator="position" outputMode="vector" result="m0"/>
       <xvg:feMath in="m0" operator="dot" valueB="6.5973446 13.1946891" result="m1"/>
-      <xvg:feMath in="m1" operator="add" valueB="{0.31 * $salt - 0.4712}" result="m2"/>
-      <xvg:feMath in="m2" operator="cos" result="m3"/>
+      <xvg:feMath in="m1" expression="a + {0.31 * $salt - 0.4712}" result="m2"/>
+      <xvg:feMath in="m2" expression="cos(a)" result="m3"/>
       <xvg:feMath in="m0" operator="dot" valueB="13.1946891 -6.5973446" result="m4"/>
-      <xvg:feMath in="m4" operator="add" valueB="{0.77 * $salt - 0.1571}" result="m5"/>
-      <xvg:feMath in="m5" operator="cos" result="m6"/>
-      <xvg:feMath in="m3" operator="multiply" valueB="{$sway * 0.45} {$sway * 0.9}" outputMode="vector" result="m7"/>
-      <xvg:feMath in="m6" operator="multiply" valueB="{$sway * 0.7} {$sway * -0.35}" outputMode="vector" result="m8"/>
-      <xvg:feMath in="m7" operator="add" in2="m8" outputMode="vector" result="slope"/>
+      <xvg:feMath in="m4" expression="a + {0.77 * $salt - 0.1571}" result="m5"/>
+      <xvg:feMath in="m5" expression="cos(a)" result="m6"/>
+      <xvg:feMath in="m3" valueB="{$sway * 0.45} {$sway * 0.9}" outputMode="vector" expression="a * b" result="m7"/>
+      <xvg:feMath in="m6" valueB="{$sway * 0.7} {$sway * -0.35}" outputMode="vector" expression="a * b" result="m8"/>
+      <xvg:feMath in="m7" in2="m8" outputMode="vector" expression="a + b" result="slope"/>
       <xvg:feMath in="slope" operator="dot" valueB="{if ($bias = 1) then '0.7071 0.7071' else '1 0'}" result="slopeX"/>
       <xvg:feMath in="slope" operator="dot" valueB="{if ($bias = 1) then '-0.7071 0.7071' else '0 1'}"
         result="slopeY"/>
@@ -337,37 +304,27 @@
       <!-- A slight twist across each float shifts the reflection along one edge.  Each filament adds its
            own tilt before sampling the room for its direction of weave. -->
 
-      <xvg:feMath in="line" operator="multiply" valueB="{0.114 * $filament}" result="n0"/>
-      <xvg:feMath in="floatOffset" operator="multiply" in2="across" result="twisted"/>
-      <xvg:feMath in="twisted" operator="multiply" valueB="{0.16 * $bent * $irregularity * $crimp}" result="roll"/>
-      <xvg:feMath in="bend" operator="add" in2="roll" result="axis"/>
-      <xvg:feMath in="axis" operator="add" in2="n0" result="lean"/>
-      <xvg:feMath in="none" valueA="1" operator="subtract" in2="warp" result="isWeft"/>
-      <xvg:feMath in="lean" operator="multiply" in2="isWeft" result="n1"/>
-      <xvg:feMath in="lean" operator="multiply" in2="warp" result="n2"/>
-      <xvg:feMath in="n1" operator="add" in2="slopeX" result="n3"/>
-      <xvg:feMath in="n2" operator="add" in2="slopeY" result="n4"/>
-      <xvg:feMath in="n3" operator="multiply" valueB="0.3183" result="n5"/>
-      <xvg:feMath in="n5" operator="add" valueB="{0.5 + $rotation div 360}" result="roomX"/>
-      <xvg:feMath in="n4" operator="multiply" valueB="0.6366" result="n6"/>
-      <xvg:feMath in="n6" operator="add" valueB="0.47" result="n7"/>
-      <xvg:feMath in="n7" operator="clamp" valueB="0.02" valueC="0.98" result="n8"/>
-      <xvg:feMath in="n8" operator="add" in2="isWeft" result="n9"/>
-      <xvg:feMath in="n9" operator="multiply" valueB="0.5" result="roomY"/>
+      <xvg:feMath in="bend" in2="floatOffset" in3="across"
+        expression="a + b * c * {0.16 * $bent * $irregularity * $crimp}" result="axis"/>
+      <xvg:feMath in="axis" in2="line" expression="a + b * {0.114 * $filament}" result="lean"/>
+      <xvg:feMath in="warp" expression="1 - a" result="isWeft"/>
+      <xvg:feMath in="lean" in2="isWeft" expression="a * b" result="n1"/>
+      <xvg:feMath in="lean" in2="warp" expression="a * b" result="n2"/>
+      <xvg:feMath in="n1" in2="slopeX" expression="a + b" result="n3"/>
+      <xvg:feMath in="n2" in2="slopeY" expression="a + b" result="n4"/>
+      <xvg:feMath in="n3" expression="a * 0.3183" result="n5"/>
+      <xvg:feMath in="n5" expression="a + {0.5 + $rotation div 360}" result="roomX"/>
+      <xvg:feMath in="n4" expression="a * 0.6366" result="n6"/>
+      <xvg:feMath in="n6" in2="isWeft" expression="(clamp(a + 0.47, 0.02, 0.98) + b) * 0.5" result="roomY"/>
       <xvg:feMath in="roomX" operator="pack" in2="roomY" outputMode="vector" result="seenAt"/>
 
       <!-- Most filaments are faint, and a few catch the light. -->
 
-      <xvg:feMath in="lines" operator="smoothstep" valueB="0.55" valueC="0.95" result="h0"/>
-      <xvg:feMath in="h0" operator="multiply" valueB="{0.32 * $filament}" result="h1"/>
-      <xvg:feMath in="line" operator="multiply" valueB="{0.96 * $filament}" result="h2"/>
-      <xvg:feMath in="h1" operator="add" in2="h2" result="h3"/>
-      <xvg:feMath in="h3" operator="add" in2="towTone" result="h4"/>
-      <xvg:feMath in="h4" operator="add" valueB="1" result="gain"/>
-      <xvg:feMath in="line" operator="multiply" valueB="{0.12 * $filament * (1 - 0.8 * $coat)}" result="h5"/>
-      <xvg:feMath in="h5" operator="multiply" in2="solid" result="h6"/>
-      <xvg:feMath in="crown" operator="add" in2="h6" result="h7"/>
-      <xvg:feMath in="h7" operator="clamp" valueB="0" valueC="1" result="height"/>
+      <xvg:feMath in="lines" in2="line" in3="towTone"
+        expression="smoothstep(0.55, 0.95, a) * {0.32 * $filament} + b * {0.96 * $filament} + c" result="h4"/>
+      <xvg:feMath in="h4" expression="a + 1" result="gain"/>
+      <xvg:feMath in="crown" in2="line" in3="solid"
+        expression="clamp(a + b * {0.12 * $filament * (1 - 0.8 * $coat)} * c, 0, 1)" result="height"/>
 
       <xvg:feLookup in="rooms" coordinates="seenAt" edgeMode="repeat" antialias="false" result="mirror"/>
       <feColorMatrix in="mirror" type="saturate" values="{$saturation}" result="mirrored"/>
@@ -376,32 +333,31 @@
 
       <feFlood flood-color="{$baseColour}" xvg:resolutionScale="0.125" result="warpInk"/>
       <feFlood flood-color="{$weft}" xvg:resolutionScale="0.125" result="weftInk"/>
-      <xvg:feMath in="weftInk" operator="lerp" in2="warpInk" in3="warp" outputMode="image" result="ink"/>
-      <xvg:feMath in="ink" operator="multiply" in2="gain" outputMode="image" result="albedo"/>
-      <xvg:feMath in="mirrored" operator="multiply" valueB="{$reflectivity div 0.8}"
-        color-interpolation-filters="linearRGB" outputMode="image" result="shine0"/>
-      <xvg:feMath in="shine0" operator="add" valueB="{0.0006 * $brightness}" color-interpolation-filters="linearRGB"
-        outputMode="image" alphaMode="opaque" result="shine1"/>
-      <xvg:feMath in="shine1" operator="multiply" in2="albedo" color-interpolation-filters="linearRGB"
-        outputMode="image" result="shine2"/>
-      <xvg:feMath in="shine2" operator="multiply" in2="exposure" outputMode="image" result="lit"/>
+      <xvg:feMath in="weftInk" in2="warpInk" in3="warp" outputMode="image" expression="mix(a, b, c)" result="ink"/>
+      <xvg:feMath in="ink" in2="gain" outputMode="image" expression="a * b" result="albedo"/>
+      <xvg:feMath in="mirrored" outputMode="image" expression="a * {$reflectivity div 0.8}"
+        color-interpolation-filters="linearRGB" result="shine0"/>
+      <xvg:feMath in="shine0" outputMode="image" alphaMode="opaque" expression="a + {0.0006 * $brightness}"
+        color-interpolation-filters="linearRGB" result="shine1"/>
+      <xvg:feMath in="shine1" in2="albedo" outputMode="image" expression="a * b"
+        color-interpolation-filters="linearRGB" result="shine2"/>
+      <xvg:feMath in="shine2" in2="exposure" outputMode="image" expression="a * b" result="lit"/>
 
       <!-- Exported for documents that light the maps themselves.  Common lighting models have no fibres, which reflect
            in a wide fan, so half of the light is left to scatter in its place. -->
 
-      <xvg:feMath in="none" valueA="{(0.55 - 0.3 * $polish) * (1 - 0.7 * $coat)}" operator="add" valueB="0"
-        result="finishRoughness"/>
-      <xvg:feMath in="none" valueA="0.5" operator="add" valueB="0" result="finishMetallic"/>
-      <xvg:feMath in="none" valueA="{$reflectivity}" operator="add" valueB="0" result="finishReflectivity"/>
+      <xvg:feMath expression="{(0.55 - 0.3 * $polish) * (1 - 0.7 * $coat)}" result="finishRoughness"/>
+      <xvg:feMath expression="0.5" result="finishMetallic"/>
+      <xvg:feMath expression="{$reflectivity}" result="finishReflectivity"/>
 
       <!-- The resin adds its faint reflection, and leaves the fibres beneath it a little darker. -->
 
       <xvg:query>
         if ($coat = 0) then <feMerge><feMergeNode in="lit"/></feMerge> else (
-          <xvg:feMath in="lit" operator="multiply" valueB="{1 - 0.12 * $coat}" outputMode="image" alphaMode="opaque"
+          <xvg:feMath in="lit" outputMode="image" alphaMode="opaque" expression="a * {1 - 0.12 * $coat}"
             result="deep"/>,
-          <xvg:feMath in="deep" operator="add" in2="gloss" color-interpolation-filters="linearRGB" outputMode="image"
-            alphaMode="opaque"/>
+          <xvg:feMath in="deep" in2="gloss" outputMode="image" alphaMode="opaque" expression="a + b"
+            color-interpolation-filters="linearRGB"/>
         )
       </xvg:query>
     </filter>

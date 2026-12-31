@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
-<!-- Last optimised: 2026-12-28 -->
+<!-- Last optimised: 2026-12-31 -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid slice">
@@ -53,15 +53,11 @@
         persistence="0.7" seed="{$seed + 13}" outputMode="height" result="steep"/>
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.0234375 0.1875" period="12 96" numOctaves="4" angle="-20"
         persistence="0.7" seed="{$seed + 17}" outputMode="height" result="shallow"/>
-      <xvg:feMath in="blockCells" operator="multiply" valueB="13" result="blockScramble"/>
-      <xvg:feMath in="blockScramble" operator="fract" result="blockShade"/>
-      <xvg:feMath in="blockShade" operator="greater" valueB="0.5" result="turned"/>
-      <xvg:feMath in="steep" operator="lerp" in2="shallow" in3="turned" result="cleavage"/>
-      <xvg:feMath in="cleavage" operator="multiply" valueB="0.4" result="cleavageRange"/>
-      <xvg:feMath in="cleavageRange" operator="add" valueB="0.76" result="streaks"/>
-      <xvg:feMath in="blockShade" operator="multiply" valueB="0.1" result="blockTint"/>
-      <xvg:feMath in="streaks" operator="add" in2="blockTint" result="cleavageTone"/>
-      <xvg:feMath in="blockCells" operator="smoothstep" valueB="0.46" valueC="0.5" result="blocks"/>
+      <xvg:feMath in="blockCells" expression="a * 13" result="blockScramble"/>
+      <xvg:feMath in="blockScramble" expression="fract(a)" result="blockShade"/>
+      <xvg:feMath in="steep" in2="shallow" in3="blockShade" expression="c > 0.5 ? b : a" result="cleavage"/>
+      <xvg:feMath in="cleavage" in2="blockShade" expression="a * 0.4 + 0.76 + b * 0.1" result="cleavageTone"/>
+      <xvg:feMath in="blockCells" expression="smoothstep(0.46, 0.5, a)" result="blocks"/>
 
       <!-- White feldspar: a sugary mass of small crystals, each a slightly different shade. -->
 
@@ -69,14 +65,13 @@
         outputMode="height" result="sugarCells"/>
       <xvg:feCellular mode="cell" seed="{$seed + 53}" cellSize="25.6" period="20" origin="16"
         outputMode="height" result="feldsparCells"/>
-      <xvg:feMath in="feldsparCells" operator="lerp" in2="sugarCells" valueC="0.4" result="sugar"/>
-      <xvg:feMath in="sugar" operator="multiply" valueB="0.3" result="sugarRange"/>
-      <xvg:feMath in="sugarRange" operator="add" valueB="0.83" result="sugarTone"/>
+      <xvg:feMath in="feldsparCells" in2="sugarCells" expression="mix(a, b, 0.4) * 0.3 + 0.83" result="sugarTone"/>
       <feFlood flood-color="param(baseColour)" result="white"/>
       <feFlood flood-color="param(accent)" result="cream"/>
-      <xvg:feMath in="white" operator="multiply" in2="sugarTone" outputMode="image" result="feldspar"/>
-      <xvg:feMath in="cream" operator="multiply" in2="cleavageTone" outputMode="image" result="crystal"/>
-      <xvg:feMath in="feldspar" operator="lerp" in2="crystal" in3="blocks" outputMode="image" result="feldspars"/>
+      <xvg:feMath in="white" in2="sugarTone" outputMode="image" expression="a * b" result="feldspar"/>
+      <xvg:feMath in="cream" in2="cleavageTone" outputMode="image" expression="a * b" result="crystal"/>
+      <xvg:feMath in="feldspar" in2="crystal" in3="blocks" outputMode="image" expression="mix(a, b, c)"
+        result="feldspars"/>
 
       <!-- Quartz: small grains that gather in pools.  The random value of each grain is added to a broad noise, so that
            the edge of a pool follows the edges of its grains.  The grains are fractured into smaller pieces, and thin
@@ -88,20 +83,17 @@
         outputMode="height" result="grainCells"/>
       <xvg:feCellular mode="f2-f1" seed="{$seed + 31}" cellSize="21.3333333" period="24" origin="16"
         outputMode="height" result="grainGaps"/>
-      <xvg:feMath in="grainCells" operator="multiply" valueB="0.3" result="grainPick"/>
-      <xvg:feMath in="pools" operator="add" in2="grainPick" result="quartzField"/>
-      <xvg:feMath in="quartzField" operator="smoothstep" valueB="0.68" valueC="0.7" result="quartzMask"/>
-      <xvg:feMath in="grainCells" operator="multiply" valueB="7" result="grainScramble"/>
-      <xvg:feMath in="grainScramble" operator="fract" result="grainShade"/>
-      <xvg:feMath in="grainShade" operator="lerp" in2="sugarCells" valueC="0.35" result="fractured"/>
-      <xvg:feMath in="fractured" operator="multiply" valueB="0.6" result="grainShadeRange"/>
-      <xvg:feMath in="grainShadeRange" operator="add" valueB="0.57" result="grainTone"/>
-      <xvg:feMath in="grainGaps" operator="smoothstep" valueB="0.1" valueC="0" result="seams"/>
-      <xvg:feMath in="seams" operator="multiply" valueB="0.36" result="seamTone"/>
-      <xvg:feMath in="grainTone" operator="add" in2="seamTone" result="quartzTone"/>
+      <xvg:feMath in="grainCells" expression="a * 0.3" result="grainPick"/>
+      <xvg:feMath in="pools" in2="grainPick" expression="a + b" result="quartzField"/>
+      <xvg:feMath in="quartzField" expression="smoothstep(0.68, 0.7, a)" result="quartzMask"/>
+      <xvg:feMath in="grainCells" expression="a * 7" result="grainScramble"/>
+      <xvg:feMath in="grainScramble" in2="sugarCells" expression="mix(fract(a), b, 0.35) * 0.6 + 0.57"
+        result="grainTone"/>
+      <xvg:feMath in="grainTone" in2="grainGaps" expression="a + smoothstep(0.1, 0, b) * 0.36" result="quartzTone"/>
       <feFlood flood-color="param(quartz)" result="smoke"/>
-      <xvg:feMath in="smoke" operator="multiply" in2="quartzTone" outputMode="image" result="quartz"/>
-      <xvg:feMath in="feldspars" operator="lerp" in2="quartz" in3="quartzMask" outputMode="image" result="pale"/>
+      <xvg:feMath in="smoke" in2="quartzTone" outputMode="image" expression="a * b" result="quartz"/>
+      <xvg:feMath in="feldspars" in2="quartz" in3="quartzMask" outputMode="image" expression="mix(a, b, c)"
+        result="pale"/>
       <xvg:feTransform in="pale" edgeMode="clamp" resampleMethod="bilinear" result="paleWarped">
         <xvg:param target="xOffset" in="warpX" min="-8" max="8"/>
         <xvg:param target="yOffset" in="warpY" min="-8" max="8"/>
@@ -113,13 +105,10 @@
         seed="{$seed + 71}" outputMode="height" result="grit"/>
       <xvg:feFractalNoise type="ridged" baseFrequency="0.03125" period="16" numOctaves="3" persistence="0.7" angle="40"
         normalise="true" seed="{$seed + 89}" outputMode="height" result="ridges"/>
-      <xvg:feMath in="ridges" operator="smoothstep" valueB="0.8" valueC="0.92" result="hairlines"/>
-      <xvg:feMath in="grit" operator="subtract" valueB="0.5" result="gritTone"/>
-      <xvg:feMath in="gritTone" operator="multiply" valueB="0.3" result="gritMix"/>
-      <xvg:feMath in="hairlines" operator="multiply" valueB="0.16" result="hairMix"/>
-      <xvg:feMath in="gritMix" operator="add" in2="hairMix" result="bloom"/>
-      <xvg:feMath in="bloom" operator="add" valueB="1" result="gritGain"/>
-      <xvg:feMath in="paleWarped" operator="multiply" in2="gritGain" outputMode="image" result="paleGritty"/>
+      <xvg:feMath in="grit" expression="a - 0.5" result="gritTone"/>
+      <xvg:feMath in="gritTone" in2="ridges" expression="1 + a * 0.3 + smoothstep(0.8, 0.92, b) * 0.16"
+        result="gritGain"/>
+      <xvg:feMath in="paleWarped" in2="gritGain" outputMode="image" expression="a * b" result="paleGritty"/>
 
       <!-- Mica: fine flakes that cluster in the same way, and a scatter of tiny specks.  The mask is smoothed over
            less than a pixel and then steepened, which leaves a clean edge at any scale. -->
@@ -130,16 +119,14 @@
         persistence="0.5" seed="{$seed + 41}" outputMode="height" result="clumps"/>
       <xvg:feCellular mode="cell" seed="{$seed + 83}" cellSize="5.3333333" period="96" origin="16"
         outputMode="height" result="speckCells"/>
-      <xvg:feMath in="flakeCells" operator="multiply" valueB="0.5" result="flakePick"/>
-      <xvg:feMath in="clumps" operator="add" in2="flakePick" result="flakeClean"/>
-      <xvg:feMath in="gritTone" operator="multiply" valueB="0.2" result="flakeWear"/>
-      <xvg:feMath in="flakeClean" operator="add" in2="flakeWear" result="flakeField"/>
-      <xvg:feMath in="flakeField" operator="smoothstep" valueB="{1.13 - 0.14 * $flakes}"
-        valueC="{1.15 - 0.14 * $flakes}" result="flakeMask"/>
-      <xvg:feMath in="speckCells" operator="smoothstep" valueB="{1 - 0.018 * $flakes}"
-        valueC="{1.004 - 0.018 * $flakes}" result="specks"/>
-      <xvg:feMath in="flakeMask" operator="max" in2="specks" result="allFlakes"/>
-      <xvg:feMath in="allFlakes" operator="multiply" valueB="{min((1, 5 * $flakes))}" result="dark"/>
+      <xvg:feMath in="clumps" in2="flakeCells" expression="a + b * 0.5" result="flakeClean"/>
+      <xvg:feMath in="gritTone" expression="a * 0.2" result="flakeWear"/>
+      <xvg:feMath in="flakeClean" in2="flakeWear" expression="a + b" result="flakeField"/>
+      <xvg:feMath in="flakeField" expression="smoothstep({1.13 - 0.14 * $flakes}, {1.15 - 0.14 * $flakes}, a)"
+        result="flakeMask"/>
+      <xvg:feMath in="speckCells" expression="smoothstep({1 - 0.018 * $flakes}, {1.004 - 0.018 * $flakes}, a)"
+        result="specks"/>
+      <xvg:feMath in="flakeMask" in2="specks" expression="max(a, b) * {min((1, 5 * $flakes))}" result="dark"/>
       <xvg:feTransform in="dark" edgeMode="clamp" resampleMethod="bilinear" result="darkWarped">
         <xvg:param target="xOffset" in="warpX" min="-7" max="7"/>
         <xvg:param target="yOffset" in="warpY" min="-7" max="7"/>
@@ -150,16 +137,17 @@
       </xvg:feTransform>
       <feGaussianBlur in="darkWarped" stdDeviation="0.4" edgeMode="duplicate" xvg:outputMode="height"
         result="darkSoft"/>
-      <xvg:feMath in="darkSoft" operator="smoothstep" valueB="0.1" valueC="0.9" result="micaMask"/>
+      <xvg:feMath in="darkSoft" expression="smoothstep(0.1, 0.9, a)" result="micaMask"/>
       <feFlood flood-color="param(mica)" result="black"/>
-      <xvg:feMath in="paleGritty" operator="lerp" in2="black" in3="micaMask" outputMode="image" result="albedo"/>
+      <xvg:feMath in="paleGritty" in2="black" in3="micaMask" outputMode="image" expression="mix(a, b, c)"
+        result="albedo"/>
 
       <!-- Relief: polished almost flat, with the soft mica worn slightly below the feldspar. -->
 
-      <xvg:feMath in="grit" operator="multiply" valueB="0.08" result="tooth"/>
-      <xvg:feMath in="micaMask" operator="multiply" valueB="-0.4" result="pits"/>
-      <xvg:feMath in="tooth" operator="add" in2="pits" result="wear"/>
-      <xvg:feMath in="wear" operator="add" valueB="0.5" result="height"/>
+      <xvg:feMath in="grit" expression="a * 0.08" result="tooth"/>
+      <xvg:feMath in="micaMask" expression="a * -0.4" result="pits"/>
+      <xvg:feMath in="tooth" in2="pits" expression="a + b" result="wear"/>
+      <xvg:feMath in="wear" expression="a + 0.5" result="height"/>
       <xvg:feNormalMap in="height" surfaceScale="{0.25 * $relief}" features="none" result="polish"/>
 
       <!-- Facets: each flake of mica is a plate that leans in its own direction, so that only a few flash.  Fine
@@ -169,42 +157,32 @@
         persistence="0.6" seed="{$seed + 17}" outputMode="height" result="layering"/>
       <xvg:feChannel in="polish" colourModel="normal" channel="x" result="polishX"/>
       <xvg:feChannel in="polish" colourModel="normal" channel="y" result="polishY"/>
-      <xvg:feMath in="flake" operator="multiply" valueB="182.2" result="flakeAngle"/>
-      <xvg:feMath in="flake" operator="multiply" valueB="47" result="flakeScramble"/>
-      <xvg:feMath in="flakeScramble" operator="fract" result="flakeTurn"/>
-      <xvg:feMath in="flakeTurn" operator="multiply" valueB="0.24" result="flakeRange"/>
-      <xvg:feMath in="micaMask" operator="greater" valueB="0.5" result="plates"/>
-      <xvg:feMath in="flakeRange" operator="multiply" in2="plates" result="lean"/>
-      <xvg:feMath in="flakeAngle" operator="cos" result="acrossX"/>
-      <xvg:feMath in="flakeAngle" operator="sin" result="acrossY"/>
-      <xvg:feMath in="acrossX" operator="multiply" in2="lean" result="leanX"/>
-      <xvg:feMath in="acrossY" operator="multiply" in2="lean" result="leanY"/>
-      <xvg:feMath in="layering" operator="subtract" valueB="0.5" result="layerTone"/>
-      <xvg:feMath in="layerTone" operator="multiply" in2="plates" result="layers"/>
-      <xvg:feMath in="gritTone" operator="multiply" in2="plates" result="chips"/>
-      <xvg:feMath in="chips" operator="multiply" valueB="0.3" result="chipX"/>
-      <xvg:feMath in="layers" operator="multiply" valueB="0.4" result="layerY"/>
-      <xvg:feMath in="leanX" operator="add" in2="chipX" result="plateX"/>
-      <xvg:feMath in="leanY" operator="add" in2="layerY" result="plateY"/>
-      <xvg:feMath in="plateX" operator="add" in2="polishX" result="normalX"/>
-      <xvg:feMath in="plateY" operator="add" in2="polishY" result="normalY"/>
+      <xvg:feMath in="flake" expression="a * 182.2" result="flakeAngle"/>
+      <xvg:feMath in="flake" expression="a * 47" result="flakeScramble"/>
+      <xvg:feMath in="micaMask" expression="a > 0.5" result="plates"/>
+      <xvg:feMath in="flakeScramble" in2="plates" expression="fract(a) * 0.24 * b" result="lean"/>
+      <xvg:feMath in="flakeAngle" expression="cos(a)" result="acrossX"/>
+      <xvg:feMath in="flakeAngle" expression="sin(a)" result="acrossY"/>
+      <xvg:feMath in="acrossX" in2="lean" expression="a * b" result="leanX"/>
+      <xvg:feMath in="acrossY" in2="lean" expression="a * b" result="leanY"/>
+      <xvg:feMath in="gritTone" in2="plates" expression="a * b * 0.3" result="chipX"/>
+      <xvg:feMath in="layering" in2="plates" expression="(a - 0.5) * b * 0.4" result="layerY"/>
+      <xvg:feMath in="leanX" in2="chipX" expression="a + b" result="plateX"/>
+      <xvg:feMath in="leanY" in2="layerY" expression="a + b" result="plateY"/>
+      <xvg:feMath in="plateX" in2="polishX" expression="a + b" result="normalX"/>
+      <xvg:feMath in="plateY" in2="polishY" expression="a + b" result="normalY"/>
       <xvg:feMath in="normalX" in2="normalY" operator="pack" outputMode="vector" result="slope"/>
       <xvg:feMath in="slope" operator="dot" in2="slope" result="slopeSquared"/>
-      <xvg:feMath in="none" valueA="1" operator="subtract" in2="slopeSquared" result="uprightSquared"/>
-      <xvg:feMath in="uprightSquared" operator="max" valueB="0.01" result="uprightSafe"/>
-      <xvg:feMath in="uprightSafe" operator="sqrt" result="normalZ"/>
+      <xvg:feMath in="slopeSquared" expression="sqrt(max(1 - a, 0.01))" result="normalZ"/>
       <xvg:feChannel operation="assemble" colourModel="normal" first="normalX" second="normalY" third="normalZ"
         result="facets"/>
 
       <!-- Finish: the polished feldspar and quartz have an even gloss, and the plates of mica reflect most strongly.
            The minerals are not metals, so the flash of the mica is pale. -->
 
-      <xvg:feMath in="micaMask" operator="multiply" valueB="0.35" result="shineRange"/>
-      <xvg:feMath in="shineRange" operator="add" valueB="0.4" result="shine"/>
-      <xvg:feMath in="shine" operator="multiply" valueB="{$reflectivity}" result="finishReflectivity"/>
-      <xvg:feMath in="micaMask" operator="multiply" valueB="-0.07" result="satin"/>
-      <xvg:feMath in="satin" operator="add" valueB="0.35" result="finishRoughness"/>
-      <xvg:feMath in="none" valueA="0" operator="add" valueB="0" result="finishMetallic"/>
+      <xvg:feMath in="micaMask" expression="(a * 0.35 + 0.4) * {$reflectivity}" result="finishReflectivity"/>
+      <xvg:feMath in="micaMask" expression="0.35 - a * 0.07" result="finishRoughness"/>
+      <xvg:feMath expression="0" result="finishMetallic"/>
 
       <!-- Light: added in linear light, so that a pale reflection shows at its true strength over the dark mica. -->
 

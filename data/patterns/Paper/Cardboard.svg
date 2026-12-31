@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
-<!-- Last optimised: 2026-12-27 -->
+<!-- Last optimised: 2026-12-31 -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="480" height="480" viewBox="0 0 480 480" preserveAspectRatio="xMidYMid slice">
@@ -64,61 +64,46 @@
         steps="6" stepLength="0.8" stepsJitter="0.8" strandWidth="1.2" widthJitter="0.5" heightJitter="0.7"
         peakHeight="0.6" taper="0.6" result="pale"/>
 
-      <!-- One turn every 20 units across the padded filter region. -->
+      <!-- One turn every 20 units across the padded filter region. Round the horizontal coordinate
+           to float32 before calculating the phase so that the crests stay aligned. -->
 
-      <xvg:feMath operator="position" outputMode="vector" result="uv"/>
-      <xvg:feMath in="uv" operator="vecX" result="u"/>
-      <xvg:feMath in="u" operator="multiply" valueB="{496 * math:pi() div 10}" result="turns"/>
-      <xvg:feMath in="waver" operator="multiply" valueB="1.6" result="bend"/>
-      <xvg:feMath in="dents" operator="multiply" valueB="0.55" result="dent"/>
-      <xvg:feMath in="bend" operator="add" in2="dent" result="shift"/>
-      <xvg:feMath in="turns" operator="add" in2="shift" result="phase"/>
-      <xvg:feMath in="phase" operator="cos" result="wave"/>
-      <xvg:feMath in="wave" operator="multiply" valueB="0.5" result="half"/>
-      <xvg:feMath in="half" operator="add" valueB="0.5" result="flute"/>
+      <xvg:feMath expression="u" result="across"/>
+      <xvg:feMath in="across" expression="a * {496 * math:pi() div 10}" result="turns"/>
+      <xvg:feMath in="waver" in2="dents" expression="1.6 * a + 0.55 * b" result="shift"/>
+      <xvg:feMath in="turns" in2="shift" expression="a + b" result="phase"/>
+      <xvg:feMath in="phase" expression="0.5 + 0.5 * cos(a)" result="flute"/>
 
       <!-- The same fibres break up both the relief and the colour of the paper. -->
 
-      <xvg:feMath in="fibres" operator="lerp" in2="crossGrain" valueC="0.5" result="mat"/>
-      <xvg:feMath in="mat" operator="lerp" in2="grain" valueC="0.49" result="pulp"/>
-      <xvg:feMath in="pulp" operator="add" in2="pale" result="surface"/>
+      <xvg:feMath in="fibres" in2="crossGrain" in3="grain" expression="mix(mix(a, b, 0.5), c, 0.49)" result="pulp"/>
+      <xvg:feMath in="pulp" in2="pale" expression="a + b" result="surface"/>
 
       <!-- Taking the square root of the wave rounds the crests and tightens the folds in the valleys. -->
 
-      <xvg:feMath in="flute" operator="sqrt" result="profile"/>
-      <xvg:feMath in="profile" operator="multiply" valueB="0.47" result="ridges"/>
-      <xvg:feMath in="surface" operator="multiply" valueB="0.33" result="tooth"/>
-      <xvg:feMath in="ridges" operator="add" in2="tooth" result="height"/>
+      <xvg:feMath in="flute" in2="surface" expression="sqrt(a) * 0.47 + b * 0.33" result="height"/>
 
       <!-- Wear varies with the local grain and dents, breaking up the pale bands along the crests. -->
 
-      <xvg:feMath in="pulp" operator="subtract" valueB="0.5" result="grainTone"/>
-      <xvg:feMath in="dents" operator="subtract" valueB="0.5" result="mottle"/>
-      <xvg:feMath in="grainTone" operator="lerp" in2="mottle" valueC="0.32" result="wear"/>
-      <xvg:feMath in="flute" operator="add" in2="wear" result="worn"/>
-      <xvg:feMath in="worn" operator="smoothstep" valueB="0.67" valueC="1.11" result="crest"/>
-      <xvg:feMath in="worn" operator="smoothstep" valueB="0.51" valueC="-0.08" result="valley"/>
+      <xvg:feMath in="flute" in2="pulp" in3="dents" expression="a + mix(b, c, 0.32) - 0.5" result="worn"/>
+      <xvg:feMath in="worn" expression="smoothstep(0.67, 1.11, a)" result="crest"/>
+      <xvg:feMath in="worn" expression="smoothstep(0.51, -0.08, a)" result="valley"/>
 
-      <xvg:feMath in="grainTone" operator="multiply" valueB="0.46" result="grainShade"/>
-      <xvg:feMath in="mottle" operator="multiply" valueB="0.14" result="cloud"/>
-      <xvg:feMath in="grainShade" operator="add" in2="cloud" result="shade"/>
-      <xvg:feMath in="pale" operator="multiply" valueB="0.32" result="glint"/>
-      <xvg:feMath in="shade" operator="add" in2="glint" result="lift"/>
-      <xvg:feMath in="fine" operator="max" in2="coarse" result="flecks"/>
-      <xvg:feMath in="lift" operator="subtract" in2="flecks" result="marked"/>
-      <xvg:feMath in="marked" operator="add" valueB="1" result="tone"/>
+      <xvg:feMath in="pulp" in2="dents" in3="pale" result="lift"
+        expression="(a - 0.5) * 0.46 + (b - 0.5) * 0.14 + c * 0.32"/>
+      <xvg:feMath in="lift" in2="fine" in3="coarse" expression="1 + a - max(b, c)" result="tone"/>
 
       <feFlood flood-color="param(baseColour)" result="stock"/>
-      <xvg:feMath in="stock" operator="multiply" valueB="0.65 0.59 0.51" outputMode="image" result="valleyShade"/>
-      <xvg:feMath in="stock" operator="lerp" valueB="1 1 0.97" valueC="0.57" outputMode="image"
-        result="crestShade"/>
+      <xvg:feMath in="stock" valueB="0.65 0.59 0.51" outputMode="image" expression="a * b" result="valleyShade"/>
+      <xvg:feMath in="stock" valueB="1 1 0.97" outputMode="image" expression="mix(a, b, 0.57)" result="crestShade"/>
 
       <feFlood flood-color="param(shadow) none" result="valleyInk"/>
       <feFlood flood-color="param(highlight) none" result="crestInk"/>
 
-      <xvg:feMath in="stock" operator="lerp" in2="{$valleyTone}" in3="valley" outputMode="image" result="shaded"/>
-      <xvg:feMath in="shaded" operator="lerp" in2="{$crestTone}" in3="crest" outputMode="image" result="fluted"/>
-      <xvg:feMath in="fluted" operator="multiply" in2="tone" outputMode="image" result="albedo"/>
+      <xvg:feMath in="stock" in2="{$valleyTone}" in3="valley" outputMode="image" result="shaded"
+        expression="mix(a, b, c)"/>
+      <xvg:feMath in="shaded" in2="{$crestTone}" in3="crest" outputMode="image" result="fluted"
+        expression="mix(a, b, c)"/>
+      <xvg:feMath in="fluted" in2="tone" outputMode="image" expression="a * b" result="albedo"/>
 
       <xvg:feLighting in="height" in2="albedo" surfaceScale="{$relief}" diffuseConstant="1.23"
         specularConstant="0" features="none">

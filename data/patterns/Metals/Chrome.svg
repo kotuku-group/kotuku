@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2026-12-30 -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="640" height="640" viewBox="0 0 640 640" preserveAspectRatio="none">
@@ -89,42 +90,28 @@
       <xvg:feFractalNoise type="fractalNoise" seed="{$seed + 11}" numOctaves="3" lacunarity="2.3"
         persistence="0.75" normalise="true" outputMode="height" result="broad"
         baseFrequency="{if ($turned = 1) then '0.00203 0.0734' else '0.0734 0.00203'}"/>
-      <xvg:feMath in="fine" operator="subtract" valueB="0.5" result="line"/>
-      <xvg:feMath in="broad" operator="subtract" valueB="0.5" result="streak"/>
 
       <!-- Each line is tilted a little, so it reflects the lights from a slightly different place. -->
 
-      <xvg:feMath operator="position" outputMode="vector" result="place0"/>
-      <xvg:feMath in="place0" operator="multiply" valueB="1.01875" outputMode="vector" result="place1"/>
-      <xvg:feMath in="place1" operator="subtract" valueB="0.009375" outputMode="vector" result="place"/>
-      <xvg:feMath in="place" operator="{if ($turned = 1) then 'vecY' else 'vecX'}" result="across0"/>
-      <xvg:feMath in="place" operator="{if ($turned = 1) then 'vecX' else 'vecY'}" result="along0"/>
-      <xvg:feMath in="line" operator="multiply" valueB="{0.12 * $grain}" result="tilt"/>
-      <xvg:feMath in="across0" operator="add" in2="tilt" result="across"/>
-      <xvg:feMath in="streak" operator="multiply" valueB="{0.03 * $grain}" result="lean"/>
-      <xvg:feMath in="along0" operator="add" in2="lean" result="along"/>
+      <xvg:feMath in="fine" result="across"
+        expression="{if ($turned = 1) then 'v' else 'u'} * 1.01875 - 0.009375 + (a - 0.5) * {0.12 * $grain}"/>
+      <xvg:feMath in="broad" result="along"
+        expression="{if ($turned = 1) then 'u' else 'v'} * 1.01875 - 0.009375 + (a - 0.5) * {0.03 * $grain}"/>
 
       <!-- Most lines are faint, and a few catch the light. -->
 
-      <xvg:feMath in="fine" operator="smoothstep" valueB="0.52" valueC="0.9" result="glint0"/>
-      <xvg:feMath in="glint0" operator="multiply" valueB="{0.19 * $grain}" result="glint"/>
-      <xvg:feMath in="line" operator="multiply" valueB="{0.08 * $grain}" result="faint"/>
-      <xvg:feMath in="streak" operator="multiply" valueB="{0.06 * $grain}" result="soft"/>
-      <xvg:feMath in="glint" operator="add" in2="faint" result="gain0"/>
-      <xvg:feMath in="gain0" operator="add" in2="soft" result="gain1"/>
-      <xvg:feMath in="gain1" operator="add" valueB="1" result="gain"/>
+      <xvg:feMath in="fine" expression="smoothstep(0.52, 0.9, a) * {0.19 * $grain}" result="glint"/>
+      <xvg:feMath in="glint" in2="fine" in3="broad" result="gain"
+        expression="1 + a + (b - 0.5) * {0.08 * $grain} + (c - 0.5) * {0.06 * $grain}"/>
 
       <!-- Exported for documents that light the maps themselves.  They do not depend on the lighting.  The lines that
            catch the light are more reflective, and their relief is too fine to change the shape of the sheet. -->
 
-      <xvg:feMath in="fine" operator="lerp" in2="broad" valueC="0.3" result="height"/>
-      <xvg:feMath in="gain" operator="subtract" valueB="0.05" result="shiny0"/>
-      <xvg:feMath in="shiny0" operator="multiply" valueB="{$reflectivity}" result="shiny1"/>
-      <xvg:feMath in="shiny1" operator="clamp" valueB="0" valueC="1" result="finishReflectivity"/>
-      <xvg:feMath in="streak" operator="multiply" valueB="{-0.15 * $grain}" result="rough0"/>
-      <xvg:feMath in="rough0" operator="add" valueB="{0.42 - 0.3 * $polish}" result="rough1"/>
-      <xvg:feMath in="rough1" operator="clamp" valueB="0" valueC="1" result="finishRoughness"/>
-      <xvg:feMath in="none" valueA="1" operator="add" valueB="0" result="finishMetallic"/>
+      <xvg:feMath in="fine" in2="broad" expression="mix(a, b, 0.3)" result="height"/>
+      <xvg:feMath in="gain" expression="clamp((a - 0.05) * {$reflectivity}, 0, 1)" result="finishReflectivity"/>
+      <xvg:feMath in="broad" result="finishRoughness"
+        expression="clamp({0.42 - 0.3 * $polish} - (a - 0.5) * {0.15 * $grain}, 0, 1)"/>
+      <xvg:feMath expression="1" result="finishMetallic"/>
       <feFlood flood-color="{$metal}" result="colour"/>
       <feFlood flood-color="#d4d5d7" result="bare"/>
       <feBlend in="colour" in2="bare" mode="color" xvg:amount="{0.55 * $tinted}" result="albedo"/>
@@ -138,15 +125,16 @@
           <xvg:feLookup in="panorama" xMap="{if ($turned = 1) then 'along' else 'across'}"
             yMap="{if ($turned = 1) then 'across' else 'along'}" scaleX="-0.36" offsetX="{0.68 + $rotation div 360}"
             scaleY="0.5" offsetY="0.2" edgeMode="repeat" antialias="false" result="mirror"/>,
-          <xvg:feMath in="gain" operator="multiply" in2="gain" result="power0"/>,
-          <xvg:feMath in="power0" operator="multiply" valueB="{0.07 * $brightness}" result="fill"/>,
+          <xvg:feMath in="gain" expression="a * a" result="power0"/>,
+          <xvg:feMath in="power0" expression="a * {0.07 * $brightness}" result="fill"/>,
           (: The outermost pixels of the panorama are not quite opaque, which would show where it wraps, so the alpha is
              replaced. :)
 
-          <xvg:feMath in="mirror" operator="multiply" in2="power0" color-interpolation-filters="linearRGB"
-            outputMode="image" result="seen0"/>,
-          <xvg:feMath in="seen0" operator="add" in2="fill" color-interpolation-filters="linearRGB"
-            outputMode="image" alphaMode="opaque" result="seen"/>,
+          <xvg:feMath in="mirror" in2="power0" color-interpolation-filters="linearRGB" outputMode="image" result="seen0"
+            expression="a * b"/>,
+          <xvg:feMath in="seen0" in2="fill" color-interpolation-filters="linearRGB" outputMode="image"
+            alphaMode="opaque" result="seen"
+            expression="a + b"/>,
           <feColorMatrix in="seen" type="saturate" values="{$saturation}" result="chrome"/>
         )
       </xvg:query>
@@ -156,19 +144,13 @@
 
           (: The surroundings: grey that darkens towards both ends of the lines. :)
 
-          <xvg:feMath in="along" operator="subtract" valueB="0.5" result="end0"/>,
-          <xvg:feMath in="end0" operator="multiply" in2="end0" result="end1"/>,
-          <xvg:feMath in="end1" operator="multiply" valueB="{-0.5 - 0.4 * $polish}" result="end2"/>,
-          <xvg:feMath in="end2" operator="add" valueB="{0.69 - 0.05 * $polish}" result="room"/>,
+          <xvg:feMath in="along" result="room"
+            expression="{0.69 - 0.05 * $polish} - (a - 0.5)^2 * {0.5 + 0.4 * $polish}"/>,
 
           (: A long light that is reflected across the whole sheet.  Its reflection has a bright core and long, faint
              tails, as brushed metal does, because an even falloff would make the sheet look rounded. :)
 
-          <xvg:feMath in="along" operator="subtract" valueB="0.3" result="bar0"/>,
-          <xvg:feMath in="bar0" operator="divide" valueB="{0.15 - 0.06 * $polish}" result="bar1"/>,
-          <xvg:feMath in="bar1" operator="multiply" in2="bar1" result="bar2"/>,
-          <xvg:feMath in="bar2" operator="add" valueB="1" result="bar3"/>,
-          <xvg:feMath in="none" valueA="1" operator="divide" in2="bar3" result="bar"/>
+          <xvg:feMath in="along" expression="1 / (1 + ((a - 0.3) / {0.15 - 0.06 * $polish})^2)" result="bar"/>
         )
       </xvg:query>
       <xvg:query>
@@ -177,34 +159,21 @@
           (: Brushed lines smear a light sideways, so the lights at the edges fade slowly across the lines and quickly
              along them. :)
 
-          <xvg:feMath in="across" operator="subtract" valueB="1" result="right0"/>,
-          <xvg:feMath in="right0" operator="multiply" valueB="2.7" result="right1"/>,
-          <xvg:feMath in="right1" operator="exp" result="right2"/>,
-          <xvg:feMath in="right2" operator="multiply" in2="bar" result="right"/>,
+          <xvg:feMath in="across" in2="bar" expression="exp((a - 1) * 2.7) * b" result="right"/>,
 
-          <xvg:feMath in="along" operator="subtract" valueB="0.8" result="left0"/>,
-          <xvg:feMath in="left0" operator="divide" valueB="{0.11 - 0.05 * $polish}" result="left1"/>,
-          <xvg:feMath in="left1" operator="multiply" in2="left1" result="left2"/>,
-          <xvg:feMath in="left2" operator="add" valueB="1" result="left3"/>,
-          <xvg:feMath in="across" operator="multiply" valueB="-4.2" result="left4"/>,
-          <xvg:feMath in="left4" operator="exp" result="left5"/>,
-          <xvg:feMath in="left5" operator="divide" in2="left3" result="left"/>
+          <xvg:feMath in="along" in2="across" result="left"
+            expression="exp(-4.2 * b) / (1 + ((a - 0.8) / {0.11 - 0.05 * $polish})^2)"/>
         )
       </xvg:query>
       <xvg:query>
         if ($scene != 'none') then () else (
           let $strength := $reflectivity div 0.9
           return (
-            <xvg:feMath in="bar" operator="multiply" valueB="{(0.15 + 0.1 * $polish) * $strength}" result="lamp0"/>,
-            <xvg:feMath in="right" operator="multiply" valueB="{(0.12 + 0.08 * $polish) * $glare * $strength}"
-              result="lamp1"/>,
-            <xvg:feMath in="left" operator="multiply" valueB="{(0.21 + 0.1 * $polish) * $glare * $strength}"
-              result="lamp2"/>,
-            <xvg:feMath in="room" operator="add" in2="lamp0" result="light0"/>,
-            <xvg:feMath in="light0" operator="add" in2="lamp1" result="light1"/>,
-            <xvg:feMath in="light1" operator="add" in2="lamp2" result="light"/>,
-            <xvg:feMath in="light" operator="multiply" in2="gain" result="shine0"/>,
-            <xvg:feMath in="shine0" operator="multiply" valueB="{$brightness}" result="shine"/>,
+            <xvg:feMath in="bar" expression="a * {(0.15 + 0.1 * $polish) * $strength}" result="lamp0"/>,
+            <xvg:feMath in="right" expression="a * {(0.12 + 0.08 * $polish) * $glare * $strength}" result="lamp1"/>,
+            <xvg:feMath in="left" expression="a * {(0.21 + 0.1 * $polish) * $glare * $strength}" result="lamp2"/>,
+            <xvg:feMath in="lamp0" in2="lamp1" in3="lamp2" expression="a + b + c" result="lamps"/>,
+            <xvg:feMath in="room" in2="lamps" in3="gain" expression="(a + b) * c * {$brightness}" result="shine"/>,
 
             (: Nearly neutral, and a little cooler in the shadows. :)
 

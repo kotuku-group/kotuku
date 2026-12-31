@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
-<!-- Last optimised: 2026-12-28 -->
+<!-- Last optimised: 2026-12-31 -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="1024" height="1024" viewBox="0 0 1024 1024" preserveAspectRatio="xMidYMid slice">
@@ -46,60 +46,43 @@
 
       <!-- Cut the broad noise into terraces. Vary the step strength from a hairline to a ledge. -->
 
-      <xvg:feMath in="patches" operator="smoothstep" valueB="0.4" valueC="0.65" result="ledges"/>
+      <xvg:feMath in="patches" expression="smoothstep(0.4, 0.65, a)" result="ledges"/>
 
-      <xvg:feMath in="bed" operator="multiply" valueB="7" result="beds"/>
-      <xvg:feMath in="beds" operator="floor" result="bedFloor"/>
-      <xvg:feMath in="beds" operator="subtract" in2="bedFloor" result="bedRamp"/>
-      <xvg:feMath in="bedRamp" operator="smoothstep" valueB="0.88" valueC="1" result="bedRise"/>
-      <xvg:feMath in="bedFloor" operator="add" in2="bedRise" result="bedSteps"/>
-      <xvg:feMath in="beds" operator="lerp" in2="bedSteps" in3="ledges" result="layers"/>
+      <xvg:feMath in="bed" expression="a * 7" result="beds"/>
+      <xvg:feMath in="beds" expression="floor(a)" result="bedFloor"/>
+      <xvg:feMath in="beds" in2="bedFloor" expression="a - b" result="bedRamp"/>
+      <xvg:feMath in="bedFloor" in2="bedRamp" expression="a + smoothstep(0.88, 1, b)" result="bedSteps"/>
+      <xvg:feMath in="beds" in2="bedSteps" in3="ledges" expression="mix(a, b, c)" result="layers"/>
 
       <!-- Flakes: smaller, shallower steps where the surface has spalled. -->
 
-      <xvg:feMath in="spall" operator="multiply" valueB="6" result="spalls"/>
-      <xvg:feMath in="spalls" operator="floor" result="spallFloor"/>
-      <xvg:feMath in="spalls" operator="subtract" in2="spallFloor" result="spallRamp"/>
-      <xvg:feMath in="spallRamp" operator="smoothstep" valueB="0.85" valueC="1" result="spallRise"/>
-      <xvg:feMath in="spallFloor" operator="add" in2="spallRise" result="flakes"/>
+      <xvg:feMath in="spall" expression="a * 6" result="spalls"/>
+      <xvg:feMath in="spalls" expression="floor(a) + smoothstep(0.85, 1, fract(a))" result="flakes"/>
 
       <!-- Combine the layers and flakes with ripples along the cleavage and fine grain. -->
 
-      <xvg:feMath in="layers" operator="multiply" valueB="1.5" result="h1"/>
-      <xvg:feMath in="flakes" operator="multiply" valueB="0.28" result="h2"/>
-      <xvg:feMath in="ripple" operator="multiply" valueB="1.35" result="h3"/>
-      <xvg:feMath in="grain" operator="multiply" valueB="0.42" result="h4"/>
-      <xvg:feMath in="h1" operator="add" in2="h2" result="h12"/>
-      <xvg:feMath in="h3" operator="add" in2="h4" result="h34"/>
-      <xvg:feMath in="h12" operator="add" in2="h34" result="height"/>
+      <xvg:feMath in="layers" in2="flakes" expression="a * 1.5 + b * 0.28" result="h12"/>
+      <xvg:feMath in="ripple" in2="grain" expression="a * 1.35 + b * 0.42" result="h34"/>
+      <xvg:feMath in="h12" in2="h34" expression="a + b" result="height"/>
 
       <!-- Tone: every layer has its own shade, crossed by pale streaks along the cleavage. -->
 
-      <xvg:feMath in="bedFloor" operator="multiply" valueB="0.37" result="shadeSeed"/>
-      <xvg:feMath in="shadeSeed" operator="fract" result="shade"/>
-      <xvg:feMath in="shade" operator="multiply" valueB="0.12" result="t1"/>
-      <xvg:feMath in="ripple" operator="multiply" valueB="0.35" result="t2"/>
-      <xvg:feMath in="grain" operator="multiply" valueB="0.3" result="t3"/>
-      <xvg:feMath in="t1" operator="add" in2="t2" result="t12"/>
-      <xvg:feMath in="t12" operator="add" in2="t3" result="t123"/>
-      <xvg:feMath in="t123" operator="add" valueB="0.62" result="tone"/>
+      <xvg:feMath in="bedFloor" expression="a * 0.37" result="shadeSeed"/>
+      <xvg:feMath in="shadeSeed" in2="ripple" in3="grain" expression="fract(a) * 0.12 + b * 0.35 + c * 0.3 + 0.62"
+        result="tone"/>
 
       <!-- The exposed rim of each layer is scuffed pale, and rust collects around it. -->
 
-      <xvg:feMath in="bedRamp" operator="smoothstep" valueB="0.86" valueC="0.97" result="rim"/>
-      <xvg:feMath in="rim" operator="multiply" in2="ledges" result="rimFade"/>
-      <xvg:feMath in="rimFade" operator="multiply" in2="grain" result="rimWear"/>
-      <xvg:feMath in="rimWear" operator="multiply" valueB="0.6" result="rimMix"/>
-      <xvg:feMath in="damp" operator="smoothstep" valueB="0.55" valueC="0.95" result="damped"/>
-      <xvg:feMath in="damped" operator="multiply" valueB="{0.6 * $stain}" result="rustRaw"/>
-      <xvg:feMath in="rustRaw" operator="clamp" valueB="0" valueC="1" result="rustMix"/>
+      <xvg:feMath in="bedRamp" in2="ledges" in3="grain" expression="smoothstep(0.86, 0.97, a) * b * c * 0.6"
+        result="rimMix"/>
+      <xvg:feMath in="damp" expression="clamp(smoothstep(0.55, 0.95, a) * {0.6 * $stain}, 0, 1)" result="rustMix"/>
 
       <feFlood flood-color="param(baseColour)" result="stone"/>
       <feFlood flood-color="param(accent)" result="rust"/>
       <feFlood flood-color="param(highlight)" result="edgeInk"/>
-      <xvg:feMath in="stone" operator="lerp" in2="rust" in3="rustMix" outputMode="image" result="stained"/>
-      <xvg:feMath in="stained" operator="multiply" in2="tone" outputMode="image" result="toned"/>
-      <xvg:feMath in="toned" operator="lerp" in2="edgeInk" in3="rimMix" outputMode="image" result="albedo"/>
+      <xvg:feMath in="stone" in2="rust" in3="rustMix" outputMode="image" expression="mix(a, b, c)" result="stained"/>
+      <xvg:feMath in="stained" in2="tone" outputMode="image" expression="a * b" result="toned"/>
+      <xvg:feMath in="toned" in2="edgeInk" in3="rimMix" outputMode="image" expression="mix(a, b, c)" result="albedo"/>
 
       <xvg:feLighting in="height" in2="albedo" surfaceScale="{$relief}" diffuseConstant="1"
         ambient="#3c3c3c" specularConstant="0" features="none">

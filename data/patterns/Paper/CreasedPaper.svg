@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
-<!-- Last optimised: 2026-12-27 -->
+<!-- Last optimised: 2026-12-31 -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid slice">
@@ -87,10 +87,8 @@
       (: Fold each rectangular repeat into distances from its nearest grid intersection. :)
 
       declare function local:grid($nx, $ny, $id) {
-        <xvg:feMath in="uv" operator="multiply" valueB="{$nx} {$ny}" outputMode="vector" result="{$id}Grid"/>,
-        <xvg:feMath in="{$id}Grid" operator="round" outputMode="vector" result="{$id}Nearest"/>,
-        <xvg:feMath in="{$id}Grid" operator="subtract" in2="{$id}Nearest" outputMode="vector" result="{$id}Delta"/>,
-        <xvg:feMath in="{$id}Delta" operator="abs" outputMode="vector" result="{$id}Axes"/>,
+        <xvg:feMath in="uv" valueB="{$nx} {$ny}" outputMode="vector" expression="a * b" result="{$id}Grid"/>,
+        <xvg:feMath in="{$id}Grid" outputMode="vector" expression="abs(a - round(a))" result="{$id}Axes"/>,
         <xvg:feMath in="{$id}Axes" operator="vecX" result="{$id}X"/>,
         <xvg:feMath in="{$id}Axes" operator="vecY" result="{$id}Y"/>
       };
@@ -141,22 +139,14 @@
         numOctaves="{round(1 + 5.65 * $wrinkles)}" persistence="{0.25 + 0.41 * $wrinkles}" outputMode="height"
         octaveProfile="Gamma(gamma=-0.25)" result="secondSquared"/>
 
-      <xvg:feMath in="pulp" operator="multiply" valueB="0.625" result="background"/>
-      <xvg:feMath in="secondSquared" operator="subtract" in2="nearestSquared" result="facets"/>
-      <xvg:feMath in="facets" operator="multiply" valueB="0.74" result="depth"/>
-      <xvg:feMath in="depth" operator="add" valueB="0.255" result="stones"/>
-      <xvg:feMath in="background" operator="lerp" valueB="1" in3="stones" result="paperHeight"/>
-      <xvg:feMath in="range" operator="clamp" valueB="0" valueC="1" result="bounded"/>
-      <xvg:feMath in="bounded" operator="add" valueB="{$wrinkles}" result="shift"/>
-      <xvg:feMath in="shift" operator="multiply" valueB="0.518363" result="angle"/>
-      <xvg:feMath in="angle" operator="tan" result="contrast"/>
-      <xvg:feMath in="paperHeight" operator="subtract" valueB="0.5" result="centred"/>
-      <xvg:feMath in="centred" operator="multiply" in2="contrast" result="folds"/>
+      <xvg:feMath in="pulp" in2="secondSquared" in3="nearestSquared" result="paperHeight"
+        expression="mix(a * 0.625, 1, (b - c) * 0.74 + 0.255)"/>
+      <xvg:feMath in="range" expression="tan((clamp(a, 0, 1) + {$wrinkles}) * 0.518363)" result="contrast"/>
+      <xvg:feMath in="paperHeight" in2="contrast" expression="(a - 0.5) * b" result="folds"/>
 
       <!-- Soften the sheet before deriving surface directions and displacing the print. -->
 
-      <xvg:feMath in="folds" operator="add" valueB="0.5" result="raised"/>
-      <xvg:feMath in="raised" operator="clamp" valueB="0" valueC="1" result="relief"/>
+      <xvg:feMath in="folds" expression="clamp(a + 0.5, 0, 1)" result="relief"/>
       <feGaussianBlur in="relief" stdDeviation="{($softness + 2.56 * $driedPaperEffect) div $repeat}"
         xvg:outputMode="height" edgeMode="{$blurEdge}" result="height"/>
 
@@ -167,8 +157,8 @@
           <xvg:feEdge in="height" outputMode="gradient" kernelUnitLength="{2.5 div $repeat}"
             strength="{0.25 div $repeat}" edgeMode="{$edge}" result="warp"/>,
           <xvg:feMath operator="position" outputMode="vector" result="position"/>,
-          <xvg:feMath in="position" operator="multiply" valueB="{$repeat}" outputMode="vector" result="sheet"/>,
-          <xvg:feMath in="sheet" operator="subtract" in2="warp" outputMode="vector" result="uv"/>)
+          <xvg:feMath in="position" outputMode="vector" expression="a * {$repeat}" result="sheet"/>,
+          <xvg:feMath in="sheet" in2="warp" outputMode="vector" expression="a - b" result="uv"/>)
         else ()
       ]]></xvg:query>
 
@@ -178,25 +168,21 @@
       <xvg:query><![CDATA[
         if ($printed and $ruling = ('ruled', 'ledger')) then (
           <xvg:feMath in="uv" operator="vecY" result="y"/>,
-          <xvg:feMath in="y" operator="multiply" valueB="{local:period(31)}" result="rows"/>,
-          <xvg:feMath in="rows" operator="fract" result="row"/>,
+          <xvg:feMath in="y" expression="a * {local:period(31)}" result="rows"/>,
+          <xvg:feMath in="rows" expression="fract(a)" result="row"/>,
           <feComponentTransfer in="row" result="line"
             xvg:profile="Impulse(position=-0.666666,width=0.175,plateau=0.125,balance=0.33)"/>,
           if ($accented) then (
             <xvg:feMath in="uv" operator="vecX" result="x"/>,
             if ($ruling = 'ledger') then (
-              <xvg:feMath in="x" operator="multiply" valueB="{local:period(5)}" result="columns"/>,
-              <xvg:feMath in="columns" operator="fract" result="column"/>,
-              <xvg:feMath in="column" operator="subtract" valueB="0.5" result="centre"/>,
-              <xvg:feMath in="centre" operator="abs" result="offset"/>,
-              <xvg:feMath in="offset" operator="subtract" valueB="0.125" result="divider"/>,
-              <xvg:feMath in="divider" operator="abs" result="gap"/>,
-              <xvg:feMath in="gap" operator="smoothstep" valueB="{0.014 * $pen}" valueC="0" result="mark"/>)
+              <xvg:feMath in="x" expression="a * {local:period(5)}" result="columns"/>,
+              <xvg:feMath in="columns" expression="abs(abs(fract(a) - 0.5) - 0.125)" result="gap"/>,
+              <xvg:feMath in="gap" expression="smoothstep({0.014 * $pen}, 0, a)" result="mark"/>)
             else (
-              <xvg:feMath in="x" operator="divide" valueB="{$repeat}" result="column"/>,
+              <xvg:feMath in="x" expression="a / {$repeat}" result="column"/>,
               <feComponentTransfer in="column" result="margin"
                 xvg:profile="Impulse(position=-0.75,width=0.0125,plateau=0.25,balance=0.33)"/>,
-              <xvg:feMath in="margin" operator="multiply" valueB="0.72" result="mark"/>))
+              <xvg:feMath in="margin" expression="a * 0.72" result="mark"/>))
           else ())
         else ()
       ]]></xvg:query>
@@ -206,15 +192,10 @@
       <xvg:query><![CDATA[
         if ($printed and $ruling = 'manuscript') then (
           <xvg:feMath in="uv" operator="vecY" result="y"/>,
-          <xvg:feMath in="y" operator="multiply" valueB="{local:period(8)}" result="staves"/>,
-          <xvg:feMath in="staves" operator="fract" result="stave"/>,
-          <xvg:feMath in="stave" operator="subtract" valueB="0.5" result="centre"/>,
-          <xvg:feMath in="centre" operator="multiply" valueB="10" result="steps"/>,
-          <xvg:feMath in="steps" operator="round" result="nearest"/>,
-          <xvg:feMath in="nearest" operator="clamp" valueB="-2" valueC="2" result="staffLine"/>,
-          <xvg:feMath in="steps" operator="subtract" in2="staffLine" result="offset"/>,
-          <xvg:feMath in="offset" operator="abs" result="gap"/>,
-          <xvg:feMath in="gap" operator="smoothstep" valueB="{$staffWidth}" valueC="-0.01" result="line"/>)
+          <xvg:feMath in="y" expression="a * {local:period(8)}" result="staves"/>,
+          <xvg:feMath in="staves" expression="(fract(a) - 0.5) * 10" result="steps"/>,
+          <xvg:feMath in="steps" expression="abs(a - clamp(round(a), -2, 2))" result="gap"/>,
+          <xvg:feMath in="gap" expression="smoothstep({$staffWidth}, -0.01, a)" result="line"/>)
         else ()
       ]]></xvg:query>
 
@@ -224,16 +205,15 @@
         if ($printed and $ruling = ('squared', 'dotted', 'engineering')) then (
           if ($ruling = 'engineering') then (
             local:grid(local:period(7), local:period(7), 'major'),
-            <xvg:feMath in="majorX" operator="min" in2="majorY" result="division"/>,
-            <xvg:feMath in="division" operator="smoothstep" valueB="{0.024 * $pen}" valueC="0" result="mark"/>,
+            <xvg:feMath in="majorX" in2="majorY" expression="smoothstep({0.024 * $pen}, 0, min(a, b))" result="mark"/>,
             local:grid(5 * local:period(7), 5 * local:period(7), 'cell'))
           else local:grid(local:period(28), local:period(28), 'cell'),
           if ($ruling = 'dotted') then (
             <xvg:feMath in="cellAxes" operator="length" result="radius"/>,
-            <xvg:feMath in="radius" operator="smoothstep" valueB="{0.1 * $pen}" valueC="0.035" result="line"/>)
+            <xvg:feMath in="radius" expression="smoothstep({0.1 * $pen}, 0.035, a)" result="line"/>)
           else (
-            <xvg:feMath in="cellX" operator="min" in2="cellY" result="inset"/>,
-            <xvg:feMath in="inset" operator="smoothstep" valueB="{0.089 * $pen}" valueC="-0.005" result="line"/>))
+            <xvg:feMath in="cellX" in2="cellY" result="line"
+              expression="smoothstep({0.089 * $pen}, -0.005, min(a, b))"/>))
         else ()
       ]]></xvg:query>
 
@@ -242,13 +222,8 @@
       <xvg:query><![CDATA[
         if ($printed and $ruling = 'isometric') then (
           local:grid(local:period(12), local:period(21), 'cell'),
-          <xvg:feMath in="cellX" operator="subtract" in2="cellY" result="diagonal"/>,
-          <xvg:feMath in="diagonal" operator="abs" result="slopeGap"/>,
-          <xvg:feMath in="none" valueA="0.5" operator="subtract" in2="cellX" result="right"/>,
-          <xvg:feMath in="cellX" operator="min" in2="right" result="vertical"/>,
-          <xvg:feMath in="vertical" operator="multiply" valueB="2" result="sideGap"/>,
-          <xvg:feMath in="sideGap" operator="min" in2="slopeGap" result="gap"/>,
-          <xvg:feMath in="gap" operator="smoothstep" valueB="{0.066 * $pen}" valueC="-0.005" result="line"/>)
+          <xvg:feMath in="cellX" in2="cellY" expression="min(2 * min(a, 0.5 - a), abs(a - b))" result="gap"/>,
+          <xvg:feMath in="gap" expression="smoothstep({0.066 * $pen}, -0.005, a)" result="line"/>)
         else ()
       ]]></xvg:query>
 
@@ -258,13 +233,9 @@
         if ($printed and $ruling = 'hexagonal') then (
           local:grid(local:period(19), local:period(11), 'cell'),
           <xvg:feMath in="cellAxes" operator="dot" valueB="0.5 1.5" result="projection"/>,
-          <xvg:feMath in="projection" operator="subtract" valueB="0.5" result="diagonal"/>,
-          <xvg:feMath in="diagonal" operator="abs" result="slopeGap"/>,
-          <xvg:feMath in="diagonal" operator="greater" valueB="0" result="staggered"/>,
-          <xvg:feMath in="none" valueA="0.5" operator="subtract" in2="cellX" result="right"/>,
-          <xvg:feMath in="staggered" operator="select" in2="cellX" in3="right" result="sideGap"/>,
-          <xvg:feMath in="sideGap" operator="min" in2="slopeGap" result="gap"/>,
-          <xvg:feMath in="gap" operator="smoothstep" valueB="{0.055 * $pen}" valueC="-0.005" result="line"/>)
+          <xvg:feMath in="projection" expression="a - 0.5" result="diagonal"/>,
+          <xvg:feMath in="diagonal" in2="cellX" expression="min(abs(a), select(gt(a, 0), b, 0.5 - b))" result="gap"/>,
+          <xvg:feMath in="gap" expression="smoothstep({0.055 * $pen}, -0.005, a)" result="line"/>)
         else ()
       ]]></xvg:query>
 
@@ -276,16 +247,18 @@
       <xvg:query><![CDATA[
         if ($printed) then (
           if (xvg:defined('rulingColour')) then <feFlood flood-color="{$rulingColour}" result="primary"/> else (),
-          <xvg:feMath in="paper" operator="lerp" in2="{if (xvg:defined('rulingColour')) then 'primary' else 'none'}"
-            valueB="{$ink}" in3="line" outputMode="image" result="{if ($accented) then 'rules' else $printResult}"/>,
+          <xvg:feMath in="paper" in2="{if (xvg:defined('rulingColour')) then 'primary' else 'none'}" in3="line"
+            valueB="{$ink}" outputMode="image" result="{if ($accented) then 'rules' else $printResult}"
+            expression="mix(a, b, c)"/>,
           if ($accented) then (
             if (xvg:defined('accentColour')) then <feFlood flood-color="{$accentColour}" result="secondary"/> else (),
-            <xvg:feMath in="rules" operator="lerp" in2="{if (xvg:defined('accentColour')) then 'secondary' else 'none'}"
-              valueB="{$accent}" in3="mark" outputMode="image" result="{$printResult}"/>)
+            <xvg:feMath in="rules" in2="{if (xvg:defined('accentColour')) then 'secondary' else 'none'}" in3="mark"
+              valueB="{$accent}" outputMode="image" result="{$printResult}"
+              expression="mix(a, b, c)"/>)
           else (),
           if ($rulingOpacity < 1) then
-            <xvg:feMath in="paper" operator="lerp" in2="print" valueC="{$rulingOpacity}" outputMode="image"
-              result="albedo"/>
+            <xvg:feMath in="paper" in2="print" outputMode="image" result="albedo"
+              expression="mix(a, b, {$rulingOpacity})"/>
           else ())
         else ()
       ]]></xvg:query>
@@ -294,10 +267,8 @@
 
       <feGaussianBlur in="height" stdDeviation="{$aoRadius}" edgeMode="{$blurEdge}" xvg:outputMode="height"
         result="neighbourhood"/>
-      <xvg:feMath in="neighbourhood" operator="subtract" in2="height" result="hollow"/>
-      <xvg:feMath in="hollow" operator="multiply" valueB="{$foldDepth div $aoRadius}" result="occlusion"/>
-      <xvg:feMath in="none" valueA="1" operator="subtract" in2="occlusion" result="exposure"/>
-      <xvg:feMath in="exposure" operator="clamp" valueB="0.5" valueC="1" result="ao"/>
+      <xvg:feMath in="neighbourhood" in2="height" result="ao"
+        expression="clamp(1 - (a - b) * {$foldDepth div $aoRadius}, 0.5, 1)"/>
 
       <xvg:feEdge in="height" outputMode="normal" heightScale="{$foldDepth}" edgeMode="{$edge}" result="normals"/>
       <feFlood flood-color="#e6e6e6" result="roughness"/>

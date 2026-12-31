@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Last optimised: 2026-12-28 -->
+<!-- Last optimised: 2026-12-31 -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid slice">
@@ -99,8 +99,7 @@
         numOctaves="8" persistence="0.63" normalise="true"
         outputMode="height" result="field"/>
       <xvg:feGrade in="field" blackPoint="0.065" whitePoint="0.248" outputBlack="1" outputWhite="0" result="ridge"/>
-      <xvg:feMath in="flat" in2="ridge" operator="max" result="lighter"/>
-      <xvg:feMath in="flat" in2="lighter" operator="lerp" valueC="{$veins}" result="bands"/>
+      <xvg:feMath in="flat" in2="ridge" expression="mix(a, max(a, b), {$veins})" result="bands"/>
       <xvg:feGradientMap in="bands" result="seams">
         <stop offset="0.1" stop-color="param(inline1)"/>
         <stop offset="0.5" stop-color="param(inline2)"/>
@@ -124,10 +123,10 @@
         numOctaves="8" persistence="0.56"
         normalise="true" offset="-0.5" outputMode="height" result="yNoise"/>
 
-      <xvg:feMath in="xNoise" in2="warp" operator="multiply" result="bendX"/>
-      <xvg:feMath in="yNoise" in2="warp" operator="multiply" result="bendY"/>
-      <xvg:feMath in="bendX" operator="add" valueB="0.5" result="dx"/>
-      <xvg:feMath in="bendY" operator="add" valueB="0.5" result="dy"/>
+      <xvg:feMath in="xNoise" in2="warp" expression="a * b" result="bendX"/>
+      <xvg:feMath in="yNoise" in2="warp" expression="a * b" result="bendY"/>
+      <xvg:feMath in="bendX" expression="a + 0.5" result="dx"/>
+      <xvg:feMath in="bendY" expression="a + 0.5" result="dy"/>
 
       <xvg:feTransform in="sand" edgeMode="repeat" resampleMethod="bilinear" result="bed">
         <xvg:param target="xOffset" in="dx" min="-220" max="220"/>
@@ -155,16 +154,16 @@
             baseFrequency="{0.13 * $size div 512} {2.6 * $size div 512}" blend="true"
             period="{0.13 * $size * $seamless} {2.6 * $size * $seamless}" numOctaves="4" persistence="0.1"
             normalise="true" offset="-0.5" outputMode="height" result="slantY"/>,
-          <xvg:feMath in="slantX" in2="bands" operator="multiply" result="pullX"/>,
-          <xvg:feMath in="slantY" in2="bands" operator="multiply" result="pullY"/>,
-          <xvg:feMath in="pullX" operator="add" valueB="0.5" result="shiftX"/>,
-          <xvg:feMath in="pullY" operator="add" valueB="0.5" result="shiftY"/>,
+          <xvg:feMath in="slantX" in2="bands" expression="a * b" result="pullX"/>,
+          <xvg:feMath in="slantY" in2="bands" expression="a * b" result="pullY"/>,
+          <xvg:feMath in="pullX" expression="a + 0.5" result="shiftX"/>,
+          <xvg:feMath in="pullY" expression="a + 0.5" result="shiftY"/>,
           <xvg:feTransform in="paint" edgeMode="repeat" resampleMethod="bilinear" result="distorted">
             <xvg:param target="xOffset" in="shiftX" min="-150" max="150"/>
             <xvg:param target="yOffset" in="shiftY" min="-150" max="150"/>
           </xvg:feTransform>,
-          <xvg:feMath in="distorted" in2="paint" operator="lerp" valueC="{$distortions}"
-            outputMode="image" result="albedo"/>
+          <xvg:feMath in="distorted" in2="paint" outputMode="image" expression="mix(a, b, {$distortions})"
+            result="albedo"/>
         ) else ()
       ]]></xvg:query>
 
@@ -175,10 +174,10 @@
         numOctaves="6" persistence="1" outputMode="height" result="crystalDistance"/>
       <xvg:feGrade in="crystalDistance" blackPoint="0.11" whitePoint="0.46" result="crystal"/>
       <xvg:feChannel in="seams" colourModel="hsy" channel="luma" result="pigment"/>
-      <xvg:feMath in="pigment" valueB="1" in3="crystal" operator="lerp" result="spark"/>
-      <xvg:feMath in="spark" valueB="{$background}" valueC="0.45" operator="lerp" result="ground"/>
+      <xvg:feMath in="pigment" in2="crystal" expression="mix(a, 1, b)" result="spark"/>
+      <xvg:feMath in="spark" expression="mix(a, {$background}, 0.45)" result="ground"/>
       <xvg:feChannel in="paint" colourModel="hsy" channel="luma" result="paintLuma"/>
-      <xvg:feMath in="paintLuma" in2="ground" operator="lerp" valueC="{$distortions}" result="luma"/>
+      <xvg:feMath in="paintLuma" in2="ground" expression="mix(a, b, {$distortions})" result="luma"/>
       <feComponentTransfer in="luma" xvg:profile="Bias(bias={$bump})" xvg:outputMode="height" result="relief"/>
 
       <!-- Light the stone with a warm diffuse fill and crystal highlights. -->
@@ -192,17 +191,17 @@
       <xvg:feTransform in="relief" dx="-1" edgeMode="repeat" result="right"/>
       <xvg:feTransform in="relief" dy="-1" edgeMode="repeat" result="below"/>
 
-      <xvg:feMath in="relief" in2="right" operator="subtract" result="sx"/>
-      <xvg:feMath in="relief" in2="below" operator="subtract" result="sy"/>
-      <xvg:feMath in="sx" in2="sy" operator="hypot" result="steepness"/>
+      <xvg:feMath in="relief" in2="right" expression="a - b" result="sx"/>
+      <xvg:feMath in="relief" in2="below" expression="a - b" result="sy"/>
+      <xvg:feMath in="sx" in2="sy" expression="hypot(a, b)" result="steepness"/>
 
       <xvg:feGrade in="steepness" whitePoint="{0.004 div max((0.0001, $height))}"
         outputBlack="1" outputWhite="0" result="facet"/>
 
       <!-- Add the vertical diffuse response of the same facets. -->
 
-      <xvg:feMath in="sy" operator="multiply" valueB="{1.8 * $height * $crystalScale}" result="shade"/>
-      <xvg:feMath in="facet" in2="spark" operator="multiply" result="gloss"/>
+      <xvg:feMath in="sy" expression="a * {1.8 * $height * $crystalScale}" result="shade"/>
+      <xvg:feMath in="facet" in2="spark" expression="a * b" result="gloss"/>
 
       <!-- The light clamps its own slope samples at the tile edges.  This map matches its kernel and wraps them. -->
 
@@ -215,10 +214,10 @@
         <feDistantLight azimuth="{$rotation + 285}" elevation="60"/>
       </xvg:feLighting>
 
-      <xvg:feMath in="lit" in2="shade" operator="add" outputMode="image" result="shaded"/>
+      <xvg:feMath in="lit" in2="shade" outputMode="image" expression="a + b" result="shaded"/>
 
-      <xvg:feMath in="shaded" operator="multiply" valueB="{$exposure * math:pow($brightness, 0.45)}"
-        outputMode="image" result="litRock"/>
+      <xvg:feMath in="shaded" outputMode="image" expression="a * {$exposure * math:pow($brightness, 0.45)}"
+        result="litRock"/>
 
       <feColorMatrix in="litRock" type="matrix"
         values="1.11 0 0 0 0  0 0.99 0 0 0  0 0 {1 - 0.09 * $envSaturation} 0 0  0 0 0 1 0"/>

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  Inspired by the work of Mike Blackney.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2026-12-30 -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid slice">
@@ -55,30 +56,20 @@
         reflectivity="reflectivity" metallic="finishMetallic" roughness="finishRoughness"/>
       <feFlood flood-color="white" result="finishMetallic"/>
       <!-- Tread pattern. Each checker square contains one mirrored gain profile. -->
-      <xvg:feMath operator="position" outputMode="vector" result="uv"/>
-      <xvg:feMath in="uv" operator="multiply" valueB="{2 * $divotRepeat} {2 * $divotRepeat}"
-        outputMode="vector" result="grid"/>
-      <xvg:feMath in="grid" operator="fract" outputMode="vector" result="local"/>
-      <xvg:feMath in="local" operator="multiply" valueB="2" outputMode="vector" result="doubled"/>
-      <xvg:feMath in="doubled" operator="subtract" valueB="1" outputMode="vector" result="centre"/>
-      <xvg:feMath in="centre" operator="abs" outputMode="vector" result="distance"/>
-      <xvg:feMath in="none" valueA="1" operator="subtract" in2="distance" outputMode="vector" result="ramps"/>
-      <xvg:feMath in="ramps" operator="vecX" result="rampX"/>
-      <xvg:feMath in="ramps" operator="vecY" result="rampY"/>
+      <xvg:feMath expression="u * {2 * $divotRepeat}" result="gridX"/>
+      <xvg:feMath expression="v * {2 * $divotRepeat}" result="gridY"/>
+      <xvg:feMath in="gridX" expression="1 - abs(fract(a) * 2 - 1)" result="rampX"/>
+      <xvg:feMath in="gridY" expression="1 - abs(fract(a) * 2 - 1)" result="rampY"/>
 
       <!-- Alternate the tread direction with the parity of the row and column sum. -->
-      <xvg:feMath in="grid" operator="floor" outputMode="vector" result="cell"/>
-      <xvg:feMath in="cell" operator="dot" valueB="0.5 0.5" result="pairs"/>
-      <xvg:feMath in="pairs" operator="fract" result="parity"/>
-      <xvg:feMath in="parity" operator="multiply" valueB="2" result="odd"/>
+      <xvg:feMath in="gridX" in2="gridY" expression="mod(floor(a) + floor(b), 2)" result="odd"/>
 
       <xvg:curve id="metalsDiamondPlateRib" expression="Gain(gain=0.25,start={0.6 * (1 - $divotSize)})"/>
       <feComponentTransfer in="rampX" xvg:profile="#metalsDiamondPlateRib" result="vertical"/>
       <feComponentTransfer in="rampY" xvg:profile="#metalsDiamondPlateRib" result="horizontal"/>
-      <xvg:feMath in="vertical" operator="lerp" in2="horizontal" in3="odd" result="checker"/>
-      <xvg:feMath in="vertical" operator="multiply" in2="horizontal" result="product"/>
-      <xvg:feMath in="checker" operator="multiply" in2="product" result="rounded"/>
-      <xvg:feMath in="checker" operator="lerp" in2="rounded" valueC="{0.01 + 0.99 * $divotRoundness}" result="pattern"/>
+      <xvg:feMath in="vertical" in2="horizontal" in3="odd" expression="mix(a, b, c)" result="checker"/>
+      <xvg:feMath in="checker" in2="vertical" in3="horizontal" result="pattern"
+        expression="mix(a, a * (b * c), {0.01 + 0.99 * $divotRoundness})"/>
 
       <!-- Soften the pattern, then sample the two diagonal ramps at (x-y, x+y), including outside the tile. -->
       <feGaussianBlur in="pattern" stdDeviation="4.32" edgeMode="wrap" xvg:outputMode="height" result="softened"/>
@@ -96,14 +87,13 @@
         period="209.92" blend="true" persistence="0.5" normalise="true"
         amplitude="0.73" offset="0.194" octaveProfile="Linear(start=0.6,end=0.86,minimum=0.73)"
         outputMode="height" result="texture"/>
-      <xvg:feMath in="tone" operator="multiply" in2="bevel" result="raised"/>
-      <xvg:feMath in="none" valueA="{0.9 - 0.15 * $metalGrain}" operator="lerp" valueB="0.9"
-        in3="texture" result="base"/>
-      <xvg:feMath in="base" operator="lerp" valueB="1" in3="raised" result="height"/>
+      <xvg:feMath in="tone" in2="bevel" expression="a * b" result="raised"/>
+      <xvg:feMath in="texture" expression="mix({0.9 - 0.15 * $metalGrain}, 0.9, a)" result="base"/>
+      <xvg:feMath in="base" in2="raised" expression="mix(a, 1, b)" result="height"/>
 
       <!-- A high pass supplies both the corrosion mask and the polished metal finish. -->
       <feGaussianBlur in="tone" stdDeviation="6.55" edgeMode="wrap" xvg:outputMode="height" result="low"/>
-      <xvg:feMath in="tone" operator="subtract" in2="low" result="detail"/>
+      <xvg:feMath in="tone" in2="low" expression="a - b" result="detail"/>
       <xvg:feGrade in="detail" contrast="-0.5" brightness="0.25" result="highPass"/>
 
       <!-- Base metal. A cellular field interpolates from Metal at half HSV value to Metal at its selected value. -->
@@ -123,17 +113,14 @@
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="{7 div 512}" seed="{$seed}"
         numOctaves="8" persistence="0.8" amplitude="0.45" offset="0.275" blend="true"
         period="7" outputMode="height" result="pitting"/>
-      <xvg:feMath in="highPass" operator="multiply" valueB="2" result="twice"/>
-      <xvg:feMath in="twice" operator="subtract" valueB="1" result="signed"/>
-      <xvg:feMath in="none" valueA="10" operator="pow" in2="signed" result="exponent"/>
-      <xvg:feMath in="oxide" operator="pow" in2="exponent" result="saturation"/>
+      <xvg:feMath in="oxide" in2="highPass" expression="pow(a, pow(10, 2 * b - 1))" result="saturation"/>
       <feFlood flood-color="param(rust)" result="rust"/>
       <xvg:feChannel in="rust" colourModel="hsv" channel="value" result="value"/>
       <xvg:feGradientMap in="value" result="grey"/>
       <feComposite in="rust" in2="grey" operator="over" xvg:amountMask="saturation" result="patina"/>
 
       <!-- Linear thresholds reveal the patina. The weathering blends use Overlay and Lighten. -->
-      <xvg:feMath in="none" valueA="1" operator="subtract" in2="highPass" result="inverted"/>
+      <xvg:feMath in="highPass" expression="1 - a" result="inverted"/>
       <xvg:feGrade in="inverted" blackPoint="{$cut - 0.5 * $soft}" whitePoint="{$cut + 0.5 * $soft}"
         outputWhite="0.9" result="visibility"/>
       <feBlend in="patina" in2="alloy" mode="overlay" xvg:amountMask="visibility" result="weathered"/>
@@ -154,20 +141,15 @@
       <feBlend in="cloud" in2="rim" mode="overlay" xvg:amount="{$plateSheen}" result="reflectivity"/>
 
       <!-- Reduce reflection blur on the tops of the bars. -->
-      <xvg:feMath in="tone" operator="lerp" valueB="1" valueC="{$metalGrain}" result="polish"/>
-      <xvg:feMath in="polish" operator="multiply" in2="highPass" result="shine"/>
+      <xvg:feMath in="tone" in2="highPass" expression="mix(a, 1, {$metalGrain}) * b" result="shine"/>
       <xvg:feGrade in="shine" contrast="1" brightness="-0.25" result="clarity"/>
-      <xvg:feMath in="clarity" operator="clamp" valueB="0" valueC="1" result="gloss"/>
-      <xvg:feMath in="none" valueA="1" operator="subtract" in2="gloss" result="finishRoughness"/>
+      <xvg:feMath in="clarity" expression="1 - clamp(a, 0, 1)" result="finishRoughness"/>
 
       <!-- Nearby raised treads occlude the valleys. The blur radius follows the tread spacing. -->
       <feGaussianBlur in="height" stdDeviation="{512 div (12 * $divotRepeat)}"
         edgeMode="wrap" xvg:outputMode="height" result="nearbyHeight"/>
-      <xvg:feMath in="nearbyHeight" operator="subtract" in2="height" result="heightAbove"/>
-      <xvg:feMath in="heightAbove" operator="multiply" valueB="{24 * $relief * $divotRepeat div 512}"
-        result="occlusion"/>
-      <xvg:feMath in="none" valueA="1" operator="subtract" in2="occlusion" result="exposureUnclamped"/>
-      <xvg:feMath in="exposureUnclamped" operator="clamp" valueB="0" valueC="1" result="exposure"/>
+      <xvg:feMath in="nearbyHeight" in2="height" result="exposure"
+        expression="clamp(1 - (a - b) * {24 * $relief * $divotRepeat div 512}, 0, 1)"/>
 
       <xvg:feEdge in="height" method="central" edgeMode="repeat" heightScale="{2 * $relief}"
         outputMode="normal" result="normals"/>
@@ -180,8 +162,8 @@
         matcapBrightness="2.2" matcapRotation="{$rotation}" matcapSaturation="{$saturation}" result="reflections">
         <feDistantLight azimuth="{$rotation + 180}" elevation="45" xvg:intensity="0.6"/>
       </xvg:feLighting>
-      <xvg:feMath in="albedo" operator="lerp" in2="reflections" valueC="0.45" outputMode="image" result="lit"/>
-      <xvg:feMath xvg:if="$brightness != 1" in="lit" operator="multiply" valueB="{$brightness}" outputMode="image"/>
+      <xvg:feMath in="albedo" in2="reflections" outputMode="image" expression="mix(a, b, 0.45)" result="lit"/>
+      <xvg:feMath in="lit" xvg:if="$brightness != 1" outputMode="image" expression="a * {$brightness}"/>
     </filter>
 
     <pattern id="pidMetalsDiamondPlate" patternUnits="userSpaceOnUse" width="48" height="48" viewBox="0 0 512 512">

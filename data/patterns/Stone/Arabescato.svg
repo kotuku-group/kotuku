@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  Inspired by the work of DDEIS.  SPDX-License-Identifier: CC0-1.0 -->
-<!-- Last optimised: 2026-12-28 -->
+<!-- Last optimised: 2026-12-31 -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="none">
@@ -121,9 +121,9 @@
       <feComponentTransfer in="vertical" xvg:profile="{local:tint($seed + 3, $seamless)}" result="hueNoise"/>
       <feComponentTransfer in="vertical" xvg:profile="{local:tint($seed + 1, $seamless)}" result="satNoise"/>
       <feComponentTransfer in="vertical" xvg:profile="{local:tint($seed + 2, $seamless)}" result="lightNoise"/>
-      <xvg:feMath in="none" operator="lerp" valueA="-36" valueB="36" in3="hueNoise" result="hue"/>
-      <xvg:feMath in="none" operator="lerp" valueA="-0.1" valueB="0.1" in3="satNoise" result="sat"/>
-      <xvg:feMath in="none" operator="lerp" valueA="-0.1" valueB="0.1" in3="lightNoise" result="light"/>
+      <xvg:feMath in="hueNoise" expression="mix(-36, 36, a)" result="hue"/>
+      <xvg:feMath in="satNoise" expression="mix(-0.1, 0.1, a)" result="sat"/>
+      <xvg:feMath in="lightNoise" expression="mix(-0.1, 0.1, a)" result="light"/>
 
       <!-- Undo offset and rotate about (0.5, 1.51) before adding noise. A seamless slab turns each vein to its closest
            closed axis, about the point where the vein passes the middle of the tile. -->
@@ -148,7 +148,7 @@ let $angle := (if ($seamless) then xvg:deg(math:atan2($sin, $cos)) else $turn)
 let $midX := (0.5 - $cx) * $c0 + (0.5 - $cy) * $s0
 let $along := (if ($seamless) then $midX else 0)
 return (
-  <xvg:feMath in="uv" operator="subtract" valueB="{$cx + $along * $c0} {$cy + $along * $s0}" outputMode="vector"
+  <xvg:feMath in="uv" valueB="{$cx + $along * $c0} {$cy + $along * $s0}" outputMode="vector" expression="a - b"
     result="centre{$i}"/>,
   <xvg:feMath in="centre{$i}" operator="dot" valueB="{$cos} {$sin}" result="axisX{$i}"/>,
   <xvg:feMath in="centre{$i}" operator="dot" valueB="{-$sin} {$cos}" result="axisY{$i}"/>,
@@ -160,16 +160,14 @@ return (
     period="{if ($seamless) then $freq else 0}" origin="{$cx * 512} {$cy * 512}" angle="{$angle + 46}"
     numOctaves="9" persistence="{$rough}" normalise="true" outputMode="height" result="grainY{$i}"/>,
   <xvg:feMath in="grainX{$i}" in2="grainY{$i}" operator="pack" outputMode="vector" result="grain{$i}"/>,
-  <xvg:feMath in="grain{$i}" operator="subtract" valueB="0.5" outputMode="vector" result="detail{$i}"/>,
-  <xvg:feMath in="detail{$i}" operator="multiply" valueB="2.4" outputMode="vector" result="bend{$i}"/>,
-  <xvg:feMath in="bend{$i}" operator="multiply" valueB="{$dist}" outputMode="vector" result="offset{$i}"/>,
-  <xvg:feMath in="local{$i}" in2="offset{$i}" operator="add" outputMode="vector"
+  <xvg:feMath in="grain{$i}" outputMode="vector" expression="(a - 0.5) * 2.4" result="bend{$i}"/>,
+  <xvg:feMath in="bend{$i}" outputMode="vector" expression="a * {$dist}" result="offset{$i}"/>,
+  <xvg:feMath in="local{$i}" in2="offset{$i}" outputMode="vector" expression="a + b"
     result="{if ($seamless) then 'path' else 'point'}{$i}"/>,
   (if (not($seamless)) then () else (
     <xvg:feMath in="path{$i}" operator="vecX" result="pathX{$i}"/>,
     <xvg:feMath in="path{$i}" operator="vecY" result="pathY{$i}"/>,
-    <xvg:feMath in="pathX{$i}" operator="add" valueB="{max((-$length div 4, min(($length div 4, $midX))))}"
-      result="run{$i}"/>
+    <xvg:feMath in="pathX{$i}" expression="a + {max((-$length div 4, min(($length div 4, $midX))))}" result="run{$i}"/>
   ))
 )
       ]]></xvg:query>
@@ -201,49 +199,41 @@ let $first := (if ($seamless) then -xs:integer(floor(3 * $h * $length + 0.5)) el
 let $last := (if ($seamless) then xs:integer(floor(2.43 * $h * $length + 0.5)) else 0)
 return (
   (if (not($seamless)) then () else (
-    <xvg:feMath in="pathY{$i}" operator="multiply" valueB="{$length}" result="pass{$i}"/>,
-    <xvg:feMath in="pass{$i}" operator="round" result="row{$i}"/>,
-    <xvg:feMath in="row{$i}" operator="multiply" valueB="{$slip}" result="slip{$i}"/>,
-    <xvg:feMath in="run{$i}" in2="slip{$i}" operator="subtract" result="runX{$i}"/>,
-    <xvg:feMath in="pass{$i}" in2="row{$i}" operator="subtract" result="runY{$i}"/>
+    <xvg:feMath in="pathY{$i}" expression="a * {$length}" result="pass{$i}"/>,
+    <xvg:feMath in="pass{$i}" expression="round(a)" result="row{$i}"/>,
+    <xvg:feMath in="row{$i}" expression="a * {$slip}" result="slip{$i}"/>,
+    <xvg:feMath in="run{$i}" in2="slip{$i}" expression="a - b" result="runX{$i}"/>,
+    <xvg:feMath in="pass{$i}" in2="row{$i}" expression="a - b" result="runY{$i}"/>
   )),
   (for $r in $first to $last
    let $id := concat($i, '_', $r - $first)
    return (
     (if (not($seamless)) then () else (
-      <xvg:feMath in="runX{$i}" operator="add" valueB="{$r * $slip}" result="shift{$id}"/>,
-      <xvg:feMath in="shift{$id}" operator="divide" valueB="{$length}" result="turns{$id}"/>,
-      <xvg:feMath in="turns{$id}" operator="round" result="whole{$id}"/>,
-      <xvg:feMath in="turns{$id}" in2="whole{$id}" operator="subtract" result="part{$id}"/>,
-      <xvg:feMath in="part{$id}" operator="abs" result="half{$id}"/>,
-      <xvg:feMath in="half{$id}" operator="multiply" valueB="{$length}" result="arm{$id}"/>,
-      <xvg:feMath in="arm{$id}" operator="add" valueB="{$start}" result="foldX{$id}"/>,
-      <xvg:feMath in="runY{$i}" operator="add" valueB="{$r}" result="lane{$id}"/>,
-      <xvg:feMath in="lane{$id}" operator="divide" valueB="{$length}" result="foldY{$id}"/>,
+      <xvg:feMath in="runX{$i}" expression="a + {$r * $slip}" result="shift{$id}"/>,
+      <xvg:feMath in="shift{$id}" expression="a / {$length}" result="turns{$id}"/>,
+      <xvg:feMath in="turns{$id}" expression="abs(a - round(a)) * {$length}" result="arm{$id}"/>,
+      <xvg:feMath in="arm{$id}" expression="a + {$start}" result="foldX{$id}"/>,
+      <xvg:feMath in="runY{$i}" expression="a + {$r}" result="lane{$id}"/>,
+      <xvg:feMath in="lane{$id}" expression="a / {$length}" result="foldY{$id}"/>,
       <xvg:feMath in="foldX{$id}" in2="foldY{$id}" operator="pack" outputMode="vector" result="point{$id}"/>
     )),
-    <xvg:feMath in="point{if ($seamless) then $id else $i}" operator="multiply" valueB="1 {-1 div $h}"
-      outputMode="vector" result="star{$id}"/>,
+    <xvg:feMath in="point{if ($seamless) then $id else $i}" valueB="1 {-1 div $h}" outputMode="vector"
+      expression="a * b" result="star{$id}"/>,
     <xvg:feMath in="star{$id}" operator="length" result="radius{$id}"/>,
     <xvg:feMath in="star{$id}" operator="vecX" result="x{$id}"/>,
     <xvg:feMath in="star{$id}" operator="vecY" result="up{$id}"/>,
-    <xvg:feMath in="x{$id}" in2="up{$id}" operator="atan2" result="angle{$id}"/>,
-    <xvg:feMath in="angle{$id}" operator="multiply" valueB="{$n}" result="sector{$id}"/>,
-    <xvg:feMath in="sector{$id}" operator="cos" result="fold{$id}"/>,
-    <xvg:feMath in="fold{$id}" operator="acos" result="arc{$id}"/>,
-    <xvg:feMath in="arc{$id}" operator="divide" valueB="{$n}" result="halfArm{$id}"/>,
-    <xvg:feMath in="halfArm{$id}" operator="cos" result="along{$id}"/>,
-    <xvg:feMath in="halfArm{$id}" operator="sin" result="across{$id}"/>,
-    <xvg:feMath in="across{$id}" operator="multiply" valueB="{$slope}" result="flank{$id}"/>,
-    <xvg:feMath in="along{$id}" in2="flank{$id}" operator="add" result="inverseRadius{$id}"/>,
-    <xvg:feMath in="radius{$id}" in2="inverseRadius{$id}" operator="multiply" result="reach{$id}"/>,
+    <xvg:feMath in="x{$id}" in2="up{$id}" expression="atan2(a, b)" result="angle{$id}"/>,
+    <xvg:feMath in="angle{$id}" expression="a * {$n}" result="sector{$id}"/>,
+    <xvg:feMath in="sector{$id}" expression="acos(cos(a)) / {$n}" result="halfArm{$id}"/>,
+    <xvg:feMath in="halfArm{$id}" expression="cos(a) + sin(a) * {$slope}" result="inverseRadius{$id}"/>,
+    <xvg:feMath in="radius{$id}" in2="inverseRadius{$id}" expression="a * b" result="reach{$id}"/>,
     (if ($r = $first) then () else
       <xvg:feMath in="{if ($r = $first + 1) then 'reach' else 'near'}{$i}_{$r - $first - 1}" in2="reach{$id}"
-        operator="min" result="near{$id}"/>)
+        expression="min(a, b)" result="near{$id}"/>)
   )),
-  <xvg:feMath in="none" valueA="3" in2="{if ($last = $first) then 'reach' else 'near'}{$i}_{$last - $first}"
-    operator="subtract" result="inside{$i}"/>,
-  <xvg:feMath in="inside{$i}" operator="divide" valueB="{3 * $blur}" result="bevel{$i}"/>,
+  <xvg:feMath in="{if ($last = $first) then 'reach' else 'near'}{$i}_{$last - $first}" expression="3 - a"
+    result="inside{$i}"/>,
+  <xvg:feMath in="inside{$i}" expression="a / {3 * $blur}" result="bevel{$i}"/>,
   <xvg:feGrade in="bevel{$i}" contrast="{math:tan(math:pi() * (0.25 + 0.2 * $contrast)) - 1}"
     result="mask{$i}"/>
 )
@@ -266,10 +256,10 @@ return (
           <xvg:feChannel in="pigment{$i}" colourModel="hsl" channel="hue" result="baseHue{$i}"/>,
           <xvg:feChannel in="pigment{$i}" colourModel="hsl" channel="saturation" result="baseSat{$i}"/>,
           <xvg:feChannel in="pigment{$i}" colourModel="hsl" channel="lightness" result="baseLight{$i}"/>,
-          <xvg:feMath in="baseHue{$i}" in2="hue" operator="add" result="hue{$i}"/>,
-          <xvg:feMath in="baseSat{$i}" in2="sat" operator="add" result="sat{$i}"/>,
-          <xvg:feMath in="baseLight{$i}" in2="light" operator="add" result="light{$i}"/>,
-          <xvg:feMath in="mask{$i}" operator="multiply" valueB="{$blend}" result="alpha{$i}"/>,
+          <xvg:feMath in="baseHue{$i}" in2="hue" expression="a + b" result="hue{$i}"/>,
+          <xvg:feMath in="baseSat{$i}" in2="sat" expression="a + b" result="sat{$i}"/>,
+          <xvg:feMath in="baseLight{$i}" in2="light" expression="a + b" result="light{$i}"/>,
+          <xvg:feMath in="mask{$i}" expression="a * {$blend}" result="alpha{$i}"/>,
           <xvg:feChannel operation="assemble" colourModel="hsl" first="hue{$i}" second="sat{$i}" third="light{$i}"
             alpha="alpha{$i}" result="vein{$i}"/>
         )
@@ -294,7 +284,7 @@ return (
         <xvg:param target="yOffset" in="stoneY" min="-46" max="46"/>
       </xvg:feTransform>
 
-      <xvg:feMath in="none" in3="cloud" operator="lerp" valueA="0.266" valueB="1.85" result="matrix"/>
+      <xvg:feMath in="cloud" expression="mix(0.266, 1.85, a)" result="matrix"/>
 
       <xvg:feGradientMap in="matrix" result="stone">
         <stop offset="0" stop-color="param(stone2)"/>
@@ -323,12 +313,11 @@ return (
 
       <feGaussianBlur in="cells" stdDeviation="2.1" edgeMode="{if ($seamless) then 'wrap' else 'duplicate'}"
         xvg:outputMode="height" result="average"/>
-      <xvg:feMath in="average" in2="cells" operator="subtract" result="residual"/>
-      <xvg:feMath in="residual" operator="smoothstep" valueB="0.008" valueC="0.023" result="impulse"/>
+      <xvg:feMath in="average" in2="cells" expression="smoothstep(0.008, 0.023, a - b)" result="impulse"/>
 
       <!-- Approximate rounded grit particles with soft discs of differing radii and a white chip. -->
 
-      <xvg:feMath in="uv" operator="subtract" valueB="0.5" outputMode="vector" result="centred"/>
+      <xvg:feMath in="uv" outputMode="vector" expression="a - 0.5" result="centred"/>
       <xvg:feMath in="centred" operator="length" result="radius"/>
       <xvg:feGradientMap in="radius" inputMin="0.38" inputMax="0.5" result="sand">
         <stop offset="0" stop-color="#c2bbaf"/>
@@ -372,11 +361,9 @@ return (
 
       <xvg:query><![CDATA[
         if (not($seamless)) then () else (
-          <xvg:feMath in="centred" operator="abs" outputMode="vector" result="edge"/>,
-          <xvg:feMath in="edge" operator="vecX" result="edgeX"/>,
-          <xvg:feMath in="edge" operator="vecY" result="edgeY"/>,
-          <xvg:feMath in="edgeX" operator="smoothstep" valueB="0.44" valueC="0.49" result="fadeX"/>,
-          <xvg:feMath in="edgeY" operator="smoothstep" valueB="0.44" valueC="0.49" result="fadeY"/>,
+          <xvg:feMath in="centred" operator="vecY" result="edgeY"/>,
+          <xvg:feMath in="centred" expression="smoothstep(0.44, 0.49, abs(a))" result="fadeX"/>,
+          <xvg:feMath in="edgeY" expression="smoothstep(0.44, 0.49, abs(a))" result="fadeY"/>,
           <xvg:feTransform in="grit" dx="256" edgeMode="repeat" result="besideX"/>,
           <feComposite in="besideX" in2="grit" operator="over" xvg:amountMask="fadeX" result="gritX"/>,
           <xvg:feTransform in="gritX" dy="256" edgeMode="repeat" result="besideY"/>,
@@ -390,7 +377,7 @@ return (
 
       <xvg:feTransform in="streaks" dx="61.44" dy="61.44" edgeMode="repeat" result="shifted"/>
 
-      <xvg:feMath in="cells" in2="shifted" operator="lerp" valueC="0.5" result="stain"/>
+      <xvg:feMath in="cells" in2="shifted" expression="mix(a, b, 0.5)" result="stain"/>
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.013671875" period="7" seed="{$seed + 11}"
         numOctaves="7" persistence="0.7" normalise="true" outputMode="height" result="fineX"/>
 
@@ -424,7 +411,7 @@ return (
 
       <feGaussianBlur in="wide" stdDeviation="3" edgeMode="wrap" xvg:outputMode="height" result="soft"/>
 
-      <xvg:feMath in="soft" in2="fault" operator="lerp" valueC="0.34" result="cracks"/>
+      <xvg:feMath in="soft" in2="fault" expression="mix(a, b, 0.34)" result="cracks"/>
 
       <xvg:feCellular mode="f1" cellSize="128" period="4" seed="{$seed}" numOctaves="5"
         persistence="0.46" outputMode="height" resolutionScale="0.5" result="crystals"/>

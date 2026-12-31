@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
-<!-- Last optimised: 2026-12-27 -->
+<!-- Last optimised: 2026-12-31 -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid slice">
@@ -48,7 +48,7 @@
         wavelengthY="16" octaves="2" cellWidth="8" cellHeight="8" periodX="64" periodY="64" originX="8" originY="8"
         steps="2" stepLength="1.5" strandWidth="0.9" result="falling"/>
 
-      <xvg:feMath in="rising" operator="lerp" in2="falling" valueC="0.5" result="mat"/>
+      <xvg:feMath in="rising" in2="falling" expression="mix(a, b, 0.5)" result="mat"/>
 
       <xvg:feFlow seed="{$seed + 47}" fieldStrength="0.4" wavelengthX="32" wavelengthY="32" octaves="2"
         cellWidth="16" cellHeight="16" periodX="32" periodY="32" originX="8" originY="8" density="{3 * $fibres}"
@@ -62,39 +62,31 @@
 
       <!-- Relief: the pale fibres ride on the surface and the dark ones are pressed into it. -->
 
-      <xvg:feMath in="grain" operator="add" in2="mat" result="tooth"/>
-      <xvg:feMath in="pale" operator="multiply" valueB="0.5" result="raised"/>
-      <xvg:feMath in="dark" operator="multiply" valueB="0.2" result="pressed"/>
-      <xvg:feMath in="tooth" operator="add" in2="raised" result="upper"/>
-      <xvg:feMath in="upper" operator="subtract" in2="pressed" result="height"/>
+      <xvg:feMath in="grain" in2="mat" expression="a + b" result="tooth"/>
+      <xvg:feMath in="tooth" in2="pale" in3="dark" expression="a + b * 0.5 - c * 0.2" result="height"/>
 
       <!-- Colour: the grain, clouds and fibres are all mixed from the two fibre colours, so that the dark parts of the
            sheet are warmer as well as darker.  A positive tone is mixed from the dark colour and a negative one from
            the pale colour. -->
 
-      <xvg:feMath in="grain" operator="lerp" in2="mat" valueC="0.6" result="blend"/>
-      <xvg:feMath in="blend" operator="subtract" valueB="0.5" result="felt"/>
-      <xvg:feMath in="cloud" operator="subtract" valueB="0.5" result="cloudTone"/>
-      <xvg:feMath in="cloudTone" operator="multiply" valueB="0.2" result="cloudMix"/>
-      <xvg:feMath in="felt" operator="add" in2="cloudMix" result="pulp"/>
-      <xvg:feMath in="pulp" operator="add" in2="dark" result="laden"/>
-      <xvg:feMath in="laden" operator="subtract" in2="pale" result="tone"/>
-      <xvg:feMath in="tone" operator="clamp" valueB="0" valueC="1" result="darkMix"/>
-      <xvg:feMath in="tone" operator="clamp" valueB="-1" valueC="0" result="negative"/>
-      <xvg:feMath in="negative" operator="negate" result="paleMix"/>
+      <xvg:feMath in="grain" in2="mat" expression="mix(a, b, 0.6)" result="blend"/>
+      <xvg:feMath in="blend" in2="cloud" expression="a - 0.5 + (b - 0.5) * 0.2" result="pulp"/>
+      <xvg:feMath in="pulp" in2="dark" in3="pale" expression="a + b - c" result="tone"/>
+      <xvg:feMath in="tone" expression="clamp(a, 0, 1)" result="darkMix"/>
+      <xvg:feMath in="tone" expression="clamp(-a, 0, 1)" result="paleMix"/>
 
       <feFlood flood-color="param(baseColour)" result="stock"/>
 
-      <xvg:feMath in="stock" operator="multiply" valueB="0.66 0.49 0.27" outputMode="image" result="darkTone"/>
-      <xvg:feMath in="stock" operator="lerp" valueB="1 0.97 0.88" valueC="0.6" outputMode="image" result="paleTone"/>
+      <xvg:feMath in="stock" valueB="0.66 0.49 0.27" outputMode="image" expression="a * b" result="darkTone"/>
+      <xvg:feMath in="stock" valueB="1 0.97 0.88" outputMode="image" expression="mix(a, b, 0.6)" result="paleTone"/>
 
       <feFlood flood-color="param(fibre) none" result="darkInk"/>
       <feFlood flood-color="param(highlight) none" result="paleInk"/>
 
-      <xvg:feMath in="stock" operator="lerp" in2="{if (xvg:defined('fibre')) then 'darkInk' else 'darkTone'}"
-        in3="darkMix" outputMode="image" result="matted"/>
-      <xvg:feMath in="matted" operator="lerp" in2="{if (xvg:defined('highlight')) then 'paleInk' else 'paleTone'}"
-        in3="paleMix" outputMode="image" result="albedo"/>
+      <xvg:feMath in="stock" in2="{if (xvg:defined('fibre')) then 'darkInk' else 'darkTone'}" in3="darkMix"
+        outputMode="image" result="matted" expression="mix(a, b, c)"/>
+      <xvg:feMath in="matted" in2="{if (xvg:defined('highlight')) then 'paleInk' else 'paleTone'}" in3="paleMix"
+        outputMode="image" result="albedo" expression="mix(a, b, c)"/>
 
       <xvg:feLighting in="height" in2="albedo" surfaceScale="{0.05 * $relief}" diffuseConstant="1.305"
         specularConstant="0" features="none">

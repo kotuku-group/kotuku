@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
-<!-- Last optimised: 2026-12-28 -->
+<!-- Last optimised: 2026-12-31 -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid slice">
@@ -69,8 +69,8 @@
 
       <!-- Uniform material values are also available to other filters. -->
 
-      <xvg:feMath in="none" valueA="{$reflectivity}" operator="add" valueB="0" result="finishReflectivity"/>
-      <xvg:feMath in="none" valueA="{$reflectionBlur}" operator="add" valueB="0" result="finishRoughness"/>
+      <xvg:feMath expression="{$reflectivity}" result="finishReflectivity"/>
+      <xvg:feMath expression="{$reflectionBlur}" result="finishRoughness"/>
 
       <!-- Height noise runs from white to black, with a gain curve shaping each octave. -->
 
@@ -78,7 +78,7 @@
         baseFrequency="{$fx div 512} {$fy div 512}" period="{$period}" blend="true"
         numOctaves="9" phase="{$phase}" persistence="0.45" normalise="true" octaveProfile="Gain(gain=0.55)"
         amplitude="-1.26" offset="1.13" outputMode="height" result="heightField"/>
-      <xvg:feMath in="heightField" operator="clamp" valueB="0" valueC="1" result="relief"/>
+      <xvg:feMath in="heightField" expression="clamp(a, 0, 1)" result="relief"/>
 
       <!-- Noise mixes the pigments, and an independent field darkens the result. -->
 
@@ -94,18 +94,17 @@
         baseFrequency="{$fx div 512} {$fy div 512}" period="{$period}" blend="true"
         numOctaves="9" phase="{$phase}" persistence="0.85" normalise="true" amplitude="-4.25" offset="2.625"
         outputMode="height" result="shadow"/>
-      <xvg:feMath in="shadow" operator="clamp" valueB="0" valueC="1" result="mask"/>
 
       <!-- Convert the original sRGB shading mask to a linear multiplier for the HDR filter. -->
 
-      <xvg:feMath in="mask" operator="pow" valueB="2.2" result="linearMask"/>
-      <xvg:feMath in="colour" in2="linearMask" operator="multiply" outputMode="image" result="albedo"/>
+      <xvg:feMath in="shadow" expression="clamp(a, 0, 1)^2.2" result="linearMask"/>
+      <xvg:feMath in="colour" in2="linearMask" outputMode="image" expression="a * b" result="albedo"/>
 
       <!-- Sharpen the relief and share the same normals between the preview and the exported material. -->
 
       <feGaussianBlur in="relief" stdDeviation="0.85" edgeMode="{if ($seamless) then 'wrap' else 'duplicate'}"
         xvg:outputMode="height" result="soft"/>
-      <xvg:feMath in="relief" in2="soft" operator="lerp" valueC="-0.48" result="surface"/>
+      <xvg:feMath in="relief" in2="soft" expression="mix(a, b, -0.48)" result="surface"/>
       <xvg:feEdge in="surface" outputMode="normal" heightScale="{$slope}" edgeMode="{$edge}" result="slopes"/>
 
       <feImage href="{$scene}" width="512" height="256" preserveAspectRatio="none" result="sky"/>
@@ -118,7 +117,7 @@
         <feDistantLight azimuth="{130 + $rotation}" elevation="26" xvg:intensity="1.5"/>
       </xvg:feLighting>
 
-      <xvg:feMath in="lit" operator="multiply" valueB="{$exposure}" outputMode="image" result="exposed"/>
+      <xvg:feMath in="lit" outputMode="image" expression="a * {$exposure}" result="exposed"/>
       <xvg:feToneMap in="exposed" operator="pbrNeutral"/>
     </filter>
 

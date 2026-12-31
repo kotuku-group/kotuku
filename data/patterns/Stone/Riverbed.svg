@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
-<!-- Last optimised: 2026-12-28 -->
+<!-- Last optimised: 2026-12-31 -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid slice">
@@ -50,26 +50,25 @@
     </xvg:params>
 
     <xvg:prolog><![CDATA[
-      (: Steps of the filter graph.  The names ending in V produce a vector, and those starting with k have a constant
-         for their second operand. :)
+      (: The grid and stone calculations alternate colour spaces at batch boundaries. Keep each scramble
+         separate from fract() so it rounds to float32 before the next random draw. :)
 
-      declare function local:s($op, $a, $b, $out, $cs) {
-        <xvg:feMath operator="{$op}" in="{$a}" in2="{$b}" result="{$out}" color-interpolation-filters="{$cs}"/>
+      declare function local:scalar($a, $expr, $out, $cs) {
+        <xvg:feMath in="{$a}" expression="{$expr}" result="{$out}" color-interpolation-filters="{$cs}"/>
       };
-      declare function local:sV($op, $a, $b, $out, $cs) {
-        <xvg:feMath operator="{$op}" in="{$a}" in2="{$b}" outputMode="vector" result="{$out}"
+      declare function local:pair($a, $b, $expr, $out, $cs) {
+        <xvg:feMath in="{$a}" in2="{$b}" expression="{$expr}" result="{$out}" color-interpolation-filters="{$cs}"/>
+      };
+      declare function local:vector($a, $expr, $out, $cs) {
+        <xvg:feMath in="{$a}" expression="{$expr}" outputMode="vector" result="{$out}"
           color-interpolation-filters="{$cs}"/>
       };
-      declare function local:k($op, $a, $b, $out, $cs) {
-        <xvg:feMath operator="{$op}" in="{$a}" valueB="{$b}" result="{$out}" color-interpolation-filters="{$cs}"/>
-      };
-      declare function local:kV($op, $a, $b, $out, $cs) {
-        <xvg:feMath operator="{$op}" in="{$a}" valueB="{$b}" outputMode="vector" result="{$out}"
+      declare function local:pack($x, $y, $out, $cs) {
+        <xvg:feMath in="{$x}" in2="{$y}" operator="pack" outputMode="vector" result="{$out}"
           color-interpolation-filters="{$cs}"/>
       };
-      declare function local:mix($a, $b, $t, $out, $cs) {
-        <xvg:feMath operator="lerp" in="none" valueA="{$a}" valueB="{$b}" in3="{$t}" result="{$out}"
-          color-interpolation-filters="{$cs}"/>
+      declare function local:component($op, $a, $out, $cs) {
+        <xvg:feMath in="{$a}" operator="{$op}" result="{$out}" color-interpolation-filters="{$cs}"/>
       };
 
       (: Compares one stone with the highest found so far.  Its cell supplies two random numbers, and scrambling them
@@ -80,141 +79,128 @@
          approximate distance to the edge of the visible part, and rim keeps the smallest distance found so far. :)
 
       declare function local:stone($i, $cols, $rows, $small, $large, $odds, $low, $high, $cs) {
-        ((local:kV('add', 'origin', concat($i, ' 0'), 'cell', $cs),
-          local:kV('modulo', 'cell', concat($cols, ' ', $rows), 'w', $cs)
-        ),
-        (local:k('dot', 'w', '12.9898 78.233', 'h1', $cs),
-          local:k('dot', 'w', '39.3468 11.135', 'h2', $cs),
-          local:sV('pack', 'h1', 'h2', 'h', $cs),
-          local:kV('add', 'h', concat($seed mod 977 + $cols, ' ', $seed mod 1013 + 3 * $rows), 'h', $cs),
-          local:kV('sin', 'h', '0', 'h', $cs)
-        ),
-        (local:kV('multiply', 'h', '437.5853', 'h', $cs),
-          local:kV('fract', 'h', '0', 'r', $cs),
-          local:kV('multiply', 'r', '37.719 91.317', 'h', $cs),
-          local:kV('fract', 'h', '0', 'r2', $cs),
-          local:kV('multiply', 'r', '113.31 57.93', 'h', $cs),
-          local:kV('fract', 'h', '0', 'r3', $cs)
-        )),
-
-        ((local:sV('subtract', 'grid', 'cell', 'l', $cs),
-          local:kV('multiply', 'r', '0.7', 'j', $cs),
-          local:sV('subtract', 'l', 'j', 'l', $cs),
-          local:kV('subtract', 'l', '0.15', 'l', $cs),
-          local:kV('multiply', 'l', concat(512 div $cols, ' ', 512 div $rows), 'l', $cs)
-        ),
-        (local:kV('subtract', 'r2', '0.5', 'a', $cs),
-          local:kV('normalise', 'a', '0', 'a', $cs),
-          local:k('vecX', 'a', '0', 'ax', $cs),
-          local:k('vecY', 'a', '0', 'ay', $cs),
-          local:k('negate', 'ay', '0', 'ay', $cs),
-          local:sV('pack', 'ay', 'ax', 'b', $cs)
-        ),
-        (local:s('dot', 'l', 'a', 'u', $cs),
-          local:s('dot', 'l', 'b', 'v', $cs),
-          local:sV('pack', 'u', 'v', 'at', $cs)
-        )),
-
-        ((local:k('vecX', 'r3', '0', 'p', $cs),
-          local:k('vecY', 'r3', '0', 'p2', $cs),
-          local:mix($small, $large, 'p', 'long', $cs),
-          local:mix(1 - 0.05 * $elongation, 0.95 - 0.65 * $elongation, 'p2', 'squash', $cs),
-          local:s('multiply', 'long', 'squash', 'short', $cs),
-          local:s('divide', 'u', 'long', 'qx', $cs),
-          local:s('divide', 'v', 'short', 'qy', $cs)
-        ),
-        (local:k('subtract', 'p', '0.4', 'egg', $cs),
-          local:k('multiply', 'egg', '0.55', 'egg', $cs),
-          local:s('multiply', 'egg', 'qx', 'egg', $cs),
-          local:k('add', 'egg', '1', 'egg', $cs),
-          local:s('multiply', 'qy', 'egg', 'qy', $cs),
-          local:sV('pack', 'qx', 'qy', 'q', $cs)
-        ),
-        (local:sV('multiply', 'q', 'q', 'q2', $cs),
-          local:s('dot', 'q', 'q', 'round', $cs),
-          local:k('length', 'q2', '0', 'box', $cs),
-          local:k('vecX', 'r2', '0', 't', $cs),
-          local:k('multiply', 't', '0.4', 't', $cs),
-          <xvg:feMath operator="lerp" in="round" in2="box" in3="t" result="d" color-interpolation-filters="{$cs}"/>
-        )),
-
-        ((local:mix(1, 0.2, 'p2', 'flat', $cs),
-          <xvg:feMath operator="lerp" in="d" valueB="1" in3="flat" result="f" color-interpolation-filters="{$cs}"/>,
-          local:s('multiply', 'd', 'f', 'f', $cs),
-          <xvg:feMath operator="subtract" in="none" valueA="1" in2="f" result="f" color-interpolation-filters="{$cs}"/>,
-          local:k('max', 'f', '0', 'f', $cs),
-          local:k('sqrt', 'f', '0', 'f', $cs)
-        ),
-        (local:k('multiply', 'short', '0.62', 'thick', $cs),
-          local:s('multiply', 'f', 'thick', 'f', $cs),
-          local:k('vecY', 'r2', '0', 'z', $cs),
-          local:mix($low, $high, 'z', 'z', $cs),
-          local:s('add', 'f', 'z', 'z', $cs),
-          local:s('subtract', 'long', 'short', 'lift', $cs),
-          local:k('multiply', 'lift', '0.4', 'lift', $cs),
-          local:s('add', 'z', 'lift', 'z', $cs)
-        ),
-        (local:k('vecX', 'r', '0', 'x1', $cs),
-          <xvg:feMath operator="subtract" in="none" valueA="1" in2="d" result="in"
+        ((<xvg:feMath in="origin" valueB="{$i} 0" expression="a + b" outputMode="vector" result="cell"
             color-interpolation-filters="{$cs}"/>,
-          local:s('multiply', 'in', 'thick', 'in', $cs),
-          local:s('subtract', 'z', 'top', 'over', $cs),
-          local:s('min', 'in', 'over', 'in', $cs)
+          <xvg:feMath in="cell" valueB="{$cols} {$rows}" expression="a % b" outputMode="vector" result="w"
+            color-interpolation-filters="{$cs}"/>,
+          <xvg:feMath in="w" operator="dot" valueB="12.9898 78.233" result="h1" color-interpolation-filters="{$cs}"/>,
+          <xvg:feMath in="w" operator="dot" valueB="39.3468 11.135" result="h2" color-interpolation-filters="{$cs}"/>,
+          local:pack('h1', 'h2', 'h', $cs),
+          <xvg:feMath in="h" valueB="{$seed mod 977 + $cols} {$seed mod 1013 + 3 * $rows}" outputMode="vector"
+            expression="a + b" result="h" color-interpolation-filters="{$cs}"/>
+        ),
+        (local:vector('h', 'sin(a)', 'h', $cs),
+          local:vector('h', 'a * 437.5853', 'h', $cs),
+          local:vector('h', 'fract(a)', 'r', $cs),
+          <xvg:feMath in="r" valueB="37.719 91.317" expression="a * b" outputMode="vector" result="h"
+            color-interpolation-filters="{$cs}"/>,
+          local:vector('h', 'fract(a)', 'r2', $cs),
+          <xvg:feMath in="r" valueB="113.31 57.93" expression="a * b" outputMode="vector" result="h"
+            color-interpolation-filters="{$cs}"/>,
+          local:vector('h', 'fract(a)', 'r3', $cs)
+        )),
+
+        ((local:vector('r', 'a * 0.7', 'j', $cs),
+          <xvg:feMath in="grid" in2="cell" in3="j" expression="a - b - c" outputMode="vector" result="l"
+            color-interpolation-filters="{$cs}"/>,
+          local:vector('l', 'a - 0.15', 'l', $cs),
+          <xvg:feMath in="l" valueB="{512 div $cols} {512 div $rows}" expression="a * b" outputMode="vector"
+            result="l" color-interpolation-filters="{$cs}"/>
+        ),
+        (local:vector('r2', 'a - 0.5', 'a', $cs),
+          <xvg:feMath in="a" operator="normalise" outputMode="vector" result="a" color-interpolation-filters="{$cs}"/>,
+          local:component('vecX', 'a', 'ax', $cs),
+          local:component('vecY', 'a', 'ay', $cs),
+          local:scalar('ay', '-a', 'ay', $cs),
+          local:pack('ay', 'ax', 'b', $cs)
+        ),
+        (<xvg:feMath in="l" operator="dot" in2="a" result="u" color-interpolation-filters="{$cs}"/>,
+          <xvg:feMath in="l" operator="dot" in2="b" result="v" color-interpolation-filters="{$cs}"/>,
+          local:pack('u', 'v', 'at', $cs)
+        )),
+
+        ((local:component('vecX', 'r3', 'p', $cs),
+          local:component('vecY', 'r3', 'p2', $cs),
+          <xvg:feMath in="p" expression="mix({$small}, {$large}, a)" result="long"
+            color-interpolation-filters="{$cs}"/>,
+          <xvg:feMath in="p2" expression="mix({1 - 0.05 * $elongation}, {0.95 - 0.65 * $elongation}, a)"
+            result="squash" color-interpolation-filters="{$cs}"/>,
+          local:pair('long', 'squash', 'a * b', 'short', $cs),
+          local:pair('u', 'long', 'a / b', 'qx', $cs),
+          local:pair('v', 'short', 'a / b', 'qy', $cs)
+        ),
+        (local:scalar('p', 'a - 0.4', 'egg', $cs),
+          local:scalar('egg', 'a * 0.55', 'egg', $cs),
+          local:pair('egg', 'qx', 'a * b', 'egg', $cs),
+          local:scalar('egg', 'a + 1', 'egg', $cs),
+          local:pair('qy', 'egg', 'a * b', 'qy', $cs),
+          local:pack('qx', 'qy', 'q', $cs)
+        ),
+        (local:vector('q', 'a^2', 'q2', $cs),
+          <xvg:feMath in="q" in2="q" operator="dot" result="round" color-interpolation-filters="{$cs}"/>,
+          local:component('length', 'q2', 'box', $cs),
+          local:component('vecX', 'r2', 't', $cs),
+          local:scalar('t', 'a * 0.4', 't', $cs),
+          <xvg:feMath in="round" in2="box" in3="t" expression="mix(a, b, c)" result="d"
+            color-interpolation-filters="{$cs}"/>
+        )),
+
+        ((local:scalar('p2', 'mix(1, 0.2, a)', 'flat', $cs),
+          local:pair('d', 'flat', 'mix(a, 1, b)', 'f', $cs),
+          local:pair('d', 'f', 'a * b', 'f', $cs),
+          local:scalar('f', '1 - a', 'f', $cs),
+          local:scalar('f', 'sqrt(max(a, 0))', 'f', $cs)
+        ),
+        (local:scalar('short', 'a * 0.62', 'thick', $cs),
+          local:pair('f', 'thick', 'a * b', 'f', $cs),
+          local:component('vecY', 'r2', 'z', $cs),
+          <xvg:feMath in="z" expression="mix({$low}, {$high}, a)" result="z" color-interpolation-filters="{$cs}"/>,
+          local:pair('f', 'z', 'a + b', 'z', $cs),
+          local:pair('long', 'short', 'a - b', 'lift', $cs),
+          local:scalar('lift', 'a * 0.4', 'lift', $cs),
+          local:pair('z', 'lift', 'a + b', 'z', $cs)
+        ),
+        (local:component('vecX', 'r', 'x1', $cs),
+          local:pair('d', 'thick', '(1 - a) * b', 'in', $cs),
+          <xvg:feMath in="in" in2="z" in3="top" expression="min(a, b - c)" result="in"
+            color-interpolation-filters="{$cs}"/>
         ),
         if ($odds lt 1) then (
-          local:k('dot', 'r', '1 7.31', 'n', $cs),
-          local:k('fract', 'n', '0', 'n', $cs),
-          local:k('less', 'n', $odds, 'here', $cs),
-          <xvg:feMath operator="select" in="here" in2="in" valueC="-100" result="in"
+          <xvg:feMath in="r" operator="dot" valueB="1 7.31" result="n" color-interpolation-filters="{$cs}"/>,
+          <xvg:feMath in="n" in2="in" expression="lt(fract(a), {$odds}) ? b : -100" result="in"
             color-interpolation-filters="{$cs}"/>
         ) else ()),
 
-        (local:k('greater', 'in', '0', 'wins', $cs),
-          <xvg:feMath operator="select" in="wins" in2="z" in3="top" result="top" color-interpolation-filters="{$cs}"/>,
-          local:k('negate', 'in', '0', 'out', $cs),
-          local:s('min', 'rim', 'out', 'out', $cs),
-          <xvg:feMath operator="select" in="wins" in2="in" in3="out" result="rim" color-interpolation-filters="{$cs}"/>,
-          <xvg:feMath operator="select" in="wins" in2="at" in3="place" outputMode="vector" result="place"
+        (local:scalar('in', 'a > 0', 'wins', $cs),
+          <xvg:feMath in="wins" in2="z" in3="top" expression="a ? b : c" result="top"
             color-interpolation-filters="{$cs}"/>,
-          <xvg:feMath operator="select" in="wins" in2="x1" in3="id" result="id" color-interpolation-filters="{$cs}"/>
+          local:pair('in', 'rim', 'a > 0 ? a : min(b, -a)', 'rim', $cs),
+          <xvg:feMath in="wins" in2="at" in3="place" outputMode="vector" expression="a ? b : c" result="place"
+            color-interpolation-filters="{$cs}"/>,
+          <xvg:feMath in="wins" in2="x1" in3="id" expression="a ? b : c" result="id"
+            color-interpolation-filters="{$cs}"/>
         )
       };
 
-      (: The slope along an axis, from the steps to two neighbours.  A step onto another stone is ignored, and the
-         gentler one is used when both or neither of the neighbours belong to the same stone. :)
+      (: Penalise a step onto another stone. Round both scores before comparison so ties still use the second step. :)
 
       declare function local:slope($before, $after, $idBefore, $idAfter, $scale, $out, $cs) {
-        (local:s('subtract', $before, 'bed', 'a', $cs),
-          local:s('subtract', 'bed', $after, 'b', $cs),
-          local:k('abs', 'a', '0', 'a1', $cs),
-          local:k('abs', 'b', '0', 'b1', $cs)
-        ),
-        (local:s('subtract', $idBefore, 'id', 'a2', $cs),
-          local:k('abs', 'a2', '0', 'a2', $cs),
-          local:k('greater', 'a2', '0.00001', 'a2', $cs),
-          local:k('multiply', 'a2', '1000', 'a2', $cs),
-          local:s('add', 'a1', 'a2', 'a1', $cs)
-        ),
-        (local:s('subtract', $idAfter, 'id', 'b2', $cs),
-          local:k('abs', 'b2', '0', 'b2', $cs),
-          local:k('greater', 'b2', '0.00001', 'b2', $cs),
-          local:k('multiply', 'b2', '1000', 'b2', $cs),
-          local:s('add', 'b1', 'b2', 'b1', $cs)
-        ),
-        (local:s('less', 'a1', 'b1', 't', $cs),
-          <xvg:feMath operator="select" in="t" in2="a" in3="b" result="a" color-interpolation-filters="{$cs}"/>,
-          local:k('multiply', 'a', $scale, $out, $cs)
-        )
+        local:pair($before, 'bed', 'a - b', 'a', $cs),
+        local:pair('bed', $after, 'a - b', 'b', $cs),
+        <xvg:feMath in="a" in2="{$idBefore}" in3="id" expression="abs(a) + (abs(b - c) > 0.00001 ? 1000 : 0)"
+          result="a1" color-interpolation-filters="{$cs}"/>,
+        <xvg:feMath in="b" in2="{$idAfter}" in3="id" expression="abs(a) + (abs(b - c) > 0.00001 ? 1000 : 0)"
+          result="b1" color-interpolation-filters="{$cs}"/>,
+        local:pair('a1', 'b1', 'lt(a, b)', 't', $cs),
+        <xvg:feMath in="t" in2="a" in3="b" expression="(a ? b : c) * {$scale}" result="{$out}"
+          color-interpolation-filters="{$cs}"/>
       };
 
       (: The gradient of the rim distance along an axis, measured away from the rim. :)
 
       declare function local:rise($before, $after, $out, $cs) {
-        (local:s('subtract', 'rim', $before, 'a', $cs),
-          local:s('subtract', $after, 'rim', 'b', $cs),
-          local:s('greater', $after, $before, 't', $cs),
-          <xvg:feMath operator="select" in="t" in2="b" in3="a" result="{$out}" color-interpolation-filters="{$cs}"/>
-        )
+        <xvg:feMath in="rim" in2="{$before}" in3="{$after}" expression="c > b ? c - a : a - b" result="{$out}"
+          color-interpolation-filters="{$cs}"/>
       };
 
       (: Alternate colour spaces every two stones to limit the number of fields fused into one pass. :)
@@ -223,7 +209,7 @@
         if (floor($index div 2) mod 2 = 0) then 'sRGB' else 'linearRGB'
       };
 
-      (: The nine cells around a position, for one size of stone.  Each row shares a grid and cell origin.
+      (: The nine cells around a position, for one size of stone. Each row shares a grid and cell origin.
          Odd rows are shifted by half a cell. :)
 
       declare function local:size($layer, $n, $m, $small, $large, $odds, $low, $high) {
@@ -232,18 +218,16 @@
         let $first := $layer * 9 + $i * 3
         let $cs := local:space($first)
         return (
-          (local:kV('multiply', 'user', concat($cols div 512, ' ', $rows div 512), 'grid', $cs),
-            local:k('vecX', 'grid', '0', 'gx', $cs),
-            local:k('vecY', 'grid', '0', 'gy', $cs),
-            local:k('floor', 'gy', '0', 'row', $cs),
-            local:k('add', 'row', $i - 1, 'row', $cs)
+          (<xvg:feMath in="user" valueB="{$cols div 512} {$rows div 512}" expression="a * b" outputMode="vector"
+            result="grid" color-interpolation-filters="{$cs}"/>,
+            local:component('vecX', 'grid', 'gx', $cs),
+            local:component('vecY', 'grid', 'gy', $cs),
+            <xvg:feMath in="gy" expression="floor(a) + {$i - 1}" result="row" color-interpolation-filters="{$cs}"/>
           ),
-          (local:k('modulo', 'row', '2', 'odd', $cs),
-            local:k('multiply', 'odd', '0.5', 'odd', $cs),
-            local:s('subtract', 'gx', 'odd', 'gx', $cs),
-            local:k('floor', 'gx', '0', 'col', $cs),
-            local:sV('pack', 'gx', 'gy', 'grid', $cs),
-            local:sV('pack', 'col', 'row', 'origin', $cs)
+          (local:pair('gx', 'row', 'a - (b % 2) * 0.5', 'gx', $cs),
+            local:scalar('gx', 'floor(a)', 'col', $cs),
+            local:pack('gx', 'gy', 'grid', $cs),
+            local:pack('col', 'row', 'origin', $cs)
           ),
           for $j in -1 to 1
           return local:stone($j, $cols, $rows, $small div $sizeFactor, $large div $sizeFactor, $odds,
@@ -277,24 +261,20 @@
         seed="{$seed + 13}" numOctaves="2" persistence="0.6" outputMode="height" result="sand"/>
       <xvg:feMath in="bendX" in2="bendY" operator="pack" outputMode="vector" result="bend"
         color-interpolation-filters="linearRGB"/>
-      <xvg:feMath in="bend" operator="multiply" valueB="{7 div $sizeFactor}" outputMode="vector" result="bend"
-        color-interpolation-filters="linearRGB"/>
+      <xvg:feMath in="bend" outputMode="vector" expression="a * {7 div $sizeFactor}"
+        color-interpolation-filters="linearRGB" result="bend"/>
       <xvg:feMath operator="position" outputMode="vector" result="user" color-interpolation-filters="linearRGB"/>
-      <xvg:feMath in="user" operator="multiply" valueB="544" outputMode="vector" result="user"
-        color-interpolation-filters="linearRGB"/>
-      <xvg:feMath in="user" operator="subtract" valueB="16" outputMode="vector" result="user"
-        color-interpolation-filters="linearRGB"/>
-      <xvg:feMath in="user" in2="bend" operator="add" outputMode="vector" result="user"
-        color-interpolation-filters="linearRGB"/>
+      <xvg:feMath in="user" outputMode="vector" expression="a * 544" color-interpolation-filters="linearRGB"
+        result="user"/>
+      <xvg:feMath in="user" outputMode="vector" expression="a - 16" color-interpolation-filters="linearRGB"
+        result="user"/>
+      <xvg:feMath in="user" in2="bend" outputMode="vector" expression="a + b" color-interpolation-filters="linearRGB"
+        result="user"/>
 
-      <xvg:feMath in="sand" operator="multiply" valueB="{2 div $sizeFactor}" result="top"
-        color-interpolation-filters="linearRGB"/>
-      <xvg:feMath in="user" operator="multiply" valueB="1" outputMode="vector" result="place"
-        color-interpolation-filters="linearRGB"/>
-      <xvg:feMath in="none" valueA="-1" operator="multiply" valueB="1" result="id"
-        color-interpolation-filters="linearRGB"/>
-      <xvg:feMath in="none" valueA="100" operator="multiply" valueB="1" result="rim"
-        color-interpolation-filters="linearRGB"/>
+      <xvg:feMath in="sand" expression="a * {2 div $sizeFactor}" color-interpolation-filters="linearRGB" result="top"/>
+      <xvg:feMath in="user" outputMode="vector" expression="a" color-interpolation-filters="linearRGB" result="place"/>
+      <xvg:feMath expression="-1" color-interpolation-filters="linearRGB" result="id"/>
+      <xvg:feMath expression="100" color-interpolation-filters="linearRGB" result="rim"/>
 
       <!-- Gravel, pebbles, stones and cobbles. -->
 
@@ -305,9 +285,9 @@
 
       <!-- Markings are read in the coordinates of the stone, so that they turn with it. -->
 
-      <xvg:feMath in="place" operator="multiply" valueB="{$sizeFactor div 512}" outputMode="vector" result="spot"/>
-      <xvg:feMath in="id" operator="multiply" valueB="23.17 31.73" outputMode="vector" result="dice"/>
-      <xvg:feMath in="spot" in2="dice" operator="add" outputMode="vector" result="spot"/>
+      <xvg:feMath in="place" outputMode="vector" expression="a * {$sizeFactor div 512}" result="spot"/>
+      <xvg:feMath in="id" valueB="23.17 31.73" outputMode="vector" expression="a * b" result="dice"/>
+      <xvg:feMath in="spot" in2="dice" outputMode="vector" expression="a + b" result="spot"/>
       <xvg:feFractalNoise type="fractalNoise" x="0" y="0" width="512" height="512" baseFrequency="0.046875"
         period="24" seed="{$seed + 21}" numOctaves="4" persistence="0.55" normalise="true" outputMode="height"
         result="cloud"/>
@@ -339,47 +319,30 @@
         <stop offset="1" stop-color="#d07030"/>
       </xvg:feGradientMap>
 
-      <xvg:feMath in="mottle" operator="subtract" valueB="0.5" result="a"/>
-      <xvg:feMath in="a" in2="traits" channel="R" operator="multiply" result="a"/>
-      <xvg:feMath in="a" operator="multiply" valueB="0.9" result="a"/>
-      <xvg:feMath in="beds" operator="subtract" valueB="0.5" result="b"/>
-      <xvg:feMath in="b" in2="traits" channel="G" operator="multiply" result="b"/>
-      <xvg:feMath in="b" operator="multiply" valueB="1.1" result="b"/>
-      <xvg:feMath in="grit" operator="subtract" valueB="0.5" result="grain"/>
-      <xvg:feMath in="none" valueA="0.25" valueB="1.1" in3="traits" channel="B" operator="lerp" result="c"/>
-      <xvg:feMath in="grain" in2="c" operator="multiply" result="c"/>
-      <xvg:feMath in="a" in2="b" operator="add" result="tone"/>
-      <xvg:feMath in="tone" in2="c" operator="add" result="tone"/>
-      <xvg:feMath in="tone" operator="multiply" valueB="{$markings}" result="tone"/>
-      <xvg:feMath in="id" operator="multiply" valueB="31.73" result="chanceB"/>
-      <xvg:feMath in="chanceB" operator="fract" result="chanceB"/>
-      <xvg:feMath in="none" valueA="0.68" valueB="1.22" in3="chanceB" operator="lerp" result="shade"/>
-      <xvg:feMath in="tone" operator="add" valueB="1" result="tone"/>
-      <xvg:feMath in="tone" operator="max" valueB="0.3" result="tone"/>
-      <xvg:feMath in="tone" in2="shade" operator="multiply" result="tone"/>
+      <xvg:feMath in="mottle" in2="traits" channel="R" expression="(a - 0.5) * b * 0.9" result="mottling"/>
+      <xvg:feMath in="beds" in2="traits" channel="G" expression="(a - 0.5) * b * 1.1" result="bedding"/>
+      <xvg:feMath in="grit" expression="a - 0.5" result="grain"/>
+      <xvg:feMath in="grain" in2="traits" channel="B" expression="a * mix(0.25, 1.1, b)" result="speckle"/>
+      <xvg:feMath in="mottling" in2="bedding" in3="speckle" expression="(a + b + c) * {$markings}" result="markings"/>
+      <xvg:feMath in="id" expression="a * 31.73" result="chanceB"/>
+      <xvg:feMath in="chanceB" expression="fract(a)" result="chanceB"/>
+      <xvg:feMath in="chanceB" expression="mix(0.68, 1.22, a)" result="shade"/>
+      <xvg:feMath in="markings" in2="shade" expression="max(a + 1, 0.3) * b" result="tone"/>
 
       <!-- Quartz veins cross a share of the stones. -->
 
-      <xvg:feMath in="id" operator="multiply" valueB="71.93 47.39" outputMode="vector" result="across"/>
-      <xvg:feMath in="across" operator="fract" outputMode="vector" result="across"/>
-      <xvg:feMath in="across" operator="subtract" valueB="0.5" outputMode="vector" result="across"/>
+      <xvg:feMath in="id" valueB="71.93 47.39" outputMode="vector" expression="a * b" result="across"/>
+      <xvg:feMath in="across" outputMode="vector" expression="fract(a) - 0.5" result="across"/>
       <xvg:feMath in="across" operator="normalise" outputMode="vector" result="across"/>
       <xvg:feMath in="place" in2="across" operator="dot" result="a"/>
-      <xvg:feMath in="a" operator="multiply" valueB="{$sizeFactor}" result="a"/>
-      <xvg:feMath in="mottle" in2="chanceB" operator="subtract" result="b"/>
-      <xvg:feMath in="b" operator="multiply" valueB="12" result="b"/>
-      <xvg:feMath in="a" in2="b" operator="add" result="a"/>
-      <xvg:feMath in="a" operator="abs" result="a"/>
-      <xvg:feMath in="id" operator="multiply" valueB="71.93" result="chanceC"/>
-      <xvg:feMath in="chanceC" operator="fract" result="chanceC"/>
-      <xvg:feMath in="none" valueA="0.8" valueB="2.6" in3="chanceC" operator="lerp" result="b"/>
-      <xvg:feMath in="a" in2="b" operator="divide" result="a"/>
-      <xvg:feMath in="a" operator="smoothstep" valueB="1" valueC="0.35" result="a"/>
-      <xvg:feMath in="id" operator="multiply" valueB="53.17" result="chanceA"/>
-      <xvg:feMath in="chanceA" operator="fract" result="chanceA"/>
-      <xvg:feMath in="chanceA" operator="less" valueB="{$veins}" result="b"/>
-      <xvg:feMath in="a" in2="b" operator="multiply" result="vein"/>
-      <xvg:feMath in="vein" operator="multiply" valueB="0.8" result="vein"/>
+      <xvg:feMath in="a" in2="mottle" in3="chanceB" expression="abs(a * {$sizeFactor} + (b - c) * 12)"
+        result="veinDistance"/>
+      <xvg:feMath in="id" expression="a * 71.93" result="chanceC"/>
+      <xvg:feMath in="chanceC" expression="fract(a)" result="chanceC"/>
+      <xvg:feMath in="veinDistance" in2="chanceC" expression="smoothstep(1, 0.35, a / mix(0.8, 2.6, b))"
+        result="veinMask"/>
+      <xvg:feMath in="id" expression="a * 53.17" result="chanceA"/>
+      <xvg:feMath in="chanceA" in2="veinMask" expression="lt(fract(a), {$veins}) ? b * 0.8 : 0" result="vein"/>
 
       <!-- Pigment.  Each stone borrows a little from a second rock type. -->
 
@@ -397,8 +360,8 @@
         <stop offset="0.91" stop-color="param(jasper)"/>
         <stop offset="1" stop-color="param(jasper)"/>
       </xvg:feGradientMap>
-      <xvg:feMath in="id" operator="multiply" valueB="23.17" result="chanceA"/>
-      <xvg:feMath in="chanceA" operator="fract" result="chanceA"/>
+      <xvg:feMath in="id" expression="a * 23.17" result="chanceA"/>
+      <xvg:feMath in="chanceA" expression="fract(a)" result="chanceA"/>
       <xvg:feGradientMap in="chanceA" result="second">
         <stop offset="0" stop-color="param(slate)"/>
         <stop offset="0.28" stop-color="param(slate)"/>
@@ -413,23 +376,23 @@
         <stop offset="0.91" stop-color="param(jasper)"/>
         <stop offset="1" stop-color="param(jasper)"/>
       </xvg:feGradientMap>
-      <xvg:feMath in="mottle" operator="multiply" valueB="0.45" result="blend"/>
-      <xvg:feMath in="rock" in2="second" in3="blend" operator="lerp" outputMode="image" result="rock"/>
+      <xvg:feMath in="mottle" expression="a * 0.45" result="blend"/>
+      <xvg:feMath in="rock" in2="second" in3="blend" outputMode="image" expression="mix(a, b, c)" result="rock"/>
       <feFlood flood-color="param(granite)" result="plain"/>
-      <xvg:feMath in="plain" in2="rock" valueC="{$variety}" operator="lerp" outputMode="image" result="rock"/>
+      <xvg:feMath in="plain" in2="rock" outputMode="image" expression="mix(a, b, {$variety})" result="rock"/>
       <feFlood flood-color="param(sediment)" result="silt"/>
-      <xvg:feMath in="id" operator="less" valueB="0" result="floor"/>
-      <xvg:feMath in="floor" in2="silt" in3="rock" operator="select" outputMode="image" result="rock"/>
-      <xvg:feMath in="rock" in2="tone" operator="multiply" outputMode="image" result="rock"/>
+      <xvg:feMath in="id" expression="lt(a, 0)" result="floor"/>
+      <xvg:feMath in="floor" in2="silt" in3="rock" outputMode="image" expression="a ? b : c" result="rock"/>
+      <xvg:feMath in="rock" in2="tone" outputMode="image" expression="a * b" result="rock"/>
       <feFlood flood-color="param(quartzite)" result="quartz"/>
-      <xvg:feMath in="rock" in2="quartz" in3="vein" operator="lerp" outputMode="image" result="dry"/>
+      <xvg:feMath in="rock" in2="quartz" in3="vein" outputMode="image" expression="mix(a, b, c)" result="dry"/>
       <xvg:feGrade in="dry" gamma="{1 - 0.3 * $wetness}" saturation="{0.1 * $wetness}" result="albedo"/>
 
       <!-- Relief, in tile units of height divided by the greatest depth. -->
 
-      <xvg:feMath in="grain" operator="multiply" valueB="{0.25 div $sizeFactor}" result="a"/>
-      <xvg:feMath in="top" in2="a" operator="add" result="top"/>
-      <xvg:feMath in="top" operator="divide" valueB="{$depth}" result="bed"/>
+      <xvg:feMath in="grain" expression="a * {0.25 div $sizeFactor}" result="a"/>
+      <xvg:feMath in="top" in2="a" expression="a + b" result="top"/>
+      <xvg:feMath in="top" expression="a / {$depth}" result="bed"/>
 
       <!-- Slopes are measured within a stone.  A step across an outline would draw a bright or dark fringe where one
            stone ends above another, and a flat line where two stones meet at the same height.  The steepest are eased
@@ -445,16 +408,15 @@
       <xvg:feTransform in="id" dy="1" edgeMode="clamp" resampleMethod="bilinear" result="idBefore"/>
       <xvg:feTransform in="id" dy="-1" edgeMode="clamp" resampleMethod="bilinear" result="idAfter"/>
       <xvg:query>local:slope('before', 'after', 'idBefore', 'idAfter', $depth * $relief, 'ny', 'sRGB')</xvg:query>
-      <xvg:feMath in="nx" in2="ny" operator="hypot" result="a"/>
-      <xvg:feMath in="a" operator="multiply" valueB="0.32" result="b"/>
-      <xvg:feMath in="b" operator="add" valueB="1" result="b"/>
-      <xvg:feMath in="nx" in2="b" operator="divide" result="nx"/>
-      <xvg:feMath in="ny" in2="b" operator="divide" result="ny"/>
-      <xvg:feMath in="a" in2="b" operator="divide" result="a"/>
-      <xvg:feMath in="a" valueB="1" operator="hypot" result="length"/>
-      <xvg:feMath in="nx" in2="length" operator="divide" result="unitX"/>
-      <xvg:feMath in="ny" in2="length" operator="divide" result="unitY"/>
-      <xvg:feMath in="none" valueA="1" in2="length" operator="divide" result="unitZ"/>
+      <xvg:feMath in="nx" in2="ny" expression="hypot(a, b)" result="a"/>
+      <xvg:feMath in="a" expression="a * 0.32 + 1" result="b"/>
+      <xvg:feMath in="nx" in2="b" expression="a / b" result="nx"/>
+      <xvg:feMath in="ny" in2="b" expression="a / b" result="ny"/>
+      <xvg:feMath in="a" in2="b" expression="a / b" result="a"/>
+      <xvg:feMath in="a" expression="hypot(a, 1)" result="length"/>
+      <xvg:feMath in="nx" in2="length" expression="a / b" result="unitX"/>
+      <xvg:feMath in="ny" in2="length" expression="a / b" result="unitY"/>
+      <xvg:feMath in="length" expression="1 / a" result="unitZ"/>
       <xvg:feGrade in="unitX" contrast="-0.5" brightness="0.25" result="normalX"/>
       <xvg:feGrade in="unitY" contrast="-0.5" brightness="0.25" result="normalY"/>
       <xvg:feGrade in="unitZ" contrast="-0.5" brightness="0.25" result="normalZ"/>
@@ -467,21 +429,14 @@
         result="near"/>
       <feGaussianBlur in="bed" stdDeviation="{5 div $sizeFactor}" edgeMode="duplicate" xvg:outputMode="height"
         result="far"/>
-      <xvg:feMath in="near" in2="bed" operator="subtract" result="a"/>
-      <xvg:feMath in="a" operator="smoothstep" valueB="-0.008" valueC="0.16" result="a"/>
-      <xvg:feMath in="far" in2="bed" operator="subtract" result="b"/>
-      <xvg:feMath in="b" operator="smoothstep" valueB="-0.063" valueC="0.235" result="b"/>
-      <xvg:feMath in="a" operator="multiply" valueB="0.3" result="a"/>
-      <xvg:feMath in="b" operator="multiply" valueB="0.45" result="b"/>
-      <xvg:feMath in="a" in2="b" operator="add" result="a"/>
-      <xvg:feMath in="none" valueA="1" in2="a" operator="subtract" result="exposure"/>
+      <xvg:feMath in="near" in2="far" in3="bed"
+        expression="1 - (smoothstep(-0.008, 0.16, a - c) * 0.3 + smoothstep(-0.063, 0.235, b - c) * 0.45)"
+        result="exposure"/>
 
       <!-- Finish. -->
 
-      <xvg:feMath in="none" valueA="{0.62 - 0.4 * $wetness}" valueB="{0.86 - 0.42 * $wetness}" in3="chanceC"
-        operator="lerp" result="a"/>
-      <xvg:feMath in="grain" operator="multiply" valueB="0.2" result="b"/>
-      <xvg:feMath in="a" in2="b" operator="add" result="roughness"/>
+      <xvg:feMath in="chanceC" in2="grain"
+        expression="mix({0.62 - 0.4 * $wetness}, {0.86 - 0.42 * $wetness}, a) + b * 0.2" result="roughness"/>
       <feImage href="{$scene}" x="0" y="0" width="256" height="128" preserveAspectRatio="none" xvg:outputMode="hdr"
         result="panorama"/>
       <feFlood flood-color="black" result="metallic"/>
@@ -497,8 +452,8 @@
       <!-- The gaps also lose direct light.  This is multiplied in linear light, because the same factor applied to sRGB
            values turns the shadows black. -->
 
-      <xvg:feMath in="lit" in2="exposure" operator="multiply" outputMode="image" result="shaded"
-        color-interpolation-filters="linearRGB"/>
+      <xvg:feMath in="lit" in2="exposure" outputMode="image" expression="a * b"
+        color-interpolation-filters="linearRGB" result="shaded"/>
 
       <!-- Antialiasing.  A pixel close to a rim is partly covered by the stone beyond it.  Reading a finished image
            from a position moved towards the rim by the covered share of a pixel mixes in the neighbour to the same
@@ -516,41 +471,22 @@
       <xvg:query>local:rise('before', 'after', 'gy', 'sRGB')</xvg:query>
       <feFlood flood-opacity="0" result="empty"/>
       <xvg:feContour in="empty" mode="outside" range="1" outputMode="height" result="px"/>
-      <xvg:feMath in="gx" operator="abs" result="a"/>
-      <xvg:feMath in="gy" operator="abs" result="b"/>
-      <xvg:feMath in="a" in2="b" operator="greater" result="across"/>
-      <xvg:feMath in="a" in2="b" operator="max" result="steep"/>
-      <xvg:feMath in="steep" valueB="0.001" operator="max" result="steep"/>
-      <xvg:feMath in="a" in2="b" operator="min" result="lean"/>
-      <xvg:feMath in="lean" in2="steep" operator="divide" result="lean"/>
-      <xvg:feMath in="lean" valueB="0.001" operator="max" result="lean"/>
+      <xvg:feMath in="gx" in2="gy" expression="abs(a) > abs(b)" result="across"/>
+      <xvg:feMath in="gx" in2="gy" expression="max(abs(a), abs(b), 0.001)" result="steep"/>
+      <xvg:feMath in="gx" in2="gy" in3="steep" expression="max(min(abs(a), abs(b)) / c, 0.001)" result="lean"/>
 
       <!-- The area of a pixel beyond a straight edge: a quadratic where the edge cuts a corner, otherwise linear. -->
 
-      <xvg:feMath in="rim" in2="steep" operator="divide" result="a"/>
-      <xvg:feMath in="a" in2="px" operator="multiply" result="a"/>
-      <xvg:feMath in="lean" valueB="1" operator="add" result="b"/>
-      <xvg:feMath in="b" valueB="0.5" operator="multiply" result="b"/>
-      <xvg:feMath in="b" in2="a" operator="subtract" result="a"/>
-      <xvg:feMath in="a" valueB="0" operator="max" result="a"/>
-      <xvg:feMath in="a" in2="lean" operator="greater" result="t"/>
-      <xvg:feMath in="lean" valueB="0.5" operator="multiply" result="b"/>
-      <xvg:feMath in="a" in2="b" operator="subtract" result="b"/>
-      <xvg:feMath in="a" in2="a" operator="multiply" result="a"/>
-      <xvg:feMath in="a" in2="lean" operator="divide" result="a"/>
-      <xvg:feMath in="a" valueB="0.5" operator="multiply" result="a"/>
-      <xvg:feMath in="t" in2="b" in3="a" operator="select" result="a"/>
-      <xvg:feMath in="a" in2="px" operator="divide" result="a"/>
-      <xvg:feMath in="a" valueB="{-1 div 544}" operator="multiply" result="a"/>
-      <xvg:feMath in="gx" operator="sign" result="gx"/>
-      <xvg:feMath in="gx" in2="across" operator="multiply" result="gx"/>
-      <xvg:feMath in="gy" operator="sign" result="gy"/>
-      <xvg:feMath in="none" valueA="1" in2="across" operator="subtract" result="b"/>
-      <xvg:feMath in="gy" in2="b" operator="multiply" result="gy"/>
+      <xvg:feMath in="rim" in2="steep" in3="px" expression="a / b * c" result="distance"/>
+      <xvg:feMath in="lean" in2="distance" expression="max((a + 1) * 0.5 - b, 0)" result="cut"/>
+      <xvg:feMath in="cut" in2="lean" expression="a > b ? a - b * 0.5 : 0.5 * a^2 / b" result="coverage"/>
+      <xvg:feMath in="coverage" in2="px" expression="-a / b / 544" result="share"/>
+      <xvg:feMath in="gx" in2="across" expression="sign(a) * b" result="gx"/>
+      <xvg:feMath in="gy" in2="across" expression="sign(a) * (1 - b)" result="gy"/>
       <xvg:feMath in="gx" in2="gy" operator="pack" outputMode="vector" result="shift"/>
-      <xvg:feMath in="shift" in2="a" operator="multiply" outputMode="vector" result="shift"/>
+      <xvg:feMath in="shift" in2="share" outputMode="vector" expression="a * b" result="shift"/>
       <xvg:feMath operator="position" outputMode="vector" result="soft"/>
-      <xvg:feMath in="soft" in2="shift" operator="add" outputMode="vector" result="soft"/>
+      <xvg:feMath in="soft" in2="shift" outputMode="vector" expression="a + b" result="soft"/>
 
       <xvg:feLookup in="albedo" coordinates="soft" edgeMode="clamp" antialias="false" result="albedoMap"/>
       <xvg:feLookup in="bed" coordinates="soft" edgeMode="clamp" antialias="false" result="bedMap"/>
@@ -558,7 +494,7 @@
       <xvg:feLookup in="exposure" coordinates="soft" edgeMode="clamp" antialias="false" result="exposureMap"/>
       <xvg:feLookup in="roughness" coordinates="soft" edgeMode="clamp" antialias="false" result="roughnessMap"/>
       <xvg:feLookup in="shaded" coordinates="soft" edgeMode="clamp" antialias="false" result="shaded"/>
-      <xvg:feMath in="shaded" operator="multiply" valueB="{$brightness}" outputMode="image"/>
+      <xvg:feMath in="shaded" outputMode="image" expression="a * {$brightness}"/>
     </filter>
 
     <pattern id="pidStoneRiverbed" patternUnits="userSpaceOnUse" width="512" height="512" viewBox="0 0 512 512">

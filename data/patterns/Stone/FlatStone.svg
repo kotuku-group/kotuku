@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
-<!-- Last optimised: 2026-12-28 -->
+<!-- Last optimised: 2026-12-31 -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid slice">
@@ -64,7 +64,7 @@
       <xvg:maps diffuse="albedo" bump="relief" bumpScale="{$reliefDepth}" normal="reliefNormal"
         reflectivity="wear" metallic="stoneMetallic" roughness="stoneRoughness"/>
 
-      <xvg:feMath in="none" valueA="0.687" operator="add" valueB="0" result="stoneRoughness"/>
+      <xvg:feMath expression="0.687" result="stoneRoughness"/>
 
       <!-- The bevel and plateau height share a lattice with a whole number of cells per tile. -->
 
@@ -75,7 +75,7 @@
       <xvg:feCellular mode="cell" seed="{$seed + 3416}" cellSize="{512 div $count}" period="{$count}"
         numOctaves="{$details}" persistence="{$roughness}" outputMode="height" result="plateaux"/>
 
-      <xvg:feMath in="bevel" in2="plateaux" operator="multiply" result="facets"/>
+      <xvg:feMath in="bevel" in2="plateaux" expression="a * b" result="facets"/>
       <xvg:feGrade in="facets" outputBlack="0.318" outputWhite="0.83" result="stones"/>
 
       <!-- Each distortion axis repeats after 512 units, so the warped facets still meet across the tile. -->
@@ -98,11 +98,9 @@
       <feGaussianBlur in="relief" stdDeviation="{(1.5 + 6 * $radius) div $size}" edgeMode="wrap"
         xvg:outputMode="height" result="low"/>
 
-      <xvg:feMath in="relief" in2="low" operator="subtract" result="detail"/>
-      <xvg:feMath in="detail" operator="multiply" valueB="{1 + 0.9 * $weary}" result="boost"/>
-      <xvg:feMath in="boost" operator="add" valueB="0.5" result="rawWear"/>
-      <xvg:feMath in="rawWear" operator="clamp" valueB="0" valueC="1" result="wear"/>
-      <xvg:feMath in="wear" operator="multiply" valueB="{0.22 * $finishMetal}" result="stoneMetallic"/>
+      <xvg:feMath in="relief" in2="low" expression="(a - b) * {1 + 0.9 * $weary}" result="boost"/>
+      <xvg:feMath in="boost" expression="clamp(a + 0.5, 0, 1)" result="wear"/>
+      <xvg:feMath in="wear" expression="a * {0.22 * $finishMetal}" result="stoneMetallic"/>
 
       <!-- Blend the pigment noise at the tile edges to retain its stretch at small scales.  At a phase of zero every
            octave shares one gradient at the origin, which adds up to a hard edge along the tile join.  Thirds keep
@@ -140,7 +138,7 @@
         matcapBrightness="{$brightness * $exposure}" materialModel="standard" metalness="{$finishMetal}"
         roughness="0.13" reflectivityMap="wear" features="none" result="reflected"/>
 
-      <xvg:feMath in="albedo" in2="reflected" operator="lerp" valueC="0.22" outputMode="image" result="body"/>
+      <xvg:feMath in="albedo" in2="reflected" outputMode="image" expression="mix(a, b, 0.22)" result="body"/>
 
       <!-- Compute the strongest highlights separately from the blurred environment when shine is enabled. -->
 
@@ -154,16 +152,16 @@
             <feDistantLight azimuth="{$rotation + 45}" elevation="35"/>
             <feDistantLight azimuth="{$rotation + 225}" elevation="20"/>
           </xvg:feLighting>,
-          <xvg:feMath in="body" in2="glints" operator="lerp" valueC="{$shine}" outputMode="image" result="polished"/>
+          <xvg:feMath in="body" in2="glints" outputMode="image" expression="mix(a, b, {$shine})" result="polished"/>
         ) else ()
       ]]></xvg:query>
 
       <!-- The metallic presets lose diffuse light on the more reflective faces. -->
 
-      <xvg:feMath in="boost" operator="multiply" valueB="{-0.06 * $metallic}" result="loss"/>
-      <xvg:feMath in="{if ($shine = 0) then 'body' else 'polished'}" in2="loss" operator="add"
-        outputMode="image" result="lit"/>
-      <xvg:feMath in="lit" operator="multiply" valueB="{0.42 * $gain}" outputMode="image" result="litStone"/>
+      <xvg:feMath in="boost" expression="a * {-0.06 * $metallic}" result="loss"/>
+      <xvg:feMath in="{if ($shine = 0) then 'body' else 'polished'}" in2="loss" outputMode="image" expression="a + b"
+        result="lit"/>
+      <xvg:feMath in="lit" outputMode="image" expression="a * {0.42 * $gain}" result="litStone"/>
       <xvg:feToneMap in="litStone" operator="pbrNeutral"/>
     </filter>
 

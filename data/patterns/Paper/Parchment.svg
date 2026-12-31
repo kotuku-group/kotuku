@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
-<!-- Last optimised: 2026-12-27 -->
+<!-- Last optimised: 2026-12-31 -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="1024" height="1024" viewBox="0 0 1024 1024" preserveAspectRatio="xMidYMid slice">
@@ -52,54 +52,42 @@
         density="1.6" steps="14" stepLength="1.6" stepsJitter="0.7" strandWidth="0.8" widthJitter="0.4"
         heightJitter="0.9" peakHeight="0.35" taper="0.3" result="hairs"/>
 
-      <xvg:feMath in="blotch" operator="smoothstep" valueB="0.35" valueC="0.6" result="groups"/>
-      <xvg:feMath in="pores" operator="multiply" in2="groups" result="pricks"/>
-      <xvg:feMath in="pricks" operator="max" in2="hairs" result="marks"/>
+      <xvg:feMath in="pores" in2="blotch" in3="hairs" expression="max(a * smoothstep(0.35, 0.6, b), c)" result="marks"/>
 
       <!-- Relief: the sheet cockles gently and its tooth catches the light. -->
 
-      <xvg:feMath in="cloud" operator="multiply" valueB="9" result="cockle"/>
-      <xvg:feMath in="grain" operator="add" in2="cockle" result="height"/>
+      <xvg:feMath in="cloud" expression="a * 9" result="cockle"/>
+      <xvg:feMath in="grain" in2="cockle" expression="a + b" result="height"/>
 
       <!-- Colour. -->
 
-      <xvg:feMath in="cloud" operator="smoothstep" valueB="0.2" valueC="0.95" result="warmth"/>
-      <xvg:feMath in="warmth" operator="multiply" valueB="0.42" result="wash"/>
-      <xvg:feMath in="blotch" operator="smoothstep" valueB="0.45" valueC="0.95" result="spread"/>
-      <xvg:feMath in="spread" operator="multiply" valueB="0.3" result="spots"/>
-      <xvg:feMath in="wash" operator="add" in2="spots" result="stained"/>
-      <xvg:feMath in="marks" operator="multiply" valueB="1.4" result="inked"/>
-      <xvg:feMath in="stained" operator="add" in2="inked" result="soiled"/>
-      <xvg:feMath in="grain" operator="add" valueB="0.5" result="stipple"/>
-      <xvg:feMath in="soiled" operator="multiply" in2="stipple" result="broken"/>
-      <xvg:feMath in="broken" operator="multiply" valueB="{$age}" result="stainMix"/>
+      <xvg:feMath in="cloud" in2="blotch" in3="marks" result="soiled"
+        expression="0.42 * smoothstep(0.2, 0.95, a) + 0.3 * smoothstep(0.45, 0.95, b) + 1.4 * c"/>
+      <xvg:feMath in="soiled" in2="grain" expression="a * (b + 0.5) * {$age}" result="stainMix"/>
 
       <!-- Scuffing exposes the raised grain where the sheet has worn thin. -->
 
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.013671875" period="14" angle="57" numOctaves="6"
         persistence="0.6" seed="{$seed + 41}" outputMode="height" resolutionScale="0.5" result="wear"/>
 
-      <xvg:feMath in="wear" operator="smoothstep" valueB="0.4" valueC="0.9" result="worn"/>
-      <xvg:feMath in="grain" operator="smoothstep" valueB="0" valueC="1" result="peaks"/>
-      <xvg:feMath in="worn" operator="multiply" in2="peaks" result="scuffs"/>
-      <xvg:feMath in="scuffs" operator="multiply" valueB="{0.75 * $age}" result="scuffMix"/>
-      <xvg:feMath in="grain" operator="lerp" valueB="0.5" valueC="0.83" result="tooth"/>
-      <xvg:feMath in="tooth" operator="add" valueB="0.5" result="tone"/>
+      <xvg:feMath in="wear" in2="grain" result="scuffMix"
+        expression="smoothstep(0.4, 0.9, a) * smoothstep(0, 1, b) * {0.75 * $age}"/>
+      <xvg:feMath in="grain" expression="mix(a, 0.5, 0.83)" result="tooth"/>
+      <xvg:feMath in="tooth" expression="a + 0.5" result="tone"/>
 
       <feFlood flood-color="param(baseColour)" result="stock"/>
 
-      <xvg:feMath in="stock" operator="multiply" valueB="0.78 0.67 0.45" outputMode="image" result="stainTone"/>
-      <xvg:feMath in="stock" operator="lerp" valueB="0.97 0.96 0.89" valueC="0.6" outputMode="image"
-        result="scuffTone"/>
+      <xvg:feMath in="stock" valueB="0.78 0.67 0.45" outputMode="image" expression="a * b" result="stainTone"/>
+      <xvg:feMath in="stock" valueB="0.97 0.96 0.89" outputMode="image" expression="mix(a, b, 0.6)" result="scuffTone"/>
 
       <feFlood flood-color="param(shadow) none" result="stainInk"/>
       <feFlood flood-color="param(highlight) none" result="scuffInk"/>
 
-      <xvg:feMath in="stock" operator="lerp" in2="{if (xvg:defined('shadow')) then 'stainInk' else 'stainTone'}"
-        in3="stainMix" outputMode="image" result="aged"/>
-      <xvg:feMath in="aged" operator="lerp" in2="{if (xvg:defined('highlight')) then 'scuffInk' else 'scuffTone'}"
-        in3="scuffMix" outputMode="image" result="scuffed"/>
-      <xvg:feMath in="scuffed" operator="multiply" in2="tone" outputMode="image" result="albedo"/>
+      <xvg:feMath in="stock" in2="{if (xvg:defined('shadow')) then 'stainInk' else 'stainTone'}" in3="stainMix"
+        outputMode="image" result="aged" expression="mix(a, b, c)"/>
+      <xvg:feMath in="aged" in2="{if (xvg:defined('highlight')) then 'scuffInk' else 'scuffTone'}" in3="scuffMix"
+        outputMode="image" result="scuffed" expression="mix(a, b, c)"/>
+      <xvg:feMath in="scuffed" in2="tone" outputMode="image" expression="a * b" result="albedo"/>
 
       <xvg:feLighting in="height" in2="albedo" surfaceScale="{0.06 * $relief}" diffuseConstant="1.305"
         specularConstant="0" features="none">

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
-<!-- Last optimised: 2026-12-28 -->
+<!-- Last optimised: 2026-12-31 -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="1024" height="1024" viewBox="0 0 1024 1024" preserveAspectRatio="xMidYMid slice">
@@ -44,9 +44,9 @@
       x="0" y="0" width="1024" height="1024" color-interpolation-filters="sRGB" xvg:precision="hdr">
       <xvg:maps diffuse="albedo" bump="height" bumpScale="{2 * $slope}" normal="normals" reflectivity="reflection"
         metallic="finishMetallic" roughness="finishRoughness"/>
-      <xvg:feMath in="none" valueA="0.01" operator="add" valueB="0" result="finishMetallic"/>
-      <xvg:feMath in="none" valueA="0.75" operator="add" valueB="0" result="finishRoughness"/>
-      <xvg:feMath in="none" valueA="0" operator="add" valueB="0" result="reflection"/>
+      <xvg:feMath expression="0.01" result="finishMetallic"/>
+      <xvg:feMath expression="0.75" result="finishRoughness"/>
+      <xvg:feMath expression="0" result="reflection"/>
 
       <!-- Both cellular lattices repeat every 512 units. Double the cell sizes and blur radius on a
            half-resolution grid so one period fills the buffer. Repeat it at 1:1 before bending the veins. -->
@@ -61,11 +61,10 @@
         octaveProfile="Linear(end=0.22)" outputMode="height" resolutionScale="0.5" result="cells"/>
       <xvg:feGrade in="cells" blackPoint="0.24" whitePoint="1" outputWhite="0.694"
         resolutionScale="0.5" result="web"/>
-      <xvg:feMath in="streaks" operator="multiply" in2="web" resolutionScale="0.5" result="veins"/>
+      <xvg:feMath in="streaks" in2="web" resolutionScale="0.5" expression="a * b" result="veins"/>
       <feGaussianBlur in="veins" stdDeviation="{1 div $sizeFactor}" edgeMode="wrap"
         xvg:outputMode="height" xvg:resolutionScale="0.5" result="softVeins"/>
-      <xvg:feMath in="veins" operator="lerp" in2="softVeins" valueC="0.27"
-        resolutionScale="0.5" result="veinTile"/>
+      <xvg:feMath in="veins" in2="softVeins" resolutionScale="0.5" expression="mix(a, b, 0.27)" result="veinTile"/>
       <xvg:feLookup in="veinTile" scaleX="2" scaleY="2" edgeMode="repeat" antialias="false" result="veinPattern"/>
 
       <xvg:feFractalNoise type="fractalNoise" seed="{$seed + 1}" baseFrequency="{21 * $unit} {9 * $unit}"
@@ -81,22 +80,15 @@
         <xvg:param target="xOffset" in="flow" min="{-88 div $sizeFactor}" max="{88 div $sizeFactor}"/>
         <xvg:param target="yOffset" in="drift" min="{-6 div $sizeFactor}" max="{6 div $sizeFactor}"/>
       </xvg:feTransform>
-      <xvg:feMath in="flow" operator="subtract" valueB="0.53" result="seam"/>
-      <xvg:feMath in="seam" operator="abs" result="distance"/>
-      <xvg:feMath in="distance" operator="smoothstep" valueB="0.022" valueC="0" result="vein"/>
-      <xvg:feMath in="vein" operator="multiply" valueB="0.13" result="trace"/>
-      <xvg:feMath in="mineral" operator="add" in2="trace" result="rawInclusions"/>
-      <xvg:feMath in="rawInclusions" operator="clamp" valueB="0" valueC="1" result="clampedInclusions"/>
-      <xvg:feMath in="clampedInclusions" operator="pow" valueB="0.6" result="inclusions"/>
+      <xvg:feMath in="flow" in2="mineral" expression="clamp(b + 0.13 * smoothstep(0.022, 0, abs(a - 0.53)), 0, 1)^0.6"
+        result="inclusions"/>
 
       <feFlood flood-color="param(marbleMain)" result="main"/>
       <feFlood flood-color="param(marbleDetail)" result="detail"/>
-      <xvg:feMath in="main" operator="lerp" in2="detail" in3="inclusions" outputMode="image" result="albedo"/>
+      <xvg:feMath in="main" in2="detail" in3="inclusions" outputMode="image" expression="mix(a, b, c)" result="albedo"/>
 
       <!-- Fine grain follows the same drift as the veins. -->
-      <xvg:feMath in="drift" operator="subtract" valueB="0.5" result="signedDrift"/>
-      <xvg:feMath in="signedDrift" operator="multiply" valueB="0.00034" result="fineGrain"/>
-      <xvg:feMath in="fineGrain" operator="add" valueB="0.5" result="height"/>
+      <xvg:feMath in="drift" expression="(a - 0.5) * 0.00034 + 0.5" result="height"/>
       <xvg:feEdge in="height" method="central" edgeMode="repeat" heightScale="{2 * $slope}"
         outputMode="normal" result="normals"/>
 
@@ -111,7 +103,7 @@
       </xvg:feLighting>
 
       <feGaussianBlur in="lit" stdDeviation="{0.5 div $sizeFactor}" edgeMode="wrap" result="aa"/>
-      <xvg:feMath in="lit" operator="lerp" in2="aa" valueC="0.207" outputMode="image" result="filtered"/>
+      <xvg:feMath in="lit" in2="aa" outputMode="image" expression="mix(a, b, 0.207)" result="filtered"/>
       <xvg:feGrade in="filtered" blackPoint="0.006" gamma="0.93" saturation="0.10" result="graded"/>
       <xvg:feToneMap in="graded" operator="pbrNeutral"/>
     </filter>

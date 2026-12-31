@@ -79,29 +79,17 @@
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="{5 div 480}" period="5" numOctaves="5" persistence="0.6"
         seed="{$seed + 37}" outputMode="height" result="cloud"/>
 
-      <xvg:feMath in="streak" operator="subtract" valueB="0.5" result="s1"/>
-      <xvg:feMath in="s1" operator="multiply" valueB="{0.55 * $streaks}" result="s2"/>
-      <xvg:feMath in="band" operator="subtract" valueB="0.5" result="s3"/>
-      <xvg:feMath in="s3" operator="multiply" valueB="{0.42 * $streaks}" result="s4"/>
-      <xvg:feMath in="thread" operator="subtract" valueB="0.5" result="s5"/>
-      <xvg:feMath in="s5" operator="multiply" valueB="{0.16 * $streaks}" result="s6"/>
-      <xvg:feMath in="s2" operator="add" in2="s4" result="s7"/>
-      <xvg:feMath in="s7" operator="add" in2="s6" result="uneven"/>
+      <xvg:feMath in="thread" expression="(a - 0.5) * {0.16 * $streaks}" result="s6"/>
+      <xvg:feMath in="streak" in2="band" in3="s6"
+        expression="(a - 0.5) * {0.55 * $streaks} + (b - 0.5) * {0.42 * $streaks} + c" result="uneven"/>
 
       <!-- The dye wears from the crowns first, and further down the thread where the cloth has been rubbed harder. -->
 
-      <xvg:feMath in="cloud" operator="subtract" valueB="0.5" result="w1"/>
-      <xvg:feMath in="w1" operator="multiply" valueB="{0.32 * $wash}" result="w2"/>
-      <xvg:feMath in="uneven" operator="multiply" valueB="{0.6 + 0.4 * $wash}" result="w3"/>
-      <xvg:feMath in="w2" operator="add" in2="w3" result="w4"/>
-      <xvg:feMath in="threads" operator="subtract" valueB="0.5" result="w5"/>
-      <xvg:feMath in="w5" operator="multiply" valueB="{0.35 * $wash}" result="w6"/>
-      <xvg:feMath in="w4" operator="add" in2="w6" result="w7"/>
-      <xvg:feMath in="w7" operator="add" valueB="{0.05 * $wash - 0.03}" result="w8"/>
-      <xvg:feMath in="w8" operator="clamp" valueB="0" valueC="0.85" result="fade"/>
-      <xvg:feMath in="uneven" operator="multiply" valueB="0.7" result="d1"/>
-      <xvg:feMath in="d1" operator="add" valueB="1" result="d2"/>
-      <xvg:feMath in="d2" operator="clamp" valueB="0.55" valueC="1.3" result="dye"/>
+      <xvg:feMath in="threads" expression="(a - 0.5) * {0.35 * $wash}" result="w6"/>
+      <xvg:feMath in="cloud" in2="uneven" in3="w6"
+        expression="(a - 0.5) * {0.32 * $wash} + b * {0.6 + 0.4 * $wash} + c" result="w7"/>
+      <xvg:feMath in="w7" expression="clamp(a + {0.05 * $wash - 0.03}, 0, 0.85)" result="fade"/>
+      <xvg:feMath in="uneven" expression="clamp(a * 0.7 + 1, 0.55, 1.3)" result="dye"/>
 
       <!-- Light reaches the crowns of the threads and fades in the holes between them. -->
 
@@ -109,35 +97,28 @@
         octaves="2" cellWidth="8" cellHeight="8" periodX="60" periodY="60" originX="16" originY="16"
         density="{0.3 * $fuzz}" steps="10" stepLength="0.8" stepsJitter="0.7" strandWidth="0.5" widthJitter="0.3"
         heightJitter="0.8" peakHeight="0.6" taper="0.4" result="hairs"/>
-      <xvg:feMath in="hairs" operator="multiply" valueB="0.12" result="h1"/>
-      <xvg:feMath in="threads" operator="multiply" valueB="0.85" result="h2"/>
-      <xvg:feMath in="h1" operator="add" in2="h2" result="h3"/>
-      <xvg:feMath in="h3" operator="clamp" valueB="0" valueC="1" result="height"/>
-      <xvg:feMath in="threads" operator="smoothstep" valueB="-0.1" valueC="0.6" result="o1"/>
-      <xvg:feMath in="none" valueA="1" operator="lerp" in2="o1" valueC="{min((1, 0.5 * $relief))}" result="o2"/>
+      <xvg:feMath in="hairs" in2="threads" expression="clamp(a * 0.12 + b * 0.85, 0, 1)" result="height"/>
+      <xvg:feMath in="threads" expression="mix(1, smoothstep(-0.1, 0.6, a), {min((1, 0.5 * $relief))})" result="o2"/>
 
       <!-- The warp crowds over each weft thread, which darkens the weft towards the edges of its short floats. -->
 
-      <xvg:feMath in="face" operator="multiply" channel="R" valueB="1" result="cover"/>
+      <xvg:feMath in="face" channel="R" expression="a" result="cover"/>
       <feGaussianBlur in="cover" stdDeviation="{0.3 * $across}" edgeMode="duplicate" xvg:outputMode="height"
         result="crowd"/>
-      <xvg:feMath in="none" valueA="1" operator="subtract" in2="cover" result="o3"/>
-      <xvg:feMath in="crowd" operator="smoothstep" valueB="0.24" valueC="0.92" result="o4"/>
-      <xvg:feMath in="o3" operator="multiply" in2="o4" result="o5"/>
-      <xvg:feMath in="none" valueA="1" operator="lerp" valueB="0.4" in3="o5" result="o6"/>
-      <xvg:feMath in="o2" operator="multiply" in2="o6" result="exposure"/>
-      <xvg:feMath in="hairs" operator="multiply" valueB="0.4" result="hairMix"/>
+      <xvg:feMath in="o2" in2="cover" in3="crowd" expression="a * mix(1, 0.4, (1 - b) * smoothstep(0.24, 0.92, c))"
+        result="exposure"/>
+      <xvg:feMath in="hairs" expression="a * 0.4" result="hairMix"/>
 
       <!-- Colour. -->
 
       <feFlood flood-color="{$baseColour}" xvg:resolutionScale="0.125" result="indigo"/>
       <feFlood flood-color="{$weft}" xvg:resolutionScale="0.125" result="cotton"/>
-      <xvg:feMath in="indigo" operator="multiply" in2="dye" outputMode="image" result="dyed"/>
-      <xvg:feMath in="dyed" operator="lerp" in2="cotton" in3="fade" outputMode="image" result="warp"/>
-      <xvg:feMath in="cotton" operator="lerp" in2="dyed" valueC="0.25" outputMode="image" result="tinted"/>
-      <xvg:feMath in="tinted" operator="lerp" in2="warp" in3="cover" outputMode="image" result="woven"/>
-      <xvg:feMath in="woven" operator="lerp" in2="cotton" in3="hairMix" outputMode="image" result="albedo"/>
-      <xvg:feMath in="albedo" operator="multiply" in2="exposure" outputMode="image" result="shaded"/>
+      <xvg:feMath in="indigo" in2="dye" outputMode="image" expression="a * b" result="dyed"/>
+      <xvg:feMath in="dyed" in2="cotton" in3="fade" outputMode="image" expression="mix(a, b, c)" result="warp"/>
+      <xvg:feMath in="cotton" in2="dyed" outputMode="image" expression="mix(a, b, 0.25)" result="tinted"/>
+      <xvg:feMath in="tinted" in2="warp" in3="cover" outputMode="image" expression="mix(a, b, c)" result="woven"/>
+      <xvg:feMath in="woven" in2="cotton" in3="hairMix" outputMode="image" expression="mix(a, b, c)" result="albedo"/>
+      <xvg:feMath in="albedo" in2="exposure" outputMode="image" expression="a * b" result="shaded"/>
 
       <!-- Cotton scatters light evenly, with no gloss. -->
 

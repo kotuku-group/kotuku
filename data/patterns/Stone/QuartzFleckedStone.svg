@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  Inspired by the work of raabix.  SPDX-License-Identifier: CC0-1.0 -->
-<!-- Last optimised: 2026-12-28 -->
+<!-- Last optimised: 2026-12-31 -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid slice">
@@ -124,7 +124,7 @@
               <xvg:param target="yOffset" in="warpY" min="{-0.075 * $unit}" max="{0.075 * $unit}"/>
             </xvg:feTransform>,
 
-            <xvg:feMath in="fieldB" in2="masonry" operator="multiply" result="structure"/>
+            <xvg:feMath in="fieldB" in2="masonry" expression="a * b" result="structure"/>
           )
         else ()
       ]]></xvg:query>
@@ -134,12 +134,12 @@
         baseFrequency="{3.55 div $unit}" period="{3.55 * $period}" blend="true" numOctaves="8"
         persistence="{0.535 * $roughnessA}" outputMode="height" amplitude="1.18" offset="-0.09" result="fieldA"/>
 
-      <xvg:feMath in="structure" in2="fieldA" operator="min" result="height"/>
+      <xvg:feMath in="structure" in2="fieldA" expression="min(a, b)" result="height"/>
 
       <!-- Differentiate each side of the minimum separately. A central difference across the crest
            would average opposing slopes and round off the edge. -->
 
-      <xvg:feMath in="structure" in2="fieldA" operator="less" result="useStructure"/>
+      <xvg:feMath in="structure" in2="fieldA" expression="lt(a, b)" result="useStructure"/>
       <xvg:feEdge in="structure" method="central" edgeMode="{$edge}" heightScale="{$depth}"
         outputMode="normal" result="normalB"/>
       <xvg:feEdge in="fieldA" method="central" edgeMode="{$edge}" heightScale="{$depth}"
@@ -155,7 +155,7 @@
       <xvg:feGrade in="cloud" outputBlack="0.43" contrast="{math:tan(0.78539816 * (0.1 + $bgContrast)) - 1}"
         brightness="{1.34 * $bgBrightness - 0.34}" result="mortar"/>
 
-      <xvg:feMath in="mortar" operator="multiply" valueB="1" outputMode="image" result="base"/>
+      <xvg:feMath in="mortar" outputMode="image" expression="a" result="base"/>
 
       <!-- The rounded tiles supply patches of mineral colour. The bevel sets their coverage. -->
 
@@ -199,7 +199,7 @@
 
       <xvg:feGrade in="clumps" outputBlack="-0.21" outputWhite="0.25" result="patches"/>
 
-      <xvg:feMath in="grainTone" in2="patches" operator="add" result="stones"/>
+      <xvg:feMath in="grainTone" in2="patches" expression="a + b" result="stones"/>
 
       <xvg:feGrade in="stones" blackPoint="{$cut - 0.105}" whitePoint="{$cut + 0.105}" result="mask"/>
 
@@ -227,7 +227,7 @@
         <stop offset="0.775" stop-color="#e4e1d7"/>
       </xvg:feCellular>
 
-      <xvg:feMath in="specks" in2="offsetMask" operator="multiply" outputMode="image" result="inclusions"/>
+      <xvg:feMath in="specks" in2="offsetMask" outputMode="image" expression="a * b" result="inclusions"/>
 
       <feBlend in="inclusions" in2="veins" mode="overlay" xvg:amountMask="offsetMask" result="mixed"/>
 
@@ -241,9 +241,9 @@
       <xvg:feGrade in="pattern" contrast="{math:tan(0.78539816 * (0.8 + 0.55 * $diffuseContrast)) - 1}"
         result="albedo"/>
 
-      <xvg:feMath in="none" operator="multiply" valueA="0.15" result="reflectivity"/>
-      <xvg:feMath in="none" operator="multiply" valueA="0.62" result="roughness"/>
-      <xvg:feMath in="none" operator="multiply" valueA="0" result="metallic"/>
+      <xvg:feMath expression="0.15" result="reflectivity"/>
+      <xvg:feMath expression="0.62" result="roughness"/>
+      <xvg:feMath expression="0" result="metallic"/>
 
       <feImage href="{$scene}" width="512" height="256" preserveAspectRatio="none"
         xvg:outputMode="hdr" result="panorama"/>
@@ -258,7 +258,7 @@
           xvg:intensity="{if ($light) then 0.3 else 0}"/>
       </xvg:feLighting>
 
-      <xvg:feMath in="lit" operator="multiply" valueB="{$exposure}" outputMode="image"/>
+      <xvg:feMath in="lit" outputMode="image" expression="a * {$exposure}"/>
     </filter>
 
     <pattern id="pidStoneQuartzFleckedStone" patternUnits="userSpaceOnUse"

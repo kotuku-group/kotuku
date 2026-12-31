@@ -87,179 +87,123 @@
       <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.0125 0.0078125" period="8 5" numOctaves="4"
         persistence="0.55" seed="{$seed + 19}" outputMode="height" resolutionScale="0.5" result="stroke"/>
       <xvg:feMath operator="position" outputMode="vector" result="spot"/>
-      <xvg:feMath in="spot" operator="multiply" valueB="672" outputMode="vector" result="place"/>
-      <xvg:feMath in="place" operator="subtract" valueB="16" outputMode="vector" result="point"/>
+      <xvg:feMath in="spot" outputMode="vector" expression="a * 672" result="place"/>
+      <xvg:feMath in="place" outputMode="vector" expression="a - 16" result="point"/>
       <xvg:feMath in="point" operator="vecX" result="px"/>
       <xvg:feMath in="point" operator="vecY" result="py"/>
-      <xvg:feMath in="rough" operator="subtract" valueB="0.5" result="rg"/>
+      <xvg:feMath in="rough" expression="a - 0.5" result="rg"/>
       <xvg:feMath in="point" operator="dot" valueB="0.0098175 0.0196350" result="w1a"/>
-      <xvg:feMath in="w1a" operator="add" valueB="{0.31 * $salt}" result="w1b"/>
-      <xvg:feMath in="w1b" operator="sin" result="w1c"/>
-      <xvg:feMath in="w1c" operator="multiply" valueB="0.09" result="w1"/>
+      <xvg:feMath in="w1a" expression="a + {0.31 * $salt}" result="w1b"/>
       <xvg:feMath in="point" operator="dot" valueB="-0.0196350 0.0490874" result="w2a"/>
-      <xvg:feMath in="w2a" operator="add" valueB="{0.77 * $salt}" result="w2b"/>
-      <xvg:feMath in="w2b" operator="sin" result="w2c"/>
-      <xvg:feMath in="w2c" operator="multiply" valueB="0.06" result="w2"/>
+      <xvg:feMath in="w2a" expression="a + {0.77 * $salt}" result="w2b"/>
       <xvg:feMath in="point" operator="dot" valueB="0.0294524 0.0883573" result="w3a"/>
-      <xvg:feMath in="w3a" operator="add" valueB="{0.53 * $salt}" result="w3b"/>
-      <xvg:feMath in="w3b" operator="sin" result="w3c"/>
-      <xvg:feMath in="w3c" operator="multiply" valueB="0.035" result="w3"/>
-      <xvg:feMath in="w1" operator="add" in2="w2" result="w12"/>
-      <xvg:feMath in="w12" operator="add" in2="w3" result="sw"/>
-      <xvg:feMath in="sw" operator="multiply" valueB="{(0.25 * $pitch + 5) * $irregularity}" result="sw2"/>
-      <xvg:feMath in="px" operator="add" in2="sw2" result="ax"/>
-      <xvg:feMath in="ax" operator="divide" valueB="{$pitch}" result="u0"/>
-      <xvg:feMath in="u0" operator="multiply" valueB="3.14159265" result="altPhase"/>
-      <xvg:feMath in="altPhase" operator="cos" result="altWave"/>
-      <xvg:feMath in="altWave" operator="multiply" valueB="{0.75 * $alternate div 3.14159265}" result="altShift"/>
-      <xvg:feMath in="u0" operator="add" in2="altShift" result="u"/>
-      <xvg:feMath in="u" operator="floor" result="wale"/>
-      <xvg:feMath in="u" operator="subtract" in2="wale" result="wf"/>
-      <xvg:feMath in="wf" operator="multiply" valueB="2" result="wf2"/>
-      <xvg:feMath in="wf2" operator="subtract" valueB="1" result="s"/>
-      <xvg:feMath in="s" operator="abs" result="a"/>
+      <xvg:feMath in="w3a" expression="a + {0.53 * $salt}" result="w3b"/>
+      <xvg:feMath in="w1b" in2="w2b" in3="w3b" expression="sin(a) * 0.09 + sin(b) * 0.06 + sin(c) * 0.035" result="sw"/>
+      <xvg:feMath in="sw" expression="a * {(0.25 * $pitch + 5) * $irregularity}" result="sw2"/>
+      <xvg:feMath in="px" in2="sw2" expression="a + b" result="ax"/>
+      <xvg:feMath in="ax" expression="a / {$pitch}" result="u0"/>
+      <xvg:feMath in="u0" expression="a * 3.14159265" result="altPhase"/>
+      <xvg:feMath in="altPhase" expression="cos(a)" result="altWave"/>
+      <xvg:feMath in="altWave" expression="a * {0.75 * $alternate div 3.14159265}" result="altShift"/>
+      <xvg:feMath in="u0" in2="altShift" expression="a + b" result="u"/>
+      <xvg:feMath in="u" expression="floor(a)" result="wale"/>
+      <xvg:feMath in="u" in2="wale" expression="(a - b) * 2 - 1" result="s"/>
+      <xvg:feMath in="s" expression="abs(a)" result="a"/>
 
       <!-- Each wale and each tuft has random numbers, taken from the sine of its place in the tile. -->
 
-      <xvg:feMath in="wale" operator="add" valueB="{2 * $columns}" result="waleUp"/>
-      <xvg:feMath in="waleUp" operator="modulo" valueB="{$columns}" result="waleWrap"/>
-      <xvg:feMath in="waleWrap" operator="multiply" valueB="78.233" result="waleKeyA"/>
-      <xvg:feMath in="waleKeyA" operator="add" valueB="{$salt}" result="waleKey"/>
-      <xvg:feMath in="waleKey" operator="sin" result="waleSine"/>
-      <xvg:feMath in="waleSine" operator="multiply" valueB="4375.85" result="waleMany"/>
-      <xvg:feMath in="waleMany" operator="fract" result="waleRandom"/>
+      <xvg:feMath in="wale" expression="a + {2 * $columns}" result="waleUp"/>
+      <xvg:feMath in="waleUp" expression="a % {$columns}" result="waleWrap"/>
+      <xvg:feMath in="waleWrap" expression="a * 78.233" result="waleKeyA"/>
+      <xvg:feMath in="waleKeyA" expression="a + {$salt}" result="waleKey"/>
+      <xvg:feMath in="waleKey" expression="sin(a)" result="waleSine"/>
+      <xvg:feMath in="waleSine" expression="a * 4375.85" result="waleMany"/>
+      <xvg:feMath in="waleMany" expression="fract(a)" result="waleRandom"/>
 
       <!-- Tufts: the pile parts at uneven intervals along each wale.  Some partings are deep and some faint. -->
 
-      <xvg:feMath in="py" operator="divide" valueB="{$tuft}" result="v0"/>
-      <xvg:feMath in="rg" operator="multiply" valueB="{10 * $irregularity div $tuft}" result="ragged"/>
-      <xvg:feMath in="v0" operator="add" in2="waleRandom" result="v1"/>
-      <xvg:feMath in="v1" operator="add" in2="ragged" result="v"/>
-      <xvg:feMath in="v" operator="round" result="part"/>
-      <xvg:feMath in="v" operator="subtract" in2="part" result="pd0"/>
-      <xvg:feMath in="part" operator="add" valueB="{$tufts * 2}" result="partUp"/>
-      <xvg:feMath in="partUp" operator="modulo" valueB="{$tufts}" result="partWrap"/>
-      <xvg:feMath in="partWrap" operator="multiply" valueB="12.9898" result="partKeyA"/>
-      <xvg:feMath in="partKeyA" operator="add" in2="waleKey" result="partKey"/>
-      <xvg:feMath in="partKey" operator="sin" result="partSine"/>
-      <xvg:feMath in="partSine" operator="multiply" valueB="4375.85" result="partMany"/>
-      <xvg:feMath in="partMany" operator="fract" result="partRandom"/>
-      <xvg:feMath in="partRandom" operator="multiply" valueB="61.7" result="placeMany"/>
-      <xvg:feMath in="placeMany" operator="fract" result="placeRandom"/>
-      <xvg:feMath in="placeRandom" operator="subtract" valueB="0.5" result="placeA"/>
-      <xvg:feMath in="placeA" operator="multiply" valueB="{min((0.6, 0.45 * $irregularity))}" result="placeB"/>
-      <xvg:feMath in="pd0" operator="subtract" in2="placeB" result="pd1"/>
-      <xvg:feMath in="pd1" operator="multiply" valueB="{$tuft}" result="pd2"/>
-      <xvg:feMath in="pd2" operator="abs" result="pd"/>
-      <xvg:feMath in="partRandom" operator="smoothstep" valueB="0" valueC="0.8" result="partForce0"/>
-      <xvg:feMath in="partForce0" operator="multiply" valueB="{$parting}" result="partForce"/>
-      <xvg:feMath in="pd" operator="smoothstep" valueB="0" valueC="2.2" result="crack0"/>
-      <xvg:feMath in="none" valueA="1" operator="subtract" in2="crack0" result="crack1"/>
-      <xvg:feMath in="rough" operator="smoothstep" valueB="0.36" valueC="0.6" result="crackGate"/>
-      <xvg:feMath in="crack1" operator="multiply" in2="crackGate" result="crack2"/>
-      <xvg:feMath in="crack2" operator="multiply" in2="partForce" result="crack"/>
-      <xvg:feMath in="pd" operator="smoothstep" valueB="0" valueC="{0.3 * $tuft}" result="dip0"/>
-      <xvg:feMath in="none" valueA="1" operator="subtract" in2="dip0" result="dip1"/>
-      <xvg:feMath in="dip1" operator="multiply" in2="partForce" result="dip"/>
+      <xvg:feMath in="py" expression="a / {$tuft}" result="v0"/>
+      <xvg:feMath in="v0" in2="waleRandom" expression="a + b" result="v1"/>
+      <xvg:feMath in="v1" in2="rg" expression="a + b * {10 * $irregularity div $tuft}" result="v"/>
+      <xvg:feMath in="v" expression="round(a)" result="part"/>
+      <xvg:feMath in="part" expression="a + {$tufts * 2}" result="partUp"/>
+      <xvg:feMath in="partUp" expression="a % {$tufts}" result="partWrap"/>
+      <xvg:feMath in="partWrap" expression="a * 12.9898" result="partKeyA"/>
+      <xvg:feMath in="partKeyA" in2="waleKey" expression="a + b" result="partKey"/>
+      <xvg:feMath in="partKey" expression="sin(a)" result="partSine"/>
+      <xvg:feMath in="partSine" expression="a * 4375.85" result="partMany"/>
+      <xvg:feMath in="partMany" expression="fract(a)" result="partRandom"/>
+      <xvg:feMath in="partRandom" expression="a * 61.7" result="placeMany"/>
+      <xvg:feMath in="placeMany" expression="fract(a)" result="placeRandom"/>
+      <xvg:feMath in="placeRandom" expression="a - 0.5" result="placeA"/>
+      <xvg:feMath in="v" in2="part" in3="placeA"
+        expression="abs((a - b - c * {min((0.6, 0.45 * $irregularity))}) * {$tuft})" result="pd"/>
+      <xvg:feMath in="partRandom" expression="smoothstep(0, 0.8, a) * {$parting}" result="partForce"/>
+      <xvg:feMath in="pd" in2="rough" in3="partForce"
+        expression="(1 - smoothstep(0, 2.2, a)) * smoothstep(0.36, 0.6, b) * c" result="crack"/>
+      <xvg:feMath in="pd" in2="partForce" expression="(1 - smoothstep(0, {0.3 * $tuft}, a)) * b" result="dip"/>
 
       <!-- Pile: a rounded wale with ragged edges, pinched where the pile parts. -->
 
-      <xvg:feMath in="rg" operator="multiply" valueB="{(4.5, 4.5, 7)[$c] * $irregularity div $pitch}" result="edgeA"/>
-      <xvg:feMath in="dip" operator="multiply" valueB="-0.12" result="edgeB"/>
-      <xvg:feMath in="edgeA" operator="add" in2="edgeB" result="edgeC"/>
-      <xvg:feMath in="edgeC" operator="add" valueB="{1 - $channel}" result="edge"/>
-      <xvg:feMath in="edge" operator="max" valueB="0.001" result="pileWidth"/>
-      <xvg:feMath in="a" operator="divide" in2="pileWidth" result="r"/>
-      <xvg:feMath in="r" operator="multiply" in2="r" result="r2"/>
-      <xvg:feMath in="r2" operator="multiply" in2="r2" result="r4"/>
-      <xvg:feMath in="r4" operator="multiply" in2="r2" result="r6"/>
-      <xvg:feMath in="r2" operator="lerp" in2="r6" valueC="{$square}" result="fall"/>
-      <xvg:feMath in="none" valueA="1" operator="subtract" in2="fall" result="inside0"/>
-      <xvg:feMath in="inside0" operator="max" valueB="0" result="inside"/>
-      <xvg:feMath in="inside" operator="sqrt" result="dome0"/>
-      <xvg:feMath in="dip" operator="multiply" valueB="0.12" result="low1"/>
-      <xvg:feMath in="crack" operator="multiply" valueB="0.45" result="low2"/>
-      <xvg:feMath in="low1" operator="add" in2="low2" result="low"/>
-      <xvg:feMath in="none" valueA="1" operator="subtract" in2="low" result="stand"/>
-      <xvg:feMath in="dome0" operator="multiply" in2="stand" result="dome"/>
+      <xvg:feMath in="rg" in2="dip" expression="a * {(4.5, 4.5, 7)[$c] * $irregularity div $pitch} + b * -0.12"
+        result="edgeC"/>
+      <xvg:feMath in="a" in2="edgeC" expression="(a / max(b + {1 - $channel}, 0.001))^2" result="r2"/>
+      <xvg:feMath in="r2" expression="max(1 - mix(a, a^2 * a, {$square}), 0)" result="inside"/>
+      <xvg:feMath in="inside" in2="dip" in3="crack" expression="sqrt(a) * (1 - (b * 0.12 + c * 0.45))" result="dome"/>
 
       <!-- Ground: the threads of the backing cloth cross each channel. -->
 
-      <xvg:feMath in="none" valueA="1" operator="subtract" in2="a" result="mid"/>
-      <xvg:feMath in="mid" operator="divide" valueB="{$channel}" result="q0"/>
-      <xvg:feMath in="q0" operator="multiply" in2="q0" result="q2"/>
-      <xvg:feMath in="none" valueA="1" operator="subtract" in2="q2" result="cord0"/>
-      <xvg:feMath in="cord0" operator="max" valueB="0" result="cord1"/>
-      <xvg:feMath in="cord1" operator="sqrt" result="cordDome"/>
-      <xvg:feMath in="py" operator="multiply" valueB="{3.14159265 * $threads div 640}" result="th0"/>
-      <xvg:feMath in="s" operator="sign" result="side"/>
-      <xvg:feMath in="q0" operator="multiply" in2="side" result="qs"/>
-      <xvg:feMath in="qs" operator="multiply" valueB="{$slope}" result="th1"/>
-      <xvg:feMath in="rg" operator="multiply" valueB="{(2.4, 2.4, 6)[$c] * $irregularity}" result="th2"/>
-      <xvg:feMath in="th0" operator="add" in2="th1" result="th3"/>
-      <xvg:feMath in="th3" operator="add" in2="th2" result="th4"/>
-      <xvg:feMath in="th4" operator="sin" result="th5"/>
-      <xvg:feMath in="th5" operator="abs" result="thread"/>
-      <xvg:feMath in="thread" operator="multiply" valueB="{$threadDepth}" result="threadRise"/>
-      <xvg:feMath in="th4" operator="divide" valueB="3.14159265" result="tn0"/>
-      <xvg:feMath in="tn0" operator="floor" result="tn1"/>
-      <xvg:feMath in="tn1" operator="add" valueB="{$threads * 2}" result="tn2"/>
-      <xvg:feMath in="tn2" operator="modulo" valueB="{$threads}" result="tn3"/>
-      <xvg:feMath in="tn3" operator="multiply" valueB="37.719" result="tn4"/>
-      <xvg:feMath in="tn4" operator="add" in2="waleKey" result="tn5"/>
-      <xvg:feMath in="tn5" operator="sin" result="tn6"/>
-      <xvg:feMath in="tn6" operator="multiply" valueB="4375.85" result="tn7"/>
-      <xvg:feMath in="tn7" operator="fract" result="tn8"/>
-      <xvg:feMath in="tn8" operator="subtract" valueB="0.5" result="threadRandom"/>
-      <xvg:feMath in="cordDome" operator="multiply" valueB="{$cord}" result="cordRise"/>
-      <xvg:feMath in="threadRise" operator="add" valueB="{1 - $threadDepth}" result="threadLift"/>
-      <xvg:feMath in="cordRise" operator="multiply" in2="threadLift" result="groundRise"/>
-      <xvg:feMath in="dome" operator="max" in2="groundRise" result="body"/>
-      <xvg:feMath in="dome" operator="subtract" in2="groundRise" result="over"/>
-      <xvg:feMath in="over" operator="smoothstep" valueB="{(-0.1, -0.05, -0.2)[$c]}" valueC="{(0.55, 0.45, 0.4)[$c]}"
-        result="pileMask"/>
+      <xvg:feMath in="a" expression="(1 - a) / {$channel}" result="q0"/>
+      <xvg:feMath in="py" expression="a * {3.14159265 * $threads div 640}" result="th0"/>
+      <xvg:feMath in="q0" in2="s" expression="a * sign(b)" result="qs"/>
+      <xvg:feMath in="qs" expression="a * {$slope}" result="th1"/>
+      <xvg:feMath in="rg" expression="a * {(2.4, 2.4, 6)[$c] * $irregularity}" result="th2"/>
+      <xvg:feMath in="th0" in2="th1" expression="a + b" result="th3"/>
+      <xvg:feMath in="th3" in2="th2" expression="a + b" result="th4"/>
+      <xvg:feMath in="th4" expression="abs(sin(a))" result="thread"/>
+      <xvg:feMath in="th4" expression="a / 3.14159265" result="tn0"/>
+      <xvg:feMath in="tn0" expression="floor(a)" result="tn1"/>
+      <xvg:feMath in="tn1" expression="a + {$threads * 2}" result="tn2"/>
+      <xvg:feMath in="tn2" expression="a % {$threads}" result="tn3"/>
+      <xvg:feMath in="tn3" expression="a * 37.719" result="tn4"/>
+      <xvg:feMath in="tn4" in2="waleKey" expression="a + b" result="tn5"/>
+      <xvg:feMath in="tn5" expression="sin(a)" result="tn6"/>
+      <xvg:feMath in="tn6" expression="a * 4375.85" result="tn7"/>
+      <xvg:feMath in="tn7" expression="fract(a)" result="tn8"/>
+      <xvg:feMath in="tn8" expression="a - 0.5" result="threadRandom"/>
+      <xvg:feMath in="q0" in2="thread"
+        expression="sqrt(max(1 - a^2, 0)) * {$cord} * (b * {$threadDepth} + {1 - $threadDepth})" result="groundRise"/>
+      <xvg:feMath in="dome" in2="groundRise" expression="max(a, b)" result="body"/>
+      <xvg:feMath in="dome" in2="groundRise"
+        expression="smoothstep({(-0.1, -0.05, -0.2)[$c]}, {(0.55, 0.45, 0.4)[$c]}, a - b)" result="pileMask"/>
 
       <!-- Nap: strokes and patches where the pile leans one way or the other. -->
 
-      <xvg:feMath in="stroke" operator="subtract" valueB="0.5" result="st"/>
-      <xvg:feMath in="st" operator="multiply" valueB="{(0.45, 0.45, 0.6)[$c] * $nap}" result="napTone"/>
-      <xvg:feMath in="waleRandom" operator="subtract" valueB="0.5" result="wt"/>
-      <xvg:feMath in="wt" operator="multiply" valueB="{0.09 * $irregularity}" result="waleTone"/>
-      <xvg:feMath in="placeA" operator="multiply" valueB="{0.1 * $parting}" result="tuftTone"/>
-      <xvg:feMath in="r2" operator="min" valueB="1" result="rim0"/>
-      <xvg:feMath in="rim0" operator="multiply" valueB="{0.22 * $sheen}" result="rim"/>
-      <xvg:feMath in="crack" operator="multiply" valueB="-0.26" result="crackTone"/>
-      <xvg:feMath in="rg" operator="multiply" valueB="{$mottle * $fibre}" result="mottleTone"/>
-      <xvg:feMath in="napTone" operator="add" in2="waleTone" result="pt1"/>
-      <xvg:feMath in="pt1" operator="add" in2="tuftTone" result="pt2"/>
-      <xvg:feMath in="pt2" operator="add" in2="rim" result="pt3"/>
-      <xvg:feMath in="pt3" operator="add" in2="crackTone" result="pt4"/>
-      <xvg:feMath in="pt4" operator="add" in2="mottleTone" result="pt5"/>
+      <xvg:feMath in="stroke" expression="a - 0.5" result="st"/>
+      <xvg:feMath in="placeA" expression="a * {0.1 * $parting}" result="tuftTone"/>
+      <xvg:feMath in="st" in2="waleRandom" in3="tuftTone"
+        expression="a * {(0.45, 0.45, 0.6)[$c] * $nap} + (b - 0.5) * {0.09 * $irregularity} + c" result="pt2"/>
+      <xvg:feMath in="pt2" in2="r2" in3="crack" expression="a + min(b, 1) * {0.22 * $sheen} + c * -0.26" result="pt4"/>
+      <xvg:feMath in="pt4" in2="rg" expression="a + b * {$mottle * $fibre}" result="pt5"/>
 
       <!-- Wear: the crowns are rubbed thin, most of all in patches. -->
 
-      <xvg:feMath in="inside" operator="add" in2="st" result="wr1"/>
-      <xvg:feMath in="wr1" operator="add" in2="rg" result="wr2"/>
-      <xvg:feMath in="wr2" operator="smoothstep" valueB="{1.15 - 0.75 * $wear}" valueC="{1.6 - 0.75 * $wear}"
-        result="wr3"/>
-      <xvg:feMath in="wr3" operator="multiply" valueB="{min((0.85, 1.4 * $wear))}" result="worn"/>
+      <xvg:feMath in="inside" in2="st" in3="rg"
+        expression="smoothstep({1.15 - 0.75 * $wear}, {1.6 - 0.75 * $wear}, a + b + c)" result="wr3"/>
+      <xvg:feMath in="wr3" expression="a * {min((0.85, 1.4 * $wear))}" result="worn"/>
 
       <!-- The tone of the ground threads, and then of the whole cloth without its fibres. -->
 
-      <xvg:feMath in="thread" operator="multiply" valueB="{0.35 + 1.4 * $threadDepth}" result="gt1"/>
-      <xvg:feMath in="threadRandom" operator="multiply" valueB="{1.4 * $threadDepth * $irregularity}" result="gt3"/>
-      <xvg:feMath in="qs" operator="multiply" valueB="{0.2 * $cord}" result="gt6"/>
-      <xvg:feMath in="gt1" operator="add" in2="gt3" result="gt4"/>
-      <xvg:feMath in="gt4" operator="subtract" in2="gt6" result="gt5"/>
-      <xvg:feMath in="gt5" operator="add" valueB="{0.75 - 0.9 * $threadDepth}" result="groundBase"/>
-      <xvg:feMath in="pt5" operator="add" valueB="0.95" result="pt6"/>
-      <xvg:feMath in="pt6" operator="multiply" valueB="{$pileGain}" result="pileBase"/>
-      <xvg:feMath in="groundBase" operator="lerp" in2="pileBase" in3="pileMask" result="baseTone"/>
+      <xvg:feMath in="thread" in2="threadRandom"
+        expression="a * {0.35 + 1.4 * $threadDepth} + b * {1.4 * $threadDepth * $irregularity}" result="gt4"/>
+      <xvg:feMath in="gt4" in2="qs" expression="a - b * {0.2 * $cord} + {0.75 - 0.9 * $threadDepth}"
+        result="groundBase"/>
+      <xvg:feMath in="groundBase" in2="pt5" in3="pileMask" expression="mix(a, (b + 0.95) * {$pileGain}, c)"
+        result="baseTone"/>
 
       <!-- Thin places, where dark flecks gather.  Most are beside the partings. -->
 
-      <xvg:feMath in="dip" operator="multiply" valueB="-0.28" result="thin0"/>
-      <xvg:feMath in="rg" operator="add" in2="thin0" result="thin"/>
+      <xvg:feMath in="rg" in2="dip" expression="a + b * -0.28" result="thin"/>
 
       <!-- Fibres: the cut ends of the pile, as short strokes and fine specks.  The steps are ordered so that few layers
            need to be held in memory at once, which matters when the cloth is enlarged. -->
@@ -270,26 +214,17 @@
       <xvg:feFlow mode="lic" fieldMode="perlinAngle" angle="80" fieldStrength="1" wavelengthX="8" wavelengthY="8"
         octaves="2" seed="{$seed + 31}" cellWidth="8" cellHeight="8" periodX="80" periodY="80" originX="16"
         originY="16" steps="3" stepLength="0.7" strandWidth="1" result="fibres"/>
-      <xvg:feMath in="grain" operator="subtract" valueB="0.5" result="g1"/>
-      <xvg:feMath in="fibres" operator="subtract" valueB="0.5" result="f1"/>
-      <xvg:feMath in="g1" operator="multiply" valueB="{(0.6, 0.7, 0.7)[$c]}" result="g2"/>
-      <xvg:feMath in="f1" operator="multiply" valueB="{$strokes}" result="f2"/>
-      <xvg:feMath in="g2" operator="add" in2="f2" result="tips"/>
-      <xvg:feMath in="tips" operator="smoothstep" valueB="0.1" valueC="0.42" result="gl1"/>
-      <xvg:feMath in="gl1" operator="multiply" valueB="{$glint * min(($sheen, $fibre))}" result="gl2"/>
-      <xvg:feMath in="thin" operator="add" in2="tips" result="fl1"/>
-      <xvg:feMath in="fl1" operator="smoothstep" valueB="-0.5" valueC="-0.16" result="fl2"/>
-      <xvg:feMath in="fl2" operator="subtract" valueB="1" result="fl3"/>
-      <xvg:feMath in="fl3" operator="multiply" valueB="{(0.2, 0.08, 0.15)[$c] * $fibre}" result="flecks"/>
-      <xvg:feMath in="tips" operator="multiply" valueB="{0.8 * $fibre}" result="tipTone"/>
-      <xvg:feMath in="tipTone" operator="add" in2="gl2" result="tipShine"/>
-      <xvg:feMath in="tipShine" operator="add" in2="flecks" result="tipSum"/>
-      <xvg:feMath in="tipSum" operator="multiply" valueB="{$pileGain}" result="pileFine"/>
-      <xvg:feMath in="g1" operator="multiply" valueB="{(0.6, 0.6, 1.6)[$c] * $fibre}" result="gt2"/>
-      <xvg:feMath in="gt2" operator="lerp" in2="pileFine" in3="pileMask" result="fineTone"/>
-      <xvg:feMath in="baseTone" operator="add" in2="fineTone" result="tone0"/>
-      <xvg:feMath in="pileMask" operator="multiply" valueB="{0.5 * $pileGain}" result="toneFloor"/>
-      <xvg:feMath in="tone0" operator="max" in2="toneFloor" result="tone"/>
+      <xvg:feMath in="grain" expression="a - 0.5" result="g1"/>
+      <xvg:feMath in="g1" in2="fibres" expression="a * {(0.6, 0.7, 0.7)[$c]} + (b - 0.5) * {$strokes}" result="tips"/>
+      <xvg:feMath in="tips" expression="smoothstep(0.1, 0.42, a) * {$glint * min(($sheen, $fibre))}" result="gl2"/>
+      <xvg:feMath in="thin" in2="tips"
+        expression="(smoothstep(-0.5, -0.16, a + b) - 1) * {(0.2, 0.08, 0.15)[$c] * $fibre}" result="flecks"/>
+      <xvg:feMath in="tips" in2="gl2" in3="flecks" expression="(a * {0.8 * $fibre} + b + c) * {$pileGain}"
+        result="pileFine"/>
+      <xvg:feMath in="g1" in2="pileFine" in3="pileMask" expression="mix(a * {(0.6, 0.6, 1.6)[$c] * $fibre}, b, c)"
+        result="fineTone"/>
+      <xvg:feMath in="baseTone" in2="fineTone" in3="pileMask" expression="max(a + b, c * {0.5 * $pileGain})"
+        result="tone"/>
 
       <!-- Fuzz: loose hairs that lie over the cloth. -->
 
@@ -300,44 +235,36 @@
 
       <!-- Relief: the pile is as deep as a height of 1. -->
 
-      <xvg:feMath in="tips" operator="multiply" valueB="{0.45 * $fibre div $pile}" result="h1"/>
-      <xvg:feMath in="h1" operator="multiply" in2="pileMask" result="h2"/>
-      <xvg:feMath in="rounded" operator="add" in2="h2" result="h3"/>
-      <xvg:feMath in="worn" operator="multiply" valueB="-0.12" result="h4"/>
-      <xvg:feMath in="h3" operator="add" in2="h4" result="h5"/>
-      <xvg:feMath in="h5" operator="multiply" valueB="0.8" result="h6"/>
-      <xvg:feMath in="h6" operator="add" valueB="0.05" result="h7"/>
-      <xvg:feMath in="h7" operator="clamp" valueB="0" valueC="1" result="height"/>
+      <xvg:feMath in="rounded" in2="tips" in3="pileMask" expression="a + b * {0.45 * $fibre div $pile} * c"
+        result="h3"/>
+      <xvg:feMath in="h3" in2="worn" expression="clamp((a + b * -0.12) * 0.8 + 0.05, 0, 1)" result="height"/>
 
       <!-- Light reaches the crowns of the wales and fades between them. -->
 
       <feGaussianBlur in="height" stdDeviation="{0.1 * $pitch + 0.6}" edgeMode="duplicate" xvg:outputMode="height"
         result="around"/>
-      <xvg:feMath in="around" operator="subtract" in2="height" result="o1"/>
-      <xvg:feMath in="o1" operator="multiply" valueB="{1.5 * $relief}" result="o2"/>
-      <xvg:feMath in="none" valueA="1" operator="subtract" in2="o2" result="o3"/>
-      <xvg:feMath in="o3" operator="clamp" valueB="0.15" valueC="1" result="exposure"/>
-      <xvg:feMath in="none" valueA="1" operator="lerp" in2="exposure" valueC="{$gloom}" result="dim"/>
-      <xvg:feMath in="hairs" operator="multiply" valueB="0.8" result="hairMix"/>
+      <xvg:feMath in="around" in2="height" expression="clamp(1 - (a - b) * {1.5 * $relief}, 0.15, 1)"
+        result="exposure"/>
+      <xvg:feMath in="exposure" expression="mix(1, a, {$gloom})" result="dim"/>
+      <xvg:feMath in="hairs" expression="a * 0.8" result="hairMix"/>
 
       <!-- Colour. -->
 
       <feFlood flood-color="{$baseColour}" xvg:resolutionScale="0.125" result="cotton"/>
-      <xvg:feMath in="cotton" operator="multiply" valueB="{('0.78 0.77 0.72 1', '1.2 1.2 1.2 1', '1.12 1.02 1 1')[$c]}"
-        outputMode="image" resolutionScale="0.125" result="shade0"/>
-      <xvg:feMath in="shade0" operator="add" valueB="{('0 0 0 0', '0.08 0.08 0.08 0', '0.08 0.05 0.04 0')[$c]}"
-        outputMode="image" resolutionScale="0.125" result="shade"/>
+      <xvg:feMath in="cotton" valueB="{('0.78 0.77 0.72 1', '1.2 1.2 1.2 1', '1.12 1.02 1 1')[$c]}" outputMode="image"
+        resolutionScale="0.125" expression="a * b" result="shade0"/>
+      <xvg:feMath in="shade0" valueB="{('0 0 0 0', '0.08 0.08 0.08 0', '0.08 0.05 0.04 0')[$c]}" outputMode="image"
+        resolutionScale="0.125" expression="a + b" result="shade"/>
       <feFlood flood-color="param(ground) none" xvg:resolutionScale="0.125" result="chosen"/>
-      <xvg:feMath in="cotton" operator="multiply" valueB="1.15" outputMode="image" resolutionScale="0.125"
-        result="pale0"/>
-      <xvg:feMath in="pale0" operator="add" valueB="0.12 0.12 0.12 0" outputMode="image" resolutionScale="0.125"
+      <xvg:feMath in="cotton" outputMode="image" resolutionScale="0.125" expression="a * 1.15" result="pale0"/>
+      <xvg:feMath in="pale0" valueB="0.12 0.12 0.12 0" outputMode="image" resolutionScale="0.125" expression="a + b"
         result="pale"/>
-      <xvg:feMath in="{if (xvg:defined('ground')) then 'chosen' else 'shade'}" operator="lerp" in2="cotton"
-        in3="pileMask" outputMode="image" result="cloth"/>
-      <xvg:feMath in="cloth" operator="lerp" in2="pale" in3="worn" outputMode="image" result="rubbed"/>
-      <xvg:feMath in="rubbed" operator="multiply" in2="tone" outputMode="image" result="toned"/>
-      <xvg:feMath in="toned" operator="lerp" in2="pale" in3="hairMix" outputMode="image" result="albedo"/>
-      <xvg:feMath in="albedo" operator="multiply" in2="dim" outputMode="image" result="shaded"/>
+      <xvg:feMath in="{if (xvg:defined('ground')) then 'chosen' else 'shade'}" in2="cotton" in3="pileMask"
+        outputMode="image" expression="mix(a, b, c)" result="cloth"/>
+      <xvg:feMath in="cloth" in2="pale" in3="worn" outputMode="image" expression="mix(a, b, c)" result="rubbed"/>
+      <xvg:feMath in="rubbed" in2="tone" outputMode="image" expression="a * b" result="toned"/>
+      <xvg:feMath in="toned" in2="pale" in3="hairMix" outputMode="image" expression="mix(a, b, c)" result="albedo"/>
+      <xvg:feMath in="albedo" in2="dim" outputMode="image" expression="a * b" result="shaded"/>
 
       <!-- Cotton scatters light evenly, with no gloss. -->
 

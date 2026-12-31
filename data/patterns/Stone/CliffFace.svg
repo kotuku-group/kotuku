@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
-<!-- Last optimised: 2026-12-28 -->
+<!-- Last optimised: 2026-12-31 -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid slice">
@@ -116,8 +116,8 @@
 
       <!-- Uniform material values are also available to other filters. -->
 
-      <xvg:feMath in="none" valueA="{$reflectivity}" operator="add" valueB="0" result="finishReflectivity"/>
-      <xvg:feMath in="none" valueA="{$reflectionBlur}" operator="add" valueB="0" result="finishRoughness"/>
+      <xvg:feMath expression="{$reflectivity}" result="finishReflectivity"/>
+      <xvg:feMath expression="{$reflectionBlur}" result="finishRoughness"/>
 
       <!-- Chips. The detail control moves opposite ends of the two ramps. -->
 
@@ -147,8 +147,8 @@
         numOctaves="8" persistence="0.5" normalise="true" outputMode="height"
         amplitude="2.2" offset="-0.6" result="deposit"/>
 
-      <xvg:feMath in="chipsTone" in2="dustTone" operator="lerp" valueC="0.5" result="fine"/>
-      <xvg:feMath in="fine" in2="flecksTone" operator="lerp" in3="deposit" result="particles"/>
+      <xvg:feMath in="chipsTone" in2="dustTone" expression="mix(a, b, 0.5)" result="fine"/>
+      <xvg:feMath in="fine" in2="flecksTone" in3="deposit" expression="mix(a, b, c)" result="particles"/>
 
       <feGaussianBlur in="particles" stdDeviation="{0.57 div $size}"
         edgeMode="{if ($seamless) then 'wrap' else 'duplicate'}" xvg:outputMode="height" result="mineral"/>
@@ -161,8 +161,7 @@
         numOctaves="8" persistence="0.37" normalise="true" outputMode="height"
         amplitude="3.28" offset="-1.14" result="layers"/>
 
-      <xvg:feMath in="layers" operator="clamp" valueB="0" valueC="1" result="bands"/>
-      <xvg:feMath in="bands" in2="mineral" operator="multiply" result="strata"/>
+      <xvg:feMath in="layers" in2="mineral" expression="clamp(a, 0, 1) * b" result="strata"/>
 
       <!-- A turbulence field modulates the gain curve on each strata octave. -->
 
@@ -241,7 +240,7 @@
 
       <xvg:feGrade in="grainField" blackPoint="0.389" whitePoint="0.611" result="grain"/>
       <xvg:feGrade in="mixField" blackPoint="0.423" whitePoint="0.577" result="rawMix"/>
-      <xvg:feMath in="rawMix" operator="clamp" valueB="0" valueC="1" result="mix"/>
+      <xvg:feMath in="rawMix" expression="clamp(a, 0, 1)" result="mix"/>
 
       <feBlend in="grain" in2="height" mode="overlay" xvg:outputMode="height" result="elevation"/>
 
@@ -263,21 +262,17 @@
       <feComponentTransfer in="elevation" xvg:profile="Noise(scale=1.77, roughness=0.2, details=1,
         amplitude=1, periodic=0, variation={$seed + 9027})" result="lightnessNoise1"/>
 
-      <xvg:feMath in="none" in3="hueNoise1" operator="lerp" valueA="{-97 * $hueRange}"
-        valueB="{97 * $hueRange}" result="hueDelta1"/>
-      <xvg:feMath in="hueBase1" in2="hueDelta1" operator="add" result="hue1"/>
-      <xvg:feMath in="none" in3="saturationNoise1" operator="lerp" valueA="{-0.354 * $saturationRange}"
-        valueB="{0.354 * $saturationRange}" result="saturationDelta1"/>
-      <xvg:feMath in="saturationBase1" in2="saturationDelta1" operator="add" result="saturation1"/>
-      <xvg:feMath in="none" in3="lightnessNoise1" operator="lerp" valueA="{-0.259 * $lightRange}"
-        valueB="{0.259 * $lightRange}" result="lightnessDelta1"/>
-      <xvg:feMath in="lightnessBase1" in2="lightnessDelta1" operator="add" result="lightness1"/>
+      <xvg:feMath in="hueBase1" in2="hueNoise1" expression="a + (b - 0.5) * {194 * $hueRange}" result="hue1"/>
+      <xvg:feMath in="saturationBase1" in2="saturationNoise1" expression="a + (b - 0.5) * {0.708 * $saturationRange}"
+        result="saturation1"/>
+      <xvg:feMath in="lightnessBase1" in2="lightnessNoise1" expression="a + (b - 0.5) * {0.518 * $lightRange}"
+        result="lightness1"/>
       <xvg:feChannel operation="assemble" colourModel="hsl" first="hue1" second="saturation1"
         third="lightness1" result="ramp1"/>
 
       <xvg:feGrade in="ramp1" contrast="0.4" result="graded1"/>
 
-      <xvg:feMath in="graded1" operator="clamp" valueB="0" valueC="1" outputMode="image" result="pigment1"/>
+      <xvg:feMath in="graded1" outputMode="image" expression="clamp(a, 0, 1)" result="pigment1"/>
 
       <!-- Second mineral colour, using independent noise curves. -->
 
@@ -296,20 +291,16 @@
       <feComponentTransfer in="elevation" xvg:profile="Noise(scale=1.77, roughness=0.2, details=1,
         amplitude=1, periodic=0, variation={$seed + 14637})" result="lightnessNoise2"/>
 
-      <xvg:feMath in="none" in3="hueNoise2" operator="lerp" valueA="{-97 * $hueRange}"
-        valueB="{97 * $hueRange}" result="hueDelta2"/>
-      <xvg:feMath in="hueBase2" in2="hueDelta2" operator="add" result="hue2"/>
-      <xvg:feMath in="none" in3="saturationNoise2" operator="lerp" valueA="{-0.354 * $saturationRange}"
-        valueB="{0.354 * $saturationRange}" result="saturationDelta2"/>
-      <xvg:feMath in="saturationBase2" in2="saturationDelta2" operator="add" result="saturation2"/>
-      <xvg:feMath in="none" in3="lightnessNoise2" operator="lerp" valueA="{-0.259 * $lightRange}"
-        valueB="{0.259 * $lightRange}" result="lightnessDelta2"/>
-      <xvg:feMath in="lightnessBase2" in2="lightnessDelta2" operator="add" result="lightness2"/>
+      <xvg:feMath in="hueBase2" in2="hueNoise2" expression="a + (b - 0.5) * {194 * $hueRange}" result="hue2"/>
+      <xvg:feMath in="saturationBase2" in2="saturationNoise2" expression="a + (b - 0.5) * {0.708 * $saturationRange}"
+        result="saturation2"/>
+      <xvg:feMath in="lightnessBase2" in2="lightnessNoise2" expression="a + (b - 0.5) * {0.518 * $lightRange}"
+        result="lightness2"/>
       <xvg:feChannel operation="assemble" colourModel="hsl" first="hue2" second="saturation2"
         third="lightness2" result="ramp2"/>
       <xvg:feGrade in="ramp2" contrast="0.4" result="graded2"/>
-      <xvg:feMath in="graded2" operator="clamp" valueB="0" valueC="1" outputMode="image" result="pigment2"/>
-      <xvg:feMath in="pigment1" in2="pigment2" in3="mix" operator="lerp" outputMode="image" result="albedo"/>
+      <xvg:feMath in="graded2" outputMode="image" expression="clamp(a, 0, 1)" result="pigment2"/>
+      <xvg:feMath in="pigment1" in2="pigment2" in3="mix" outputMode="image" expression="mix(a, b, c)" result="albedo"/>
 
       <!-- Compare the height with its neighbourhood to darken the deepest crevices.
            The wider pass adds the shadow at the base of each stratum. -->
@@ -320,12 +311,10 @@
       <feGaussianBlur in="height" stdDeviation="{22 div $size}"
         edgeMode="{if ($seamless) then 'wrap' else 'duplicate'}" xvg:outputMode="height" result="local"/>
 
-      <xvg:feMath in="height" in2="nearby" operator="subtract" result="cracks"/>
-      <xvg:feMath in="height" in2="local" operator="subtract" result="hollows"/>
-      <xvg:feMath in="cracks" in2="hollows" operator="lerp" valueC="0.21" result="depth"/>
+      <xvg:feMath in="height" in2="nearby" in3="local" expression="mix(a - b, a - c, 0.21)" result="depth"/>
       <xvg:feGrade in="depth" blackPoint="-0.125" whitePoint="0.036" outputBlack="0.23" result="rawOcclusion"/>
-      <xvg:feMath in="rawOcclusion" operator="clamp" valueB="0.23" valueC="1" result="occlusion"/>
-      <xvg:feMath in="height" in2="nearby" operator="lerp" valueC="0.07" result="surface"/>
+      <xvg:feMath in="rawOcclusion" expression="clamp(a, 0.23, 1)" result="occlusion"/>
+      <xvg:feMath in="height" in2="nearby" expression="mix(a, b, 0.07)" result="surface"/>
 
       <!-- Approximate ambient shadowing with local occlusion. -->
 
@@ -347,16 +336,15 @@
       </xvg:feLighting>
 
       <xvg:feGrade in="lit" saturation="-0.23" result="body"/>
-      <xvg:feMath in="occlusion" in2="occlusion" operator="multiply" result="occlusionLinear"/>
-      <xvg:feMath in="body" in2="occlusionLinear" operator="multiply" outputMode="image" result="diffuse"/>
+      <xvg:feMath in="occlusion" expression="a^2" result="occlusionLinear"/>
+      <xvg:feMath in="body" in2="occlusionLinear" outputMode="image" expression="a * b" result="diffuse"/>
 
       <!-- Reintroduce the high frequencies of the mineral blend as fine surface shading. Keeping them out of the normal
         calculation avoids exaggerated glints on individual chips. -->
 
-      <xvg:feMath in="particles" in2="mineral" operator="subtract" result="chipsDetail"/>
-      <xvg:feMath in="chipsDetail" operator="multiply" valueB="0.55" result="textureDetail"/>
-      <xvg:feMath in="diffuse" in2="textureDetail" operator="add" outputMode="image" result="shaded"/>
-      <xvg:feMath in="shaded" operator="multiply" valueB="{$exposure}" outputMode="image" result="exposed"/>
+      <xvg:feMath in="particles" in2="mineral" expression="(a - b) * 0.55" result="textureDetail"/>
+      <xvg:feMath in="diffuse" in2="textureDetail" outputMode="image" expression="a + b" result="shaded"/>
+      <xvg:feMath in="shaded" outputMode="image" expression="a * {$exposure}" result="exposed"/>
 
       <xvg:feToneMap in="exposed" operator="pbrNeutral"/>
     </filter>

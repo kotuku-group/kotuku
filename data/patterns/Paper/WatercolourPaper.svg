@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
-<!-- Last optimised: 2026-12-27 -->
+<!-- Last optimised: 2026-12-31 -->
 
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
   width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid slice">
@@ -94,11 +94,7 @@
         seed="{$seed + 1}" numOctaves="4" persistence="0.6" amplitude="0.585" offset="0.2075"
         blend="true" period="{$fibre} {$fine}" outputMode="height" result="fibres"/>
 
-      <xvg:feMath in="grain" operator="subtract" valueB="0.5" result="centred"/>
-      <xvg:feMath in="centred" operator="multiply" in2="contrast" result="modulated"/>
-      <xvg:feMath in="modulated" operator="multiply" valueB="1.22" result="variation"/>
-      <xvg:feMath in="variation" operator="add" valueB="0.5" result="stock"/>
-      <xvg:feMath in="stock" operator="clamp" valueB="0.3" valueC="0.7" result="pulp"/>
+      <xvg:feMath in="grain" in2="contrast" expression="clamp((a - 0.5) * b * 1.22 + 0.5, 0.3, 0.7)" result="pulp"/>
 
       <!-- Evaluate the two mirrored profiles at the projected coordinates. Each rises from black to white and back
         over a full cosine period. -->
@@ -106,38 +102,27 @@
       <xvg:feMath operator="position" outputMode="vector" result="uv"/>
       <xvg:feMath in="uv" operator="dot" valueB="{$axisA}" result="u"/>
       <xvg:feMath in="uv" operator="dot" valueB="{$axisB}" result="v"/>
-      <xvg:feMath in="u" operator="multiply" valueB="{$phase}" result="phaseA"/>
-      <xvg:feMath in="v" operator="multiply" valueB="{$phase}" result="phaseB"/>
-      <xvg:feMath in="phaseA" operator="cos" result="waveA"/>
-      <xvg:feMath in="phaseB" operator="cos" result="waveB"/>
-      <xvg:feMath in="none" operator="lerp" valueA="0.5" valueB="0" in3="waveA" result="profileA"/>
-      <xvg:feMath in="none" operator="lerp" valueA="0.5" valueB="0" in3="waveB" result="profileB"/>
+      <xvg:feMath in="u" expression="a * {$phase}" result="phaseA"/>
+      <xvg:feMath in="v" expression="a * {$phase}" result="phaseB"/>
+      <xvg:feMath in="phaseA" expression="0.5 - 0.5 * cos(a)" result="profileA"/>
+      <xvg:feMath in="phaseB" expression="0.5 - 0.5 * cos(a)" result="profileB"/>
 
       <!-- Screen the profiles over the pulp. For Overlay the change is proportional to the distance from the nearer
         endpoint, so both blends can stay in floating-point height. -->
 
-      <xvg:feMath in="profileA" operator="multiply" valueB="{$screen}" result="amount"/>
-      <xvg:feMath in="profileB" operator="lerp" valueB="1" in3="amount" result="pattern"/>
-      <xvg:feMath in="none" operator="lerp" valueA="{-$overlay}" valueB="{$overlay}" in3="pattern" result="weight"/>
-      <xvg:feMath in="none" operator="subtract" valueA="1" in2="pulp" result="inverse"/>
-      <xvg:feMath in="pulp" operator="min" in2="inverse" result="range"/>
-      <xvg:feMath in="range" operator="multiply" in2="weight" result="imprint"/>
-      <xvg:feMath in="pulp" operator="add" in2="imprint" result="pressed"/>
+      <xvg:feMath in="profileB" in2="profileA" expression="mix(a, 1, b * {$screen})" result="pattern"/>
+      <xvg:feMath in="pulp" in2="pattern" expression="a + min(a, 1 - a) * (2 * b - 1) * {$overlay}" result="pressed"/>
 
       <!-- Fine fibre grain supplies the last 10% Overlay. -->
 
-      <xvg:feMath in="none" operator="lerp" valueA="-0.1" valueB="0.1" in3="fibres" result="fineWeight"/>
-      <xvg:feMath in="none" operator="subtract" valueA="1" in2="pressed" result="reverse"/>
-      <xvg:feMath in="pressed" operator="min" in2="reverse" result="fineRange"/>
-      <xvg:feMath in="fineRange" operator="multiply" in2="fineWeight" result="detail"/>
-      <xvg:feMath in="pressed" operator="add" in2="detail" result="height"/>
+      <xvg:feMath in="pressed" in2="fibres" expression="a + min(a, 1 - a) * mix(-0.1, 0.1, b)" result="height"/>
 
       <!-- Boost the fine fibres relative to the ribs when estimating the slope over one pixel.
         Sample across both joins for the seamless sheet. The paper has zero reflectivity. -->
 
       <feGaussianBlur in="height" stdDeviation="1.1 0.73" edgeMode="wrap"
         xvg:outputMode="height" result="smooth"/>
-      <xvg:feMath in="height" operator="lerp" in2="smooth" valueC="-0.35" result="surface"/>
+      <xvg:feMath in="height" in2="smooth" expression="mix(a, b, -0.35)" result="surface"/>
 
       <!-- The first pixel centre lies half a pixel from the tile edge. Convert its normalised X coordinate
            to a full pixel in sheet units, then apply the fitted exponent for the lighting response. -->
@@ -145,8 +130,7 @@
       <xvg:feLookup in="uv" scaleX="0" scaleY="0" edgeMode="clamp" antialias="false"
         resolutionScale="0.125" result="first"/>
       <xvg:feMath in="first" operator="vecX" resolutionScale="0.125" result="start"/>
-      <xvg:feMath in="start" operator="multiply" valueB="1024" resolutionScale="0.125" result="pixel"/>
-      <xvg:feMath in="pixel" operator="pow" valueB="0.78" resolutionScale="0.125" result="spacing"/>
+      <xvg:feMath in="start" resolutionScale="0.125" expression="pow(a * 1024, 0.78)" result="spacing"/>
 
       <feConvolveMatrix in="surface" order="2 1" targetX="0" kernelMatrix="1 -1" divisor="1"
         edgeMode="wrap" result="riseX"/>
@@ -160,48 +144,33 @@
       <feFlood flood-color="param(paperColour)" result="albedo"/>
       <feFlood flood-color="#e6e6e6" result="roughness"/>
       <feFlood flood-color="#000" result="zero"/>
-      <xvg:feMath in="smooth" operator="subtract" in2="surface" result="hollow"/>
-      <xvg:feMath in="hollow" operator="multiply" valueB="{0.5 * $slope}" result="occlusion"/>
-      <xvg:feMath in="none" valueA="1" operator="subtract" in2="occlusion" result="visibility"/>
-      <xvg:feMath in="visibility" operator="clamp" valueB="0" valueC="1" result="ao"/>
+      <xvg:feMath in="smooth" in2="surface" expression="clamp(1 - (a - b) * {0.5 * $slope}, 0, 1)" result="ao"/>
 
       <!-- The preview lights the one-pixel slopes with a quadratic fit. Preserve their direction and ease magnitudes
            above 1.5 towards 3 so the falloff stays bounded. -->
 
-      <xvg:feMath in="riseX" operator="divide" in2="spacing" result="dx"/>
-      <xvg:feMath in="riseY" operator="divide" in2="spacing" result="dy"/>
-      <xvg:feMath in="dx" operator="multiply" valueB="{$slope}" result="slopeX"/>
-      <xvg:feMath in="dy" operator="multiply" valueB="{$slope}" result="slopeY"/>
-      <xvg:feMath in="slopeX" operator="hypot" in2="slopeY" result="magnitude"/>
-      <xvg:feMath in="magnitude" operator="max" valueB="1.5" result="steepness"/>
-      <xvg:feMath in="none" valueA="1.5" operator="divide" in2="steepness" result="ratio"/>
-      <xvg:feMath in="none" valueA="2" operator="subtract" in2="ratio" result="falloff"/>
-      <xvg:feMath in="ratio" operator="multiply" in2="falloff" result="slopeWeight"/>
-      <xvg:feMath in="slopeX" operator="multiply" in2="slopeWeight" result="sx"/>
-      <xvg:feMath in="slopeY" operator="multiply" in2="slopeWeight" result="sy"/>
-      <xvg:feMath in="sx" operator="multiply" valueB="-0.042" result="falloffX"/>
-      <xvg:feMath in="sy" operator="multiply" valueB="{-0.044 + 0.7 * $lamp}" result="falloffY"/>
-      <xvg:feMath in="falloffX" operator="add" valueB="{$east}" result="lightX"/>
-      <xvg:feMath in="falloffY" operator="add" valueB="{$south}" result="lightY"/>
-      <xvg:feMath in="sx" operator="multiply" in2="lightX" result="shadeX"/>
-      <xvg:feMath in="sy" operator="multiply" in2="lightY" result="shadeY"/>
-      <xvg:feMath in="shadeX" operator="add" in2="shadeY" result="shade"/>
-      <xvg:feMath in="shade" operator="add" valueB="{$flat}" result="diffuse"/>
-      <xvg:feMath in="diffuse" operator="multiply" valueB="{$exposure}" result="gain"/>
+      <xvg:feMath in="riseX" in2="spacing" expression="a / b * {$slope}" result="slopeX"/>
+      <xvg:feMath in="riseY" in2="spacing" expression="a / b * {$slope}" result="slopeY"/>
+      <xvg:feMath in="slopeX" in2="slopeY" expression="1.5 / max(hypot(a, b), 1.5)" result="ratio"/>
+      <xvg:feMath in="ratio" expression="a * (2 - a)" result="slopeWeight"/>
+      <xvg:feMath in="slopeX" in2="slopeWeight" expression="a * b" result="sx"/>
+      <xvg:feMath in="slopeY" in2="slopeWeight" expression="a * b" result="sy"/>
+      <xvg:feMath in="sx" in2="sy" result="shade"
+        expression="a * ({$east} - 0.042 * a) + b * ({$south} + {-0.044 + 0.7 * $lamp} * b)"/>
+      <xvg:feMath in="shade" expression="(a + {$flat}) * {$exposure}" result="gain"/>
 
       <!-- The fill light is slightly cooler on slopes facing the window. Apply the small channel differences to the
            diffuse gain before quantising the lit paper to 8 bits. -->
 
-      <xvg:feMath in="sx" operator="pack" in2="sy" outputMode="vector" result="slopes"/>
-      <xvg:feMath in="slopes" operator="dot" valueB="0.004 {0.01 - 0.004 * $rotation}" result="window"/>
-      <xvg:feMath in="window" operator="add" valueB="{0.0013 + 0.005 * $rotation}" result="cast"/>
-      <xvg:feMath in="cast" operator="multiply" valueB="{$saturation * $exposure}" result="tint"/>
-      <xvg:feMath in="gain" operator="subtract" in2="tint" result="redGain"/>
-      <xvg:feMath in="gain" operator="add" in2="tint" result="blueGain"/>
+      <xvg:feMath in="sx" in2="sy" expression="a * 0.004 + b * {0.01 - 0.004 * $rotation}" result="window"/>
+      <xvg:feMath in="window" result="tint"
+        expression="(a + {0.0013 + 0.005 * $rotation}) * {$saturation * $exposure}"/>
+      <xvg:feMath in="gain" in2="tint" expression="a - b" result="redGain"/>
+      <xvg:feMath in="gain" in2="tint" expression="a + b" result="blueGain"/>
 
-      <xvg:feMath in="albedo" operator="multiply" channel="R" in2="redGain" result="red"/>
-      <xvg:feMath in="albedo" operator="multiply" channel="G" in2="gain" result="green"/>
-      <xvg:feMath in="albedo" operator="multiply" channel="B" in2="blueGain" result="blue"/>
+      <xvg:feMath in="albedo" in2="redGain" channel="R" expression="a * b" result="red"/>
+      <xvg:feMath in="albedo" in2="gain" channel="G" expression="a * b" result="green"/>
+      <xvg:feMath in="albedo" in2="blueGain" channel="B" expression="a * b" result="blue"/>
       <xvg:feChannel operation="assemble" first="{if ($lightmap) then 'redGain' else 'red'}"
         second="{if ($lightmap) then 'gain' else 'green'}" third="{if ($lightmap) then 'blueGain' else 'blue'}"/>
     </filter>
