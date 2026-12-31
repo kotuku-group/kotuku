@@ -9,11 +9,12 @@
 
 namespace {
 
+using ot_reader::SCRIPT_LATIN;
+using ot_reader::SCRIPT_GREEK;
+using ot_reader::SCRIPT_CYRILLIC;
+
 constexpr uint32_t SCRIPT_UNSUPPORTED = 0xffffffff;
 constexpr uint32_t SCRIPT_COMMON = 0; // Common or Inherited; joins the neighbouring script run
-constexpr uint32_t SCRIPT_LATIN = ot_reader::tag('l','a','t','n');
-constexpr uint32_t SCRIPT_GREEK = ot_reader::tag('g','r','e','k');
-constexpr uint32_t SCRIPT_CYRILLIC = ot_reader::tag('c','y','r','l');
 
 // A conservative range table for the three supported scripts.  Every other script remains untouched, even when a
 // font advertises substitutions for it under DFLT.
@@ -52,12 +53,12 @@ std::vector<shaped_glyph> shape_line(FT_Face Face, std::string_view Line, gsub_t
       int length;
       const auto unicode = UTF8ReadValue(Line.substr(offset), &length);
       if (not unicode) break;
-      glyphs.push_back({ FT_Get_Char_Index(Face, unicode), uint32_t(offset), 1, 0, unicode });
+      glyphs.push_back({ FT_Get_Char_Index(Face, unicode), uint32_t(offset), 1, unicode });
       offset += length;
    }
    const bool substitute = Table and Table->enabled() and (not Features.empty()) and (Features != "none");
    const bool position = Positioning and Positioning->marks_enabled() and (Features != "none") and
-      (ot_reader::feature_value(Features, ot_reader::tag('m','a','r','k')).value_or(1) != 0);
+      (ot_reader::feature_value(Features, ot_reader::TAG_MARK).value_or(1) != 0);
    if ((not substitute) and (not position)) return glyphs;
    gpos_kerning::instance positioning_instance(Coordinates);
 

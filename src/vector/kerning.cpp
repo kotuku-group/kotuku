@@ -4,35 +4,26 @@
 // 'OpenType Font Variations Common Table Formats'.
 
 #include "kerning.h"
-#include "opentype.h"
 #include <algorithm>
 #include <bit>
+#include <bitset>
+#include <iterator>
 
 using ot_reader::reader;
 using ot_reader::coverage_index;
-using ot_reader::validate_coverage;
 using ot_reader::glyph_class;
 using ot_reader::validate_class_def;
-using ot_reader::LF_USE_MARK_FILTERING_SET;
 
 namespace {
 
-constexpr uint32_t TAG_KERN = ot_reader::tag('k','e','r','n');
-constexpr uint32_t TAG_DFLT = ot_reader::tag('D','F','L','T');
-constexpr uint32_t TAG_LATN = ot_reader::tag('l','a','t','n');
-
 constexpr uint16_t LOOKUP_PAIR_POS  = 2;
+constexpr uint16_t LOOKUP_MARK_BASE = 4;
 constexpr uint16_t LOOKUP_EXTENSION = 9;
 
 constexpr uint16_t VF_X_PLACEMENT  = 0x0001;
 constexpr uint16_t VF_X_PLA_DEVICE = 0x0010;
 constexpr uint16_t VF_X_ADVANCE    = 0x0004;
 constexpr uint16_t VF_X_ADV_DEVICE = 0x0040;
-
-constexpr uint16_t DELTA_VARIATION_INDEX = 0x8000;
-
-constexpr int MAX_LOOKUPS = 1024; // Sanity limits for the lookup list
-constexpr int MAX_SUBTABLES = 4096;
 
 // The size of a ValueRecord in bytes.  Each bit of the ValueFormat adds one 16-bit field.
 
@@ -51,238 +42,205 @@ bool validate_value(const reader &R, uint32_t Base, uint32_t Record, uint16_t Fo
    return true;
 }
 
+bool validate_pair(const reader &R, uint32_t Sub, uint32_t GlyphCount, uint32_t &Budget)
+{
+   const auto format = R.u16(Sub);
+   if ((format != 1) and (format != 2)) return false;
+   const auto vf1 = R.u16(Sub + 4);
+   const auto vf2 = R.u16(Sub + 6);
+   const uint16_t set_count = (format IS 1) ? R.u16(Sub + 8) : 0;
+   const uint32_t header = (format IS 1) ? 10 + uint32_t(set_count) * 2 : 16;
+   const auto coverage = child(R, Sub, R.u16(Sub + 2), header);
+   const auto covered = coverage_size(R, coverage, GlyphCount, Budget);
+   if (covered < 0) return false;
+   const uint32_t record_size = value_size(vf1) + value_size(vf2);
+
+   if (format IS 1) {
+      if ((covered != set_count) or (not R.has(Sub, header))) return false;
+      for (uint32_t p=0; p < set_count; p++) {
+         const auto set = child(R, Sub, R.u16(Sub + 10 + p * 2), header);
+         const auto pair_count = R.u16(set);
+         if (R.bad or (not R.has(uint64_t(set) + 2, uint64_t(pair_count) * (2 + record_size)))) return false;
+         for (uint32_t v=0; v < pair_count; v++) {
+            const uint32_t rec = set + 2 + v * (2 + record_size);
+            if (not validate_value(R, set, rec + 2, vf1)) return false;
+            if (not validate_value(R, set, rec + 2 + value_size(vf1), vf2)) return false;
+         }
+      }
+   }
+   else {
+      const auto class_def1 = child(R, Sub, R.u16(Sub + 8), header);
+      const auto class_def2 = child(R, Sub, R.u16(Sub + 10), header);
+      const auto class1_count = R.u16(Sub + 12);
+      const auto class2_count = R.u16(Sub + 14);
+      if (R.bad or (not validate_class_def(R, class_def1)) or (not validate_class_def(R, class_def2))) return false;
+      const uint64_t records = uint64_t(class1_count) * class2_count;
+      if (not R.has(uint64_t(Sub) + 16, records * record_size)) return false;
+      if ((vf1 | vf2) & (VF_X_PLA_DEVICE | VF_X_ADV_DEVICE)) {
+         for (uint32_t v=0; v < records; v++) {
+            const uint32_t rec = Sub + 16 + v * record_size;
+            if (not validate_value(R, Sub, rec, vf1)) return false;
+            if (not validate_value(R, Sub, rec + value_size(vf1), vf2)) return false;
+         }
+      }
+   }
+
+   return not R.bad;
+}
+
+// Select a feature from the default LangSys.  A bit per lookup removes duplicates and preserves LookupList order.
+
+bool select_feature(const reader &R, const ot_reader::layout_lists &Lists, uint32_t Lang, uint32_t Tag,
+   std::bitset<ot_reader::MAX_LOOKUPS> &Selected, uint32_t &Budget)
+{
+   const auto count = R.u16(Lang + 4);
+   if ((R.u16(Lang) != 0) or (not R.has(Lang, 6 + uint64_t(count) * 2))) return false;
+
+   auto add_feature = [&](uint16_t Index) {
+      if (Index >= Lists.feature_count) return false;
+      const auto rec = Lists.features + 2 + uint32_t(Index) * 6;
+      if (R.u32(rec) != Tag) return true;
+      const auto feature = child(R, Lists.features, R.u16(rec + 4), 2 + uint32_t(Lists.feature_count) * 6);
+      const auto size = R.u16(feature + 2);
+      if (R.bad or (size > Budget) or (not R.has(feature, 4 + uint64_t(size) * 2))) return false;
+      Budget -= size;
+      for (uint32_t i=0; i < size; i++) {
+         const auto index = R.u16(feature + 4 + i * 2);
+         if (index >= Lists.lookup_count) return false;
+         Selected[index] = true;
+      }
+      return true;
+   };
+
+   if (const auto required = R.u16(Lang + 2); (required != 0xffff) and (not add_feature(required))) return false;
+   for (uint32_t i=0; i < count; i++) {
+      if (not add_feature(R.u16(Lang + 6 + i * 2))) return false;
+   }
+   return not R.bad;
+}
+
 } // namespace
 
 //********************************************************************************************************************
 
 bool gpos_kerning::load(std::vector<uint8_t> GPOS, std::vector<uint8_t> GDEF)
 {
+   return load_with_gdef(std::move(GPOS), ot_reader::read_gdef(std::move(GDEF)));
+}
+
+//********************************************************************************************************************
+
+bool gpos_kerning::load_with_gdef(std::vector<uint8_t> GPOS, ot_reader::shared_gdef GDEF)
+{
    gpos = std::move(GPOS);
    gdef = std::move(GDEF);
    lookups.clear();
    mark_lookups.clear();
-   glyph_class_def = mark_attach_class_def = mark_glyph_sets = var_store = 0;
    region_count = 0;
 
-   if ((gpos.size() > 64 * 1024 * 1024) or (gdef.size() > 64 * 1024 * 1024) or
-       (not parse_lookups()) or (not validate_gdef()) or (not parse_marks())) {
+   if ((gpos.size() > ot_reader::MAX_TABLE) or (not gdef) or (not parse_lookups()) or
+       (not enabled() and not marks_enabled()) or (not validate_var_store())) {
       lookups.clear();
       mark_lookups.clear();
       gpos.clear();
-      gdef.clear();
-      return false;
-   }
-
-   if (lookups.empty() and mark_lookups.empty()) { // Nothing to apply; release the table memory
-      gpos.clear();
-      gdef.clear();
+      gdef.reset();
       return false;
    }
    return true;
 }
 
 //********************************************************************************************************************
-// Selects the lookups of the 'kern' feature from the default language system of the 'latn' script, falling back to
-// DFLT.  Text is not itemised by script, so the Latin lookups are preferred: fonts such as Noto Sans place their
-// Latin pair kerning in a lookup that only 'latn' references, which is also what HarfBuzz and browsers apply to Latin
-// text.  Every subtable is validated in full so that queries cannot encounter a malformed record.
+// Kerning prefers the Latin default language system and falls back to DFLT.  Marks retain each supported script's
+// default language system, including an empty one that prevents DFLT fallback.
 
 bool gpos_kerning::parse_lookups()
 {
+   using namespace ot_reader;
+
    const reader r(gpos);
-   if (r.u16(0) != 1) return false; // Major version
-   const uint32_t script_list = r.u16(4);
-   const uint32_t feature_list = r.u16(6);
-   const uint32_t lookup_list = r.u16(8);
-   if (r.bad or (not script_list) or (not feature_list) or (not lookup_list)) return false;
+   layout_lists lists;
+   if (not lists.read(r)) return false;
 
-   // Find the default language system
-
-   uint32_t lang_sys = 0;
-   const auto script_count = r.u16(script_list);
-   for (auto tag : { TAG_LATN, TAG_DFLT }) {
-      for (uint32_t s=0; s < script_count; s++) {
-         const uint32_t rec = script_list + 2 + s * 6;
-         if (r.u32(rec) IS tag) {
-            const uint32_t script = script_list + r.u16(rec + 4);
-            if (auto def = r.u16(script)) lang_sys = script + def;
-            break;
-         }
-      }
-      if (r.bad) return false;
-      if (lang_sys) break;
+   std::map<uint32_t, uint32_t> languages;
+   for (uint32_t i=0; i < lists.script_count; i++) {
+      const auto rec = lists.scripts + 2 + i * 6;
+      const auto script_tag = r.u32(rec);
+      if ((script_tag != SCRIPT_DEFAULT) and
+          (std::ranges::find(SUPPORTED_SCRIPTS, script_tag) IS std::end(SUPPORTED_SCRIPTS))) continue;
+      const auto script = child(r, lists.scripts, r.u16(rec + 4), 2 + uint32_t(lists.script_count) * 6);
+      const uint32_t header = 4 + uint32_t(r.u16(script + 2)) * 6;
+      if (r.bad or (not r.has(script, header)) or languages.contains(script_tag)) return false;
+      if (const auto offset = r.u16(script)) languages[script_tag] = child(r, script, offset, header);
    }
-
-   if (not lang_sys) return true; // No applicable script; not an error
-
-   // Collect the lookup indices of every 'kern' feature referenced by the language system.
-
-   std::vector<uint16_t> indices;
-   const auto feature_count = r.u16(feature_list);
-
-   auto add_feature = [&](uint16_t Index) {
-      if (Index >= feature_count) { r.bad = true; return; }
-      const uint32_t rec = feature_list + 2 + uint32_t(Index) * 6;
-      if (r.u32(rec) != TAG_KERN) return;
-      const uint32_t feature = feature_list + r.u16(rec + 4);
-      const auto count = r.u16(feature + 2);
-      for (uint32_t i=0; i < count; i++) indices.push_back(r.u16(feature + 4 + i * 2));
-   };
-
-   if (auto required = r.u16(lang_sys + 2); required != 0xffff) add_feature(required);
-   const auto lang_feature_count = r.u16(lang_sys + 4);
-   for (uint32_t i=0; i < lang_feature_count; i++) add_feature(r.u16(lang_sys + 6 + i * 2));
    if (r.bad) return false;
 
-   // Lookups are applied in lookup list order, regardless of the order in which features reference them.
-
-   std::sort(indices.begin(), indices.end());
-   indices.erase(std::unique(indices.begin(), indices.end()), indices.end());
-
-   const auto lookup_count = r.u16(lookup_list);
-   int total_subtables = 0;
-   for (auto index : indices) {
-      if ((index >= lookup_count) or (std::ssize(lookups) >= MAX_LOOKUPS)) return false;
-      const uint32_t offset = lookup_list + r.u16(lookup_list + 2 + uint32_t(index) * 2);
-      const auto type = r.u16(offset);
-      const auto flags = r.u16(offset + 2);
-      const auto count = r.u16(offset + 4);
-      if (r.bad) return false;
-
-      lookup lk;
-      lk.flags = flags;
-      if (flags & LF_USE_MARK_FILTERING_SET) lk.mark_set = r.u16(offset + 6 + uint32_t(count) * 2);
-
-      for (uint32_t s=0; s < count; s++) {
-         uint32_t sub = offset + r.u16(offset + 6 + s * 2);
-         auto sub_type = type;
-         if (type IS LOOKUP_EXTENSION) {
-            if (r.u16(sub) != 1) return false;
-            sub_type = r.u16(sub + 2);
-            const uint64_t target = uint64_t(sub) + r.u32(sub + 4);
-            if (target >= gpos.size()) return false;
-            sub = uint32_t(target);
-         }
-         if (r.bad) return false;
-         if (sub_type != LOOKUP_PAIR_POS) continue; // Other lookup types do not define pair kerning
-
-         // Validate the PairPos subtable in full
-
-         const auto format = r.u16(sub);
-         const auto coverage = r.u16(sub + 2);
-         const auto vf1 = r.u16(sub + 4);
-         const auto vf2 = r.u16(sub + 6);
-         if (r.bad or (not coverage) or (not validate_coverage(r, sub + coverage))) return false;
-         const uint32_t record_size = value_size(vf1) + value_size(vf2);
-
-         if (format IS 1) {
-            const auto set_count = r.u16(sub + 8);
-            if (not r.has(sub + 10, uint64_t(set_count) * 2)) return false;
-            for (uint32_t p=0; p < set_count; p++) {
-               const uint32_t set = sub + r.u16(sub + 10 + p * 2);
-               const auto pair_count = r.u16(set);
-               if (not r.has(uint64_t(set) + 2, uint64_t(pair_count) * (2 + record_size))) return false;
-               for (uint32_t v=0; v < pair_count; v++) {
-                  const uint32_t rec = set + 2 + v * (2 + record_size);
-                  if (not validate_value(r, set, rec + 2, vf1)) return false;
-                  if (not validate_value(r, set, rec + 2 + value_size(vf1), vf2)) return false;
-               }
+   uint32_t budget = MAX_RECORDS, total = 0;
+   auto collect = [&](uint32_t Lang, uint32_t Tag, uint16_t Type, std::vector<lookup> &Entries) {
+      std::bitset<MAX_LOOKUPS> selected;
+      if (not select_feature(r, lists, Lang, Tag, selected, budget)) return false;
+      for (uint32_t i=0; i < lists.lookup_count; i++) {
+         if (not selected[i]) continue;
+         lookup entry;
+         auto visit = [&](uint16_t RealType, uint32_t Sub) {
+            if (RealType != Type) return true;
+            if (Type IS LOOKUP_PAIR_POS) {
+               if (not validate_pair(r, Sub, gdef->glyph_count, budget)) return false;
             }
-         }
-         else if (format IS 2) {
-            const auto class_def1 = r.u16(sub + 8);
-            const auto class_def2 = r.u16(sub + 10);
-            const auto class1_count = r.u16(sub + 12);
-            const auto class2_count = r.u16(sub + 14);
-            if (r.bad or (not class_def1) or (not class_def2)) return false;
-            if ((not validate_class_def(r, sub + class_def1)) or (not validate_class_def(r, sub + class_def2))) {
-               return false;
-            }
-            const uint64_t records = uint64_t(class1_count) * class2_count;
-            if (not r.has(uint64_t(sub) + 16, records * record_size)) return false;
-            if ((vf1 | vf2) & (VF_X_PLA_DEVICE | VF_X_ADV_DEVICE)) {
-               for (uint32_t v=0; v < records; v++) {
-                  const uint32_t rec = sub + 16 + v * record_size;
-                  if (not validate_value(r, sub, rec, vf1)) return false;
-                  if (not validate_value(r, sub, rec + value_size(vf1), vf2)) return false;
-               }
-            }
-         }
-         else return false;
-
-         if (++total_subtables > MAX_SUBTABLES) return false;
-         lk.subtables.push_back(sub);
+            else if (not validate_mark(r, Sub, budget)) return false;
+            entry.subtables.push_back(Sub);
+            return true;
+         };
+         if (not lists.read_lookup<LOOKUP_EXTENSION>(r, i, gdef->mark_set_count, total, entry, visit)) return false;
+         if (not entry.subtables.empty()) Entries.push_back(std::move(entry));
       }
+      return true;
+   };
 
-      if (not lk.subtables.empty()) lookups.push_back(std::move(lk));
+   auto kern = languages.find(SCRIPT_LATIN);
+   if (kern IS languages.end()) kern = languages.find(SCRIPT_DEFAULT);
+   if ((kern != languages.end()) and (not collect(kern->second, TAG_KERN, LOOKUP_PAIR_POS, lookups))) return false;
+
+   // Pair and mark validation have independent work limits.
+
+   budget = MAX_RECORDS;
+   total = 0;
+   for (const auto &[script, lang] : languages) {
+      if (not collect(lang, TAG_MARK, LOOKUP_MARK_BASE, mark_lookups[script])) return false;
    }
-
    return not r.bad;
 }
 
 //********************************************************************************************************************
-// Reads the GDEF offsets that kerning relies on: glyph classes for the lookup flags, and the ItemVariationStore for
-// device deltas.  An absent GDEF table is valid.
+// Validate the optional GDEF ItemVariationStore used by both pair adjustments and mark anchors.
 
-bool gpos_kerning::validate_gdef()
+bool gpos_kerning::validate_var_store()
 {
-   if (gdef.empty()) return true;
+   const auto var_store = gdef->var_store;
+   if (not var_store) return true;
+   const reader r(gdef->data);
+   if (r.u16(var_store) != 1) return false;
+   const uint64_t region_list = uint64_t(var_store) + r.u32(var_store + 2);
+   const auto data_count = r.u16(var_store + 6);
+   if (r.bad or (region_list > 0xffffffff)) return false;
 
-   const reader r(gdef);
-   if (r.u16(0) != 1) return false;
-   const auto minor = r.u16(2);
-   if (r.bad) return false;
+   const auto axis_count = r.u16(region_list);
+   region_count = r.u16(region_list + 2);
+   if (not r.has(region_list + 4, uint64_t(axis_count) * region_count * 6)) return false;
 
-   if (auto offset = r.u16(4)) {
-      glyph_class_def = offset;
-      if (not validate_class_def(r, glyph_class_def)) return false;
-   }
-
-   if (auto offset = r.u16(10)) {
-      mark_attach_class_def = offset;
-      if (not validate_class_def(r, mark_attach_class_def)) return false;
-   }
-
-   if (minor >= 2) {
-      if (auto offset = r.u16(12)) {
-         mark_glyph_sets = offset;
-         if (r.u16(mark_glyph_sets) != 1) return false;
-         const auto count = r.u16(mark_glyph_sets + 2);
-         for (uint32_t i=0; i < count; i++) {
-            const uint64_t coverage = uint64_t(mark_glyph_sets) + r.u32(mark_glyph_sets + 4 + i * 4);
-            if ((coverage > 0xffffffff) or (not validate_coverage(r, uint32_t(coverage)))) return false;
-         }
+   for (uint32_t d=0; d < data_count; d++) {
+      const uint64_t data = uint64_t(var_store) + r.u32(var_store + 8 + d * 4);
+      if (data > 0xffffffff) return false;
+      const auto item_count = r.u16(data);
+      const auto word_delta_count = r.u16(data + 2);
+      const auto index_count = r.u16(data + 4);
+      const uint32_t word_count = word_delta_count & 0x7fff;
+      const bool long_words = word_delta_count & 0x8000;
+      if (word_count > index_count) return false;
+      for (uint32_t i=0; i < index_count; i++) {
+         if (r.u16(data + 6 + i * 2) >= region_count) return false;
       }
-   }
-
-   if (minor >= 3) {
-      if (auto offset = r.u32(14)) {
-         var_store = offset;
-         if (r.u16(var_store) != 1) return false;
-         const uint64_t region_list = uint64_t(var_store) + r.u32(var_store + 2);
-         const auto data_count = r.u16(var_store + 6);
-         if (r.bad or (region_list > 0xffffffff)) return false;
-
-         const auto axis_count = r.u16(region_list);
-         region_count = r.u16(region_list + 2);
-         if (not r.has(region_list + 4, uint64_t(axis_count) * region_count * 6)) return false;
-
-         for (uint32_t d=0; d < data_count; d++) {
-            const uint64_t data = uint64_t(var_store) + r.u32(var_store + 8 + d * 4);
-            if (data > 0xffffffff) return false;
-            const auto item_count = r.u16(data);
-            const auto word_delta_count = r.u16(data + 2);
-            const auto index_count = r.u16(data + 4);
-            const uint32_t word_count = word_delta_count & 0x7fff;
-            const bool long_words = word_delta_count & 0x8000;
-            if (word_count > index_count) return false;
-            for (uint32_t i=0; i < index_count; i++) {
-               if (r.u16(data + 6 + i * 2) >= region_count) return false;
-            }
-            const uint64_t row = word_count * (long_words ? 4 : 2) + (index_count - word_count) * (long_words ? 2 : 1);
-            if (not r.has(data + 6 + uint64_t(index_count) * 2, row * item_count)) return false;
-         }
-      }
+      const uint64_t row = word_count * (long_words ? 4 : 2) + (index_count - word_count) * (long_words ? 2 : 1);
+      if (not r.has(data + 6 + uint64_t(index_count) * 2, row * item_count)) return false;
    }
 
    return not r.bad;
@@ -293,8 +251,7 @@ bool gpos_kerning::validate_gdef()
 
 bool gpos_kerning::skip_glyph(const lookup &Lookup, uint32_t Glyph) const
 {
-   return ot_reader::skip_glyph(reader(gdef), Lookup.flags, Lookup.mark_set, Glyph,
-      glyph_class_def, mark_attach_class_def, mark_glyph_sets);
+   return ot_reader::skip_glyph(*gdef, Lookup.flags, Lookup.mark_set, Glyph);
 }
 
 //********************************************************************************************************************
@@ -306,7 +263,8 @@ float gpos_kerning::region_scalar(uint16_t Region, instance &Instance) const
    if (Region >= Instance.scalars.size()) return 0;
    if (Instance.scalars[Region] >= 0) return Instance.scalars[Region];
 
-   const reader r(gdef);
+   const reader r(gdef->data);
+   const auto var_store = gdef->var_store;
    const uint32_t region_list = var_store + r.u32(var_store + 2);
    const auto axis_count = r.u16(region_list);
    float scalar = 1.0f;
@@ -334,12 +292,13 @@ float gpos_kerning::region_scalar(uint16_t Region, instance &Instance) const
 
 float gpos_kerning::variation_delta(uint16_t Outer, uint16_t Inner, instance &Instance) const
 {
+   const auto var_store = gdef->var_store;
    if ((not var_store) or (not Instance.variable)) return 0;
 
    const uint32_t key = (uint32_t(Outer)<<16) | Inner;
    if (auto it = Instance.deltas.find(key); it != Instance.deltas.end()) return it->second;
 
-   const reader r(gdef);
+   const reader r(gdef->data);
    float delta = 0;
    if (Outer < r.u16(var_store + 6)) {
       const uint32_t data = var_store + r.u32(var_store + 8 + uint32_t(Outer) * 4);
@@ -372,6 +331,16 @@ float gpos_kerning::variation_delta(uint16_t Outer, uint16_t Inner, instance &In
 }
 
 //********************************************************************************************************************
+// Only VariationIndex records supply design-space deltas.  Ignore pixel Device corrections.
+
+float gpos_kerning::device_delta(uint32_t Device, instance &Instance) const
+{
+   const reader r(gpos);
+   if (r.u16(Device + 4) != ot_reader::DELTA_VARIATION_INDEX) return 0;
+   return variation_delta(r.u16(Device), r.u16(Device + 2), Instance);
+}
+
+//********************************************************************************************************************
 // Reads a horizontal placement or advance component, including its variation delta.
 // Device offsets are relative to the PairSet (format 1) or PairPos subtable (format 2).
 
@@ -384,10 +353,7 @@ double gpos_kerning::value_component(uint32_t Base, uint32_t Record, uint16_t Fo
    const uint16_t device_bit = Bit << 4;
    if ((Format & device_bit) and Instance.variable) {
       if (auto device = r.u16(Record + uint32_t(std::popcount(uint16_t(Format & (device_bit - 1)))) * 2)) {
-         const uint32_t table = Base + device;
-         if (r.u16(table + 4) IS DELTA_VARIATION_INDEX) {
-            value += variation_delta(r.u16(table), r.u16(table + 2), Instance);
-         }
+         value += device_delta(Base + device, Instance);
       }
    }
    return r.bad ? 0 : value;

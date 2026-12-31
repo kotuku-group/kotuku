@@ -17,7 +17,7 @@
 // The tables are fully validated by load().  A malformed table disables kerning rather than failing font loading.
 // Instances are not thread-safe; the vector module protects them with glFontMutex.
 
-#include <kotuku/main.h>
+#include "opentype.h"
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -75,6 +75,8 @@ class gpos_kerning {
 
       bool load(std::vector<uint8_t> GPOS, std::vector<uint8_t> GDEF);
 
+      bool load_with_gdef(std::vector<uint8_t> GPOS, ot_reader::shared_gdef GDEF);
+
       // True if the font has GPOS pair kerning.
 
       bool enabled() const { return not lookups.empty(); }
@@ -103,23 +105,21 @@ class gpos_kerning {
       struct lookup {
          uint16_t flags = 0;
          uint16_t mark_set = 0;              // Mark filtering set index, if flags & USE_MARK_FILTERING_SET
-         std::vector<uint32_t> subtables;   // Absolute offsets of PairPos subtables within the GPOS table
+         std::vector<uint32_t> subtables;   // Resolved PairPos or MarkToBase offsets within GPOS
       };
 
-      std::vector<uint8_t> gpos, gdef;
+      std::vector<uint8_t> gpos;
+      ot_reader::shared_gdef gdef;
       std::vector<lookup> lookups;
       std::map<uint32_t, std::vector<lookup>> mark_lookups;
-      uint32_t glyph_class_def = 0;  // GDEF offsets, zero if absent
-      uint32_t mark_attach_class_def = 0;
-      uint32_t mark_glyph_sets = 0;
-      uint32_t var_store = 0;
       uint16_t region_count = 0;
 
       adjustment compute_pair(uint32_t Key, instance &) const;
       bool parse_lookups();
-      bool parse_marks();
+      bool validate_mark(const ot_reader::reader &R, uint32_t Offset, uint32_t &Budget) const;
+      bool validate_var_store();
+      float device_delta(uint32_t Device, instance &) const;
       double anchor_component(uint32_t Anchor, bool Vertical, instance &) const;
-      bool validate_gdef();
       bool skip_glyph(const lookup &, uint32_t Glyph) const;
       bool apply_subtable(uint32_t Offset, uint32_t First, uint32_t Second, instance &, adjustment &Value) const;
       double value_component(uint32_t Base, uint32_t Record, uint16_t Format, uint16_t Bit, instance &) const;

@@ -335,7 +335,7 @@ class extVectorText : public extVectorTextBase {
 
    bool use_kerning() const {
       return ((txFlags & VTXF::NO_KERNING) IS VTXF::NIL) and
-         (ot_reader::feature_value(features(), ot_reader::tag('k','e','r','n')).value_or(1) != 0);
+         (ot_reader::feature_value(features(), ot_reader::TAG_KERN).value_or(1) != 0);
    }
 
    // The requested features with VectorText's defaults added for any feature that is not stated.  Optional ligatures

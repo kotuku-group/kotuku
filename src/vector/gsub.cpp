@@ -3,15 +3,12 @@
 // References: OpenType specification, chapters 'GSUB', 'GDEF' and 'OpenType Layout Common Table Formats'.
 
 #include "gsub.h"
-#include "opentype.h"
 #include <algorithm>
 #include <functional>
 
 using ot_reader::reader;
 using ot_reader::coverage_index;
 using ot_reader::glyph_class;
-using ot_reader::LF_RESERVED;
-using ot_reader::LF_USE_MARK_FILTERING_SET;
 
 namespace {
 
@@ -24,73 +21,9 @@ constexpr uint16_t LOOKUP_CHAINED   = 6;
 constexpr uint16_t LOOKUP_EXTENSION = 7;
 constexpr uint16_t LOOKUP_MAX_TYPE  = 8;
 
-constexpr uint32_t MAX_TABLE = 64 * 1024 * 1024;
-constexpr uint32_t MAX_RECORDS = 1000000; // Sanity limit for the total records visited during validation
-constexpr uint32_t MAX_LOOKUPS = 1024;
-constexpr uint32_t MAX_SUBTABLES = 4096;
 constexpr size_t MAX_SELECTIONS = 64; // Cached lookup selections per face
 
 enum class MATCH { NONE, APPLIED, HALT };
-
-// Structural offsets must point beyond their parent's header, never back into it.  Shared child tables are valid.
-
-uint32_t child(const reader &R, uint32_t Base, uint32_t Relative, uint32_t Header)
-{
-   const uint64_t offset = uint64_t(Base) + Relative;
-   if ((Relative < Header) or (not R.has(offset, 2))) { R.bad = true; return 0; }
-   return uint32_t(offset);
-}
-
-// GSUB coverage needs ordered, disjoint ranges with consecutive coverage indices, not just bounded arrays.  Returns
-// the number of covered glyphs, or -1 if the table is invalid.
-
-int coverage_size(const reader &R, uint32_t Offset, uint32_t GlyphCount, uint32_t &Budget)
-{
-   const auto format = R.u16(Offset), count = R.u16(Offset + 2);
-   if ((count > Budget) or (not ot_reader::validate_coverage(R, Offset))) return -1;
-   Budget -= count;
-   int last = -1, total = 0;
-   for (uint32_t i=0; i < count; i++) {
-      if (format IS 1) {
-         const auto glyph = R.u16(Offset + 4 + i * 2);
-         if ((glyph <= last) or (glyph >= GlyphCount)) return -1;
-         last = glyph;
-         total++;
-      }
-      else {
-         const auto rec = Offset + 4 + i * 6;
-         const auto first = R.u16(rec), end = R.u16(rec + 2);
-         if ((first <= last) or (end < first) or (end >= GlyphCount) or (R.u16(rec + 4) != total)) return -1;
-         last = end;
-         total += end - first + 1;
-      }
-   }
-   return R.bad ? -1 : total;
-}
-
-bool valid_classes(const reader &R, uint32_t Offset, uint32_t GlyphCount, uint32_t Maximum, uint32_t &Budget)
-{
-   if (not ot_reader::validate_class_def(R, Offset)) return false;
-   const auto format = R.u16(Offset);
-   const auto count = R.u16(Offset + ((format IS 1) ? 4 : 2));
-   if (count > Budget) return false;
-   Budget -= count;
-   if ((format IS 1) and (uint32_t(R.u16(Offset + 2)) + count > GlyphCount)) return false;
-   int last = -1;
-   for (uint32_t i=0; i < count; i++) {
-      uint16_t cls;
-      if (format IS 1) cls = R.u16(Offset + 6 + i * 2);
-      else {
-         const auto rec = Offset + 4 + i * 6;
-         const auto first = R.u16(rec), end = R.u16(rec + 2);
-         if ((first <= last) or (end < first) or (end >= GlyphCount)) return false;
-         last = end;
-         cls = R.u16(rec + 4);
-      }
-      if (cls > Maximum) return false;
-   }
-   return not R.bad;
-}
 
 } // namespace
 
@@ -98,23 +31,27 @@ bool valid_classes(const reader &R, uint32_t Offset, uint32_t GlyphCount, uint32
 
 bool gsub_table::load(std::vector<uint8_t> GSUB, std::vector<uint8_t> GDEF, uint32_t GlyphCount)
 {
+   return load_with_gdef(std::move(GSUB), ot_reader::read_gdef(std::move(GDEF), GlyphCount));
+}
+
+//********************************************************************************************************************
+
+bool gsub_table::load_with_gdef(std::vector<uint8_t> GSUB, ot_reader::shared_gdef GDEF)
+{
    gsub = std::move(GSUB);
    gdef = std::move(GDEF);
-   glyph_count = GlyphCount;
    lookups.clear();
    features.clear();
    scripts.clear();
    selections.clear();
    variations.clear();
-   glyph_classes = mark_classes = mark_sets = 0;
-   if ((gsub.size() > MAX_TABLE) or (gdef.size() > MAX_TABLE) or (not glyph_count) or
-       (glyph_count > 65536) or (not validate()) or (not validate_gdef())) {
+   if ((gsub.size() > ot_reader::MAX_TABLE) or (not gdef) or (not validate())) {
       lookups.clear();
       features.clear();
       scripts.clear();
       variations.clear();
       gsub.clear();
-      gdef.clear();
+      gdef.reset();
       return false;
    }
    return enabled();
@@ -126,61 +63,28 @@ bool gsub_table::load(std::vector<uint8_t> GSUB, std::vector<uint8_t> GDEF, uint
 bool gsub_table::validate()
 {
    const reader r(gsub);
-   if ((r.u16(0) != 1) or (r.u16(2) > 1)) return false;
-   const uint32_t header = (r.u16(2) IS 1) ? 14 : 10;
-   if (not r.has(0, header)) return false;
-   const auto script_list = child(r, 0, r.u16(4), header);
-   const auto feature_list = child(r, 0, r.u16(6), header);
-   const auto lookup_list = child(r, 0, r.u16(8), header);
-   if (r.bad) return false;
+   ot_reader::layout_lists lists;
+   if (not lists.read(r)) return false;
 
-   uint32_t budget = MAX_RECORDS;
-   const auto lookup_count = r.u16(lookup_list);
-   if ((lookup_count > MAX_LOOKUPS) or (not r.has(lookup_list + 2, uint64_t(lookup_count) * 2))) return false;
-   lookups.resize(lookup_count);
+   uint32_t budget = ot_reader::MAX_RECORDS;
+   lookups.resize(lists.lookup_count);
    uint32_t subtable_count = 0;
-   for (uint32_t i=0; i < lookup_count; i++) {
-      const auto offset = child(r, lookup_list, r.u16(lookup_list + 2 + i * 2), 2 + lookup_count * 2);
-      const auto type = r.u16(offset), count = r.u16(offset + 4);
+   for (uint32_t i=0; i < lists.lookup_count; i++) {
       auto &lookup = lookups[i];
-      lookup.flags = r.u16(offset + 2);
-      const bool filtered = lookup.flags & LF_USE_MARK_FILTERING_SET;
-      const uint32_t lookup_header = 6 + uint32_t(count) * 2 + (filtered ? 2 : 0);
-      if (r.bad or (not type) or (type > LOOKUP_MAX_TYPE) or (lookup.flags & LF_RESERVED) or
-          (not r.has(offset, lookup_header)) or ((subtable_count += count) > MAX_SUBTABLES)) return false;
-      if (filtered) lookup.mark_set = r.u16(offset + 6 + uint32_t(count) * 2);
-
-      uint16_t extension_type = 0;
-      for (uint32_t s=0; s < count; s++) {
-         auto sub = child(r, offset, r.u16(offset + 6 + s * 2), lookup_header);
-         auto real_type = type;
-         if (type IS LOOKUP_EXTENSION) {
-            if ((r.u16(sub) != 1) or (not r.has(sub, 8))) return false;
-            real_type = r.u16(sub + 2);
-            if ((not real_type) or (real_type > LOOKUP_MAX_TYPE) or (real_type IS LOOKUP_EXTENSION) or
-                (extension_type and (extension_type != real_type))) return false;
-            extension_type = real_type;
-            sub = child(r, sub, r.u32(sub + 4), 8);
-         }
-         if (r.bad) return false;
-
-         // The contents of unsupported lookup types are never dereferenced.
-
-         if (real_type > LOOKUP_CHAINED) continue;
-         lookup.subtables.push_back({ sub, real_type });
-         if (real_type >= LOOKUP_CONTEXT) {
-            if (not validate_context(lookup.subtables.back(), budget)) return false;
-         }
-         else if (not validate_subtable(sub, real_type, budget)) return false;
-      }
+      auto visit = [&](uint16_t Type, uint32_t Sub) {
+         if (Type > LOOKUP_CHAINED) return true; // Unsupported types are never dereferenced
+         lookup.subtables.push_back({ Sub, Type });
+         if (Type >= LOOKUP_CONTEXT) return validate_context(lookup.subtables.back(), budget);
+         return validate_subtable(Sub, Type, budget);
+      };
+      if (not lists.read_lookup<LOOKUP_EXTENSION, LOOKUP_MAX_TYPE>(r, i, gdef->mark_set_count,
+          subtable_count, lookup, visit)) return false;
    }
 
-   const auto feature_count = r.u16(feature_list);
-   if (not r.has(feature_list + 2, uint64_t(feature_count) * 6)) return false;
-   features.reserve(feature_count);
-   for (uint32_t i=0; i < feature_count; i++) {
-      const auto rec = feature_list + 2 + i * 6;
-      const auto offset = child(r, feature_list, r.u16(rec + 4), 2 + uint32_t(feature_count) * 6);
+   features.reserve(lists.feature_count);
+   for (uint32_t i=0; i < lists.feature_count; i++) {
+      const auto rec = lists.features + 2 + i * 6;
+      const auto offset = child(r, lists.features, r.u16(rec + 4), 2 + uint32_t(lists.feature_count) * 6);
       const auto count = r.u16(offset + 2);
       if ((count > budget) or (not r.has(offset + 4, uint64_t(count) * 2))) return false;
       budget -= count;
@@ -189,7 +93,7 @@ bool gsub_table::validate()
       auto &feature = features.back();
       for (uint32_t j=0; j < count; j++) {
          const auto index = r.u16(offset + 4 + j * 2);
-         if (index >= lookup_count) return false;
+         if (index >= lists.lookup_count) return false;
          feature.lookups.push_back(index);
       }
    }
@@ -203,22 +107,20 @@ bool gsub_table::validate()
       if ((count > budget) or (not r.has(Offset + 6, uint64_t(count) * 2))) return false;
       budget -= count;
       if (required != 0xffff) {
-         if (required >= feature_count) return false;
+         if (required >= lists.feature_count) return false;
          if (Indices) Indices->push_back(required);
       }
       for (uint32_t i=0; i < count; i++) {
          const auto index = r.u16(Offset + 6 + i * 2);
-         if (index >= feature_count) return false;
+         if (index >= lists.feature_count) return false;
          if (Indices) Indices->push_back(index);
       }
       return not r.bad;
    };
 
-   const auto script_count = r.u16(script_list);
-   if (not r.has(script_list + 2, uint64_t(script_count) * 6)) return false;
-   for (uint32_t i=0; i < script_count; i++) {
-      const auto rec = script_list + 2 + i * 6;
-      const auto offset = child(r, script_list, r.u16(rec + 4), 2 + uint32_t(script_count) * 6);
+   for (uint32_t i=0; i < lists.script_count; i++) {
+      const auto rec = lists.scripts + 2 + i * 6;
+      const auto offset = child(r, lists.scripts, r.u16(rec + 4), 2 + uint32_t(lists.script_count) * 6);
       const auto count = r.u16(offset + 2);
       if ((count > budget) or (not r.has(offset + 4, uint64_t(count) * 6))) return false;
       budget -= count;
@@ -232,8 +134,8 @@ bool gsub_table::validate()
          if (not language(lang, nullptr)) return false;
       }
    }
-   if ((header IS 14) and r.u32(10)) {
-      if (not validate_variations(child(r, 0, r.u32(10), header), budget)) return false;
+   if ((lists.header IS 14) and r.u32(10)) {
+      if (not validate_variations(child(r, 0, r.u32(10), lists.header), budget)) return false;
    }
    return not r.bad;
 }
@@ -244,6 +146,7 @@ bool gsub_table::validate()
 
 bool gsub_table::validate_subtable(uint32_t Offset, uint16_t Type, uint32_t &Budget) const
 {
+   const auto glyph_count = gdef->glyph_count;
    const reader r(gsub);
    const auto format = r.u16(Offset);
    const bool delta_format = (Type IS LOOKUP_SINGLE) and (format IS 1);
@@ -318,6 +221,7 @@ bool gsub_table::validate_subtable(uint32_t Offset, uint16_t Type, uint32_t &Bud
 
 bool gsub_table::validate_context(subtable &Sub, uint32_t &Budget)
 {
+   const auto glyph_count = gdef->glyph_count;
    const reader r(gsub);
    const auto offset = Sub.offset;
    const bool chained = Sub.type IS LOOKUP_CHAINED;
@@ -538,49 +442,6 @@ int gsub_table::variation_index(std::span<const int> Coordinates, size_t &Budget
 
 //********************************************************************************************************************
 
-bool gsub_table::validate_gdef()
-{
-   if (gdef.empty()) {
-      for (const auto &lookup : lookups) if (lookup.flags & LF_USE_MARK_FILTERING_SET) return false;
-      return true;
-   }
-
-   const reader r(gdef);
-   const auto minor = r.u16(2);
-   if ((r.u16(0) != 1) or ((minor != 0) and (minor != 2) and (minor != 3))) return false;
-   const uint32_t header = (minor IS 3) ? 18 : ((minor IS 2) ? 14 : 12);
-   if (not r.has(0, header)) return false;
-
-   uint32_t budget = MAX_RECORDS;
-   if (r.u16(4)) {
-      glyph_classes = child(r, 0, r.u16(4), header);
-      if (not valid_classes(r, glyph_classes, glyph_count, ot_reader::GLYPH_CLASS_COMPONENT, budget)) return false;
-   }
-
-   if (r.u16(10)) {
-      mark_classes = child(r, 0, r.u16(10), header);
-      if (not valid_classes(r, mark_classes, glyph_count, 255, budget)) return false;
-   }
-
-   if ((minor >= 2) and r.u16(12)) {
-      mark_sets = child(r, 0, r.u16(12), header);
-      const auto count = r.u16(mark_sets + 2);
-      if ((r.u16(mark_sets) != 1) or (not r.has(mark_sets + 4, uint64_t(count) * 4))) return false;
-      for (uint32_t i=0; i < count; i++) {
-         const auto coverage = child(r, mark_sets, r.u32(mark_sets + 4 + i * 4), 4 + uint32_t(count) * 4);
-         if (coverage_size(r, coverage, glyph_count, budget) < 0) return false;
-      }
-   }
-
-   for (const auto &lookup : lookups) {
-      if ((lookup.flags & LF_USE_MARK_FILTERING_SET) and
-          ((not mark_sets) or (lookup.mark_set >= r.u16(mark_sets + 2)))) return false;
-   }
-   return not r.bad;
-}
-
-//********************************************************************************************************************
-
 void gsub_table::feature_tags(std::span<const uint32_t> Scripts, std::vector<uint32_t> &Tags) const
 {
    auto supported = [this](const std::vector<uint16_t> &Indices) {
@@ -591,7 +452,7 @@ void gsub_table::feature_tags(std::span<const uint32_t> Scripts, std::vector<uin
 
    for (const auto tag : Scripts) {
       auto script = scripts.find(tag);
-      if (script IS scripts.end()) script = scripts.find(ot_reader::tag('D','F','L','T'));
+      if (script IS scripts.end()) script = scripts.find(ot_reader::SCRIPT_DEFAULT);
       if (script IS scripts.end()) continue;
       for (const auto index : script->second) {
          const auto &feature = features[index];
@@ -624,7 +485,7 @@ const std::vector<gsub_table::selection> & gsub_table::select(uint32_t Script, s
 
    auto &selected = selections[std::move(key)];
    auto script = scripts.find(Script);
-   if (script IS scripts.end()) script = scripts.find(ot_reader::tag('D','F','L','T'));
+   if (script IS scripts.end()) script = scripts.find(ot_reader::SCRIPT_DEFAULT);
    if (script IS scripts.end()) return selected;
 
    // Required variation alternates precede composition/decomposition, which precedes ordinary features.
@@ -668,7 +529,7 @@ void gsub_table::apply(std::vector<shaped_glyph> &Glyphs, uint32_t Script, std::
    size_t *Budget, size_t *GrowthBudget, std::span<const int> Coordinates)
 {
    if (Features.empty() or (Features IS "none") or (not enabled())) return;
-   const reader r(gsub), def(gdef);
+   const reader r(gsub);
    size_t local_budget = work_budget(Glyphs.size());
    size_t local_growth = growth_budget(Glyphs.size());
    auto &budget = Budget ? *Budget : local_budget;
@@ -678,14 +539,9 @@ void gsub_table::apply(std::vector<shaped_glyph> &Glyphs, uint32_t Script, std::
    const auto &selected = select(Script, Features, variant);
    if (selected.empty()) return;
 
-   auto classify = [&](shaped_glyph &Glyph) {
-      Glyph.mark_class = glyph_classes ? uint8_t(glyph_class(def, glyph_classes, Glyph.glyph)) : 0;
-   };
-
    auto skip = [&](size_t Index, const lookup &Lookup) {
       return (Glyphs[Index].glyph IS shaped_glyph::INVISIBLE) or
-         ot_reader::skip_glyph(def, Lookup.flags, Lookup.mark_set, Glyphs[Index].glyph,
-            glyph_classes, mark_classes, mark_sets);
+         ot_reader::skip_glyph(*gdef, Lookup.flags, Lookup.mark_set, Glyphs[Index].glyph);
    };
 
    auto spend = [&](size_t Cost) {
@@ -749,7 +605,6 @@ void gsub_table::apply(std::vector<shaped_glyph> &Glyphs, uint32_t Script, std::
       if (not count) {
          if (not track_deletion(Index)) return MATCH::HALT;
          Glyphs[Index].glyph = shaped_glyph::INVISIBLE;
-         Glyphs[Index].mark_class = 0;
          return MATCH::APPLIED;
       }
 
@@ -769,7 +624,6 @@ void gsub_table::apply(std::vector<shaped_glyph> &Glyphs, uint32_t Script, std::
          auto &glyph = Glyphs[Index + c];
          glyph.glyph = r.u16(Set + 2 + c * 2);
          if (c) glyph.codepoints = 0;
-         classify(glyph);
       }
       Index += count - 1; // A lookup never reapplies to its own multiple-substitution outputs.
       return MATCH::APPLIED;
@@ -825,7 +679,6 @@ void gsub_table::apply(std::vector<shaped_glyph> &Glyphs, uint32_t Script, std::
          }
          Glyphs[first].codepoints = codepoints;
          Glyphs[Index].glyph = r.u16(ligature);
-         classify(Glyphs[Index]);
 
          // Compact once; erasing each component separately would allow quadratic work.
 
@@ -839,8 +692,6 @@ void gsub_table::apply(std::vector<shaped_glyph> &Glyphs, uint32_t Script, std::
       }
       return MATCH::NONE;
    };
-
-   for (auto &glyph : Glyphs) classify(glyph);
 
    std::function<MATCH(uint16_t, size_t &, uint32_t, unsigned)> apply_lookup;
 
@@ -939,13 +790,11 @@ void gsub_table::apply(std::vector<shaped_glyph> &Glyphs, uint32_t Script, std::
                Glyphs[Index].glyph = uint16_t(int(Glyphs[Index].glyph) + r.s16(sub.offset + 4));
             }
             else Glyphs[Index].glyph = r.u16(sub.offset + 6 + uint32_t(index) * 2);
-            classify(Glyphs[Index]);
             return MATCH::APPLIED;
          }
          const auto set = sub.offset + r.u16(sub.offset + 6 + uint32_t(index) * 2);
          if (sub.type IS LOOKUP_ALTERNATE) {
             if (Value <= r.u16(set)) Glyphs[Index].glyph = r.u16(set + 2 + (Value - 1) * 2);
-            classify(Glyphs[Index]);
             return MATCH::APPLIED;
          }
          const auto result = (sub.type IS LOOKUP_MULTIPLE) ? substitute_multiple(Index, set) :

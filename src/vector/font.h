@@ -313,6 +313,7 @@ class freetype_font {
       int glyph_flags = 0;
       uint32_t family_hash = 0; // strihash() of the resolved family name that first loaded this face
       ft_point *active_size = nullptr;
+      std::optional<ot_reader::shared_gdef> gdef; // Cache absent and malformed tables as well
       gpos_kerning gpos; // GPOS pair kerning and mark positioning, loaded on first use by get_gpos()
       bool gpos_loaded = false;
       gsub_table gsub; // Opt-in substitution, independent of size and variable instance
@@ -341,13 +342,18 @@ class freetype_font {
          }
       }
 
+      ot_reader::shared_gdef get_gdef() {
+         if (not gdef) gdef = ot_reader::read_gdef(load_sfnt_table(TTAG_GDEF), face->num_glyphs);
+         return *gdef;
+      }
+
       // Returns the GPOS reader for the face, loading it on the first call.  Pair kerning and mark positioning
       // report their availability separately.
 
       gpos_kerning & get_gpos() {
          if (not gpos_loaded) {
             gpos_loaded = true;
-            if (FT_IS_SFNT(face)) gpos.load(load_sfnt_table(TTAG_GPOS), load_sfnt_table(TTAG_GDEF));
+            if (FT_IS_SFNT(face)) gpos.load_with_gdef(load_sfnt_table(TTAG_GPOS), get_gdef());
          }
          return gpos;
       }
@@ -355,9 +361,7 @@ class freetype_font {
       gsub_table & get_gsub() {
          if (not gsub_loaded) {
             gsub_loaded = true;
-            if (FT_IS_SFNT(face)) {
-               gsub.load(load_sfnt_table(TTAG_GSUB), load_sfnt_table(TTAG_GDEF), face->num_glyphs);
-            }
+            if (FT_IS_SFNT(face)) gsub.load_with_gdef(load_sfnt_table(TTAG_GSUB), get_gdef());
          }
          return gsub;
       }

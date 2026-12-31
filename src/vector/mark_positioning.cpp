@@ -2,7 +2,6 @@
 
 #include "kerning.h"
 #include "text_shaping.h"
-#include "opentype.h"
 
 #include <algorithm>
 
@@ -10,45 +9,14 @@ namespace {
 
 using namespace ot_reader;
 
-constexpr size_t MAX_RECORDS = 1000000;
-
-uint32_t child(const reader &R, uint32_t Parent, uint32_t Offset, uint32_t Minimum)
-{
-   const auto target = uint64_t(Parent) + Offset;
-   if ((Offset < Minimum) or (target > 0xffffffff) or (not R.has(target, 2))) {
-      R.bad = true;
-      return 0;
-   }
-   return uint32_t(target);
-}
-
-bool consume(size_t &Budget, size_t Count = 1)
+bool consume(uint32_t &Budget, uint64_t Count = 1)
 {
    if (Count > Budget) return false;
-   Budget -= Count;
+   Budget -= uint32_t(Count);
    return true;
 }
 
-// Mark/base array indices require ordered, contiguous coverage indices, not merely in-bounds records.
-
-bool coverage(const reader &R, uint32_t Offset, uint32_t Expected, size_t &Budget)
-{
-   if (not validate_coverage(R, Offset)) return false;
-   const auto format = R.u16(Offset), count = R.u16(Offset + 2);
-   if (not consume(Budget, count)) return false;
-   uint32_t total = 0, previous = 0;
-   for (uint32_t i=0; i < count; i++) {
-      const auto rec = Offset + 4 + i * ((format IS 1) ? 2 : 6);
-      const uint32_t first = R.u16(rec), last = (format IS 1) ? first : R.u16(rec + 2);
-      if ((first > last) or (i and (first <= previous))) return false;
-      if ((format IS 2) and (R.u16(rec + 4) != total)) return false;
-      total += last - first + 1;
-      previous = last;
-   }
-   return (not R.bad) and (total IS Expected);
-}
-
-bool anchor(const reader &R, uint32_t Offset, size_t &Budget)
+bool anchor(const reader &R, uint32_t Offset, uint32_t &Budget)
 {
    if (not consume(Budget)) return false;
    const auto format = R.u16(Offset);
@@ -61,7 +29,7 @@ bool anchor(const reader &R, uint32_t Offset, size_t &Budget)
          const auto device = child(R, Offset, relative, 10);
          if (not R.has(device, 6)) return false;
          const auto type = R.u16(device + 4);
-         if (type IS 0x8000) continue; // VariationIndex; unknown indices resolve to zero
+         if (type IS DELTA_VARIATION_INDEX) continue; // VariationIndex; unknown indices resolve to zero
          if ((type < 1) or (type > 3)) return false;
          const auto first = R.u16(device), last = R.u16(device + 2);
          if (last < first) return false;
@@ -73,7 +41,11 @@ bool anchor(const reader &R, uint32_t Offset, size_t &Budget)
    return not R.bad;
 }
 
-bool subtable(const reader &R, uint32_t Offset, size_t &Budget)
+} // namespace
+
+//********************************************************************************************************************
+
+bool gpos_kerning::validate_mark(const reader &R, uint32_t Offset, uint32_t &Budget) const
 {
    if ((R.u16(Offset) != 1) or (not R.has(Offset, 12))) return false;
    const auto classes = R.u16(Offset + 6);
@@ -85,8 +57,10 @@ bool subtable(const reader &R, uint32_t Offset, size_t &Budget)
    if (R.bad or (not consume(Budget, mark_count)) or (not consume(Budget, base_records)) or
        (not R.has(uint64_t(marks) + 2, uint64_t(mark_count) * 4)) or
        (not R.has(uint64_t(bases) + 2, base_records * 2))) return false;
-   if ((not coverage(R, child(R, Offset, R.u16(Offset + 2), 12), mark_count, Budget)) or
-       (not coverage(R, child(R, Offset, R.u16(Offset + 4), 12), base_count, Budget))) return false;
+   const auto mark_coverage = child(R, Offset, R.u16(Offset + 2), 12);
+   const auto base_coverage = child(R, Offset, R.u16(Offset + 4), 12);
+   if ((coverage_size(R, mark_coverage, gdef->glyph_count, Budget) != mark_count) or
+       (coverage_size(R, base_coverage, gdef->glyph_count, Budget) != base_count)) return false;
    for (uint32_t i=0; i < mark_count; i++) {
       const auto rec = marks + 2 + i * 4;
       if ((R.u16(rec) >= classes) or
@@ -100,94 +74,6 @@ bool subtable(const reader &R, uint32_t Offset, size_t &Budget)
    return not R.bad;
 }
 
-} // namespace
-
-//********************************************************************************************************************
-// Retain each supported script's default language system, including an empty one (which prevents DFLT fallback).
-
-bool gpos_kerning::parse_marks()
-{
-   const reader r(gpos);
-   if ((r.u16(0) != 1) or (r.u16(2) > 1) or (not r.has(0, (r.u16(2) IS 1) ? 14 : 10))) return false;
-   const auto scripts = child(r, 0, r.u16(4), 10);
-   const auto features = child(r, 0, r.u16(6), 10);
-   const auto list = child(r, 0, r.u16(8), 10);
-   const auto script_count = r.u16(scripts), feature_count = r.u16(features), lookup_count = r.u16(list);
-   if ((lookup_count > 1024) or (not r.has(scripts + 2, uint64_t(script_count) * 6)) or
-       (not r.has(features + 2, uint64_t(feature_count) * 6)) or
-       (not r.has(list + 2, uint64_t(lookup_count) * 2))) return false;
-   size_t budget = MAX_RECORDS;
-   size_t total_subtables = 0;
-   for (uint32_t s=0; s < script_count; s++) {
-      const auto rec = scripts + 2 + s * 6;
-      const auto script_tag = r.u32(rec);
-      if ((script_tag != tag('l','a','t','n')) and (script_tag != tag('g','r','e','k')) and
-          (script_tag != tag('c','y','r','l')) and (script_tag != tag('D','F','L','T'))) continue;
-      if (mark_lookups.contains(script_tag)) return false;
-      const auto script = child(r, scripts, r.u16(rec + 4), 2 + uint32_t(script_count) * 6);
-      const auto languages = r.u16(script + 2);
-      if (not r.has(script, 4 + uint64_t(languages) * 6)) return false;
-      const auto relative = r.u16(script);
-      if (not relative) continue;
-      const auto lang = child(r, script, relative, 4 + uint32_t(languages) * 6);
-      const auto count = r.u16(lang + 4);
-      if (not r.has(lang, 6 + uint64_t(count) * 2)) return false;
-      std::vector<uint16_t> indices;
-      auto add_feature = [&](uint16_t Index) {
-         if (Index >= feature_count) { r.bad = true; return; }
-         const auto feature_rec = features + 2 + uint32_t(Index) * 6;
-         if (r.u32(feature_rec) != tag('m','a','r','k')) return;
-         const auto feature = child(r, features, r.u16(feature_rec + 4), 2 + uint32_t(feature_count) * 6);
-         const auto size = r.u16(feature + 2);
-         if ((not consume(budget, size)) or (not r.has(feature, 4 + uint64_t(size) * 2))) {
-            r.bad = true;
-            return;
-         }
-         for (uint32_t i=0; i < size; i++) indices.push_back(r.u16(feature + 4 + i * 2));
-      };
-      if (const auto required = r.u16(lang + 2); required != 0xffff) add_feature(required);
-      for (uint32_t i=0; i < count; i++) add_feature(r.u16(lang + 6 + i * 2));
-      if (r.bad) return false;
-      std::sort(indices.begin(), indices.end());
-      indices.erase(std::unique(indices.begin(), indices.end()), indices.end());
-      auto &selected = mark_lookups[script_tag];
-      for (auto index : indices) {
-         if (index >= lookup_count) return false;
-         const auto offset = child(r, list, r.u16(list + 2 + uint32_t(index) * 2),
-            2 + uint32_t(lookup_count) * 2);
-         const auto type = r.u16(offset), flags = r.u16(offset + 2), size = r.u16(offset + 4);
-         const uint32_t header = 6 + uint32_t(size) * 2 + ((flags & LF_USE_MARK_FILTERING_SET) ? 2 : 0);
-         if ((flags & LF_RESERVED) or (not r.has(offset, header)) or
-             (total_subtables + size > 4096)) return false;
-         total_subtables += size;
-         lookup entry;
-         entry.flags = flags;
-         if (flags & LF_USE_MARK_FILTERING_SET) {
-            entry.mark_set = r.u16(offset + 6 + uint32_t(size) * 2);
-            if ((not mark_glyph_sets) or (entry.mark_set >= reader(gdef).u16(mark_glyph_sets + 2))) return false;
-         }
-         uint16_t extension_type = 0;
-         for (uint32_t i=0; i < size; i++) {
-            auto sub = child(r, offset, r.u16(offset + 6 + i * 2), header);
-            auto real_type = type;
-            if (type IS 9) {
-               if ((r.u16(sub) != 1) or (not r.has(sub, 8))) return false;
-               real_type = r.u16(sub + 2);
-               if ((real_type < 1) or (real_type > 8) or
-                   (extension_type and (extension_type != real_type))) return false;
-               extension_type = real_type;
-               sub = child(r, sub, r.u32(sub + 4), 8);
-            }
-            if (real_type != 4) continue;
-            if (not subtable(r, sub, budget)) return false;
-            entry.subtables.push_back(sub);
-         }
-         if (not entry.subtables.empty()) selected.push_back(std::move(entry));
-      }
-   }
-   return not r.bad;
-}
-
 //********************************************************************************************************************
 // Anchor formats 1/2 use design coordinates.  As with pair positioning, pixel Device corrections are ignored;
 // format 3 VariationIndex corrections follow the selected variable instance.
@@ -198,10 +84,7 @@ double gpos_kerning::anchor_component(uint32_t Anchor, bool Vertical, instance &
    double value = r.s16(Anchor + (Vertical ? 4 : 2));
    if (r.u16(Anchor) IS 3) {
       if (const auto relative = r.u16(Anchor + (Vertical ? 8 : 6))) {
-         const auto device = Anchor + relative;
-         if (r.u16(device + 4) IS 0x8000) {
-            value += variation_delta(r.u16(device), r.u16(device + 2), Instance);
-         }
+         value += device_delta(Anchor + relative, Instance);
       }
    }
    return value;
@@ -212,10 +95,11 @@ double gpos_kerning::anchor_component(uint32_t Anchor, bool Vertical, instance &
 void gpos_kerning::position_marks(std::span<shaped_glyph> Glyphs, uint32_t Script, instance &Instance) const
 {
    auto selected = mark_lookups.find(Script);
-   if (selected IS mark_lookups.end()) selected = mark_lookups.find(ot_reader::tag('D','F','L','T'));
+   if (selected IS mark_lookups.end()) selected = mark_lookups.find(ot_reader::SCRIPT_DEFAULT);
    if ((selected IS mark_lookups.end()) or selected->second.empty() or Glyphs.empty()) return;
-   const reader r(gpos), def(gdef);
-   size_t budget = std::min(size_t(4000000), size_t(4096) + Glyphs.size() * 128);
+   const reader r(gpos), def(gdef->data);
+   const auto glyph_class_def = gdef->glyph_classes;
+   uint32_t budget = uint32_t(std::min(size_t(4000000), size_t(4096) + Glyphs.size() * 128));
 
    // Without GDEF, recognise marks across all selected lookups before finding bases.  A mark covered only by a
    // later lookup must not replace the base of another mark in an earlier lookup.

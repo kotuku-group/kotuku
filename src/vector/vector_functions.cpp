@@ -1285,16 +1285,13 @@ ERR GetFontFeatures(APTR Handle, std::string *Result)
 
    auto pt = (freetype_font::ft_point *)Handle;
    auto font = pt->font;
-   static constexpr uint32_t SCRIPTS[] = {
-      ot_reader::tag('l','a','t','n'), ot_reader::tag('g','r','e','k'), ot_reader::tag('c','y','r','l')
-   };
 
    std::vector<uint32_t> tags;
-   font->get_gsub().feature_tags(SCRIPTS, tags);
+   font->get_gsub().feature_tags(ot_reader::SUPPORTED_SCRIPTS, tags);
    auto &gpos = font->get_gpos();
-   if (gpos.marks_enabled()) tags.push_back(ot_reader::tag('m','a','r','k'));
+   if (gpos.marks_enabled()) tags.push_back(ot_reader::TAG_MARK);
    if (pt->kerning_enabled and (gpos.enabled() or FT_HAS_KERNING(font->face))) {
-      tags.push_back(ot_reader::tag('k','e','r','n'));
+      tags.push_back(ot_reader::TAG_KERN);
    }
 
    std::vector<std::string> names;

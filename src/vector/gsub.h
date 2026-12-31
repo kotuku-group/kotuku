@@ -11,6 +11,7 @@
 // The tables are fully validated by load().  A malformed table disables substitution rather than failing font
 // loading.  Instances are not thread-safe; the vector module protects them with glFontMutex.
 
+#include "opentype.h"
 #include "text_shaping.h"
 #include <algorithm>
 #include <map>
@@ -24,6 +25,8 @@ class gsub_table {
       // substitution if the GSUB table has no lookups or if either table is malformed.
 
       bool load(std::vector<uint8_t> GSUB, std::vector<uint8_t> GDEF, uint32_t GlyphCount);
+
+      bool load_with_gdef(std::vector<uint8_t> GSUB, ot_reader::shared_gdef GDEF);
 
       // True if the font has usable substitution lookups.
 
@@ -94,22 +97,18 @@ class gsub_table {
          std::map<uint16_t, std::vector<uint16_t>> replacements;
       };
 
-      std::vector<uint8_t> gsub, gdef;
+      std::vector<uint8_t> gsub;
+      ot_reader::shared_gdef gdef;
       std::vector<lookup> lookups;
       std::vector<feature> features;
       std::map<uint32_t, std::vector<uint16_t>> scripts; // Script tag to the feature indices of its default language
       std::vector<variation> variations;
       std::map<std::tuple<uint32_t, std::string, int>, std::vector<selection>> selections;
-      uint32_t glyph_classes = 0; // GDEF offsets, zero if absent
-      uint32_t mark_classes = 0;
-      uint32_t mark_sets = 0;
-      uint32_t glyph_count = 0;
 
       bool validate();
       bool validate_subtable(uint32_t Offset, uint16_t Type, uint32_t &Budget) const;
       bool validate_context(subtable &Sub, uint32_t &Budget);
       bool validate_variations(uint32_t Offset, uint32_t &Budget);
-      bool validate_gdef();
       int variation_index(std::span<const int> Coordinates, size_t &Budget) const;
       const std::vector<selection> & select(uint32_t Script, std::string_view Features, int Variation);
 };
