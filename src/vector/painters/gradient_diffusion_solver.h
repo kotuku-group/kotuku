@@ -8,16 +8,16 @@
 
 BS::thread_pool<> * vector_worker_pool();
 
-namespace {
+namespace diffusion {
 
-constexpr size_t DIFFUSION_PARALLEL_MIN_TEXELS = 65536; // Dispatch row-parallel sweeps at >= 256x256 texels
-constexpr int    DIFFUSION_PRE_SMOOTH          = 2;     // Red-black Gauss-Seidel pre-smoothing sweeps per W-cycle
-constexpr int    DIFFUSION_POST_SMOOTH         = 2;     // Red-black Gauss-Seidel post-smoothing sweeps per W-cycle
-constexpr int    DIFFUSION_COARSE_SMOOTH       = 32;    // Red-black Gauss-Seidel sweeps on the coarsest level (<= 4x4)
-constexpr float  DIFFUSION_PROLONG_OVERRELAX   = 1.5f;  // Braess over-relaxation (< 2.0) for piecewise-constant P
-constexpr int    DIFFUSION_MAX_CYCLES          = 24;    // Deterministic W-cycle cap after FMG initialisation
-constexpr float  DIFFUSION_CONVERGE_UPDATE     = 1.0e-5f; // Max coarse correction threshold (< 1 LSB of rgba16)
-constexpr float  DIFFUSION_CONVERGE_RESIDUAL   = 5.0e-5f; // Max fine-level residual threshold
+inline constexpr size_t DIFFUSION_PARALLEL_MIN_TEXELS = 65536; // Dispatch row-parallel sweeps at >= 256x256 texels
+inline constexpr int    DIFFUSION_PRE_SMOOTH          = 2;     // Red-black Gauss-Seidel pre-sweeps per W-cycle
+inline constexpr int    DIFFUSION_POST_SMOOTH         = 2;     // Red-black Gauss-Seidel post-sweeps per W-cycle
+inline constexpr int    DIFFUSION_COARSE_SMOOTH       = 32;    // Coarsest level (up to 4x4) smoothing sweeps
+inline constexpr float  DIFFUSION_PROLONG_OVERRELAX   = 1.5f;  // Braess over-relaxation for piecewise-constant P
+inline constexpr int    DIFFUSION_MAX_CYCLES          = 24;    // Deterministic W-cycle cap after FMG initialisation
+inline constexpr float  DIFFUSION_CONVERGE_UPDATE     = 1.0e-5f; // Max coarse correction threshold (< 1 LSB of rgba16)
+inline constexpr float  DIFFUSION_CONVERGE_RESIDUAL   = 5.0e-5f; // Max fine-level residual threshold
 
 inline bool diffusion_checked_texels(int Width, int Height, size_t &OutTexels) noexcept
 {
@@ -37,7 +37,7 @@ inline bool diffusion_checked_texels(int Width, int Height, size_t &OutTexels) n
 }
 
 template <typename Func>
-void diffusion_parallel_rows(int Height, int Width, const Func &Body)
+inline void diffusion_parallel_rows(int Height, int Width, const Func &Body)
 {
    const size_t texels = size_t(Width) * size_t(Height);
    if ((texels >= DIFFUSION_PARALLEL_MIN_TEXELS) and (Height >= 64)) {
@@ -104,7 +104,8 @@ struct DiffusionSolverLevel {
 // Dirichlet colours.
 
 template <int Channels>
-bool diffusion_coarsen_galerkin(const DiffusionSolverLevel<Channels> &Fine, DiffusionSolverLevel<Channels> &Coarse)
+inline bool diffusion_coarsen_galerkin(const DiffusionSolverLevel<Channels> &Fine,
+   DiffusionSolverLevel<Channels> &Coarse)
 {
    const int cw = std::max(1, (Fine.width + 1) / 2);
    const int ch = std::max(1, (Fine.height + 1) / 2);
@@ -208,7 +209,7 @@ bool diffusion_coarsen_galerkin(const DiffusionSolverLevel<Channels> &Fine, Diff
 // bit-for-bit deterministic.
 
 template <int Channels>
-void diffusion_smooth_rbgs(DiffusionSolverLevel<Channels> &Level, int Iterations)
+inline void diffusion_smooth_rbgs(DiffusionSolverLevel<Channels> &Level, int Iterations)
 {
    const int width  = Level.width;
    const int height = Level.height;
@@ -315,7 +316,8 @@ void diffusion_smooth_rbgs(DiffusionSolverLevel<Channels> &Level, int Iterations
 // children) directly into Coarse.rhs.  Zero heap allocations.
 
 template <int Channels>
-void diffusion_restrict_residual(const DiffusionSolverLevel<Channels> &Fine, DiffusionSolverLevel<Channels> &Coarse)
+inline void diffusion_restrict_residual(const DiffusionSolverLevel<Channels> &Fine,
+   DiffusionSolverLevel<Channels> &Coarse)
 {
    const int fw = Fine.width;
    const int fh = Fine.height;
@@ -417,7 +419,8 @@ void diffusion_restrict_residual(const DiffusionSolverLevel<Channels> &Fine, Dif
 // coarse solutions are still zero, so residual == rhs).
 
 template <int Channels>
-void diffusion_restrict_rhs(const DiffusionSolverLevel<Channels> &Fine, DiffusionSolverLevel<Channels> &Coarse)
+inline void diffusion_restrict_rhs(const DiffusionSolverLevel<Channels> &Fine,
+   DiffusionSolverLevel<Channels> &Coarse)
 {
    for (int cy = 0; cy < Coarse.height; cy++) {
       for (int cx = 0; cx < Coarse.width; cx++) {
@@ -452,7 +455,7 @@ void diffusion_restrict_rhs(const DiffusionSolverLevel<Channels> &Fine, Diffusio
 enum class DiffusionProlongation { ASSIGN, ADD, ADD_AND_MEASURE };
 
 template <DiffusionProlongation Mode, int Channels>
-float diffusion_prolongate(const DiffusionSolverLevel<Channels> &Coarse, DiffusionSolverLevel<Channels> &Fine,
+inline float diffusion_prolongate(const DiffusionSolverLevel<Channels> &Coarse, DiffusionSolverLevel<Channels> &Fine,
    float Scale = 1.0f)
 {
    constexpr bool measure = Mode IS DiffusionProlongation::ADD_AND_MEASURE;
@@ -503,7 +506,7 @@ float diffusion_prolongate(const DiffusionSolverLevel<Channels> &Coarse, Diffusi
 // counts because std::max is associative and commutative.
 
 template <int Channels>
-float diffusion_max_residual(DiffusionSolverLevel<Channels> &Level)
+inline float diffusion_max_residual(DiffusionSolverLevel<Channels> &Level)
 {
    const int width  = Level.width;
    const int height = Level.height;
@@ -554,7 +557,7 @@ float diffusion_max_residual(DiffusionSolverLevel<Channels> &Level)
 // convergence in 5-10 cycles even on 2048x2048 grids with thin barriers aligned to coarse block boundaries.
 
 template <int Channels>
-float diffusion_wcycle(size_t LevelIdx, std::vector<DiffusionSolverLevel<Channels>> &Pyramid)
+inline float diffusion_wcycle(size_t LevelIdx, std::vector<DiffusionSolverLevel<Channels>> &Pyramid)
 {
    auto &lvl = Pyramid[LevelIdx];
    if (LevelIdx + 1 >= Pyramid.size()) {
@@ -582,7 +585,7 @@ float diffusion_wcycle(size_t LevelIdx, std::vector<DiffusionSolverLevel<Channel
 // for the homogeneous-Dirichlet error equation so fine-level constraints are never overwritten or averaged.
 
 template <int Channels>
-int diffusion_solve_multigrid(std::vector<DiffusionSolverLevel<Channels>> &Pyramid)
+inline int diffusion_solve_multigrid(std::vector<DiffusionSolverLevel<Channels>> &Pyramid)
 {
    if (Pyramid.empty()) return -1;
 
@@ -627,4 +630,4 @@ int diffusion_solve_multigrid(std::vector<DiffusionSolverLevel<Channels>> &Pyram
    return DIFFUSION_MAX_CYCLES;
 }
 
-} // namespace
+} // namespace diffusion

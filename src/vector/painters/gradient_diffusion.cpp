@@ -44,36 +44,10 @@ static void invalidate_diffusion(extGradientDiffusion *Self) noexcept
 }
 
 //********************************************************************************************************************
-// Drop fields that are irrelevant to diffusion gradients.
-
-static ERR GRADIENTDIFFUSION_SET_Colour(extGradientDiffusion *, const std::span<const float> &)
-{
-   return kt::Log().warning(ERR::UnsupportedField);
-}
-
-static ERR GRADIENTDIFFUSION_SET_ColourMap(extGradientDiffusion *, const std::string_view &)
-{
-   return kt::Log().warning(ERR::UnsupportedField);
-}
-
-static ERR GRADIENTDIFFUSION_SET_SpreadMethod(extGradientDiffusion *, VSPREAD)
-{
-   return kt::Log().warning(ERR::UnsupportedField);
-}
-
-static ERR GRADIENTDIFFUSION_SET_Stops(extGradientDiffusion *, const std::span<const GradientStop> &)
-{
-   return kt::Log().warning(ERR::UnsupportedField);
-}
-
-//********************************************************************************************************************
 
 static bool diffusion_record_is_valid(const DiffusionCurveRecord &Record) noexcept
 {
-   return std::isfinite(Record.Curve.StartX) and std::isfinite(Record.Curve.StartY) and
-      std::isfinite(Record.Curve.X1) and std::isfinite(Record.Curve.Y1) and
-      std::isfinite(Record.Curve.X2) and std::isfinite(Record.Curve.Y2) and
-      std::isfinite(Record.Curve.EndX) and std::isfinite(Record.Curve.EndY) and
+   return diffusion::valid_curve(Record.Curve) and
       diffusion::valid_colour(Record.LeftStart) and diffusion::valid_colour(Record.LeftEnd) and
       diffusion::valid_colour(Record.RightStart) and diffusion::valid_colour(Record.RightEnd) and
       diffusion::valid_blur(Record.BlurStart) and diffusion::valid_blur(Record.BlurEnd);
@@ -258,7 +232,7 @@ struct DiffusionGradientField {
 
    bool resize(int Width, int Height) {
       size_t texels = 0;
-      if (not diffusion_checked_texels(Width, Height, texels)) return false;
+      if (not diffusion::diffusion_checked_texels(Width, Height, texels)) return false;
       if (texels > (std::numeric_limits<size_t>::max() / 4)) return false;
       width  = Width;
       height = Height;
@@ -276,11 +250,6 @@ struct DiffusionGradientField {
 inline double diffusion_dist(const agg::point_d &A, const agg::point_d &B)
 {
    return std::hypot(B.x - A.x, B.y - A.y);
-}
-
-inline uint64_t diffusion_normalise_double_bits(double Value)
-{
-   return std::bit_cast<uint64_t>((Value IS 0.0) ? 0.0 : Value);
 }
 
 inline uint32_t diffusion_normalise_float_bits(float Value)
@@ -722,7 +691,7 @@ void diffusion_visit_segments(const DiffusionFlattenedCurve &Flat, const Diffusi
 
 void diffusion_rasterise_constraints(const std::vector<DiffusionFlattenedCurve> &FlattenedCurves,
    const std::vector<DiffusionCurve> &Curves, VCS Space, GCI Interpolation, const diffusion::Grid &Grid,
-   const std::vector<DiffusionJoin> &Joins, DiffusionSolverLevel<4> &Level, DiffusionGradientField &Grad)
+   const std::vector<DiffusionJoin> &Joins, diffusion::DiffusionSolverLevel<4> &Level, DiffusionGradientField &Grad)
 {
    const size_t num_curves = FlattenedCurves.size();
    if (num_curves IS 0) return;
@@ -804,12 +773,12 @@ void diffusion_rasterise_constraints(const std::vector<DiffusionFlattenedCurve> 
 // Compute the discrete Poisson right-hand side div(grad) on unconstrained texels using central differences.
 // Matches the Laplacian sign convention (u_l + u_r + u_t + u_b - 4*u = div(grad)).
 
-void diffusion_compute_divergence(const DiffusionGradientField &Grad, DiffusionSolverLevel<4> &Level)
+void diffusion_compute_divergence(const DiffusionGradientField &Grad, diffusion::DiffusionSolverLevel<4> &Level)
 {
    const int width  = Level.width;
    const int height = Level.height;
 
-   diffusion_parallel_rows(height, width, [&](int StartY, int EndY) {
+   diffusion::diffusion_parallel_rows(height, width, [&](int StartY, int EndY) {
       for (int y = StartY; y < EndY; y++) {
          const size_t row = size_t(y) * size_t(width);
          const size_t row_prev = (y > 0) ? (size_t(y - 1) * size_t(width)) : 0;
@@ -886,7 +855,7 @@ void diffusion_dump_ppm(const std::string &Path, const std::vector<float> &Field
    std::fclose(fp);
 }
 
-void diffusion_maybe_dump_debug(const DiffusionSolverLevel<4> &Finest, const DiffusionGradientField &Grad,
+void diffusion_maybe_dump_debug(const diffusion::DiffusionSolverLevel<4> &Finest, const DiffusionGradientField &Grad,
    const std::vector<float> &Constraints)
 {
    const char *dir = std::getenv("KOTUKU_DIFFUSION_DUMP_DIR");
@@ -926,7 +895,7 @@ int diffusion_solve_blur(const std::vector<DiffusionFlattenedCurve> &FlattenedCu
    const std::vector<DiffusionCurve> &Curves, const std::vector<DiffusionJoin> &Joins,
    const diffusion::Grid &Grid, std::vector<float> &Solution)
 {
-   std::vector<DiffusionSolverLevel<1>> pyramid(1);
+   std::vector<diffusion::DiffusionSolverLevel<1>> pyramid(1);
    auto &level = pyramid.front();
    if (not level.resize(Grid.padded_width(), Grid.padded_height())) return -1;
 
@@ -964,7 +933,7 @@ int diffusion_solve_blur(const std::vector<DiffusionFlattenedCurve> &FlattenedCu
       std::fill(level.solution.begin(), level.solution.end(), uniform);
    }
    else {
-      cycles = diffusion_solve_multigrid(pyramid);
+      cycles = diffusion::diffusion_solve_multigrid(pyramid);
       if (cycles < 0) return -1;
       for (auto &value : pyramid.front().solution) {
          if (not std::isfinite(value)) return -1;
@@ -1001,32 +970,25 @@ inline void diffusion_prepare_output(float *Sample, bool OKLab)
 uint64_t diffusion_geometry_fingerprint(const std::vector<DiffusionCurve> &Curves, VUNIT Units,
    int GridWidth, int GridHeight, const TClipRectangle<double> &Rect)
 {
-   uint64_t hash = 0xcbf29ce484222325ULL;
-   auto mix = [&hash](uint64_t Value) {
-      hash ^= Value;
-      hash *= 0x100000001b3ULL;
-      // Fold high bits down so pairs of coordinate sign changes cannot cancel in the next XOR.
-      hash ^= hash >> 32;
-   };
+   diffusion::FieldFingerprint hash;
+   hash.mix(DIFFUSION_GEOMETRY_POLICY_VERSION);
+   hash.mix(uint64_t(int(Units)));
+   hash.mix(uint64_t(GridWidth));
+   hash.mix(uint64_t(GridHeight));
+   hash.number(Rect.left);
+   hash.number(Rect.top);
+   hash.number(Rect.width());
+   hash.number(Rect.height());
 
-   mix(DIFFUSION_GEOMETRY_POLICY_VERSION);
-   mix(uint64_t(int(Units)));
-   mix(uint64_t(GridWidth));
-   mix(uint64_t(GridHeight));
-   mix(diffusion_normalise_double_bits(Rect.left));
-   mix(diffusion_normalise_double_bits(Rect.top));
-   mix(diffusion_normalise_double_bits(Rect.width()));
-   mix(diffusion_normalise_double_bits(Rect.height()));
-
-   mix(Curves.size());
+   hash.mix(Curves.size());
    for (auto &curve : Curves) {
-      mix(diffusion_normalise_double_bits(curve.p0.x)); mix(diffusion_normalise_double_bits(curve.p0.y));
-      mix(diffusion_normalise_double_bits(curve.c0.x)); mix(diffusion_normalise_double_bits(curve.c0.y));
-      mix(diffusion_normalise_double_bits(curve.c1.x)); mix(diffusion_normalise_double_bits(curve.c1.y));
-      mix(diffusion_normalise_double_bits(curve.p1.x)); mix(diffusion_normalise_double_bits(curve.p1.y));
+      hash.number(curve.p0.x); hash.number(curve.p0.y);
+      hash.number(curve.c0.x); hash.number(curve.c0.y);
+      hash.number(curve.c1.x); hash.number(curve.c1.y);
+      hash.number(curve.p1.x); hash.number(curve.p1.y);
    }
 
-   return hash;
+   return hash.value;
 }
 
 uint64_t diffusion_colour_fingerprint(uint64_t GeometryHash, const std::vector<DiffusionCurve> &Curves,
@@ -1079,7 +1041,7 @@ std::span<agg::rgba16> extGradientDiffusion::get_field(const diffusion::Grid &Gr
 {
    const int width = Grid.padded_width(), height = Grid.padded_height();
    size_t texels = 0;
-   if (not diffusion_checked_texels(width, height, texels)) return {};
+   if (not diffusion::diffusion_checked_texels(width, height, texels)) return {};
 
    const double rect_w = SolveRect.width();
    const double rect_h = SolveRect.height();
@@ -1139,7 +1101,7 @@ std::span<agg::rgba16> extGradientDiffusion::get_field(const diffusion::Grid &Gr
    size_t peak;
    #endif
    {
-      std::vector<DiffusionSolverLevel<4>> pyramid(1);
+      std::vector<diffusion::DiffusionSolverLevel<4>> pyramid(1);
       DiffusionGradientField grad;
       if ((not pyramid[0].resize(width, height)) or (not grad.resize(width, height))) return {};
       #ifndef NDEBUG
@@ -1165,7 +1127,7 @@ std::span<agg::rgba16> extGradientDiffusion::get_field(const diffusion::Grid &Gr
       grad.clear();
       #endif
       if (constrained) {
-         colour_cycles = diffusion_solve_multigrid(pyramid);
+         colour_cycles = diffusion::diffusion_solve_multigrid(pyramid);
          if (colour_cycles < 0) return {};
       }
       #ifndef NDEBUG
@@ -1196,7 +1158,7 @@ std::span<agg::rgba16> extGradientDiffusion::get_field(const diffusion::Grid &Gr
          agg::uround(Sample[2] * 65535.0), agg::uround(Sample[3] * 65535.0));
    };
    const bool oklab = Interpolation IS GCI::OKLAB;
-   diffusion_parallel_rows(height, width, [&](int StartY, int EndY) {
+   diffusion::diffusion_parallel_rows(height, width, [&](int StartY, int EndY) {
       for (size_t i = size_t(StartY) * width; i < size_t(EndY) * width; i++) {
          float *sample = sharp.data() + 4 * i;
          diffusion_prepare_output(sample, oklab);
@@ -1228,12 +1190,12 @@ std::span<agg::rgba16> extGradientDiffusion::get_field(const diffusion::Grid &Gr
 
 static const FieldArray clGradientDiffusionFields[] = {
    // Inherited fields
-   { "Colour",        FDF_SYSTEM|FDF_VIRTUAL|FD_FLOAT|FDF_ARRAY|FD_RW|FDF_PURE, nullptr, GRADIENTDIFFUSION_SET_Colour },
-   { "ColourMap",     FDF_SYSTEM|FDF_VIRTUAL|FDF_CPPSTRING|FDF_W|FDF_PURE, nullptr, GRADIENTDIFFUSION_SET_ColourMap },
+   { "Colour",        FDF_SYSTEM|FDF_VIRTUAL|FD_FLOAT|FDF_ARRAY|FD_RW|FDF_PURE, nullptr, GRADIENT_UNSUPPORTED_Colour },
+   { "ColourMap",     FDF_SYSTEM|FDF_VIRTUAL|FDF_CPPSTRING|FDF_W|FDF_PURE, nullptr, GRADIENT_UNSUPPORTED_ColourMap },
    { "SpreadMethod",  FDF_SYSTEM|FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW, nullptr,
-      GRADIENTDIFFUSION_SET_SpreadMethod, &clGradientSpreadMethod },
+      GRADIENT_UNSUPPORTED_SpreadMethod, &clGradientSpreadMethod },
    { "Stops",         FDF_SYSTEM|FDF_VIRTUAL|FDF_ARRAY|FDF_STRUCT|FDF_RW|FDF_PURE, nullptr,
-      GRADIENTDIFFUSION_SET_Stops, "GradientStop" },
+      GRADIENT_UNSUPPORTED_Stops, "GradientStop" },
    { "Interpolation", FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, GRADIENTDIFFUSION_SET_Interpolation,
       &clGradientInterpolation },
    // Diffusion fields

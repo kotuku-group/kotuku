@@ -15,9 +15,7 @@ the centre point is set to `50%`.
 
 static ERR GRADIENTDIAMOND_SET_CX(extGradientDiamond *Self, Unit &Value)
 {
-   Self->CX = Value;
-   if (Self->initialised()) Self->modified();
-   return ERR::Okay;
+   return set_gradient_unit(Self, Self->CX, Value);
 }
 
 /*********************************************************************************************************************
@@ -31,9 +29,7 @@ the centre point is set to `50%`.
 
 static ERR GRADIENTDIAMOND_SET_CY(extGradientDiamond *Self, Unit &Value)
 {
-   Self->CY = Value;
-   if (Self->initialised()) Self->modified();
-   return ERR::Okay;
+   return set_gradient_unit(Self, Self->CY, Value);
 }
 
 /*********************************************************************************************************************
@@ -49,12 +45,7 @@ radius of 50% applies if this field is not set.
 
 static ERR GRADIENTDIAMOND_SET_Radius(extGradientDiamond *Self, Unit &Value)
 {
-   if (Value >= 0) {
-      Self->Radius = Value;
-      if (Self->initialised()) Self->modified();
-      return ERR::Okay;
-   }
-   else return ERR::OutOfRange;
+   return set_gradient_radius(Self, Self->Radius, Value);
 }
 
 /*********************************************************************************************************************

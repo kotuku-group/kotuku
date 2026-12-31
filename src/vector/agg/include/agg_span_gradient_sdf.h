@@ -23,16 +23,6 @@
 //   CUBIC      : a^3          (very tight glow hugging the outline)
 //   SMOOTHSTEP : 3a^2 - 2a^3  (S-curve; brightest, holds the inner half)
 
-#include "agg_basics.h"
-#include "agg_trans_affine.h"
-#include "agg_path_storage.h"
-#include "agg_pixfmt_gray.h"
-#include "agg_conv_transform.h"
-#include "agg_conv_curve.h"
-#include "agg_bounding_rect.h"
-#include "agg_renderer_base.h"
-#include "agg_renderer_primitives.h"
-#include "agg_rasterizer_outline.h"
 #include "agg_span_gradient.h"
 #include "agg_span_gradient_distance.h"
 
@@ -263,24 +253,12 @@ namespace agg
    };
 
    inline int8u * gradient_sdf::sdf_create(path_storage &ps, double Scale) {
-      // Flatten the curves once so that bounding rect computation and both rasterisation passes do not
-      // each repeat the curve subdivision.
-
-      agg::conv_curve<agg::path_storage> conv(ps);
-      agg::path_storage flat;
-      flat.concat_path(conv, 0);
-
-      double x1, y1, x2, y2;
-      if (!agg::bounding_rect_single(flat, 0, &x1, &y1, &x2, &y2)) return nullptr;
-
       // Pad the bounding box so the exterior distance has room to grow.  Without a margin the "outside" ramp
       // half collapses, because the unpadded contour buffer is clipped to the path bounds.
 
       // All distances from here on are measured in buffer pixels.
 
       if (not (Scale > 0)) Scale = 1.0;
-      const double bound_w = (x2 - x1) * Scale;
-      const double bound_h = (y2 - y1) * Scale;
       const double inner_dist = m_inner_radius * Scale;
       const double extent = m_fill_extent * Scale;
       double pad = m_padding * Scale;
@@ -295,79 +273,12 @@ namespace agg
       int outer_margin = margin;
       if ((m_spread != sdf_spread::pad) and (extent > pad)) outer_margin = int(ceil(extent));
 
-      const auto width  = int(ceil(bound_w)) + 1 + (outer_margin * 2);
-      const auto height = int(ceil(bound_h)) + 1 + (outer_margin * 2);
-      m_buffer.resize(width * height);
-      std::fill(m_buffer.begin(), m_buffer.end(), 255);
+      const auto field = outline_distances(ps, Scale, outer_margin, m_buffer, true);
+      if (field.squared.empty()) return nullptr;
 
-      agg::rendering_buffer rb(m_buffer.data(), width, height, width);
-
-      agg::pixfmt_gray8 pf(rb);
-      agg::renderer_base<agg::pixfmt_gray8> renb(pf);
-      agg::renderer_primitives<agg::renderer_base<agg::pixfmt_gray8>> prim(renb);
-      agg::rasterizer_outline<renderer_primitives<agg::renderer_base<agg::pixfmt_gray8>>> ras(prim);
-
-      // Translate the path into the padded buffer, leaving a margin of empty space on all sides.
-
-      agg::trans_affine mtx;
-      mtx.translate(-x1, -y1);
-      mtx.scale(Scale);
-      mtx.translate(outer_margin, outer_margin);
-
-      agg::conv_transform<agg::path_storage> trans(flat, mtx);
-
-      // Render a filled version of the path to create the interior mask, marked with colour index 0x01.
-      // Pixels left at 0xff are exterior.
-
-      agg::renderer_scanline_aa_solid<agg::renderer_base<agg::pixfmt_gray8>> solid(renb);
-      agg::rasterizer_scanline_aa<> rasterizer;
-      agg::scanline32_p8 sl;
-      rasterizer.reset();
-      rasterizer.add_path(trans);
-      solid.color(agg::gray8(0x01, 0xff));
-      agg::render_scanlines(rasterizer, sl, solid);
-
-      // Capture the interior/exterior flag per pixel before the outline overwrites edge pixels with 0x00.
-      // A pixel is interior when its mask value is <= 0x01 (filled interior or stroked outline).
-
-      std::vector<uint8_t> inside(width * height);
-      for (int l=0, total=width * height; l < total; l++) inside[l] = (m_buffer[l] <= 0x01) ? 1 : 0;
-
-      // Render the path as a stroke with colour index 0x00 to seed the distance transform along the outline.
-
-      prim.line_color(agg::gray8(0x00, 0xff));
-      ras.add_path(trans);
-
-      // Distance Transform
-      // Create float buffer; 0 = point-of-interest (outline), Infinity = undefined.
-
-      std::vector<float> image(width * height);
-
-      for (int l=0, total=width * height; l < total; l++) {
-         image[l] = (m_buffer[l] IS 0) ? 0.0f : float(infinity);
-      }
-
-      // The 2D transform is separable into 1D passes.  Each pass runs on contiguous rows; columns are
-      // handled by transposing, transforming and transposing back, which is far cheaper than strided access.
-
-      int length = width;
-      if (height > length) length = height;
-
-      std::vector<float> fq(length), spang(length + 1);
-      std::vector<int> spann(length);
-
-      // Transform along columns (rows of the transposed image)
-
-      std::vector<float> transposed(width * height);
-      transpose_image(image.data(), transposed.data(), width, height);
-
-      for (int x=0; x < width; x++) dt(transposed.data() + (x * height), height, fq.data(), spang.data(), spann.data());
-
-      transpose_image(transposed.data(), image.data(), height, width);
-
-      // Transform along rows
-
-      for (int y=0; y < height; y++) dt(image.data() + (y * width), width, fq.data(), spang.data(), spann.data());
+      const auto &image = field.squared;
+      const auto &inside = field.inside;
+      const int width = field.width, height = field.height;
 
       // Apply the sign from the interior/exterior mask: inside negative, outside positive.  image[] holds squared
       // distances, so the signed magnitude is sign * sqrt(image).  Track the interior extent independently from
@@ -479,8 +390,8 @@ namespace agg
       m_height   = height;
       m_origin_x = outer_margin;
       m_origin_y = outer_margin;
-      m_path_x   = x1;
-      m_path_y   = y1;
+      m_path_x   = field.x;
+      m_path_y   = field.y;
 
       return m_buffer.data();
    }

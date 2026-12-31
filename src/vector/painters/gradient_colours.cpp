@@ -4,6 +4,7 @@
 
 #include "../vector.h"
 #include "../gradient_pigment.h"
+#include "../../link/srgb_transfer.h"
 
 //********************************************************************************************************************
 // IEC 61966-2-1 transfer functions, mirrored for negative components in extended sRGB.
@@ -23,15 +24,11 @@ static agg::rgba interpolate_ramp_colour(const agg::rgba &Start, const agg::rgba
 
 static agg::rgba encode_ramp_colour(const agg::rgba &Colour, bool Linear, double Alpha)
 {
-   auto encode = [](double Value) {
-      if (Value <= 0.0031308) return 12.92 * Value;
-      return 1.055 * std::pow(Value, 1.0 / 2.4) - 0.055;
-   };
-
+   using srgb_transfer::to_srgb;
    auto unit = [](double Value) { return (Value > 0.0) ? std::min(Value, 1.0) : 0.0; };
 
-   return { unit(Linear ? encode(Colour.r) : Colour.r), unit(Linear ? encode(Colour.g) : Colour.g),
-      unit(Linear ? encode(Colour.b) : Colour.b), unit(Colour.a * Alpha) };
+   return { unit(Linear ? to_srgb(Colour.r) : Colour.r), unit(Linear ? to_srgb(Colour.g) : Colour.g),
+      unit(Linear ? to_srgb(Colour.b) : Colour.b), unit(Colour.a * Alpha) };
 }
 
 static void store_colour_ramp(GRADIENT_TABLE &Table, std::array<agg::rgba, 256> &Ramp, bool Linear, double Alpha,
@@ -116,7 +113,7 @@ GradientColours::GradientColours(const kt::vector<GradientStop> &Stops, VCS Colo
       if (i1 < i2) {
          const auto finish = std::upper_bound(start, positions.end(), double(i2));
          for (auto pos=start; pos != finish; ++pos) {
-            const double blend = ease(Easing, (*pos - i1) / (i2 - i1));
+            const double blend = gez_ease(Easing, (*pos - i1) / (i2 - i1));
             if (segment) ramp[pos - first] = segment->sample(blend);
             else if (use_pigment) ramp[pos - first] = pigment::sample(*begin_pigment, *end_pigment, blend);
             else ramp[pos - first] = interpolate_ramp_colour(begin, end, blend);
@@ -146,7 +143,8 @@ GradientColours::GradientColours(const std::array<FRGB, 256> &Map, double Resolu
    std::array<agg::rgba, 256> ramp;
    for (int i=0; i < std::ssize(ramp); i++) {
       const double position = (Gamma IS 1.0) ? double(i) / 255.0 : std::pow(double(i) / 255.0, Gamma);
-      const double source = ((Gamma IS 1.0) and (Easing IS GEZ::LINEAR)) ? double(i) : ease(Easing, position) * 255.0;
+      const double source = ((Gamma IS 1.0) and (Easing IS GEZ::LINEAR)) ?
+         double(i) : gez_ease(Easing, position) * 255.0;
       const int index = int(source);
       const auto begin = gradient_stop_colour(Map[index], false);
       const auto end = gradient_stop_colour(Map[std::min(index + 1, 255)], false);

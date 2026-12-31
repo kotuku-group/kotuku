@@ -13,26 +13,6 @@ Per-vertex colour values are supplied directly through #Vertices.
 
 *********************************************************************************************************************/
 
-static ERR GRADIENTGOURAUD_SET_Colour(extGradientGouraud *, const std::span<const float> &)
-{
-   return kt::Log().warning(ERR::UnsupportedField);
-}
-
-static ERR GRADIENTGOURAUD_SET_ColourMap(extGradientGouraud *, const std::string_view &)
-{
-   return kt::Log().warning(ERR::UnsupportedField);
-}
-
-static ERR GRADIENTGOURAUD_SET_SpreadMethod(extGradientGouraud *, VSPREAD)
-{
-   return kt::Log().warning(ERR::UnsupportedField);
-}
-
-static ERR GRADIENTGOURAUD_SET_Stops(extGradientGouraud *, const std::span<const GradientStop> &)
-{
-   return kt::Log().warning(ERR::UnsupportedField);
-}
-
 /*********************************************************************************************************************
 
 -FIELD-
@@ -137,12 +117,16 @@ static ERR GRADIENTGOURAUD_SET_Vertices(extGradientGouraud *Self, std::span<cons
 #include "gradient_gouraud_def.cpp"
 
 static const FieldArray clGradientGouraudFields[] = {
-   { "Colour",       FDF_SYSTEM|FDF_VIRTUAL|FD_FLOAT|FDF_ARRAY|FD_RW|FDF_PURE, nullptr, GRADIENTGOURAUD_SET_Colour },
-   { "ColourMap",    FDF_SYSTEM|FDF_VIRTUAL|FDF_CPPSTRING|FDF_W|FDF_PURE, nullptr, GRADIENTGOURAUD_SET_ColourMap },
-   { "SpreadMethod", FDF_SYSTEM|FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, GRADIENTGOURAUD_SET_SpreadMethod, &clGradientSpreadMethod },
-   { "Stops",        FDF_SYSTEM|FDF_VIRTUAL|FDF_ARRAY|FDF_STRUCT|FDF_RW|FDF_PURE, nullptr, GRADIENTGOURAUD_SET_Stops, "GradientStop" },
-   { "Vertices",     FDF_VIRTUAL|FDF_VECTOR|FDF_STRUCT|FDF_RW|FDF_PURE, GRADIENTGOURAUD_GET_Vertices, GRADIENTGOURAUD_SET_Vertices, "GouraudVertex" },
-   { "Indices",      FDF_VIRTUAL|FDF_VECTOR|FDF_INT|FDF_RW|FDF_PURE, GRADIENTGOURAUD_GET_Indices, GRADIENTGOURAUD_SET_Indices },
+   { "Colour",       FDF_SYSTEM|FDF_VIRTUAL|FD_FLOAT|FDF_ARRAY|FD_RW|FDF_PURE, nullptr, GRADIENT_UNSUPPORTED_Colour },
+   { "ColourMap",    FDF_SYSTEM|FDF_VIRTUAL|FDF_CPPSTRING|FDF_W|FDF_PURE, nullptr, GRADIENT_UNSUPPORTED_ColourMap },
+   { "SpreadMethod", FDF_SYSTEM|FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW, nullptr,
+      GRADIENT_UNSUPPORTED_SpreadMethod, &clGradientSpreadMethod },
+   { "Stops",        FDF_SYSTEM|FDF_VIRTUAL|FDF_ARRAY|FDF_STRUCT|FDF_RW|FDF_PURE, nullptr,
+      GRADIENT_UNSUPPORTED_Stops, "GradientStop" },
+   { "Vertices",     FDF_VIRTUAL|FDF_VECTOR|FDF_STRUCT|FDF_RW|FDF_PURE, GRADIENTGOURAUD_GET_Vertices,
+      GRADIENTGOURAUD_SET_Vertices, "GouraudVertex" },
+   { "Indices",      FDF_VIRTUAL|FDF_VECTOR|FDF_INT|FDF_RW|FDF_PURE, GRADIENTGOURAUD_GET_Indices,
+      GRADIENTGOURAUD_SET_Indices },
    END_FIELD
 };
 

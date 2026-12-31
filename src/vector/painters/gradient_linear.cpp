@@ -21,10 +21,7 @@ expressed as units that are scaled to the target space.
 
 static ERR GRADIENTLINEAR_SET_X1(extGradientLinear *Self, Unit &Value)
 {
-   Self->X1 = Value;
-   Self->CalcAngle = true;
-   if (Self->initialised()) Self->modified();
-   return ERR::Okay;
+   return set_gradient_unit(Self, Self->X1, Value);
 }
 
 /*********************************************************************************************************************
@@ -38,10 +35,7 @@ expressed as units that are scaled to the target space.
 
 static ERR GRADIENTLINEAR_SET_X2(extGradientLinear *Self, Unit &Value)
 {
-   Self->X2 = Value;
-   Self->CalcAngle = true;
-   if (Self->initialised()) Self->modified();
-   return ERR::Okay;
+   return set_gradient_unit(Self, Self->X2, Value);
 }
 
 /*********************************************************************************************************************
@@ -55,10 +49,7 @@ expressed as units that are scaled to the target space.
 
 static ERR GRADIENTLINEAR_SET_Y1(extGradientLinear *Self, Unit &Value)
 {
-   Self->Y1 = Value;
-   Self->CalcAngle = true;
-   if (Self->initialised()) Self->modified();
-   return ERR::Okay;
+   return set_gradient_unit(Self, Self->Y1, Value);
 }
 
 /*********************************************************************************************************************
@@ -73,10 +64,7 @@ expressed as units that are scaled to the target space.
 
 static ERR GRADIENTLINEAR_SET_Y2(extGradientLinear *Self, Unit &Value)
 {
-   Self->Y2 = Value;
-   Self->CalcAngle = true;
-   if (Self->initialised()) Self->modified();
-   return ERR::Okay;
+   return set_gradient_unit(Self, Self->Y2, Value);
 }
 
 /*********************************************************************************************************************
