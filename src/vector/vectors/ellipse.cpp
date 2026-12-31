@@ -115,12 +115,8 @@ static ERR VECTORELLIPSE_Move(extVectorEllipse *Self, struct acMove *Args)
 {
    if (not Args) return ERR::NullArgs;
 
-   if (Self->eCX.scaled()) Self->eCX = Unit((Self->eCX * get_parent_width(Self)) + Args->DeltaX);
-   else Self->eCX = Unit(Self->eCX + Args->DeltaX);
-
-   if (Self->eCY.scaled()) Self->eCY = Unit((Self->eCY * get_parent_height(Self)) + Args->DeltaY);
-   else Self->eCY = Unit(Self->eCY + Args->DeltaY);
-
+   move_unit_delta(Self->eCX, get_parent_width(Self), Args->DeltaX);
+   move_unit_delta(Self->eCY, get_parent_height(Self), Args->DeltaY);
    reset_path(Self);
    return ERR::Okay;
 }
@@ -133,18 +129,7 @@ MoveToPoint: Moves the center of the ellipse to a new position.
 
 static ERR VECTORELLIPSE_MoveToPoint(extVectorEllipse *Self, struct acMoveToPoint *Args)
 {
-   if (not Args) return ERR::NullArgs;
-
-   if ((Args->Flags & MTF::RELATIVE) != MTF::NIL) {
-      if ((Args->Flags & MTF::X) != MTF::NIL) Self->eCX = Unit(Args->X, FD_SCALED);
-      if ((Args->Flags & MTF::Y) != MTF::NIL) Self->eCY = Unit(Args->Y, FD_SCALED);
-   }
-   else {
-      if ((Args->Flags & MTF::X) != MTF::NIL) Self->eCX = Unit(Args->X);
-      if ((Args->Flags & MTF::Y) != MTF::NIL) Self->eCY = Unit(Args->Y);
-   }
-   reset_path(Self);
-   return ERR::Okay;
+   return move_unit_point(Self, Self->eCX, Self->eCY, Args);
 }
 
 /*********************************************************************************************************************

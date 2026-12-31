@@ -18,6 +18,13 @@ Waves can be used in Kotuku's SVG implementation by using the &lt;xvg:wave/&gt; 
 
 static void generate_wave(class extVectorWave *Vector, agg::path_storage &Path);
 
+struct WaveGenContext {
+   agg::path_storage &path;
+   double origin_x, origin_y, x_scale, amplitude;
+   double frequency, frequency_end, angle_step, end_phase;
+   double noise_phase_interval, noise_angle_margin;
+};
+
 class extVectorWave : public extVector {
    public:
    static constexpr CLASSID CLASS_ID = CLASSID::VECTORWAVE;
@@ -46,15 +53,7 @@ class extVectorWave : public extVector {
 
    void apply_wave_thickness(agg::path_storage &Path, double Thickness, double ApproxScale, double Length,
       double Amplitude, double Frequency, double FrequencyEnd);
-   double add_sawtooth_vertices(agg::path_storage &Path, double OriginX, double OriginY, double XScale,
-      double Amplitude, double Frequency, double FrequencyEnd, double AngleStep, double NoisePhaseInterval,
-      double NoiseAngleMargin);
-   double add_square_vertices(agg::path_storage &Path, double OriginX, double OriginY, double XScale,
-      double Amplitude, double Frequency, double FrequencyEnd, double AngleStep, double NoisePhaseInterval,
-      double NoiseAngleMargin);
-   double add_triangle_vertices(agg::path_storage &Path, double OriginX, double OriginY, double XScale,
-      double Amplitude, double Frequency, double FrequencyEnd, double AngleStep, double NoisePhaseInterval,
-      double NoiseAngleMargin);
+   void add_piecewise_vertices(WaveGenContext &Context);
 
    inline double normalise_phase(double Phase) {
       double phase = fmod(Phase, 360.0);
@@ -78,7 +77,7 @@ class extVectorWave : public extVector {
       return normalise_phase(Phase) < 180.0 ? 1.0 : -1.0;
    }
 
-   inline double wave_value(extVectorWave *Vector, double Phase) {
+   inline double wave_value(double Phase) {
       switch (wType) {
          case WVT::TRIANGLE: return wave_triangle(Phase);
          case WVT::SAWTOOTH: return wave_sawtooth(Phase);
@@ -262,38 +261,32 @@ class extVectorWave : public extVector {
       double NoisePhaseInterval)
    {
       double multiplier = decay_multiplier(Angle, Phase, EndPhase);
-      double value = wave_value(this, Phase) * Amplitude * multiplier;
+      double value = wave_value(Phase) * Amplitude * multiplier;
       if (wNoise > 0.0) value += noise_value(Phase, NoisePhaseInterval) * std::abs(Amplitude) * wNoise * multiplier;
       return value;
    }
 
-   inline void add_wave_vertex(agg::path_storage &Path, double OriginX, double OriginY,
-      double XScale, double Amplitude, double Angle, double Phase, double EndPhase, double NoisePhaseInterval)
-   {
-      double x = Angle * XScale;
-      double y = decayed_wave_value(Angle, Phase, EndPhase, Amplitude, NoisePhaseInterval);
+   inline void add_wave_vertex(const WaveGenContext &Context, double Angle, double Phase) {
+      double x = Angle * Context.x_scale;
+      double y = decayed_wave_value(Angle, Phase, Context.end_phase, Context.amplitude, Context.noise_phase_interval);
       if (Transition) apply_transition_xy(Transition, Angle * (1.0 / 360.0), &x, &y);
-      Path.line_to(OriginX + x, OriginY + y);
+      Context.path.line_to(Context.origin_x + x, Context.origin_y + y);
    }
 
-   void add_sampled_wave_vertices(agg::path_storage &Path, double OriginX, double OriginY, double XScale,
-      double Amplitude, double Frequency, double FrequencyEnd, double StartAngle, double EndAngle, double AngleStep,
-      double EndPhase, double NoisePhaseInterval, double NoiseAngleMargin)
-   {
+   void add_sampled_wave_vertices(const WaveGenContext &Context, double StartAngle, double EndAngle) {
       if ((wNoise <= 0.0) or (EndAngle <= StartAngle)) return;
 
-      double start_angle = StartAngle + NoiseAngleMargin;
-      double end_angle = EndAngle - NoiseAngleMargin;
+      const double start_angle = StartAngle + Context.noise_angle_margin;
+      const double end_angle = EndAngle - Context.noise_angle_margin;
       if (end_angle <= start_angle) return;
 
-      double angle = StartAngle + AngleStep;
-      if (angle < start_angle) {
-         angle += ceil((start_angle - angle) * (1.0 / AngleStep)) * AngleStep;
-      }
+      const double step = Context.angle_step;
+      double angle = StartAngle + step;
+      if (angle < start_angle) angle += ceil((start_angle - angle) * (1.0 / step)) * step;
 
-      for (; angle < end_angle; angle += AngleStep) {
-         double phase = wave_phase_at_angle(angle, Frequency, FrequencyEnd);
-         add_wave_vertex(Path, OriginX, OriginY, XScale, Amplitude, angle, phase, EndPhase, NoisePhaseInterval);
+      for (; angle < end_angle; angle += step) {
+         double phase = wave_phase_at_angle(angle, Context.frequency, Context.frequency_end);
+         add_wave_vertex(Context, angle, phase);
       }
    }
 
@@ -323,100 +316,51 @@ class extVectorWave : public extVector {
 
 //********************************************************************************************************************
 
-double extVectorWave::add_triangle_vertices(agg::path_storage &Path, double OriginX, double OriginY,
-   double XScale, double Amplitude, double Frequency, double FrequencyEnd, double AngleStep,
-   double NoisePhaseInterval, double NoiseAngleMargin)
+// Sample noise between corners.  At each discontinuity, emit both sides of the jump at the same X coordinate.
+
+void extVectorWave::add_piecewise_vertices(WaveGenContext &Context)
 {
-   const double start_phase = wPhase;
-   const double end_phase   = wave_phase_at_angle(360.0, Frequency, FrequencyEnd);
-   const double first_cycle = floor((start_phase - 270.0) * (1.0 / 360.0)) * 360.0;
-   double last_angle = 0.0;
-
-   for (double cycle=first_cycle; cycle < end_phase + 360.0; cycle += 360.0) {
-      double peak_phase = cycle + 90.0;
-      double peak_angle = wave_angle_at_phase(peak_phase, Frequency, FrequencyEnd);
-      if ((peak_angle > 0.0) and (peak_angle < 360.0)) {
-         add_sampled_wave_vertices(Path, OriginX, OriginY, XScale, Amplitude, Frequency, FrequencyEnd,
-            last_angle, peak_angle, AngleStep, end_phase, NoisePhaseInterval, NoiseAngleMargin);
-         add_wave_vertex(Path, OriginX, OriginY, XScale, Amplitude, peak_angle, peak_phase, end_phase,
-            NoisePhaseInterval);
-         last_angle = peak_angle;
-      }
-
-      double trough_phase = cycle + 270.0;
-      double trough_angle = wave_angle_at_phase(trough_phase, Frequency, FrequencyEnd);
-      if ((trough_angle > 0.0) and (trough_angle < 360.0)) {
-         add_sampled_wave_vertices(Path, OriginX, OriginY, XScale, Amplitude, Frequency, FrequencyEnd,
-            last_angle, trough_angle, AngleStep, end_phase, NoisePhaseInterval, NoiseAngleMargin);
-         add_wave_vertex(Path, OriginX, OriginY, XScale, Amplitude, trough_angle, trough_phase, end_phase,
-            NoisePhaseInterval);
-         last_angle = trough_angle;
-      }
-   }
-
-   return last_angle;
-}
-
-double extVectorWave::add_sawtooth_vertices(agg::path_storage &Path, double OriginX, double OriginY,
-   double XScale, double Amplitude, double Frequency, double FrequencyEnd, double AngleStep,
-   double NoisePhaseInterval, double NoiseAngleMargin)
-{
-   const double start_phase = wPhase;
-   const double end_phase   = wave_phase_at_angle(360.0, Frequency, FrequencyEnd);
+   constexpr double PHASE_EPSILON = 0.000001;
+   const bool triangle = wType IS WVT::TRIANGLE;
+   const double start_phase = triangle ? wPhase - 270.0 : wPhase;
    const double first_cycle = floor(start_phase * (1.0 / 360.0)) * 360.0;
    double last_angle = 0.0;
 
-   for (double cycle=first_cycle; cycle < end_phase + 360.0; cycle += 360.0) {
-      double angle = wave_angle_at_phase(cycle, Frequency, FrequencyEnd);
+   auto add_corner = [&](double Phase) {
+      const double angle = wave_angle_at_phase(Phase, Context.frequency, Context.frequency_end);
       if ((angle > 0.0) and (angle < 360.0)) {
-         add_sampled_wave_vertices(Path, OriginX, OriginY, XScale, Amplitude, Frequency, FrequencyEnd,
-            last_angle, angle, AngleStep, end_phase, NoisePhaseInterval, NoiseAngleMargin);
-         add_wave_vertex(Path, OriginX, OriginY, XScale, Amplitude, angle, cycle - 0.000001, end_phase,
-            NoisePhaseInterval);
-         add_wave_vertex(Path, OriginX, OriginY, XScale, Amplitude, angle, cycle, end_phase, NoisePhaseInterval);
+         add_sampled_wave_vertices(Context, last_angle, angle);
+         if (not triangle) add_wave_vertex(Context, angle, Phase - PHASE_EPSILON);
+         add_wave_vertex(Context, angle, Phase);
          last_angle = angle;
       }
-   }
+   };
 
-   return last_angle;
-}
-
-double extVectorWave::add_square_vertices(agg::path_storage &Path, double OriginX, double OriginY,
-   double XScale, double Amplitude, double Frequency, double FrequencyEnd, double AngleStep,
-   double NoisePhaseInterval, double NoiseAngleMargin)
-{
-   const double start_phase = wPhase;
-   const double end_phase   = wave_phase_at_angle(360.0, Frequency, FrequencyEnd);
-   const double first_cycle = floor(start_phase * (1.0 / 360.0)) * 360.0;
-   double last_angle = 0.0;
-
-   for (double cycle=first_cycle; cycle < end_phase + 360.0; cycle += 360.0) {
-      double rising_angle = wave_angle_at_phase(cycle, Frequency, FrequencyEnd);
-      if ((rising_angle > 0.0) and (rising_angle < 360.0)) {
-         add_sampled_wave_vertices(Path, OriginX, OriginY, XScale, Amplitude, Frequency, FrequencyEnd,
-            last_angle, rising_angle, AngleStep, end_phase, NoisePhaseInterval, NoiseAngleMargin);
-         add_wave_vertex(Path, OriginX, OriginY, XScale, Amplitude, rising_angle, cycle - 0.000001, end_phase,
-            NoisePhaseInterval);
-         add_wave_vertex(Path, OriginX, OriginY, XScale, Amplitude, rising_angle, cycle, end_phase,
-            NoisePhaseInterval);
-         last_angle = rising_angle;
+   for (double cycle=first_cycle; cycle < Context.end_phase + 360.0; cycle += 360.0) {
+      if (triangle) {
+         add_corner(cycle + 90.0);
+         add_corner(cycle + 270.0);
       }
-
-      double falling_phase = cycle + 180.0;
-      double falling_angle = wave_angle_at_phase(falling_phase, Frequency, FrequencyEnd);
-      if ((falling_angle > 0.0) and (falling_angle < 360.0)) {
-         add_sampled_wave_vertices(Path, OriginX, OriginY, XScale, Amplitude, Frequency, FrequencyEnd,
-            last_angle, falling_angle, AngleStep, end_phase, NoisePhaseInterval, NoiseAngleMargin);
-         add_wave_vertex(Path, OriginX, OriginY, XScale, Amplitude, falling_angle, falling_phase - 0.000001,
-            end_phase, NoisePhaseInterval);
-         add_wave_vertex(Path, OriginX, OriginY, XScale, Amplitude, falling_angle, falling_phase, end_phase,
-            NoisePhaseInterval);
-         last_angle = falling_angle;
+      else {
+         add_corner(cycle);
+         if (wType IS WVT::SQUARE) add_corner(cycle + 180.0);
       }
    }
 
-   return last_angle;
+   // Stop just before a jump that coincides with the end of the path.
+
+   if (not triangle) {
+      const double phase = normalise_phase(Context.end_phase);
+      if ((std::abs(phase) < PHASE_EPSILON) or ((wType IS WVT::SQUARE) and (std::abs(phase - 180.0) < PHASE_EPSILON))) {
+         Context.end_phase -= PHASE_EPSILON;
+      }
+   }
+
+   add_sampled_wave_vertices(Context, last_angle, 360.0);
+   add_wave_vertex(Context, 360.0, Context.end_phase);
 }
+
+//********************************************************************************************************************
 
 void extVectorWave::apply_wave_thickness(agg::path_storage &Path, double Thickness, double ApproxScale, double Length,
    double Amplitude, double Frequency, double FrequencyEnd)
@@ -429,10 +373,7 @@ void extVectorWave::apply_wave_thickness(agg::path_storage &Path, double Thickne
    centreline.concat_path(Path);
 
    agg::conv_stroke<agg::path_storage> stroke(centreline);
-   stroke.width(Thickness);
-   stroke.line_join(this->LineJoin);  // Rounds the outer (convex) side of sharp peaks
-   stroke.inner_join(this->InnerJoin); // Absorbs the inner (concave) side, preventing cross-over
-   stroke.line_cap(this->LineCap);
+   configure_stroke(*this, stroke, Thickness);
    stroke.approximation_scale(ApproxScale > 0.0 ? ApproxScale : 1.0);
 
    if (wave_needs_resolve(Length, Amplitude, Thickness, Frequency, FrequencyEnd)) {
@@ -448,30 +389,18 @@ void extVectorWave::apply_wave_thickness(agg::path_storage &Path, double Thickne
 
 static void generate_wave(extVectorWave *Vector, agg::path_storage &Path)
 {
-   double ox = Vector->wX;
-   double oy = Vector->wY;
-   Unit length = Vector->wLength;
-   Unit amplitude = Vector->wAmplitude;
-   double thickness = Vector->fixed_wave_thickness();
+   const double view_width = get_parent_width(Vector);
    const double view_height = get_parent_height(Vector);
-
-   if (Vector->wX.scaled() or Vector->wLength.scaled()) {
-      auto view_width = get_parent_width(Vector);
-
-      if (Vector->wX.scaled()) ox = Unit(ox * view_width);
-      if (Vector->wLength.scaled()) length = Unit(length * view_width);
-   }
-
-   if (Vector->wY.scaled()) oy = Unit(oy * view_height);
-   if (Vector->wAmplitude.scaled()) amplitude = Unit(amplitude * view_height);
-
-   const double amp = amplitude * 0.5;
+   const double ox = unit_to_fixed(Vector->wX, view_width);
+   const double oy = unit_to_fixed(Vector->wY, view_height);
+   const double length = unit_to_fixed(Vector->wLength, view_width);
+   const double amp = unit_to_fixed(Vector->wAmplitude, view_height) * 0.5;
+   const double thickness = Vector->fixed_wave_thickness();
    const double scale = 1.0 / Vector->Transform.scale(); // Essential for sine curves when scale > 1.0
    const double frequency = Vector->capped_wave_frequency(Vector->wFrequency, length, thickness);
    const double frequency_end = Vector->capped_wave_frequency(Vector->wFrequencyEnd, length, thickness);
-   double end_phase = Vector->wave_phase_at_angle(360.0, frequency, frequency_end);
-   double noise_phase_interval = Vector->noise_phase_interval(length, thickness, frequency, frequency_end);
-   double noise_angle_margin = Vector->noise_angle_margin(length, thickness);
+   const double end_phase = Vector->wave_phase_at_angle(360.0, frequency, frequency_end);
+   const double noise_phase_interval = Vector->noise_phase_interval(length, thickness, frequency, frequency_end);
 
    double x = 0, y = Vector->decayed_wave_value(0, Vector->wPhase, end_phase, amp, noise_phase_interval);
 
@@ -495,40 +424,18 @@ static void generate_wave(extVectorWave *Vector, agg::path_storage &Path)
    // Wave generator.  This applies scaling so that the correct number of vertices are generated.  Also, the
    // last vertex is interpolated to end exactly at 360, ensuring that the path terminates accurately.
 
-   double xscale = length * (1.0 / 360.0);
-   double angle;
-   double angle_step = Vector->sampled_angle_step(scale, frequency, frequency_end);
+   const double xscale = length * (1.0 / 360.0);
+   const double angle_step = Vector->sampled_angle_step(scale, frequency, frequency_end);
    if ((Vector->wType IS WVT::TRIANGLE) or (Vector->wType IS WVT::SAWTOOTH) or (Vector->wType IS WVT::SQUARE)) {
-      double last_angle = 0.0;
-      if (Vector->wType IS WVT::TRIANGLE) {
-         last_angle = Vector->add_triangle_vertices(Path, ox, oy, xscale, amp, frequency, frequency_end, angle_step,
-            noise_phase_interval, noise_angle_margin);
-      }
-      else if (Vector->wType IS WVT::SAWTOOTH) {
-         last_angle = Vector->add_sawtooth_vertices(Path, ox, oy, xscale, amp, frequency, frequency_end, angle_step,
-            noise_phase_interval, noise_angle_margin);
-      }
-      else if (Vector->wType IS WVT::SQUARE) {
-         last_angle = Vector->add_square_vertices(Path, ox, oy, xscale, amp, frequency, frequency_end, angle_step,
-            noise_phase_interval, noise_angle_margin);
-      }
-
-      if ((Vector->wType IS WVT::SAWTOOTH) and (std::abs(Vector->normalise_phase(end_phase)) < 0.000001)) {
-         end_phase -= 0.000001;
-      }
-      else if (Vector->wType IS WVT::SQUARE) {
-         double phase = Vector->normalise_phase(end_phase);
-         if ((std::abs(phase) < 0.000001) or (std::abs(phase - 180.0) < 0.000001)) end_phase -= 0.000001;
-      }
-      Vector->add_sampled_wave_vertices(Path, ox, oy, xscale, amp, frequency, frequency_end, last_angle, 360.0,
-         angle_step, end_phase, noise_phase_interval, noise_angle_margin);
-      Vector->add_wave_vertex(Path, ox, oy, xscale, amp, 360.0, end_phase, end_phase, noise_phase_interval);
+      WaveGenContext context { Path, ox, oy, xscale, amp, frequency, frequency_end, angle_step, end_phase,
+         noise_phase_interval, Vector->noise_angle_margin(length, thickness) };
+      Vector->add_piecewise_vertices(context);
    }
    else {
       double last_x = x, last_y = y;
       double vertex_tolerance = 0.5 * scale;
 
-      for (angle=angle_step; angle < 360; angle += angle_step) {
+      for (double angle=angle_step; angle < 360; angle += angle_step) {
          double phase = Vector->wave_phase_at_angle(angle, frequency, frequency_end);
          double x = angle * xscale;
          double y = Vector->decayed_wave_value(angle, phase, end_phase, amp, noise_phase_interval);
@@ -565,11 +472,8 @@ static ERR VECTORWAVE_Move(extVectorWave *Self, struct acMove *Args)
 {
    if (not Args) return ERR::NullArgs;
 
-   if (Self->wX.scaled()) Self->wX = Unit((Self->wX * get_parent_width(Self)) + Args->DeltaX);
-   else Self->wX = Unit(Self->wX + Args->DeltaX);
-
-   if (Self->wY.scaled()) Self->wY = Unit((Self->wY * get_parent_height(Self)) + Args->DeltaY);
-   else Self->wY = Unit(Self->wY + Args->DeltaY);
+   move_unit_delta(Self->wX, get_parent_width(Self), Args->DeltaX);
+   move_unit_delta(Self->wY, get_parent_height(Self), Args->DeltaY);
    reset_path(Self);
    return ERR::Okay;
 }
@@ -582,18 +486,7 @@ MoveToPoint: Moves the vector to a new fixed position.
 
 static ERR VECTORWAVE_MoveToPoint(extVectorWave *Self, struct acMoveToPoint *Args)
 {
-   if (not Args) return ERR::NullArgs;
-
-   if ((Args->Flags & MTF::RELATIVE) != MTF::NIL) {
-      if ((Args->Flags & MTF::X) != MTF::NIL) Self->wX = Unit(Args->X, FD_SCALED);
-      if ((Args->Flags & MTF::Y) != MTF::NIL) Self->wY = Unit(Args->Y, FD_SCALED);
-   }
-   else {
-      if ((Args->Flags & MTF::X) != MTF::NIL) Self->wX = Unit(Args->X);
-      if ((Args->Flags & MTF::Y) != MTF::NIL) Self->wY = Unit(Args->Y);
-   }
-   reset_path(Self);
-   return ERR::Okay;
+   return move_unit_point(Self, Self->wX, Self->wY, Args);
 }
 
 /*********************************************************************************************************************
