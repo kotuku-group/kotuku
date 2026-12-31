@@ -2074,9 +2074,9 @@ static ERR save_svg_scan(objXML *XML, objVector *Vector, int Parent)
 
    log.branch("%s", Vector->Class->ClassName.c_str());
 
-   // child_index identifies the XML node that child vectors attach to.  Handlers set it on success; the VECTORPATH
-   // branch handles its own child recursion via save_vectorpath(), and the default branch leaves it at -1 so that
-   // unrecognised classes are skipped without recursing.
+   // child_index identifies the XML node that child vectors attach to.  Handlers set it on success, or leave it at -1
+   // if there is no element to hold the children.  The VECTORPATH and default branches return early, so the children
+   // of paths and unrecognised classes are not exported.
 
    int child_index = -1;
    ERR error = ERR::Okay;

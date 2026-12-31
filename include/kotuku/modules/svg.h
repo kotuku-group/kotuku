@@ -72,7 +72,7 @@ class objSVG : public Object {
    std::string Colour;              // Defines the default fill to use for currentColor references.
    objVectorViewport * Viewport;    // Reference to the primary VectorViewport containing the SVG document content.
    objVectorScene * Scene;          // Reference to the VectorScene object containing the SVG scene graph.
-   int       Frame;                 // Constrains rendering to a specific frame number for frame-based display systems.
+   int       Frame;                 // Reserved for future use.
    SVF       Flags;                 // SVG processing options and document status.
    int       FrameRate;             // Controls the maximum frame rate for SVG animation playback.
 

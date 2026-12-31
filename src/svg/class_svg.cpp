@@ -881,9 +881,9 @@ static ERR SVG_CheckParamResource(extSVG *Self, struct svg::CheckParamResource *
 SetKey: Defines a document parameter.
 
 SetKey() defines a parameter value for substitution into `env()` and `param()` references in the SVG document.
-Please refer to the Parameters section of the class documentation for the syntax and rules.  A leading `--` is removed
-from the key, so `--glaze` and `glaze` define the same parameter.  An existing value of the same name is replaced, and
-zero-length values are permitted.
+Refer to the XVG Reference Manual for the syntax and rules, and to #ParamSchema for the parameters that a document
+declares.  A leading `--` is removed from the key, so `--glaze` and `glaze` define the same parameter.  An existing
+value of the same name is replaced, and zero-length values are permitted.
 
 Parameters should be set prior to initialisation.  Setting a value afterwards does not alter the existing scene graph;
 the value is applied by the next parse and by #ParseSymbol().
@@ -1052,6 +1052,8 @@ Reading #Flags refreshes `HDR` from the visible filter outputs for the current #
 the outer filter determines the output precision.  A filter that tone maps its final image to 8-bit colour can
 still supply an HDR diffuse map.  Writing #Flags preserves both status bits.
 
+The `ALPHA` flag is reserved.  It is retained for compatibility and has no effect on rendering.
+
 *********************************************************************************************************************/
 
 static ERR GET_Flags(extSVG *Self, SVF *Value)
@@ -1072,14 +1074,10 @@ static ERR SET_Flags(extSVG *Self, SVF Value)
 /*********************************************************************************************************************
 
 -FIELD-
-Frame: Constrains rendering to a specific frame number for frame-based display systems.
+Frame: Reserved for future use.
 
-This field enables frame-synchronised rendering by restricting graphics display to specific frame numbers within
-frame-based container systems.  When set to a non-zero value, the SVG content will only be rendered when the
-container's current frame matches this field's value.
-
-The default value of 0 disables frame-based filtering, allowing the SVG content to be rendered continuously regardless
-of the container's frame state.
+This field is retained for compatibility.  Its value can be read and written but has no effect on rendering.  Use
+#Seek() to display a specific point in an animation.
 
 -FIELD-
 FrameCallback: Function callback executed after each animation frame preparation.

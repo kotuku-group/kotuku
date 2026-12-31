@@ -98,7 +98,6 @@ struct AnimEnumEntry {
 struct AnimEnumTable {
    std::string_view name;
    uint16_t first, count;
-   bool flags;
    bool case_sensitive;
 };
 
@@ -139,7 +138,6 @@ struct AnimAttrDesc {
    std::string_view initial;
    AnimApplyHook hook;
    AnimReadHook read_hook;
-   AnimApplyHook restore_hook;
 };
 
 struct AnimAttrKey {
@@ -156,7 +154,6 @@ struct AnimElementDesc {
    AnimTargetKind kind;
    AnimSubStorage sub_storage;
    uint32_t sub_field_hash;
-   AnimEvalOrder eval_order;
    AnimSpec spec;
    AnimStatus status;
    uint16_t first_attr, attr_count;

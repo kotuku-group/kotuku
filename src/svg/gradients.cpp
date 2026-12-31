@@ -2,7 +2,7 @@
 
 // Kōtuku SVG extensions:
 //   It is possible to reference in-built colourmaps via 'href'
-//   The fx,fy values can be placed outside of the radial gradient if 'focal="unbound"' is used
+//   The fx,fy values can be placed outside of the radial gradient if 'focalPoint="unbound"' is used
 //   The resolution value can be defined to lower the rate of colour sampling.
 //   The gamma value biases the colour ramp towards its first colour (above 1) or last colour (below 1).
 //   Stop-based gradients accept oklab, oklch and pigment for color-interpolation, with an optional hue arc after oklch.
