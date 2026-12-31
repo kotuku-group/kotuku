@@ -61,6 +61,36 @@ end
    expectError(body.replace('@', 'expression="a ** 2"'), array<str> { 'Invalid expression', 'line 3', 'byte 3', '^' })
    expectError(body.replace('@', 'expression="bogus(a)"'), array<str> { 'Unknown function', 'bogus', 'line 3' })
    expectError(body.replace('@', 'operator="time" expression="u"'), array<str> { 'operator and expression', 'line 3' })
+
+   for case in values({
+      { 'a.z', 'byte 2', "Invalid vec2 swizzle '.z'" }, { 'a.', 'byte 2', 'Expected a vec2 swizzle' },
+      { 'u.x', 'byte 2', "Swizzle '.x' requires a vec2" }, { 'length(u)', 'byte 8', 'length() requires a vec2' },
+      { 'dot(a, 1)', 'byte 8', 'dot() requires a vec2' }, { 'vec2(pos, 0)', 'byte 6', 'must be scalar' },
+      { 'vec2(a, a.y)', "Operand 'a'", 'both scalar and vec2' }
+   }) do
+      expectError(body.replace('@', f'expression="{case[0]}"'),
+         array<str> { 'Invalid expression', 'line 3', case[1], case[2] })
+   end
+end
+
+-- The formula is valid until drawing, when a scalar surface cannot store both of its components.
+
+@Test function VectorExpressionNeedsVectorOutput()
+   local body = '<filter id="math"><xvg:feMath expression="pos.yx" outputMode="@" result="field"/>' ..
+      '<xvg:feMath in="field" expression="length(a)" outputMode="image"/></filter>' ..
+      '<rect width="16" height="16" filter="url(#math)"/>'
+   for mode in values(array<str> { 'vector', 'scalar' }) do
+      local text:str = body.replace('@', mode)
+      local svg <close> = openSVG(text)
+      assert(#svg.errors is 0, f'The {mode} document must parse: {errorList(svg).concat(" | ")}')
+      render(svg)
+      local list = errorList(svg)
+      if mode is 'vector' then
+         assert(#list is 0, f'Vector output must draw: {list.concat(" | ")}')
+      else
+         assert(#list is 1 and "Filter 'math' at line 2 was not drawn" in list[0], list.concat(' | '))
+      end
+   end
 end
 
 @Test function ValidDocumentHasNoErrors()

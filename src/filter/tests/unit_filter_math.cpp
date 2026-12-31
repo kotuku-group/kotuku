@@ -502,6 +502,8 @@ static bool test_expression_parser(kt::Log &Log)
    auto parse = [&](std::string_view Text) { return math_expr::compile(Text, expr, error) IS ERR::Okay; };
    struct example { CSTRING Text; double Expected; };
    const example folded[] = {
+      { "dot(vec2(3,4), vec2(1,2))", 11 }, { "length(vec2(3,4))", 5 }, { "distance(vec2(0), vec2(3,4))", 5 },
+      { "vec2(1,2).y", 2 }, { "vec2(.5,3).yx.x^2", 9 },
       { "2^3^2", 512 }, { "-2^2 + 2^-2", -3.75 }, { "0^0", 1 }, { "1e-2 + .5 * +2", 1.01 },
       { "1 + 2*3 >= 7 == 1 and !0 or 0", 1 }, { "0 ? 1 : 0 ? 2 : 3", 3 }, { "1 ? 0 ? 1 : 2 : 3", 2 },
       { "0 || 2 && not(0)", 1 }, { "(-7 % 3) + mod(7,-3)", 0 }, { "abs(-2) + sign(-4)", 1 },
@@ -519,7 +521,7 @@ static bool test_expression_parser(kt::Log &Log)
    }
 
    for (auto text : { "", " ", "a +", "1 2", "(a", "a?b", "a ** 2", "a = b", "PI", "f(a)", "log()", "min(a)",
-         "atan(a,b,c)", "step(0)", "smoothstep(1,2)", "a.x", "1e999", "nan", "inf", "vec2(1,2)", "pos", "dot",
+         "atan(a,b,c)", "step(0)", "smoothstep(1,2)", "a.z", "1e999", "nan", "inf", "vec2()", "pos()", "dot",
          "length", "normalise", "normalize", "a{b}", "1e-" }) {
       CHECK((not parse(text)) and (error.find("byte") != std::string_view::npos), "Reject '%s' with location", text);
    }
@@ -528,7 +530,7 @@ static bool test_expression_parser(kt::Log &Log)
    std::string chain = "a";
    for (int i = 0; i < 255; ++i) chain += "+a";
    CHECK(parse(chain) and (expr.Nodes.size() IS 256) and (expr.PeakRegs IS 2), "Long linear expression");
-   CHECK((not parse(chain + "+a")) and (error.find("256") != std::string_view::npos), "Node limit");
+   CHECK((not parse(chain + "+a")) and (error.find("512") != std::string_view::npos), "AST node limit");
 
    auto tree = [&](auto &Tree, int Start, int Count) -> std::string {
       if (Count IS 1) return "(a+" + std::to_string(Start) + ")";
@@ -544,7 +546,8 @@ static bool test_expression_parser(kt::Log &Log)
       "Shared DAG register limit");
    CHECK(parse("fract(a)*fract(a)") and (expr.Nodes.size() IS 3), "Intern the repeated fract(a)");
    math_fusion::program code;
-   math_expr::emit_expression_lane<scalar>(expr, code, code.load(), {}, {}, {}, {}, 0, true, false);
+   math_fusion::lanes inputs[3] = { { code.load() } };
+   math_expr::emit_expression<scalar>(expr, code, inputs, {}, {}, 0, 1, true, false);
    CHECK(code.Ops.size() IS 2, "Emit one FRACT and one MULTIPLY");
    CHECK(parse("trunc(a)") and (expr.Nodes.size() IS 2) and (expr.Nodes.back().Kind IS math_expr::kind::TRUNC),
       "Lower trunc(a) to one TRUNC node");
@@ -556,6 +559,136 @@ static bool test_expression_parser(kt::Log &Log)
       "Leave domain errors for runtime validation");
    CHECK(parse("u+time+c") and expr.UsesU and expr.UsesTime and expr.UsesC and
       (not expr.UsesV) and (not expr.UsesA) and (not expr.UsesB), "Track variables independently");
+   return true;
+}
+
+//********************************************************************************************************************
+
+static bool test_vector_expression_parser(kt::Log &Log)
+{
+   using enum math_expr::input_role;
+   using math_expr::kind;
+   math_expr::program expr;
+   std::string error;
+   auto parse = [&](std::string_view Text) { return math_expr::compile(Text, expr, error) IS ERR::Okay; };
+   struct example { CSTRING Text; bool Vector; std::array<math_expr::input_role, 3> Roles; };
+   const example cases[] = {
+      { "a + b * c", false, { LANE, LANE, LANE } },
+      { "a / max(length(b), .01)", false, { LANE, VEC2_EMBED } },
+      { "length(fract(a * 8) - .5)", false, { VEC2_BROADCAST } },
+      { "normalise(a - b)", true, { VEC2_BROADCAST, VEC2_BROADCAST } },
+      { "dot(a + b, pos)", false, { VEC2_BROADCAST, VEC2_BROADCAST } },
+      { "a - normalise(b) * c", true, { VEC2_BROADCAST, VEC2_EMBED, VEC2_BROADCAST } },
+      { "a + (vec2(b, c) - .5) * .2", true, { VEC2_BROADCAST, SCALAR, SCALAR } },
+      { "vec2(sin(a), b) * a", true, { SCALAR, SCALAR } },
+      { "a / length(a)", true, { VEC2_EMBED } },
+      { "vec2(a)", true, { VEC2_BROADCAST } },
+      { "length(+a)", false, { VEC2_BROADCAST } },
+      { "vec2(a, b).x", false, { SCALAR, UNUSED } },
+      { "(a + b).yx.x", false, { VEC2_BROADCAST, VEC2_BROADCAST } },
+      { "normalise(a).x", false, { VEC2_EMBED } },
+      { "distance(a, b)", false, { VEC2_EMBED, VEC2_EMBED } },
+      { "mix(a, pos, b)", true, { VEC2_BROADCAST, VEC2_BROADCAST } },
+      { "a * smoothstep(.5, .2, length(pos - .5))", false, { LANE } }
+   };
+   for (auto &[text, vector, roles] : cases) {
+      CHECK(parse(text) and (expr.IsVector IS vector) and (expr.Inputs IS roles), "Roles for %s: %s", text,
+         error.c_str());
+      CHECK((expr.RootX >= 0) and ((expr.RootY >= 0) IS vector), "Result indices for %s", text);
+   }
+   CHECK(parse("pos.x") and expr.UsesU and (not expr.UsesV), "Prune unused coordinates");
+   CHECK(parse("vec2(a,b).x") and expr.UsesA and (not expr.UsesB), "Prune unused inputs");
+   CHECK(parse("a.xx") and (expr.RootX IS expr.RootY) and (expr.Nodes.size() IS 1), "Alias a repeated component");
+   CHECK(parse("normalise(a).y") and (expr.PeakRegs IS 2) and (expr.Nodes[expr.RootX].Kind IS kind::NORMALISE_Y),
+      "Allocate both normalisation outputs even if X is dead");
+   CHECK(parse("dot(a,b)") and (expr.Nodes[expr.RootX].Op IS MTH::DOT) and (expr.Nodes[expr.RootX].Args[3] >= 0),
+      "Use the four-input dot kernel");
+   CHECK(parse("normalise(vec2(3,4))") and (expr.Nodes.size() IS 2) and
+      (expr.Nodes[expr.RootX].Value IS 0.6) and (expr.Nodes[expr.RootY].Value IS 0.8), "Fold both normalised values");
+
+   for (auto text : { "a.", "a.xyz", "a.r", "u.x", "length(1)", "length(u+v)", "dot(a,1)", "vec2(1,2,3)",
+         "vec2(pos,1)", "vec2(1,abs(pos))", "vec2(a,a.y)", "dot(a,b) + vec2(a,0).x" }) {
+      CHECK((not parse(text)) and error.starts_with("At byte "), "Reject %s with location", text);
+   }
+   CHECK((not parse("  a.z")) and error.starts_with("At byte 4: Invalid vec2 swizzle"), "Swizzle diagnostic");
+   CHECK((not parse("1.x")) and error.starts_with("At byte 2: Swizzle"), "Numeric swizzle diagnostic");
+   CHECK((not parse("dot(a, 1)")) and error.starts_with("At byte 8: dot() requires"), "Argument diagnostic");
+   CHECK((not parse("vec2(a, a.y)")) and (error.find("both scalar and vec2") != error.npos), "Role conflict");
+
+   std::string chain = "pos";
+   for (int i = 0; i < 128; ++i) chain += "+pos";
+   CHECK((not parse(chain)) and (error.find("256") != error.npos), "Lowered node limit before the AST limit");
+   std::string x = "a", y = "a";
+   for (int i = 1; i <= 46; ++i) {
+      x += "+sin(a+" + std::to_string(i) + ")";
+      y += "+sin(a+" + std::to_string(47 - i) + ")";
+   }
+   CHECK((not parse("vec2(" + x + "," + y + ")")) and (error.find("register") != error.npos),
+      "Reject excessive sharing across vector roots");
+   return true;
+}
+
+//********************************************************************************************************************
+// Exercise the compiler directly with already-bound operands, independent of surface format conversions.
+
+template<class Ops>
+static bool test_vector_expression_strips(kt::Log &Log)
+{
+   using namespace math_fusion;
+   math_expr::program expr;
+   std::string error;
+   struct example { CSTRING Text; double X, Y; bool Invalid = false; };
+   const example cases[] = {
+      { "vec2(1,2)", 1, 2 }, { "a.yy", 4, 4 }, { "-a.yx ^ 2", -16, -9 }, { "vec2(a.x^2, -a.y)", 9, -4 },
+      { "a.xx + (a + b).yx.x", 9, 9 }, { "pos.xx + a.xy", 3.5, 4.5 },
+      { "mix(a, b, .5)*pos.y + min(a, b, 2)", 1.5, 2.75 },
+      { "normalize(a).xy", .6, .8 }, { "vec2(normalise(a).y, normalize(a).x)", .8, .6 },
+      { "normalise(a*1e200)", .6, .8 }, { "normalise(a*1e-200)", .6, .8 },
+      { "vec2(length(a*1e200)/1e200, length(a*1e-200)*1e200)", 5, 5 },
+      { "vec2(distance(a*1e200,b*1e200)/1e200, distance(a*1e-200,b*1e-200)*1e200)", std::sqrt(8.), std::sqrt(8.) },
+      { "vec2(dot(a,b), distance(a,b))", 11, std::sqrt(8.0) },
+      { "vec2(a.x+16777214, (a.x+16777214)-16777216)", 16777216, 1 },
+      { "normalise(vec2(0))", 0, 0, true }, { "select(0, normalize(vec2(0)), vec2(1,0))", 1, 0, true },
+      { "vec2(length(a*4e307), 1)", 0, 1, true }, { "select(0, vec2(length(a*4e307)), vec2(1,0))", 1, 0, true },
+      { "select(0, vec2(dot(a*1e200, b*1e200)), vec2(1,0))", 1, 0, true }
+   };
+   for (auto [text, x, y, invalid] : cases) {
+      CHECK(math_expr::compile(text, expr, error) IS ERR::Okay, "Compile %s: %s", text, error.c_str());
+      for (bool strict : { false, true }) {
+         program code;
+         lanes inputs[3] = { { code.load(), code.load() }, { code.load(), code.load() } };
+         const operand u { -1, 0.5 }, v { -1, 0.25 };
+         auto out = math_expr::emit_expression<Ops>(expr, code, inputs, u, v, 0, 2, true, strict);
+         CHECK((out[0].ID >= 0) and (out[1].ID >= 0), "Materialise %s", text);
+         if (expr.RootX IS expr.RootY) CHECK(out[0].ID IS out[1].ID, "Reuse shared roots for %s", text);
+         code.store(opcode::STORE_VECTOR, out, 0);
+         CHECK(code.allocate(), "Allocate %s", text);
+         strip regs[MAX_REGS];
+         constexpr double values[] = { 3, 4, 1, 2 };
+         for (int j = 0; j < 4; ++j) std::fill_n(regs[code.External[j]].Data, 9, values[j]);
+         float samples[18];
+         uint8_t *rows[] = { (uint8_t *)samples };
+         auto unused = [](const lanes &, uint8_t *) { return false; };
+         const bool ok = run_strip<Ops, true>(code, regs, rows, 0, 9, 0, 0, unused);
+         CHECK(ok != (strict and invalid), "Domain handling of %s, strict %d", text, strict);
+         if (ok) {
+            for (int j = 0; j < 18; j += 2) {
+               CHECK((samples[j] IS float(x)) and (samples[j + 1] IS float(y)), "%s returned %g,%g", text,
+                  samples[j], samples[j + 1]);
+            }
+         }
+      }
+   }
+
+   CHECK(math_expr::compile("a * smoothstep(.5, .2, length(pos - .5))", expr, error) IS ERR::Okay,
+      "Compile radial mask");
+   program code;
+   lanes inputs[3] = { { code.load(), code.load(), code.load(), code.load() } };
+   const auto u = code.load(), v = code.load();
+   auto out = math_expr::emit_expression<Ops>(expr, code, inputs, u, v, 0, 4, false, true);
+   CHECK(code.Ops.size() IS 8, "Emit one four-step mask and four multiplies");
+   code.store_hdr(out, 0, false, true);
+   CHECK(code.allocate(), "Allocate shared mask and four output lanes");
    return true;
 }
 
@@ -590,8 +723,9 @@ static bool test_expression_strips(kt::Log &Log)
          for (bool round_op : { true, false }) {
             program code;
             auto a = code.load();
-            auto out = math_expr::emit_expression_lane<Ops>(expr, code, a, {}, {}, {}, {}, 0, round_op, strict);
-            code.store(opcode::STORE_SCALAR, { out }, 0, strict and (not round_op));
+            lanes inputs[3] = { { a } };
+            auto out = math_expr::emit_expression<Ops>(expr, code, inputs, {}, {}, 0, 1, round_op, strict);
+            code.store(opcode::STORE_SCALAR, out, 0, strict and (not round_op));
             CHECK(code.allocate(), "Allocate %s", text);
             strip regs[MAX_REGS];
             float samples[9];
@@ -621,16 +755,14 @@ static bool test_expression_formats(kt::Log &Log)
    CHECK(math_expr::compile("a^2 + b", expr, error) IS ERR::Okay, "Compile a colour expression");
    constexpr int count = 13;
    program code;
-   lanes colour, vector;
+   lanes inputs[3] = {};
    const auto a = code.load();
-   for (int j = 0; j < 4; ++j) {
-      const operand b { -1, 0.1 * j };
-      auto emit = [&](bool Numeric) {
-         return math_expr::emit_expression_lane<Ops>(expr, code, a, b, {}, {}, {}, 0, Numeric, true);
-      };
-      colour[j] = emit(false);
-      if (j < 2) vector[j] = emit(true);
-   }
+   inputs[0].fill(a);
+   for (int j = 0; j < 4; ++j) inputs[1][j].Value = 0.1 * j;
+   auto colour = math_expr::emit_expression<Ops>(expr, code, inputs, {}, {}, 0, 4, false, true);
+   CHECK(code.Ops.front().Strict and (not code.Ops.back().Strict), "Check the square and defer the sum to the store");
+   auto vector = math_expr::emit_expression<Ops>(expr, code, inputs, {}, {}, 0, 2, true, true);
+   CHECK(code.Ops.back().Strict and code.Ops.back().Round, "Validate a sum rounded in place");
    code.store(opcode::STORE_SCALAR, { vector[0] }, 0);
    code.store(opcode::STORE_VECTOR, vector, 1);
    code.store_hdr(colour, 2, false, true);
@@ -703,6 +835,24 @@ static bool test_expression_graph(kt::Log &Log)
       }
    }
 
+   // Hoisting all 44 sine terms would exhaust the register file before the first addition.
+
+   std::string wide = "a";
+   for (int i = 1; i <= 44; ++i) wide += "+sin(u+" + std::to_string(i) + ")";
+   CHECK(fx->setExpression(wide) IS ERR::Okay, "Compile a long componentwise sum");
+   for (auto mode : { FOM::SCALAR, FOM::VECTOR }) {
+      const int lanes = mode IS FOM::VECTOR ? 2 : 1;
+      CHECK((fx->setOutputMode(mode) IS ERR::Okay) and (evaluate(lanes) IS ERR::Okay), "Evaluate the long sum");
+      for (int x = 0; x < size; ++x) {
+         const double u = (x + 0.5) / size;
+         for (int j = 0; j < lanes; ++j) {
+            double expected = j + 1;
+            for (int i = 1; i <= 44; ++i) expected += std::sin(u + i);
+            CHECK(samples[lanes * x + j] IS float(expected), "Long sum at %d, lane %d", x, j);
+         }
+      }
+   }
+
    CHECK((fx->setOutputMode(FOM::SCALAR) IS ERR::Okay) and (fx->setExpression("") IS ERR::Okay),
       "Return to scalar addition");
    auto second = objMathFX::create::local(scene.owner());
@@ -720,6 +870,246 @@ static bool test_expression_graph(kt::Log &Log)
    CHECK((second->setExpression("select(0,1/0,a)") IS ERR::Okay) and
       (second->setDomainPolicy(MDP::ERROR) IS ERR::Okay) and (evaluate() IS ERR::OutOfRange),
       "Strict fused expression catches an invalid unselected branch");
+   return true;
+}
+
+//********************************************************************************************************************
+// One scalar producer supplies a scalar, a broadcast pair and an embedded pair to the same expression.
+
+static bool test_vector_expression_graph(kt::Log &Log)
+{
+   lookup_tests::lookup_scene scene;
+   CHECK(scene.ready(), "Vector expression fixture");
+   scene.Scene->setCompliance(VSC::NONE);
+   constexpr int size = lookup_tests::SIZE;
+   std::array<float, size * size> samples;
+   auto evaluate = [&]() { return scene.Filter->evaluate(size, size, nullptr, samples); };
+
+   auto source = objMathFX::create::local(scene.owner());
+   auto pair = objMathFX::create::local(scene.owner());
+   auto result = objMathFX::create::local(scene.owner());
+   CHECK(source and pair and result and (source->setExpression("2") IS ERR::Okay) and
+      (pair->setMix(source) IS ERR::Okay) and (pair->setThird(source) IS ERR::Okay) and
+      (pair->setExpression("vec2(a,3) + vec2(b) + c.yx") IS ERR::Okay) and
+      (pair->setOutputMode(FOM::VECTOR) IS ERR::Okay) and
+      (result->setExpression("dot(a,vec2(1,2))") IS ERR::Okay), "Configure mixed operand reads");
+
+   const auto before = math_fusion::glFusedSteps;
+   CHECK((evaluate() IS ERR::Okay) and (math_fusion::glFusedSteps IS before + 3) and
+      std::ranges::all_of(samples, [](float V) { return V IS 18; }), "Fuse (4,7) with the dot product");
+
+   CHECK((result->setExpression("a.yx") IS ERR::Okay) and (evaluate() IS ERR::InvalidValue),
+      "A vector expression must fail in SCALAR mode even when preceded by a fusible producer");
+   CHECK((result->setExpression("length(a)") IS ERR::Okay) and (pair->setExpression("normalise(vec2(0))") IS ERR::Okay)
+      and (evaluate() IS ERR::Okay) and (samples[0] IS 0), "Sanitise a zero-length normal at the vector boundary");
+   CHECK((pair->setDomainPolicy(MDP::ERROR) IS ERR::Okay) and (evaluate() IS ERR::OutOfRange),
+      "Strict vector normalisation fails the draw");
+   return true;
+}
+
+//********************************************************************************************************************
+// Byte surfaces are external inputs.  HDR producers can supply the same channels directly from registers.
+
+static bool test_vector_expression_colour(kt::Log &Log)
+{
+   for (auto mode : { FOM::IMAGE, FOM::HDR }) {
+      lookup_tests::lookup_scene scene;
+      CHECK(scene.ready(), "Vector colour fixture");
+      scene.Scene->setCompliance(VSC::NONE);
+      constexpr int size = lookup_tests::SIZE;
+      std::array<float, size * size * 4> samples;
+      auto evaluate = [&]() { return scene.Filter->evaluate(size, size, nullptr, samples); };
+
+      auto source = objMathFX::create::local(scene.owner());
+      auto result = objMathFX::create::local(scene.owner());
+      CHECK(source and result and (source->setSourceType(VSF::NONE) IS ERR::Okay) and
+         (source->setValueA(std::array{ 1., 0.5, 0., 0.25 }) IS ERR::Okay) and
+         (source->setExpression("a") IS ERR::Okay) and (source->setOutputMode(mode) IS ERR::Okay) and
+         (result->setMix(source) IS ERR::Okay) and (result->setThird(source) IS ERR::Okay) and
+         (result->setChannel(MCH::GREEN) IS ERR::Okay) and (result->setOutputMode(mode) IS ERR::Okay) and
+         (result->setExpression("a.yx + vec2(b) * vec2(c,0)") IS ERR::Okay), "Read green three ways");
+
+      const float half = mode IS FOM::HDR ? 0.5f : 128.f / 255;
+      const float quarter = mode IS FOM::HDR ? 0.25f : 64.f / 255;
+      const auto before = math_fusion::glFusedSteps;
+      for (auto alpha : { MAM::PRESERVE, MAM::OPAQUE, MAM::COMPONENT }) {
+         CHECK((result->setAlphaMode(alpha) IS ERR::Okay) and (evaluate() IS ERR::Okay), "Draw vector colour");
+         CHECK((samples[0] IS quarter) and (samples[1] IS half) and (samples[2] IS 0) and
+            (samples[3] IS (alpha IS MAM::PRESERVE ? quarter : 1.f)), "Vector colour and alpha, mode %d", int(mode));
+      }
+      if (mode IS FOM::HDR) CHECK(math_fusion::glFusedSteps > before, "Fuse HDR channel extraction");
+
+      CHECK((result->setExpression("a * length(b)") IS ERR::Okay) and (evaluate() IS ERR::Okay) and
+         (samples[0] IS half) and (samples[1] IS quarter) and (samples[2] IS 0) and (samples[3] IS quarter * 0.5f),
+         "Read RGBA lanes and an embedded channel from the same source");
+      CHECK((result->setExpression("vec2(b)") IS ERR::Okay) and (result->setAlphaMode(MAM::PRESERVE) IS ERR::Okay)
+         and (evaluate() IS ERR::Okay) and (samples[0] IS half) and (samples[1] IS half) and (samples[3] IS 1),
+         "An unused A leaves preserved alpha opaque");
+   }
+   return true;
+}
+
+//********************************************************************************************************************
+// Match every vector operator bit for bit.  Colour producers and a different working space keep the operands in
+// surfaces, while numeric producers in the same space supply registers.
+
+static bool test_vector_operator_parity(kt::Log &Log)
+{
+   struct example { MTH Op; CSTRING Text; int Arity; bool Vector; };
+   constexpr example cases[] = {
+      { MTH::PACK, "vec2(a,b)", 2, true }, { MTH::VEC_X, "a.x", 1, false }, { MTH::VEC_Y, "a.y", 1, false },
+      { MTH::LENGTH, "length(a)", 1, false }, { MTH::DOT, "dot(a,b)", 2, false },
+      { MTH::NORMALISE, "normalise(a)", 1, true }, { MTH::POSITION, "pos", 0, true },
+      { MTH::MULTIPLY, "vec2(a)*vec2(b)", 2, true }
+   };
+
+   constexpr int size = lookup_tests::SIZE;
+   std::array<float, size * size * 2> expected, actual;
+
+   auto compare = [&](lookup_tests::lookup_scene &Scene, objMathFX *Effect, CSTRING Label, bool Pair, bool Fuse) {
+      for (auto space : { VCS::SRGB, VCS::LINEAR_RGB }) {
+         CHECK(Effect->setColourSpace(space) IS ERR::Okay, "Set the working space");
+         for (const auto &test : cases) {
+            for (auto mode : { FOM::SCALAR, FOM::VECTOR }) {
+               if (test.Vector and (mode IS FOM::SCALAR)) continue;
+               const size_t count = size * size * (mode IS FOM::VECTOR ? 2 : 1);
+               auto evaluate = [&](auto &Samples) {
+                  return Scene.Filter->evaluate(size, size, nullptr, std::span(Samples).first(count));
+               };
+               CHECK((Effect->setOperator(test.Op) IS ERR::Okay) and (Effect->setOutputMode(mode) IS ERR::Okay) and
+                  (Effect->setExpression("") IS ERR::Okay) and (evaluate(expected) IS ERR::Okay),
+                  "Draw the operator for %s from %s", test.Text, Label);
+               // A scalar embeds as (s, 0), leaving nothing for VEC_Y to read.
+               const bool empty = (test.Op IS MTH::VEC_Y) and (not Pair);
+               CHECK(std::ranges::any_of(std::span(expected).first(count), [](float V) { return V != 0; }) != empty,
+                  "Unexpected reference for %s from %s", test.Text, Label);
+
+               const auto before = math_fusion::glFusedSteps;
+               CHECK((Effect->setExpression(test.Text) IS ERR::Okay) and (evaluate(actual) IS ERR::Okay),
+                  "Draw %s from %s", test.Text, Label);
+               CHECK(not std::memcmp(expected.data(), actual.data(), count * sizeof(float)),
+                  "Mismatch for %s from %s, mode %d, space %d", test.Text, Label, int(mode), int(space));
+               if (Fuse and test.Arity and (space IS VCS::SRGB)) {
+                  CHECK(math_fusion::glFusedSteps > before, "Fuse %s with %s", test.Text, Label);
+               }
+            }
+         }
+      }
+      return true;
+   };
+
+   struct source { CSTRING Label, A, B; FOM Mode; };
+   constexpr source sources[] = {
+      { "scalars", "3*u - v", "v*v - u", FOM::SCALAR },
+      { "vectors", "vec2(3*u - v, v - 0.7)", "vec2(v*v, -u)", FOM::VECTOR },
+      { "colours", "vec2(u, v)", "vec2(v, u*v)", FOM::IMAGE }
+   };
+   for (const auto &src : sources) {
+      lookup_tests::lookup_scene scene;
+      CHECK(scene.ready(), "Operator parity fixture");
+      scene.Scene->setCompliance(VSC::NONE);
+      auto b = objMathFX::create::local(scene.owner());
+      auto a = objMathFX::create::local(scene.owner());
+      auto effect = objMathFX::create::local(scene.owner());
+      CHECK(a and b and effect and (a->setExpression(src.A) IS ERR::Okay) and (a->setOutputMode(src.Mode) IS ERR::Okay)
+         and (b->setExpression(src.B) IS ERR::Okay) and (b->setOutputMode(src.Mode) IS ERR::Okay) and
+         (effect->setMix(b) IS ERR::Okay) and (effect->setChannel(MCH::GREEN) IS ERR::Okay), "Bind %s", src.Label);
+      if (not compare(scene, effect, src.Label, src.Mode IS FOM::VECTOR, src.Mode != FOM::IMAGE)) return false;
+   }
+
+   for (int count : { 1, 2 }) {
+      lookup_tests::lookup_scene scene;
+      CHECK(scene.ready(), "Constant parity fixture");
+      scene.Scene->setCompliance(VSC::NONE);
+      auto effect = objMathFX::create::local(scene.owner());
+      constexpr double a[] = { 1.7, -2.3 }, b[] = { -0.6, 0.9 };
+      CHECK(effect and (effect->setSourceType(VSF::NONE) IS ERR::Okay) and
+         (effect->setValueA(std::span(a, count)) IS ERR::Okay) and
+         (effect->setValueB(std::span(b, count)) IS ERR::Okay), "Set %d-value constants", count);
+      if (not compare(scene, effect, count IS 1 ? "a constant" : "constant pairs", count IS 2, false)) return false;
+   }
+   return true;
+}
+
+//********************************************************************************************************************
+// A shared radial mask scales every colour lane, and COMPONENT alpha as well.
+
+static bool test_expression_vignette(kt::Log &Log)
+{
+   constexpr int size = lookup_tests::SIZE;
+   std::array<float, size * size * 4> samples;
+   for (auto mode : { FOM::IMAGE, FOM::HDR }) {
+      lookup_tests::lookup_scene scene;
+      CHECK(scene.ready(), "Vignette fixture");
+      scene.Scene->setCompliance(VSC::NONE);
+      auto source = objMathFX::create::local(scene.owner());
+      auto result = objMathFX::create::local(scene.owner());
+      const std::array colour = { 1.0, 0.5, 0.25, 0.5 };
+      CHECK(source and result and (source->setSourceType(VSF::NONE) IS ERR::Okay) and
+         (source->setValueA(colour) IS ERR::Okay) and (source->setExpression("a") IS ERR::Okay) and
+         (source->setOutputMode(mode) IS ERR::Okay) and (result->setOutputMode(mode) IS ERR::Okay),
+         "Create a translucent colour");
+
+      auto stored = [&](double Value) { return mode IS FOM::HDR ? Value : quantise(Value, 255) / 255.0; };
+      auto evaluate = [&]() { return scene.Filter->evaluate(size, size, nullptr, samples); };
+      for (auto alpha : { MAM::PRESERVE, MAM::OPAQUE, MAM::COMPONENT }) {
+         CHECK((result->setAlphaMode(alpha) IS ERR::Okay) and
+            (result->setExpression("a * smoothstep(0.55, 0.2, length(pos - 0.5))") IS ERR::Okay) and
+            (evaluate() IS ERR::Okay), "Draw the vignette");
+         for (int i = 0; i < size * size; ++i) {
+            const double radius = std::hypot((i % size + 0.5) / size - 0.5, (i / size + 0.5) / size - 0.5);
+            const double t = std::clamp((0.55 - radius) / 0.35, 0.0, 1.0);
+            const double mask = t * t * (3 - 2 * t);
+            double opacity = 1;
+            if (alpha IS MAM::PRESERVE) opacity = stored(colour[3]);
+            else if (alpha IS MAM::COMPONENT) opacity = stored(stored(colour[3]) * mask);
+            for (int j = 0; j < 4; ++j) {
+               const double value = j IS 3 ? opacity : (opacity > 0 ? stored(stored(colour[j]) * mask) : 0);
+               CHECK(std::abs(samples[i * 4 + j] - value) < 1e-6, "Vignette mode %d, alpha %d, sample %d,%d: %g not %g",
+                  int(mode), int(alpha), i, j, samples[i * 4 + j], value);
+            }
+         }
+
+         CHECK((result->setExpression("vec2(1, 0.5)") IS ERR::Okay) and (evaluate() IS ERR::Okay) and
+            (samples[0] IS 1) and (samples[1] IS float(stored(0.5))) and (samples[2] IS 0) and (samples[3] IS 1),
+            "Constant vector colour, mode %d, alpha %d", int(mode), int(alpha));
+      }
+   }
+   return true;
+}
+
+//********************************************************************************************************************
+// Alternate operators with scalar and vector formulas in one cluster.
+
+static bool test_vector_expression_chain(kt::Log &Log)
+{
+   lookup_tests::lookup_scene scene;
+   CHECK(scene.ready(), "Vector chain fixture");
+   scene.Scene->setCompliance(VSC::NONE);
+   auto field  = objMathFX::create::local(scene.owner());
+   auto place  = objMathFX::create::local(scene.owner());
+   auto warp   = objMathFX::create::local(scene.owner());
+   auto normal = objMathFX::create::local(scene.owner());
+   auto result = objMathFX::create::local(scene.owner());
+   CHECK(field and place and warp and normal and result, "Create five steps");
+   CHECK((field->setExpression("u + 2*v") IS ERR::Okay) and (place->setOperator(MTH::POSITION) IS ERR::Okay) and
+      (place->setOutputMode(FOM::VECTOR) IS ERR::Okay) and (warp->setMix(field) IS ERR::Okay) and
+      (warp->setExpression("a + (vec2(b, v) - 0.5).yx * 0.25") IS ERR::Okay) and
+      (warp->setOutputMode(FOM::VECTOR) IS ERR::Okay) and (normal->setOperator(MTH::NORMALISE) IS ERR::Okay) and
+      (normal->setOutputMode(FOM::VECTOR) IS ERR::Okay) and (result->setMix(warp) IS ERR::Okay) and
+      (result->setExpression("dot(a, pos) + length(b)") IS ERR::Okay), "Configure the chain");
+
+   constexpr int size = lookup_tests::SIZE;
+   std::array<float, size * size> samples;
+   const auto before = math_fusion::glFusedSteps;
+   CHECK((scene.Filter->evaluate(size, size, nullptr, samples) IS ERR::Okay) and
+      (math_fusion::glFusedSteps IS before + 5), "Fuse every step");
+   for (int i = 0; i < size * size; ++i) {
+      const double u = (i % size + 0.5) / size, v = (i / size + 0.5) / size;
+      const double x = u + (v - 0.5) * 0.25, y = v + (u + 2 * v - 0.5) * 0.25;
+      const double length = std::hypot(x, y);
+      CHECK(std::abs(samples[i] - ((x * u + y * v) / length + length)) < 1e-6, "Chain sample %d", i);
+   }
    return true;
 }
 
@@ -743,9 +1133,11 @@ static bool test_expression_coordinates(kt::Log &Log)
             (scene.draw() IS ERR::Okay), "Render POSITION");
          std::vector<uint8_t> reference(bitmap->Data, bitmap->Data + bytes);
          CHECK(std::ranges::any_of(reference, [](uint8_t V) { return V != 0; }), "Visible coordinate sample");
-         CHECK((fx->setExpression("u*b + v*c") IS ERR::Okay) and (scene.draw() IS ERR::Okay) and
-            (std::memcmp(reference.data(), bitmap->Data, bytes) IS 0),
-            "Coordinate mismatch at %g, %s", scale, transform);
+         for (auto expression : { "u*b + v*c", "pos" }) {
+            CHECK((fx->setExpression(expression) IS ERR::Okay) and (scene.draw() IS ERR::Okay) and
+               (std::memcmp(reference.data(), bitmap->Data, bytes) IS 0),
+               "Coordinate mismatch for %s at %g, %s", expression, scale, transform);
+         }
       }
    }
    return true;
@@ -786,27 +1178,35 @@ static bool test_expression_margins(kt::Log &Log)
 
 static bool test_expression_split(kt::Log &Log)
 {
-   lookup_tests::lookup_scene scene;
-   CHECK(scene.ready(), "Create split fixture");
-   std::array<objMathFX *, math_fusion::MAX_REGS + 4> sources;
-   for (auto &source : sources) {
-      source = objMathFX::create::local(scene.owner());
-      CHECK(source and (source->setExpression("u + v") IS ERR::Okay), "Create a live output");
-   }
-   for (size_t i = 0; i + 1 < sources.size(); ++i) {
-      auto sum = objMathFX::create::local(scene.owner());
-      CHECK(sum and (sum->setMix(sources[i]) IS ERR::Okay) and (sum->setExpression("a+b") IS ERR::Okay),
-         "Accumulate branch %zu", i);
-   }
+   for (bool vector : { false, true }) {
+      lookup_tests::lookup_scene scene;
+      CHECK(scene.ready(), "Create split fixture");
+      const auto mode = vector ? FOM::VECTOR : FOM::SCALAR;
+      std::array<objMathFX *, math_fusion::MAX_REGS + 4> sources;
+      for (auto &source : sources) {
+         source = objMathFX::create::local(scene.owner());
+         CHECK(source and (source->setExpression(vector ? "vec2(u + v, u - v)" : "u + v") IS ERR::Okay) and
+            (source->setOutputMode(mode) IS ERR::Okay), "Create a live output");
+      }
+      for (size_t i = 0; i + 1 < sources.size(); ++i) {
+         auto sum = objMathFX::create::local(scene.owner());
+         CHECK(sum and (sum->setMix(sources[i]) IS ERR::Okay) and
+            (sum->setExpression(vector ? "vec2(a.x + b.x, a.y + b.y)" : "a+b") IS ERR::Okay) and
+            (sum->setOutputMode(mode) IS ERR::Okay), "Accumulate branch %zu", i);
+      }
 
-   constexpr int size = lookup_tests::SIZE;
-   std::array<float, size * size> samples;
-   const auto before = math_fusion::glFusedSteps;
-   CHECK((scene.Filter->evaluate(size, size, nullptr, samples) IS ERR::Okay) and
-      (math_fusion::glFusedSteps > before), "Split a wide expression cluster");
-   for (int y = 0; y < size; ++y) {
-      for (int x = 0; x < size; ++x) {
-         CHECK(samples[y * size + x] IS float(sources.size() * (x + y + 1)) / size, "Split result at %d,%d", x, y);
+      constexpr int size = lookup_tests::SIZE;
+      const int lanes = vector ? 2 : 1;
+      std::array<float, size * size * 2> samples;
+      const auto before = math_fusion::glFusedSteps;
+      CHECK((scene.Filter->evaluate(size, size, nullptr, std::span(samples).first(size * size * lanes)) IS ERR::Okay)
+         and (math_fusion::glFusedSteps > before), "Split a wide expression cluster, vector %d", vector);
+      for (int y = 0; y < size; ++y) {
+         for (int x = 0; x < size; ++x) {
+            const auto sample = &samples[(y * size + x) * lanes];
+            CHECK(sample[0] IS float(int(sources.size()) * (x + y + 1)) / size, "Split result at %d,%d", x, y);
+            if (vector) CHECK(sample[1] IS float(int(sources.size()) * (x - y)) / size, "Split Y at %d,%d", x, y);
+         }
       }
    }
    return true;
@@ -816,7 +1216,7 @@ template<class Ops>
 static void run(kt::Log &Log, int &Passed, int &Total)
 {
    for (auto test : { test_samples<Ops>, test_operators<Ops>, test_domains<Ops>, test_rows<Ops>, test_fusion<Ops>,
-         test_expression_strips<Ops>, test_expression_formats<Ops>,
+         test_expression_strips<Ops>, test_vector_expression_strips<Ops>, test_expression_formats<Ops>,
          test_image<Ops, false, MAM::PRESERVE>, test_image<Ops, false, MAM::COMPONENT>,
          test_image<Ops, false, MAM::OPAQUE>, test_image<Ops, true, MAM::PRESERVE>,
          test_image<Ops, true, MAM::COMPONENT>, test_image<Ops, true, MAM::OPAQUE> }) {
@@ -841,7 +1241,19 @@ void filter_math_unit_tests(int &Passed, int &Total)
    Total++;
    if (math_tests::test_expression_parser(log)) Passed++;
    Total++;
+   if (math_tests::test_vector_expression_parser(log)) Passed++;
+   Total++;
    if (math_tests::test_expression_graph(log)) Passed++;
+   Total++;
+   if (math_tests::test_vector_expression_graph(log)) Passed++;
+   Total++;
+   if (math_tests::test_vector_expression_colour(log)) Passed++;
+   Total++;
+   if (math_tests::test_vector_operator_parity(log)) Passed++;
+   Total++;
+   if (math_tests::test_expression_vignette(log)) Passed++;
+   Total++;
+   if (math_tests::test_vector_expression_chain(log)) Passed++;
    Total++;
    if (math_tests::test_expression_coordinates(log)) Passed++;
    Total++;

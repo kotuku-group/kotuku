@@ -19,9 +19,11 @@ Unary operators read A only, and binary operators read A and B.  `POSITION` and 
 default to the filter region.  Bindings that the #Operator does not read are ignored, including when they are
 unset or refer to a removed effect.
 
-Set #Expression to combine operations in one formula, such as `smoothstep(0, 0.2, a) * (1 - v)^2`.  The formula
-runs independently for each output component and retains double precision until the result is stored.  Only
-referenced operands contribute to the filter graph.  Preserved alpha comes from A when used and is opaque otherwise.
+Set #Expression to combine operations in one formula, such as `smoothstep(0, 0.2, a) * (1 - v)^2`.  Formulas can
+also build and measure 2D vectors, for example `pos + (vec2(a, b) - 0.5) * 0.1` or `length(pos - 0.5)`.  A formula
+without a vector result runs independently for each output component.  Double precision is retained until the
+result is stored.  Only referenced operands contribute to the filter graph.  Preserved alpha comes from A when used
+and is opaque otherwise.
 
 <header>Operators</header>
 
@@ -73,10 +75,11 @@ channels.
 
 <header>Output and domain errors</header>
 
-`SCALAR` and `VECTOR` results are stored as signed, unclamped 32-bit floats.  `PACK`, `NORMALISE` and `POSITION`
-produce vectors and fail with `ERR::InvalidValue` in `SCALAR` mode.  An invalid domain (for instance `DIVIDE` by zero, `LOG` of a
-non-positive value, `CLAMP` with B greater than C, or `NORMALISE` of a zero vector) or a result that is not finite
-within the output format is handled by #DomainPolicy.  Only pixels within the primitive subregion are evaluated.
+`SCALAR` and `VECTOR` results are stored as signed, unclamped 32-bit floats.  `PACK`, `NORMALISE`, `POSITION` and
+any #Expression with a vector result fail to draw with `ERR::InvalidValue` in `SCALAR` mode.  An invalid domain (for
+instance `DIVIDE` by zero, `LOG` of a non-positive value, `CLAMP` with B greater than C, or `NORMALISE` of a zero
+vector) or a result that is not finite within the output format is handled by #DomainPolicy.  Only pixels within the
+primitive subregion are evaluated.
 
 -END-
 
@@ -250,6 +253,13 @@ static math_kind math_operator_kind(MTH Operator)
    }
 }
 
+static bool math_vector_result(const extMathFX *Effect)
+{
+   if (Effect->ExprProgram) return Effect->ExprProgram->IsVector;
+   const auto kind = math_operator_kind(Effect->Operator);
+   return (kind IS math_kind::PACK) or (kind IS math_kind::NORMALISE) or (kind IS math_kind::POSITION);
+}
+
 //********************************************************************************************************************
 // 8-bit straight-alpha sRGB decoding tables.  Colour channels follow the working colour space, and luminance is
 // always computed from linear values.
@@ -326,6 +336,7 @@ struct math_evaluator {
    std::array<double, 3> PositionX = {}, PositionY = {};
    std::array<double, 4> Time = {};
    math_kernels::channels Offset = {};
+   bool Pair = false;
    bool AllInBounds = true;
    bool Linear = false;
    bool PartialCells = false;
@@ -369,12 +380,15 @@ static math_evaluator make_math_evaluator(const extMathFX *Self, const filter_st
          ((inv.ty - (inv.shy * ox) - (inv.sy * oy)) - sub.top) / height };
    }
 
-   switch (Self->OutputMode) {
-      case FOM::VECTOR: eval.Lanes = 2; break;
-      case FOM::HDR:
-      case FOM::IMAGE:  eval.Lanes = (Self->AlphaMode IS MAM::COMPONENT) ? 4 : 3; break;
-      default:          eval.Lanes = 1; break;
+   // A vector result supplies X and Y even for colour targets.  Blue is zero and there is no alpha component.
+   eval.Pair = math_vector_result(Self);
+   if (eval.Pair and (eval.AlphaMode IS MAM::COMPONENT)) eval.AlphaMode = MAM::OPAQUE;
+
+   if (eval.Pair or (eval.Mode IS FOM::VECTOR)) eval.Lanes = 2;
+   else if ((eval.Mode IS FOM::IMAGE) or (eval.Mode IS FOM::HDR)) {
+      eval.Lanes = (eval.AlphaMode IS MAM::COMPONENT) ? 4 : 3;
    }
+   else eval.Lanes = 1;
 
    if (kind IS math_kind::TIME) {
       const auto scale = resolve_math_constant(eval.Read, Self->ValueA, Self->ValueACount);
@@ -565,9 +579,7 @@ static bool math_draw_rows(const math_evaluator &Eval, const filter_render_conte
    using namespace math_kernels;
 
    const bool image = (Eval.Mode IS FOM::IMAGE) or (Eval.Mode IS FOM::HDR);
-   const bool pair = (Eval.Kind IS math_kind::PACK) or (Eval.Kind IS math_kind::POSITION) or
-      (Eval.Kind IS math_kind::NORMALISE);
-   const auto mode = (pair and (Eval.AlphaMode IS MAM::COMPONENT)) ? MAM::OPAQUE : Eval.AlphaMode;
+   const auto mode = Eval.AlphaMode;
    const auto encode = Eval.Linear ? math_select_encoder<Ops, Strict, true>(mode) :
       math_select_encoder<Ops, Strict, false>(mode);
    const bool preserve = image and (mode IS MAM::PRESERVE);
@@ -631,7 +643,7 @@ static bool math_draw_rows(const math_evaluator &Eval, const filter_render_conte
       else if (Eval.Kind IS math_kind::PACK) args[0] = { a[0], b[0] };
       else args[0] = { a[0], a[1], b[0], b[1] };
 
-      if (pair) {
+      if (Eval.Pair) {
          output[1] = result[1].Data;
          output[2] = result[2].Data;
          std::fill_n(result[2].Data, STRIP_WIDTH, 0.0);
@@ -732,15 +744,18 @@ static ERR MATHFX_Draw(extMathFX *Self, struct acDraw *Args)
    const auto step = active_filter_step(Self);
    if (not step) return ERR::InvalidState;
    auto &render = *Self->Filter->Render;
-   if (Self->ExprProgram) return draw_math_expression(render, *step);
 
-   const auto kind = math_operator_kind(Self->Operator);
-   if ((Self->OutputMode IS FOM::SCALAR) and
-       ((kind IS math_kind::PACK) or (kind IS math_kind::NORMALISE) or (kind IS math_kind::POSITION))) {
-      log.warning("#%d: Operator '%s' produces a vector and cannot be used in SCALAR mode.", Self->UID,
-         glMathOperatorNames[int(Self->Operator)].data());
+   if ((Self->OutputMode IS FOM::SCALAR) and math_vector_result(Self)) {
+      if (Self->ExprProgram) {
+         log.warning("#%d: Expression produces a vector and cannot be used in SCALAR mode.", Self->UID);
+      }
+      else {
+         log.warning("#%d: Operator '%s' produces a vector and cannot be used in SCALAR mode.", Self->UID,
+            glMathOperatorNames[int(Self->Operator)].data());
+      }
       return ERR::InvalidValue;
    }
+   if (Self->ExprProgram) return draw_math_expression(render, *step);
 
    const bool hdr = step->Format IS filter_surface_format::RGBA_F32;
    const bool floating = is_float_format(step->Format);
@@ -929,12 +944,32 @@ static ERR MATHFX_SET_DomainPolicy(extMathFX *Self, MDP Value)
 /*********************************************************************************************************************
 
 -FIELD-
-Expression: A componentwise formula that takes precedence over #Operator.
+Expression: A scalar or vector formula that takes precedence over #Operator.
 
 The case-sensitive names `a`, `b` and `c` read the three operands, including their constant fallbacks.  The names
 `u` and `v` give the normalised pixel centre as for `POSITION`.  The name `time` reads @VectorScene.Time in seconds
 without scaling.  Constants include `pi`, `tau` and `e`.  Power (`^`) associates to the right and precedes unary
 negation.  Functions use GLSL argument order, including `step(edge, x)` and `smoothstep(low, high, x)`.
+
+The name `pos` is the vector `(u, v)`.  Create other vectors with `vec2(x, y)` or `vec2(s)`, and select components
+with `.x`, `.y`, `.xx`, `.xy`, `.yx` or `.yy`.  The functions `dot`, `length` and `distance` return scalars, while
+`normalise` (or `normalize`) returns a vector.  All other operators and functions apply to each component of a
+vector, repeating a scalar where the two are mixed.
+
+The formula determines how each operand is read:
+
+<list type="bullet">
+<li>An operand that is not combined with a vector is read one output component at a time.</li>
+<li>An operand combined with a vector supplies `(x, y)`.  A scalar source, single constant or colour #Channel is
+repeated as `(s, s)`.</li>
+<li>An operand given directly to a component selector, `dot`, `length`, `distance` or `normalise` also supplies
+`(x, y)`, but a single value is read as `(s, 0)`.  This rule takes precedence if both apply.</li>
+<li>An argument of `vec2(x, y)` is read as a scalar.  The formula is rejected if the same operand is also used as a
+vector.  Select a component instead, as in `vec2(a.x, a.y)`.</li>
+</list>
+
+A vector result requires an #OutputMode other than `SCALAR`.  Colour output stores `(x, y, 0)`, and an #AlphaMode of
+`COMPONENT` is treated as `OPAQUE`.
 
 Both branches of a conditional are evaluated.  With #DomainPolicy set to `ERROR`, any non-finite intermediate
 fails the draw.  With `ZERO`, intermediate values remain in double precision and invalid results become zero at

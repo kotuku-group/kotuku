@@ -17,6 +17,7 @@ constexpr int STRIP_WIDTH = 64;
 constexpr double FLOAT_LIMIT = std::numeric_limits<float>::max();
 constexpr double INVALID = std::numeric_limits<double>::quiet_NaN();
 constexpr double HYPOT_MIN = 1e-150, HYPOT_MAX = 1e150;
+constexpr double HYPOT_SQ_MIN = HYPOT_MIN * HYPOT_MIN, HYPOT_SQ_MAX = HYPOT_MAX * HYPOT_MAX;
 
 struct alignas(32) strip {
    double Data[STRIP_WIDTH];
@@ -98,9 +99,11 @@ inline void scalar_op(const inputs &In, double *Out, double *Y, int Count, int S
          case MTH::HYPOT:
          case MTH::LENGTH:
          case MTH::NORMALISE: {
-            const bool scaled = (Op IS MTH::HYPOT) ? needs_scaled_hypot(std::max(std::abs(a), std::abs(b))) :
-               (In.A.needs_hypot() or In.B.needs_hypot());
-            const double len = scaled ? std::hypot(a, b) : std::sqrt(a * a + b * b);
+            const double sum = a * a + b * b;
+            double len;
+            if ((sum >= HYPOT_SQ_MIN) and (sum <= HYPOT_SQ_MAX)) [[likely]] len = std::sqrt(sum);
+            else if ((a IS 0) and (b IS 0)) len = 0;
+            else len = std::hypot(a, b);
             if constexpr (Op IS MTH::NORMALISE) {
                const bool ok = (len != 0) and std::isfinite(len);
                v = ok ? a / len : INVALID;
@@ -216,9 +219,17 @@ struct scalar {
 
 #if defined(__GNUC__) or defined(__clang__)
    #define MATH_INLINE inline __attribute__((always_inline))
+   #define MATH_NOINLINE __attribute__((noinline, cold))
 #else
    #define MATH_INLINE __forceinline
+   #define MATH_NOINLINE __declspec(noinline)
 #endif
+
+template<MTH Op>
+MATH_NOINLINE void hypot_fallback(const inputs &In, double *Out, double *Y, int End, int Start)
+{
+   scalar_op<Op>(In, Out, Y, End, Start);
+}
 
 // The direct form reads and stores scalar surfaces in registers.  The caller passes any tail to the strip path.
 
@@ -235,6 +246,7 @@ MATH_INLINE int eval_simd(const inputs &In, double *Out, double *Y, int Count,
 {
    using V = typename Ops::value;
    const V zero = Ops::splat(0), one = Ops::splat(1);
+   const V hypot_lo = Ops::splat(HYPOT_SQ_MIN), hypot_hi = Ops::splat(HYPOT_SQ_MAX);
    const V av = Ops::splat(In.A.Value), bv = Ops::splat(In.B.Value);
    const V cv = Ops::splat(In.C.Value), dv = Ops::splat(In.D.Value);
    const bool varying_edges = Direct ? ((*Rows)[1] or (*Rows)[2]) : (In.B.Data or In.C.Data);
@@ -312,25 +324,26 @@ MATH_INLINE int eval_simd(const inputs &In, double *Out, double *Y, int Count,
          case MTH::POSITION:
             v = Ops::add(Ops::add(Ops::mul(Ops::ramp(In.A.Value + i), b), c), dv);
             break;
-         case MTH::HYPOT: {
-            // Expression registers can exceed the safe squaring range even when both inputs started as floats.
-            const V magnitude = Ops::max(Ops::abs(a), Ops::abs(b));
-            const V scale = Ops::blend(magnitude, one, Ops::eq(magnitude, zero));
-            const V safe = Ops::mask(Ops::le(Ops::splat(HYPOT_MIN), scale), Ops::le(scale, Ops::splat(HYPOT_MAX)));
-            if (not Ops::all(safe)) {
-               scalar_op<Op>(In, Out, Y, i + Ops::Width, i);
-               continue;
-            }
-            [[fallthrough]];
-         }
+         case MTH::HYPOT:
          case MTH::LENGTH:
-         case MTH::NORMALISE:
-            v = Ops::sqrt(Ops::add(Ops::mul(a, a), Ops::mul(b, b)));
+         case MTH::NORMALISE: {
+            // Expression registers can exceed the safe squaring range even when both inputs started as floats.
+            const V sum = Ops::add(Ops::mul(a, a), Ops::mul(b, b));
+            const V safe = Ops::mask(Ops::le(hypot_lo, sum), Ops::le(sum, hypot_hi));
+            if (not Ops::all(safe)) [[unlikely]] {
+               const V both_zero = Ops::mask(Ops::eq(a, zero), Ops::eq(b, zero));
+               if (not Ops::all(Ops::blend(safe, Ops::eq(zero, zero), both_zero))) {
+                  hypot_fallback<Op>(In, Out, Y, i + Ops::Width, i);
+                  continue;
+               }
+            }
+            v = Ops::sqrt(sum);
             if constexpr (Op IS MTH::NORMALISE) {
                Ops::write(Y + i, Ops::div(b, v));
                v = Ops::div(a, v);
             }
             break;
+         }
          default: v = Ops::splat(INVALID); break;
       }
       if constexpr (Direct or Rounded) {
@@ -628,6 +641,7 @@ struct avx2 {
 #endif // KOTUKU_AVX2
 
 #undef MATH_INLINE
+#undef MATH_NOINLINE
 #endif
 
 //********************************************************************************************************************
