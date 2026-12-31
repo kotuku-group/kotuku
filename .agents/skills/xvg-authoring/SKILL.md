@@ -128,7 +128,7 @@ Values are supplied by the client with `SVG.SetKey()` before initialisation, or 
   - `diamondGradient` – square-shaped ramp.
   - `contourGradient` – follows the contours of the filled shape.
   - `distalGradient` – signed distance from the shape outline, for glows and insets.
-  - `diffusionGradient` (beta) – diffusion curves from `<curve>` children.
+  - `diffusionGradient` – diffusion curves from `<curve>` children.
 - **Vector attributes** (unprefixed) – `stroke-linejoin="miter-round"`, `stroke-innerjoin`,
   `shape-rendering="best"`, `isolation-mode="isolated"`, `vertices` on `circle`/`ellipse` for regular polygons,
   `xOffset`/`yOffset` on `rect`/`svg`, `viewX`/`viewY`/`viewWidth`/`viewHeight` on `svg`,
@@ -363,8 +363,8 @@ direction field over the whole picture only combs the surface.  The model works 
   the seed.  Repeat the element with the same seed and geometry to draw each property of the same strokes: colour
   (`peakHeight` mapped from red, green and blue in turn, with `transfer="stored"`), `coverage`, cross-section,
   `direction` and `distance`.  Use `combineMode="over"` throughout.
-- **Direction.**  Map `angle` from the outlines of the image.  Smooth the slope at twice its angle, so that opposite
-  sides of a line agree, and then halve it.
+- **Direction.**  Map `angle` from the outlines of the image, smoothed as a
+  [direction field](#field-and-image-techniques).
 - **Raised lips.**  Draw the cross-section with `profile="linear"` and shape it in `xvg:feMath`.  A profile that dips
   in the middle leaves ladder marks at every step of the strand.  Pile paint up at the end of the stroke and thin it at
   the start, using the `distance` vector.
@@ -377,10 +377,75 @@ direction field over the whole picture only combs the surface.  The model works 
   large strokes in the same places.
 - **Light.**  Use a low distant light and request `shadows` in `features`, which is not on by default.
 
-Keep these limits in mind.  `xvg:feFlow` draws at most 100,000 strands, so widen its cells on large pages.
-`xvg:feSlopeBlur` allows 2^30 reads at 8 per sample, so reduce `samples` as the page grows.  `feGaussianBlur` clamps
-height fields to 0 to 1, so store relief as a fraction of its highest point.  The model peaks at 228 MB of filter
-storage at 2560 × 1440, which leaves little room for more full-size fields.
+Large pages reach the strand limit of `xvg:feFlow` and the read limit of `xvg:feSlopeBlur` (see
+[Hard limits](#hard-limits)), so widen the cells and reduce `samples` as the page grows.  A height-output
+`feGaussianBlur` clamps to 0 to 1, so store relief as a fraction of its highest point.  The model peaks at 228 MB of
+filter storage at 2560 × 1440, which leaves little room for more full-size fields.
+
+## Field and Image Techniques
+
+These constructions apply to any filter that works on numeric fields or on a supplied image.  The files named here are
+in `data/patterns/Stylise/`.
+
+**Blurring fields**
+
+- **Choose the output mode.**  On `feGaussianBlur`, `xvg:outputMode="height"` clamps to 0 to 1.  Use `"native"` for
+  vectors, signed values and values above 1, which it blurs per component without clamping.  The default image mode
+  does not accept numeric fields.
+- **Check the prefix of the edge mode.**  `feGaussianBlur` takes `edgeMode="wrap"`, `"duplicate"` or `"none"`
+  unprefixed, but `xvg:edgeMode="mirror"` prefixed.  The opposite forms are ignored without a warning, and the blur
+  then fades at the edge of the filter region.
+- **Ignore transparent areas.**  To compare a pixel with its surroundings, blur `tone * alpha` and `alpha` separately
+  and divide the first by the second.  Nothing has to be filled in behind a cut-out image (see `Clarity.svg`).
+- **Smooth directions at twice their angle.**  Opposite sides of a line have opposite slopes, which cancel when they
+  are averaged.  Double the angle, blur the vectors in `native` mode, and then halve it.
+- **Smooth enlarged heights before lighting.**  A height field from a low `resolutionScale` leaves a mesh in glossy
+  highlights.  Blur it at full size by about 0.7 of a coarse pixel.
+
+**Lines and creases**
+
+- **Constant line width.**  Divide the difference between a field and its nearest level by the slope from `xvg:feEdge`.
+  This gives the distance to the line in pixels for any number of levels, without tracing.  Fade the lines out where
+  the slope is near zero (see `Thermal.svg`).
+- **Sharp creases.**  `xvg:feRefraction` and `xvg:feEdge` measure slope across neighbouring pixels, so a crease gains a
+  false glint and a jagged edge.  Calculate the slope from the formula that made the height, and replace refracted
+  pixels beside the crease with a blend of lookups from either side (see `Refraction.svg`).
+
+**Warping and sampling**
+
+- **Warp positions, not the image.**  Apply folds, rotations and displacements to a vector field of positions, then
+  read the image once with `xvg:feLookup`.  `xvg:feSymmetry` and `xvg:feTransform` accept vectors, so several steps do
+  not soften the image (see `Kaleidoscope.svg`).  `xvg:feSymmetry` offers only fixed rosettes.  For any other number of
+  folds, fold the angle in `xvg:feMath`.
+- **Keep jumps clean.**  Use `antialias="false"` where a remap jumps between strips or tiles, as antialiasing smears the
+  jump.  Calculate the displacement from a whole row or cell number so that each jump falls on a pixel boundary.
+- **Move colour with its coverage.**  To sample one channel separately, pack `colour * alpha` and `alpha` into a vector,
+  move both with one lookup, and divide afterwards.  Transparent images otherwise gain dark fringes (see
+  `ChromaticLens.svg`).
+
+**Colour precision**
+
+- **Grade in floating point without HDR.**  Extract red, green and blue as scalar fields, adjust them with
+  `xvg:feMath` and `xvg:feGrade`, and assemble them once at the end.  The colours are rounded only once, so gradients
+  stay smooth, and three scalars take less memory than one HDR surface (see `FilmStock.svg`).
+
+**Repeating layouts**
+
+- **Fit any page size.**  Round the layout to a whole number of repeats and derive the exact element size from it.  For
+  the square lattice of `xvg:feCellStructure`, correct the proportions with `rescaleX`.  Herringbone and basket weave
+  need fixed proportions, so scale the result with `xvg:feLookup` instead.
+- **Distance to the joint.**  `xvg:fePaving` in `height` mode with no joint and a wide linear bevel gives a distance
+  field, from which joints, bevels and wear can all be shaped (see `Grout.svg`).
+
+**Environment light**
+
+- **Cover the panorama.**  `feImage` output is clipped to the filter region.  Cap the panorama's size at that of the
+  region, or part of the light is lost on small pages.
+- **Tilt flat surfaces towards the light.**  A surface that faces the viewer reflects only the horizon of an
+  equirectangular panorama.  Combine the turn and the tilt into one `matcapAxis` and `matcapRotation` (see
+  `Emboss.svg`).
+- **Keep the albedo's brightness.**  Light a white patch with the panorama, then divide the panorama by the result.
+  Level surfaces then keep their own colours in any environment (see `styliseGroutSkyFX` in `Grout.svg`).
 
 ## Performance and Filter Design
 
@@ -391,7 +456,30 @@ fusion, antialiased `xvg:feLookup` explosions, or oversized filter surfaces rath
 
 Pass `--log-xapi` (log level 6) to `origo` to inspect per-step timings (`Filter effect: ... elapsed_us=...`),
 how `xvg:feMath` primitives fused (`fused N steps, M live-outs`), and per-filter memory totals (`Filter storage:`).
-Profile on a Release build when tuning performance; Debug builds exaggerate per-pixel scalar overhead.
+Profile on a Release build when tuning performance; Debug builds exaggerate per-pixel scalar overhead.  In the
+`Filter storage:` line, compare `peak_live_bytes` with the 256 MiB limit.  `allocated_bytes` is a running total and can
+be higher.
+
+### Hard limits
+
+A primitive that exceeds its limit fails, and the **whole filter** then draws nothing.  The work grows with page size,
+so an effect that works at 512 × 512 can vanish at 2560 × 1440.  Test the longest or densest settings at full size,
+and derive caps from `$width * $height`.
+
+| Primitive | Limit | At 2560 × 1440 |
+|:-|:-|:-|
+| All | 256 MiB of live surfaces in each filter | Four HDR surfaces, with little to spare |
+| `xvg:feSlopeBlur` | 2^30 reads, about 8 for each sample | `samples` up to 34 |
+| `xvg:feMotionBlur` | 2^30 reads, about 4 for each pixel of streak | Streaks of about 70 pixels |
+| `xvg:feRadialBlur` | As for motion blur, and at most 257 samples | Streaks of about 70 pixels |
+| `xvg:feFlow` | 100,000 strands, 500,000 cells and 2,000,000 segments | Widen the cells |
+| `xvg:feIsoLine` | 2,000,000 vertices, which a detailed image can pass | Use the slope method for [lines](#field-and-image-techniques) |
+
+- For longer streaks, run the blur at `resolutionScale="0.5"` and mix the original back in where the streaks are short.
+- `xvg:feRadialBlur` does not fail at 257 samples, but gaps appear between them.  Close the gaps with a second blur of
+  `sweep div 257`.
+- Motion and radial blurs clip HDR colour.  Blur packed vectors of colour values to keep the highlights (see
+  `data/patterns/Stylise/MotionBlur.svg`).
 
 ### MathFX expressions
 
@@ -456,6 +544,16 @@ fuse with other HDR steps.  Check the profiling log to see which steps fused.
   supersampled elements their own tight `<filter>` rather than placing them inside a full-canvas filter.
 - **Use tight primitive subregions for partial bands or columns** (such as a table below a horizon, a water band
   inside a bowl, or a narrow stem).  Samples read outside a producer's subregion evaluate to zero in `xvg:feMath`.
+  A subregion saves work but not storage, because each surface still covers the whole filter region.  To save storage as
+  well, prepare small images in a small filter of their own and import them with `feImage href="#id"`.
+- **Budget surfaces by format.**  Each pixel takes 4 bytes for an image or scalar, 8 for a vector and 16 for HDR.  At
+  2560 × 1440 that is 15, 29 and 59 MB.  Build glows and other smooth HDR light at `resolutionScale="0.5"` or `"0.25"`,
+  and return to full size only for the final sum.  Finish one colour or layer before starting the next so that its
+  surfaces can be reused.
+- **Supersample only when it fits.**  Choose `resolutionScale="2"` from a pixel count, for example
+  `{if ($width * $height lt 1500000) then 2 else 1}`.
+- **Skip disabled stages.**  When an optional blur or pre-pass is off, pass the name of the earlier result to the next
+  primitive.  An `feOffset` that only copies its input costs a full surface.
 - **Match `resolutionScale` to frequency content.**  Run wide `feGaussianBlur` passes, low-frequency procedural
   noise (`xvg:feFractalNoise`), and intermediate layers that are only ever viewed through a downstream blur at
   `0.5` or `0.25`.
@@ -549,6 +647,11 @@ seconds (`duration=8`) or a frame count (`frames=192` at 24 fps).  Omit both to 
 - Placing a byte-only effect between HDR lighting and `xvg:feToneMap`, which clips the highlights; or drawing an
   untoned HDR result, which is clipped on composition.
 - Setting `xvg:precision="hdr"` under `svg1`/`svg2` compliance, where the filter is rejected.
+- Writing `xvg:edgeMode="wrap"` or an unprefixed `edgeMode="mirror"` on `feGaussianBlur`.  Both are ignored silently.
+- Testing a blur, flow or contour effect only at a small size.  Exceeding a [hard limit](#hard-limits) on a larger page
+  makes the whole filter disappear.
+- Putting `image-rendering` on an `<image>` inside `<defs>`, where it is not supported.  Set
+  `image-rendering="optimizeSpeed"` on `xvg:feLookup` for nearest-neighbour sampling.
 - Setting `SVG.SetKey()` values after initialisation and expecting the existing scene to change.  They apply at the
   next parse.
 - Interleaving `hdr` and `scalar`/`vector` `xvg:feMath` primitives, which breaks math fusion into tiny memory-bound

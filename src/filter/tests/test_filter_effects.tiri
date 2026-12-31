@@ -445,6 +445,23 @@ end
 end
 
 @Test function FractionalNumericBlur()
+   -- Three symmetric fractional box passes match the requested standard deviation across both axes.
+   local function box3Weights(Sigma:num):array<double>
+      local v = (Sigma * Sigma) / 3
+      local f = v / (2 * (1 - v))
+      local s = 1 / (1 + 2 * f)
+      local a, b = f * s, s
+      return array<double> {
+         b * b * b + 6 * a * a * b,
+         3 * a * b * b + 3 * a * a * a,
+         3 * a * a * b,
+         a * a * a
+      }
+   end
+
+   local wx_table = box3Weights(0.75)
+   local wy_table = box3Weights(0.25)
+
    -- The impulse crosses a strip boundary in X and a batch boundary in Y.
    local width, height = 13, 133
    for mode in values(array<int> { FOM_HEIGHT, FOM_NATIVE }) do
@@ -460,15 +477,97 @@ end
       for y in {0 to height} do
          for x in {0 to width} do
             local dx, dy = math.abs(x - 8), math.abs(y - 129)
-            -- Halfway between radii 1 and 2 horizontally, and between 0 and 1 vertically.
-            local wx = 0.5 * (math.max(0, 2 - dx) / 4 + math.max(0, 3 - dx) / 9)
-            local wy = 0.5 * (math.max(0, 1 - dy) + math.max(0, 2 - dy) / 4)
+            local wx = dx < #wx_table ? wx_table[dx] : 0
+            local wy = dy < #wy_table ? wy_table[dy] : 0
             local expected = wx * wy
             local i = (y * width + x) * components
             assert(math.abs(samples[i] - expected) <= 1e-6, f'Blur mode {mode} at {x},{y}: {samples[i]}')
             if vector then assert(math.abs(samples[i + 1] + 2 * expected) <= 1e-6, 'Signed second component') end
          end
       end
+   end
+end
+
+@Test function GaussianBlurStandardDeviation()
+   -- Verify exact variance across sub-pixel and multi-pixel sigmas in float modes, SDR step edges, and
+   -- cancellation-free recovery after an extreme spike in NATIVE mode.
+   local width <const>, height <const> = 256, 3
+   local centre <const> = 128
+
+   for sigma in values(array<double> { 0.25, 0.5, 1, 2, 4, 8, 16 }) do
+      for mode in values(array<int> { FOM_HEIGHT, FOM_NATIVE }) do
+         local scene <close>, filter = newFilter(width, height)
+         local dot = filter.new('MathFX', { sourceType=VSF_NONE, x=centre, y=1, width=1, height=1,
+            outputMode=FOM_SCALAR, valueA={1}, valueB={0} })
+         filter.new('BlurFX', { input=dot, sx=sigma, sy=0, outputMode=mode, x=0, y=0, width=width, height=height })
+         local samples = array<float, (width * height)>
+         check filter.mtEvaluate(width, height, nil, samples)
+         local sum, sum_x2 = 0, 0
+         for x in {0 to width} do
+            local v = samples[width + x]
+            sum += v
+            sum_x2 += v * (x - centre) * (x - centre)
+         end
+         assert(math.abs(sum - 1) < 1e-5, f'Mode {mode} sigma {sigma}: kernel sum {sum}')
+         local measured = math.sqrt(sum_x2 / sum)
+         assert(math.abs(measured - sigma) < 1e-5, f'Mode {mode} sigma {sigma}: measured {measured}')
+      end
+   end
+
+   -- SDR RGBA8 step-edge derivative for stdDeviation=8 must match ~8 px on both horizontal and vertical axes.
+   do
+      local scene <close>, filter = newFilter(width, height)
+      local half = filter.new('FloodFX', { x=centre, y=0, width=centre, height=height, colour='#ffffff' })
+      filter.new('BlurFX', { input=half, sx=8, sy=0, x=0, y=0, width=width, height=height })
+      local samples = array<float, (width * height * 4)>
+      check filter.mtEvaluate(width, height, nil, samples)
+      local sum, sum_x, sum_x2 = 0, 0, 0
+      for x in {64 to 192} do
+         local d = samples[(width + x) * 4 + 3] - samples[(width + x - 1) * 4 + 3]
+         local pos = x - centre
+         sum += d
+         sum_x += d * pos
+         sum_x2 += d * pos * pos
+      end
+      local mean = sum_x / sum
+      local measured = math.sqrt(sum_x2 / sum - mean * mean)
+      assert(math.abs(measured - 8) < 0.05, f'SDR horizontal stdDeviation=8 measured {measured}')
+   end
+
+   do
+      local scene <close>, filter = newFilter(height, width)
+      local half = filter.new('FloodFX', { x=0, y=centre, width=height, height=centre, colour='#ffffff' })
+      filter.new('BlurFX', { input=half, sx=0, sy=8, x=0, y=0, width=height, height=width })
+      local samples = array<float, (height * width * 4)>
+      check filter.mtEvaluate(height, width, nil, samples)
+      local sum, sum_y, sum_y2 = 0, 0, 0
+      for y in {64 to 192} do
+         local d = samples[(y * height + 1) * 4 + 3] - samples[((y - 1) * height + 1) * 4 + 3]
+         local pos = y - centre
+         sum += d
+         sum_y += d * pos
+         sum_y2 += d * pos * pos
+      end
+      local mean = sum_y / sum
+      local measured = math.sqrt(sum_y2 / sum - mean * mean)
+      assert(math.abs(measured - 8) < 0.05, f'SDR vertical stdDeviation=8 measured {measured}')
+   end
+
+   -- NATIVE mode must recover cleanly to 1.0 after an extreme 1e20 spike leaves the 3-pass support.
+   do
+      local w <const>, h <const> = 80, 1
+      local scene <close>, filter = newFilter(w, h)
+      local base = filter.new('MathFX', { sourceType=VSF_NONE, x=0, y=0, width=w, height=h,
+         outputMode=FOM_SCALAR, valueA={1}, valueB={0} })
+      local spike = filter.new('MathFX', { sourceType=VSF_NONE, x=4, y=0, width=1, height=h,
+         outputMode=FOM_SCALAR, valueA={1e20}, valueB={0} })
+      local merged = filter.new('MathFX', { input=base, mix=spike, operator=MTH_MAX, outputMode=FOM_SCALAR,
+         x=0, y=0, width=w, height=h })
+      filter.new('BlurFX', { input=merged, sx=4, sy=0, outputMode=FOM_NATIVE, edgeMode=FEM_CLAMP,
+         x=0, y=0, width=w, height=h })
+      local samples = array<float, w>
+      check filter.mtEvaluate(w, h, nil, samples)
+      assert(math.abs(samples[40] - 1.0) < 1e-6, f'NATIVE mode must not retain drift after spike, got {samples[40]}')
    end
 end
 

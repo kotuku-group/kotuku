@@ -44,7 +44,7 @@ void test_geometry()
    check((records.size() IS 1) and same_curve(records[0].Curve, glArch));
 
    const ColourStop middle[] = { { 0.5, glRed, 0 } };
-   check(expand_cubic(glArch, middle, glSolid, {}, VCS::SRGB, records) IS ERR::Okay);
+   check(expand_cubic(records.front().Curve, middle, glSolid, {}, VCS::SRGB, records) IS ERR::Okay);
    check(records.size() IS 2);
    check(same_curve(records[0].Curve, { 0, 0, 2, 3, 0, 2, 1, 3 }));
    check(same_curve(records[1].Curve, { 2, 3, 4, 0, 3, 3, 4, 2 }));
@@ -133,16 +133,139 @@ void test_colour_spaces()
 
 //********************************************************************************************************************
 
+void check_joins(std::span<const DiffusionCurveRecord> Records)
+{
+   for (size_t i = 1; i < Records.size(); i++) {
+      const auto &prev = Records[i - 1];
+      const auto &next = Records[i];
+      check((prev.Curve.EndX IS next.Curve.StartX) and (prev.Curve.EndY IS next.Curve.StartY));
+      check(same_colour(prev.LeftEnd, next.LeftStart) and same_colour(prev.RightEnd, next.RightStart));
+      check(prev.BlurEnd IS next.BlurStart);
+   }
+}
+
+//********************************************************************************************************************
+
+void test_oklab()
+{
+   const ColourStop ramp[] = { { 0, glRed, 0 }, { 1, FRGB(0, 1, 1), 1 } };
+   const ColourStop fade[] = { { 0, FRGB(1, 0, 0, 0), 0 }, { 1, FRGB(0, 0, 1, 0.5f), 1 } };
+   const ColourStop clear[] = { { 0, FRGB(1, 0, 0, 0), 0 }, { 1, FRGB(0, 1, 0, 0), 1 } };
+   const BlurStop middle[] = { { 0.5, 1, 0 } };
+   std::vector<DiffusionCurveRecord> records;
+   check(expand_cubic(glArch, ramp, fade, middle, VCS::SRGB, records, GCI::OKLAB) IS ERR::Okay);
+   check(records.size() IS 2);
+   check_joins(records);
+
+   // The red/cyan midpoint matches the renderer's OKLab reference.
+   const auto mid = records[0].LeftEnd;
+   check(std::abs(mid.Red - 0.825190) < 1e-6);
+   check(std::abs(mid.Green - 0.662792) < 1e-6);
+   check(std::abs(mid.Blue - 0.578392) < 1e-6);
+   const auto blue = records[0].RightEnd;
+   check((blue.Alpha IS 0.25f) and (blue.Red < 1e-5f) and (blue.Green < 1e-5f) and (blue.Blue > 0.99999f));
+
+   const MeshControl halves[] = { { 0, 0, 3, 0, 1, 0, 2, 0 }, { 3, 0, 6, 0, 4, 0, 5, 0 } };
+   check(expand_path(halves, ramp, clear, {}, VCS::LINEAR_RGB, GCI::OKLAB, records) IS ERR::Okay);
+   check(records.size() IS 2);
+   check_joins(records);
+   check(same_colour(records[0].LeftEnd, mid));
+   check(same_colour(records[0].RightEnd, FRGB(0, 0, 0, 0)));
+}
+
+//********************************************************************************************************************
+
+void test_path_stops()
+{
+   const MeshControl path[] = {
+      { 0, 0, 30, 0, 10, 0, 20, 0 },
+      { 30, 0, 30, 0, 30, 0, 30, 0 },
+      { 30, 0, 100, 0, 30 + 70.0 / 3, 0, 30 + 140.0 / 3, 0 }
+   };
+   const ColourStop left[] = { { 1, glRed, 1 }, { 0, glBlack, 0 } };
+   const ColourStop right[] = { { 0.5, glBlack, 2 }, { 0.3, glRed, 0 }, { 0.5, glBlue, 2 }, { 0.5, glRed, 1 } };
+   const BlurStop blur[] = { { 0.75, 15, 1 }, { 0.5, 10, 0 }, { 0, 0, 0 } };
+   std::vector<DiffusionCurveRecord> records;
+   check(expand_path(path, left, right, blur, VCS::SRGB, GCI::DEFAULT, records) IS ERR::Okay);
+   check(records.size() IS 4);
+   check_joins(records);
+   check(same_curve(records[0].Curve, path[0]));
+   check(same_colour(records[0].RightStart, glRed) and same_colour(records[0].RightEnd, glRed));
+   check(same_colour(records[1].RightEnd, glBlue) and same_colour(records.back().RightEnd, glBlue));
+
+   constexpr double ends[] = { 30, 50, 75, 100 };
+   for (size_t i = 0; i < records.size(); i++) {
+      check(std::abs(records[i].Curve.EndX - ends[i]) < 1e-10);
+      check(records[i].LeftEnd.Red IS float(ends[i] / 100.0));
+      check(std::abs(records[i].BlurEnd - std::min(ends[i] / 5.0, 15.0)) < 1e-10);
+   }
+
+   const MeshControl points[] = { {}, {} };
+   check(expand_path(points, left, glSolid, blur, VCS::SRGB, GCI::DEFAULT, records) IS ERR::Okay);
+   check(records.size() IS 3);
+   check_joins(records);
+   for (const auto &record : records) check(same_curve(record.Curve, {}));
+   check(same_colour(records.front().LeftStart, glBlack) and same_colour(records.back().LeftEnd, glRed));
+   check((records[0].BlurEnd IS 10) and (records.back().BlurEnd IS 15));
+}
+
+//********************************************************************************************************************
+
+void test_arc_length()
+{
+   const ColourStop ramp[] = { { 0, glBlack, 0 }, { 1, glRed, 1 } };
+   const BlurStop middle[] = { { 0.5, 1, 0 } };
+   std::vector<DiffusionCurveRecord> records;
+   const MeshControl clustered[] = { { 0, 0, 100, 0, 0, 0, 0, 0 } };
+   check(expand_path(clustered, ramp, glSolid, middle, VCS::SRGB, GCI::DEFAULT, records) IS ERR::Okay);
+   check(records.size() IS 2);
+   check_joins(records);
+   check(std::abs(records[0].Curve.EndX - 50.0) < 1e-9);
+   check(records[0].LeftEnd.Red IS 0.5f);
+
+   // The arch has length eight despite its four-unit chord.  A four-unit line completes the path.
+   const MeshControl chain[] = { glArch, { 4, 0, 8, 0, 4 + 4.0 / 3, 0, 4 + 8.0 / 3, 0 } };
+   const BlurStop blur[] = { { 0, 0, 0 }, { 1, 12, 1 } };
+   check(expand_path(chain, ramp, glSolid, blur, VCS::SRGB, GCI::DEFAULT, records) IS ERR::Okay);
+   check(records.size() IS 2);
+   check_joins(records);
+   check(records[0].LeftEnd.Red IS float(2.0 / 3.0));
+   check(std::abs(records[0].BlurEnd - 8.0) < 1e-10);
+
+   // B(t) = (3t, 3t^2) has a closed-form arc length.  Place the cut at t = 1/2.
+   const MeshControl parabola[] = { { 0, 0, 3, 3, 1, 0, 2, 1 } };
+   const double offset = (std::sqrt(2.0) + std::asinh(1.0)) / (2 * std::sqrt(5.0) + std::asinh(2.0));
+   const BlurStop cut[] = { { offset, 1, 0 } };
+   check(expand_path(parabola, ramp, glSolid, cut, VCS::LINEAR_RGB, GCI::DEFAULT, records) IS ERR::Okay);
+   check(records.size() IS 2);
+   check(std::abs(records[0].Curve.EndX - 1.5) < 1e-10);
+   check(std::abs(records[0].Curve.EndY - 0.75) < 1e-10);
+
+   // x = 300(t - 0.01)^2 reverses before the first interior quadrature node.
+   const MeshControl cusp[] = { { 0.03, 0, 294.03, 0, -1.97, 0, 96.03, 0 } };
+   check(expand_path(cusp, ramp, glSolid, middle, VCS::SRGB, GCI::DEFAULT, records) IS ERR::Okay);
+   check(records.size() IS 2);
+   check(std::abs(records[0].Curve.EndX - 147.0) < 3e-9);
+}
+
+//********************************************************************************************************************
+
 void test_invalid_stops()
 {
    std::vector<DiffusionCurveRecord> records(1);
    records[0].Curve = glArch;
    records[0].BlurEnd = 47;
-   auto reject = [&records](std::span<const ColourStop> Left, std::span<const ColourStop> Right,
+   const MeshControl path[] = { glArch };
+   auto unchanged = [&records]() {
+      check((records.size() IS 1) and same_curve(records.front().Curve, glArch) and (records.front().BlurEnd IS 47));
+   };
+   auto reject = [&](std::span<const ColourStop> Left, std::span<const ColourStop> Right,
       std::span<const BlurStop> Blur)
    {
       check(expand_cubic({}, Left, Right, Blur, VCS::SRGB, records) IS ERR::InvalidValue);
-      check((records.size() IS 1) and same_curve(records.front().Curve, glArch) and (records.front().BlurEnd IS 47));
+      unchanged();
+      check(expand_path(path, Left, Right, Blur, VCS::SRGB, GCI::DEFAULT, records) IS ERR::InvalidValue);
+      unchanged();
    };
 
    reject({}, glSolid, {});
@@ -163,6 +286,30 @@ void test_invalid_stops()
    const ColourStop bad_alpha[] = { { 1, FRGB(0, 1, 0, float(inf)), 0 } };
    reject(glSolid, bad_colour, {});
    reject(bad_alpha, glSolid, {});
+
+   for (auto mode : { GCI::OKLCH, GCI::PIGMENT }) {
+      check(expand_cubic(glArch, glSolid, glSolid, {}, VCS::SRGB, records, mode) IS ERR::InvalidValue);
+      unchanged();
+      check(expand_path(path, glSolid, glSolid, {}, VCS::SRGB, mode, records) IS ERR::InvalidValue);
+      unchanged();
+   }
+
+   auto reject_path = [&](std::span<const MeshControl> Segments, std::span<const ColourStop> Right) {
+      check(expand_path(Segments, glSolid, Right, {}, VCS::SRGB, GCI::DEFAULT, records) IS ERR::InvalidValue);
+      unchanged();
+   };
+   reject_path({}, glSolid);
+   for (double value : { nan, inf, -inf }) {
+      MeshControl bad_path[] = { glArch, glArch };
+      bad_path[1].X2 = value;
+      reject_path(bad_path, glSolid);
+   }
+   for (float value : { -0.1f, 1.1f }) {
+      const ColourStop channel[] = { { 0, FRGB(value, 0, 0), 0 } };
+      const ColourStop alpha[] = { { 0, FRGB(1, 0, 0, value), 0 } };
+      reject_path(path, channel);
+      reject_path(path, alpha);
+   }
 }
 
 } // namespace
@@ -172,5 +319,8 @@ int main()
    test_geometry();
    test_stop_union();
    test_colour_spaces();
+   test_oklab();
+   test_path_stops();
+   test_arc_length();
    test_invalid_stops();
 }

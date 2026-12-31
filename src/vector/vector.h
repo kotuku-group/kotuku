@@ -93,7 +93,6 @@ struct GRADIENT_TABLE : agg::pod_auto_array<agg::rgba8, 256> {
 };
 namespace agg { class gradient_contour; }
 namespace agg { class gradient_sdf; }
-namespace agg { class gradient_worley; }
 class objVectorTransition;
 class extVectorText;
 extern const int * small_text_gamma();
@@ -565,6 +564,10 @@ class extGradient : public objGradient, public SceneDef {
    extGradient(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : objGradient(ClassPtr, ObjectID) { }
    ~extGradient();
 };
+
+#if defined(_WIN32) or (defined(__linux__) and not defined(__ANDROID__))
+   static_assert(sizeof(extGradient) IS CLASS_OFFSET_GRADIENT);
+#endif
 
 class extGradientLinear : public extGradient {
    public:

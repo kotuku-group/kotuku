@@ -40,7 +40,7 @@ function rampStops()
    local stops = { }
    stops.insert(stop(0.0, 0.0, 0.0, 1.0)) -- blue  - deepest interior
    stops.insert(stop(0.5, 0.0, 1.0, 0.0)) -- green - the outline marker
-   stops.insert(stop(1.0, 1.0, 0.0, 0.0)) -- red   - exterior (masked away for a simple fill)
+   stops.insert(stop(1.0, 1.0, 0.0, 0.0)) -- red   - outer edge of the glow
    return stops
 end
 
@@ -223,20 +223,21 @@ function newWhiteBitmap(Width, Height)
 end
 
 @Test function FillExtendsBeyondVectorPath()
-   -- Unlike the path-masked gradients, a Distal fill deliberately renders beyond the target path so the exterior glow
-   -- is visible.  In the default (outline-hold) glow mode the exterior holds the green outline colour and fades in
-   -- alpha over the padding distance.  Rendered over a white background, the exterior should be green-tinted near
-   -- the edge and blend toward white further out.
+   -- The exterior fades over white as it moves from the green outline towards the red stop.  The dominant
+   -- channel should change halfway through the 20-pixel glow above the ellipse.
 
    local scene = newEllipseScene()
    local bmp = newWhiteBitmap(120, 120)
    drawScene(scene, bmp)
 
-   -- A point just outside the ellipse edge must be painted with the green outline colour (green-dominant).
    local just_outside = readPixel(bmp, 60, 26)  -- just above the top of the ellipse (edge ~30)
    assert((just_outside.green > just_outside.red) and (just_outside.green > just_outside.blue),
-      'Exterior glow should hold the green outline colour (got ' ..
+      'Exterior glow should be green near the outline (got ' ..
       just_outside.red .. ',' .. just_outside.green .. ',' .. just_outside.blue .. ')')
+
+   local outer = readPixel(bmp, 60, 17)
+   assert((outer.red > outer.green) and (outer.red > outer.blue),
+      f'Exterior glow should turn red towards the outer edge (got {outer.red},{outer.green},{outer.blue})')
 
    -- The centre must be painted (interior half).
    local centre = readPixel(bmp, 60, 60)

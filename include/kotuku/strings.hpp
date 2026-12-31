@@ -92,95 +92,73 @@ inline void camelcase(std::string &s) noexcept {
    });
 }
 
-[[nodiscard]] inline bool wildcmp(const std::string_view Wildcard, std::string_view String, bool Case = false) noexcept
-{
-   auto Original = String;
+// Match a String against one wildcard pattern, without support for '|' alternatives.  On a mismatch, the most recent
+// '*' is extended by one character and the comparison resumes from there.  An earlier '*' never needs revisiting.
 
-   if (Wildcard.empty()) return true;
+[[nodiscard]] inline bool wildcmp_single(const std::string_view Wildcard, const std::string_view String,
+   bool Case) noexcept
+{
+   auto match = [Case](char A, char B) {
+      return Case ? (A == B) : (std::tolower((uint8_t)(A)) == std::tolower((uint8_t)(B)));
+   };
 
    std::size_t w = 0, s = 0;
-   while ((w < Wildcard.size()) and (s < String.size())) {
-      bool fail = false;
-      if (Wildcard[w] == '*') {
-         while (w < Wildcard.size() and Wildcard[w] == '*') w++;
+   auto star_w = std::string_view::npos; // Position following the most recent '*'
+   std::size_t star_s = 0; // The '*' currently covers everything in String up to this position
+
+   while (true) {
+      if ((w < Wildcard.size()) and (Wildcard[w] == '*')) {
+         star_w = ++w;
+         star_s = s;
          if (w == Wildcard.size()) return true; // Wildcard terminated with a '*'; rest of String will match.
+         continue;
+      }
 
-         auto i = Wildcard.find_first_of("*|", w); // Count the printable characters after the '*'
+      if (s == String.size()) return w == Wildcard.size(); // Extending a '*' cannot help once String is consumed
 
-         if ((i != std::string::npos) and (Wildcard[i] == '|')) {
-            // Scan to the end of the string for wildcard situation like "*.txt"
+      if (w < Wildcard.size()) {
+         if (Wildcard[w] == '?') {
+            w++;
+            s++;
+            continue;
+         }
 
-            auto printable = i - w;
-            auto j = String.size() - s; // Number of characters left in the String
-            if (j < printable) fail = true; // The string has run out of characters to cover itself for the wildcard
-            else s += j - printable; // Skip everything in the second string that covers us for the '*' character
-         }
-         else { // Skip past the non-matching characters
-            while (s < String.size()) {
-               if (Case) {
-                  if (Wildcard[w] == String[s]) break;
-               }
-               else {
-                  auto char1 = std::tolower((uint8_t)(Wildcard[w]));
-                  auto char2 = std::tolower((uint8_t)(String[s]));
-                  if (char1 == char2) break;
-               }
-               s++;
-            }
-            // If we reached end of string without finding the required character, fail
-            if (s == String.size()) fail = true;
-         }
-      }
-      else if (Wildcard[w] == '?') { // Do not compare ? wildcards
-         w++;
-         s++;
-      }
-      else if ((Wildcard[w] == '\\') and (w+1 < Wildcard.size())) { // Escape character
-         w++;
-         if (Case) {
-            if (Wildcard[w++] != String[s++]) fail = true;
-         }
-         else {
-            auto char1 = std::tolower((uint8_t)(Wildcard[w++]));
-            auto char2 = std::tolower((uint8_t)(String[s++]));
-            if (char1 != char2) fail = true;
-         }
-      }
-      else if ((Wildcard[w] == '|') and (w + 1 < Wildcard.size())) {
-         w++;
-         String = Original; // Restart the comparison
-         s = 0;
-      }
-      else {
-         if (Case) {
-            if (Wildcard[w++] != String[s++]) fail = true;
-         }
-         else {
-            auto char1 = std::tolower((uint8_t)(Wildcard[w++]));
-            auto char2 = std::tolower((uint8_t)(String[s++]));
-            if (char1 != char2) fail = true;
+         // A backslash escapes the next character, or is a literal if it terminates the pattern.
+
+         const std::size_t escape = ((Wildcard[w] == '\\') and (w + 1 < Wildcard.size())) ? 1 : 0;
+         if (match(Wildcard[w + escape], String[s])) {
+            w += escape + 1;
+            s++;
+            continue;
          }
       }
 
-      if (fail) {
-         // Check for an or character, if we find one, we can restart the comparison process.
+      if (star_w == std::string_view::npos) return false;
+      w = star_w;
+      s = ++star_s;
+   }
+}
 
-         auto or_index = Wildcard.find('|', w);
-         if (or_index == std::string::npos) return false;
+// Wildcard string comparison.  '*' matches any number of characters, '?' matches any one character, '\' escapes the
+// character that follows it and '|' separates alternative patterns.  The entire String must be matched.  An empty
+// Wildcard matches everything.  If '|' is the last character then it can also match itself.
 
-         w = or_index + 1;
-         String = Original;
-         s = 0;
+[[nodiscard]] inline bool wildcmp(const std::string_view Wildcard, const std::string_view String,
+   bool Case = false) noexcept
+{
+   if (Wildcard.empty()) return true;
+
+   std::size_t start = 0;
+   for (std::size_t i = 0; i < Wildcard.size(); i++) {
+      if (Wildcard[i] == '\\') i++; // The next character is escaped
+      else if (Wildcard[i] == '|') {
+         if (wildcmp_single(Wildcard.substr(start, i - start), String, Case)) return true;
+         if (i + 1 == Wildcard.size()) break;
+         start = i + 1;
       }
    }
 
-   if (String.size() == s) {
-      if (w == Wildcard.size() or Wildcard[w] == '|') return true;
-   }
-
-   while (w < Wildcard.size() && Wildcard[w] == '*') w++;
-
-   return (w == Wildcard.size() && s == String.size());
+   return wildcmp_single(Wildcard.substr(start), String, Case);
 }
 
 // A case insensitive alternative to std::string_view.starts_with()

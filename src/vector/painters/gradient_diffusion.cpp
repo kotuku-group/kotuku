@@ -1,9 +1,7 @@
 /*********************************************************************************************************************
 
 -CLASS-
-GradientDiffusion: Diffusion curves paint server [BETA].
-
-This class is in beta and is not yet fully supported.  It is available for experimentation and feedback.
+GradientDiffusion: Diffusion curves paint server.
 
 GradientDiffusion implements diffusion curves, a vector representation for smooth-shaded images (Orzan et al.,
 SIGGRAPH 2008).  The client supplies a sparse set of cubic Bezier curves through #Curves, with an independent colour
@@ -434,21 +432,6 @@ void diffusion_flatten_curves(const std::vector<DiffusionCurve> &Curves, const T
    }
 }
 
-// Convert straight sRGB endpoints before premultiplication.  Keep signed a and b through the entire Poisson solve.
-
-inline void diffusion_prepare_colour(FRGB Colour, VCS Space, GCI Interpolation, float (&Out)[4])
-{
-   if (Interpolation IS GCI::OKLAB) {
-      const auto lab = oklab::from_linear_rgb(extended_srgb_to_linear(Colour.Red),
-         extended_srgb_to_linear(Colour.Green), extended_srgb_to_linear(Colour.Blue));
-      Out[0] = float(lab.l * Colour.Alpha);
-      Out[1] = float(lab.a * Colour.Alpha);
-      Out[2] = float(lab.b * Colour.Alpha);
-      Out[3] = Colour.Alpha;
-   }
-   else diffusion::prepare_rgb(Colour, Space, Out);
-}
-
 inline bool diffusion_colours_match(const FRGB &A, const FRGB &B) noexcept
 {
    return (std::abs(A.Red - B.Red) <= DIFFUSION_JOIN_COLOUR_EPS) and
@@ -765,10 +748,10 @@ void diffusion_rasterise_constraints(const std::vector<DiffusionFlattenedCurve> 
       const auto &curve = Curves[flat.source_index];
 
       float left_start[4], left_end[4], right_start[4], right_end[4];
-      diffusion_prepare_colour(curve.left_start, Space, Interpolation, left_start);
-      diffusion_prepare_colour(curve.left_end, Space, Interpolation, left_end);
-      diffusion_prepare_colour(curve.right_start, Space, Interpolation, right_start);
-      diffusion_prepare_colour(curve.right_end, Space, Interpolation, right_end);
+      diffusion::prepare_colour(curve.left_start, Space, Interpolation, left_start);
+      diffusion::prepare_colour(curve.left_end, Space, Interpolation, left_end);
+      diffusion::prepare_colour(curve.right_start, Space, Interpolation, right_start);
+      diffusion::prepare_colour(curve.right_end, Space, Interpolation, right_end);
 
       diffusion_visit_segments(flat, Joins[i], Grid, [&](const auto &V0, const auto &V1,
          const auto &N0, const auto &N1, bool StartOpen, bool EndOpen) {

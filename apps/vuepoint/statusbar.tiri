@@ -66,6 +66,7 @@ vps.new = function(Target:obj!, Theme:table!):table
       if Fields.dimensions then parts.push(Fields.dimensions) end
       if Fields.size then parts.push(Fields.size) end
       if Fields.format then parts.push(Fields.format) end
+      if Fields.elapsed then parts.push(f'Loaded in {Fields.elapsed}') end
       left.string  = parts.concat(SEPARATOR)
       right.string = Fields.zoom ?? ''
    end

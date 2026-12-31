@@ -21,7 +21,7 @@ vpf.TEXT_EXTENSIONS = array<str> {
 }
 @end
 
-vpf.SVG_EXTENSIONS      = array<str> { 'svg' }
+vpf.SVG_EXTENSIONS      = array<str> { 'svg', 'svgz' }
 vpf.DOCUMENT_EXTENSIONS = array<str> { 'ripl', 'rpl' }
 
 RX_FILE_EXT <const> = r'\.([A-Za-z0-9]+)$'
@@ -208,6 +208,37 @@ end
 ----------------------------------------------------------------------------------------------------------------------
 
 @Doc(text=[[
+@desc Return true if a file holds gzip-compressed source text, which is the case for SVGZ files.
+]])
+vpf.isCompressed = function(Path:str!):bool
+   return vpf.extension(vpf.sourcePath(Path)) is 'svgz'
+end
+
+@Doc(text=[[
+@desc Decompress a gzip file and return its text.  Raises `ERR_BufferOverflow` once the text reaches Limit bytes, so
+that a small file cannot expand to fill the memory.
+]])
+vpf.readCompressed = function(Path:str!, Limit:num!):str
+   local file <close> = obj.new('file', { path=Path, flags=FL_READ })
+   local stream <close> = obj.new('compressedStream', { input=file })
+   local parts = array<str>
+   local buffer = string.alloc(65536)
+   local total = 0
+   while true do
+      local _, size = check stream.acRead(buffer)
+      if size <= 0 then break end
+      total += size
+      if total >= Limit then
+         raise ERR_BufferOverflow, string.format('The uncompressed text exceeds the %dMB limit.', Limit / 1048576)
+      end
+      parts.push(buffer.sub(0, size))
+   end
+   return parts.concat('')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+@Doc(text=[[
 @desc Return the filter list for opening files: SVG, RIPL, each image class, each sound class and text files.
 ]])
 vpf.openFilter = function():array<table>
@@ -268,7 +299,7 @@ end
 @desc Return the display names of the supported formats, for the introduction page.
 ]])
 vpf.formatNames = function():array<str>
-   names = array<str> { 'SVG', 'RIPL' }
+   names = array<str> { 'SVG', 'SVGZ', 'RIPL' }
    for cl in values(vpf.imageClasses()) do
       names.push(cl.extensions[0].upper())
    end

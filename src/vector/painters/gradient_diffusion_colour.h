@@ -4,6 +4,7 @@
 
 #include <kotuku/modules/vector.h>
 #include "../../link/linear_rgb.h"
+#include "../oklab_gamut.h"
 
 namespace diffusion {
 
@@ -31,6 +32,21 @@ inline void prepare_rgb(FRGB Colour, VCS Space, float (&Out)[4]) noexcept
    Out[1] = Colour.Green * Colour.Alpha;
    Out[2] = Colour.Blue * Colour.Alpha;
    Out[3] = Colour.Alpha;
+}
+
+// Convert straight sRGB endpoints before premultiplication.  Keep signed a and b through the entire Poisson solve.
+
+inline void prepare_colour(FRGB Colour, VCS Space, GCI Interpolation, float (&Out)[4]) noexcept
+{
+   if (Interpolation IS GCI::OKLAB) {
+      const auto lab = oklab::from_linear_rgb(extended_srgb_to_linear(Colour.Red),
+         extended_srgb_to_linear(Colour.Green), extended_srgb_to_linear(Colour.Blue));
+      Out[0] = float(lab.l * Colour.Alpha);
+      Out[1] = float(lab.a * Colour.Alpha);
+      Out[2] = float(lab.b * Colour.Alpha);
+      Out[3] = Colour.Alpha;
+   }
+   else prepare_rgb(Colour, Space, Out);
 }
 
 inline void interpolate(const float (&Start)[4], const float (&End)[4], double T, float (&Out)[4]) noexcept
