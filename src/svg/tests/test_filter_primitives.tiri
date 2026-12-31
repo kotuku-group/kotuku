@@ -5280,6 +5280,16 @@ global function mathRoundTrip(Effects:str, Label:str):str
    return xml
 end
 
+-- Evaluates the last effect of a 64 x 64 filter without quantising its output.
+
+global function mathSamples(Effects:str!, Components:num!):array<float>
+   local svg <close> = mathDocument(Effects)
+   local _, filter = check svg.scene.mtFindDef('f')
+   local data = array<float, (4096 * Components)>
+   check filter.mtEvaluate(64, 64, nil, data)
+   return data
+end
+
 -- The moulded WindowFrame profile samples the same distance ramp with sixteen operators and one expression.
 
 @Test global function MathExpressionWindowFrame()
@@ -5313,16 +5323,8 @@ end
    assert(diff <= 1 and mathPixel(actual, 1, 32).red < 20 and mathPixel(actual, 63, 32).red > 250,
       f'WindowFrame profile must agree within one byte, got {diff}')
 
-   local function samples(Profile:str!):array<float>
-      local svg <close> = mathDocument(ramp .. Profile)
-      local _, filter = check svg.scene.mtFindDef('f')
-      local data = array<float, 4096>
-      check filter.mtEvaluate(64, 64, nil, data)
-      return data
-   end
-
-   local expected = samples(chain)
-   for i, value in samples(formula) do
+   local expected = mathSamples(ramp .. chain, 1)
+   for i, value in mathSamples(ramp .. formula, 1) do
       assert(math.abs(value - expected[i]) <= 2e-7, f'Profile sample {i} expected {expected[i]}, got {value}')
    end
 end
@@ -5352,6 +5354,94 @@ end
    local _, filter = check svg.scene.mtFindDef('f')
    assert('expression="a * 0.5 + 0.25"' in filter.effectXML, filter.effectXML)
    assert(mathPixel(svg).red is 128, 'Expand XVG attributes before compiling per-pixel arithmetic')
+end
+
+-- Each vector expression replaces a chain of operators taken from the manual or the pattern collection.
+
+@Test global function MathVectorExpressionChains()
+   local noise = [[
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.06" seed="3" outputMode="height" result="dx"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.06" seed="4" outputMode="height" result="dy"/>]]
+   local slope = [[<xvg:feEdge in="dx" method="central" kernelUnitLength="1" edgeMode="repeat" strength="8"
+      outputMode="gradient" result="slope"/>]]
+   local cases = {
+      { name='Polar warp', source='', components=2, chain=[[
+         <xvg:feMath operator="position" outputMode="vector" result="uv"/>
+         <xvg:feMath in="uv" operator="subtract" valueB="0.5" outputMode="vector" result="d"/>
+         <xvg:feMath in="d" operator="vecX" result="x"/>
+         <xvg:feMath in="d" operator="vecY" result="y"/>
+         <xvg:feMath in="y" in2="x" operator="atan2" result="angle"/>
+         <xvg:feMath in="angle" expression="a / tau + 0.5" result="turn"/>
+         <xvg:feMath in="d" operator="length" result="radius"/>
+         <xvg:feMath in="radius" operator="multiply" valueB="2" result="reach"/>
+         <xvg:feMath in="turn" in2="reach" operator="pack" outputMode="vector"/>]], formula=[[
+         <xvg:feMath outputMode="vector"
+            expression="vec2(atan2(v - 0.5, u - 0.5) / tau + 0.5, length(pos - 0.5) * 2)"/>]] },
+      { name='Clouds', source=noise, components=1, chain=[[
+         <xvg:feMath in="dx" in2="dy" operator="pack" outputMode="vector" result="noise"/>
+         <xvg:feMath in="noise" valueB="0.35 -0.35" expression="(a - 0.5) * b" outputMode="vector" result="warp"/>
+         <xvg:feMath operator="position" outputMode="vector" result="uv"/>
+         <xvg:feMath in="uv" in2="warp" operator="add" outputMode="vector" result="sample"/>
+         <xvg:feMath in="sample" expression="fract(a * 3) - 0.5" outputMode="vector" result="radial"/>
+         <xvg:feMath in="radial" operator="length"/>]], formula=[[
+         <xvg:feMath in="dx" in2="dy" valueC="0.35 -0.35" outputMode="vector" result="sample"
+            expression="pos + (vec2(a, b) - 0.5) * c"/>
+         <xvg:feMath in="sample" expression="length(fract(a * 3) - 0.5)"/>]] },
+      { name='Caviar', source=noise .. slope, components=2, chain=[[
+         <xvg:feMath in="dx" in2="dy" operator="pack" outputMode="vector" result="grain"/>
+         <xvg:feMath in="grain" expression="(a - 0.5) * 0.3" outputMode="vector" result="detail"/>
+         <xvg:feMath in="slope" in2="detail" operator="add" outputMode="vector"/>]], formula=[[
+         <xvg:feMath in="slope" in2="dx" in3="dy" outputMode="vector"
+            expression="a + (vec2(b, c) - 0.5) * 0.3"/>]] },
+      { name='Giraffe', source=noise .. slope, components=2, chain=[[
+         <xvg:feMath in="slope" operator="length" result="steep"/>
+         <xvg:feMath in="dx" in2="steep" expression="a / max(b, 0.01)" result="reach"/>
+         <xvg:feMath in="slope" operator="normalise" outputMode="vector" result="uphill"/>
+         <xvg:feMath operator="position" outputMode="vector" result="uv"/>
+         <xvg:feMath in="uv" in2="uphill" in3="reach" expression="a - b * c" outputMode="vector"/>]], formula=[[
+         <xvg:feMath in="dx" in2="slope" expression="a / max(length(b), 0.01)" result="reach"/>
+         <xvg:feMath in="slope" in2="reach" expression="pos - normalise(a) * b" outputMode="vector"/>]] }
+   }
+
+   for case in values(cases) do
+      local expected = mathSamples(case.source .. case.chain, case.components)
+      local low, high = math.huge, -math.huge
+      for i, value in mathSamples(case.source .. case.formula, case.components) do
+         assert(math.abs(value - expected[i]) <= 1e-5, f'{case.name}: sample {i} expected {expected[i]}, got {value}')
+         low, high = math.min(low, value), math.max(high, value)
+      end
+      assert(high - low > 0.1, f'{case.name}: the field must vary, got {low} to {high}')
+   end
+end
+
+-- The mask is a scalar computed from vectors, so it scales all colour channels and leaves the opacity of A alone.
+
+@Test global function MathVectorExpressionVignette()
+   local flood = '<feFlood flood-color="#ff8040" flood-opacity="0.8" result="paint"/>'
+   local reference <close> = mathDocument(flood .. [[
+      <xvg:feMath operator="position" outputMode="vector" result="uv"/>
+      <xvg:feMath in="uv" operator="subtract" valueB="0.5" outputMode="vector" result="d"/>
+      <xvg:feMath in="d" operator="length" result="radius"/>
+      <xvg:feMath in="radius" operator="smoothstep" valueB="0.55" valueC="0.2" result="mask"/>
+      <xvg:feMath in="paint" in2="mask" operator="multiply" outputMode="image"/>]])
+   local actual <close> = mathDocument(flood .. [[<xvg:feMath in="paint" outputMode="image"
+      expression="a * smoothstep(0.55, 0.2, length(pos - 0.5))"/>]])
+   local diff = imageDifference(draw(reference, 64), draw(actual, 64))
+   assert(diff <= 1, f'The vignette must agree within one byte, got {diff}')
+
+   local centre, corner = mathPixel(actual, 32, 32), mathPixel(actual, 1, 1)
+   assert(centre.red > 250 and corner.red is 0, f'Expected a dark corner, got {centre.red} and {corner.red}')
+   assert(centre.alpha is 204 and corner.alpha is 204, f'Expected opacity 204, got {centre.alpha}, {corner.alpha}')
+end
+
+@Test global function MathVectorExpressionXML()
+   local formula = 'pos.yx + (vec2(b, .5) - 0.25) * 0.5'
+   local xml = mathRoundTrip(f'<xvg:feMath in="SourceGraphic" valueA="7" valueB="0.75" valueC="9" ' ..
+      f'expression="{formula}" outputMode="vector" result="field"/>' ..
+      '<xvg:feMath in="field" expression="vec2(length(a), a.y)" outputMode="image"/>', 'Vector expression')
+   assert(f'expression="{formula}"' in xml and 'expression="vec2(length(a), a.y)"' in xml, xml)
+   assert('valueB="0.75"' in xml and 'xvg:outputMode="vector"' in xml, xml)
+   assert(not ('operator=' in xml or 'valueA=' in xml or 'valueC=' in xml or 'SourceGraphic' in xml), xml)
 end
 
 @Test global function MathParsesOperandsAndConstants()

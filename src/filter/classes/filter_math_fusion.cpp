@@ -11,15 +11,12 @@ This file is included by filter_math.cpp so both draw paths share the operand co
 #include "math_fusion.h"
 
 //********************************************************************************************************************
-// Leave invalid scalar operators to MATHFX_Draw() so that it reports the usual error.
+// Leave invalid scalar outputs to MATHFX_Draw() so that it reports the usual error.
 
 bool can_fuse_math(const filter_render_context &Render, const filter_step &Step, bool &Strict)
 {
    const auto effect = (const extMathFX *)Step.Effect;
-   const auto kind = effect->ExprProgram ? math_kind::COMPONENTWISE : math_operator_kind(effect->Operator);
-
-   if ((effect->OutputMode IS FOM::SCALAR) and ((kind IS math_kind::PACK) or (kind IS math_kind::NORMALISE) or
-       (kind IS math_kind::POSITION))) return false;
+   if ((effect->OutputMode IS FOM::SCALAR) and math_vector_result(effect)) return false;
 
    // clip_to_subregion() also intersects rotated and skewed primitives with the filter region.
 
@@ -168,9 +165,7 @@ struct cluster {
          // Skip per-op narrowing when STORE_SCALAR/STORE_VECTOR will narrow and validate directly.
          const bool round_step = numeric and ((State[i].Internal != 0) or (not State[i].Output));
 
-         const bool pair = (eval.Kind IS math_kind::PACK) or (eval.Kind IS math_kind::POSITION) or
-            (eval.Kind IS math_kind::NORMALISE);
-         const auto mode = (pair and (eval.AlphaMode IS MAM::COMPONENT)) ? MAM::OPAQUE : eval.AlphaMode;
+         const auto mode = eval.AlphaMode;
          const auto preserve = (not numeric) and (mode IS MAM::PRESERVE);
 
          // Resolve each operand to a constant, an earlier result or a load.  A cached result is an external
@@ -191,8 +186,18 @@ struct cluster {
             auto producer = binding.Producer;
             auto &value = inputs[j];
 
+            auto read = eval.Read;
+            if (expr) {
+               switch (expr->Inputs[j]) {
+                  case math_expr::input_role::SCALAR:         read = math_read::SCALAR; break;
+                  case math_expr::input_role::VEC2_BROADCAST: read = math_read::BROADCAST; break;
+                  case math_expr::input_role::VEC2_EMBED:     read = math_read::EMBED; break;
+                  default: break;
+               }
+            }
+
             if (binding.Source IS VSF::NONE) {
-               const auto constant = resolve_math_constant(eval.Read, *constants[j], counts[j]);
+               const auto constant = resolve_math_constant(read, *constants[j], counts[j]);
                for (int k = 0; k < 4; k++) value[k].Value = constant.Values[k];
                if (not j) alpha.Value = constant.Alpha;
                continue;
@@ -203,20 +208,20 @@ struct cluster {
                value = results[producer - Steps.data()];
                if (hdr) {
                   if (preserve and (not j)) alpha = value[3];
-                  if (eval.Read != math_read::RGBA) {
+                  if (read != math_read::RGBA) {
                      const auto channel = unsigned(effect->Channel);
                      value = { channel < value.size() ? value[channel] : Code.luminance(value) };
                   }
                }
                else if (producer->Format IS filter_surface_format::VECTOR_F32) value[3].Value = 1;
             }
-            else if (auto error = external(step, binding, eval.Read, preserve and (not j), value, alpha);
+            else if (auto error = external(step, binding, read, preserve and (not j), value, alpha);
                      error != ERR::Okay) return error;
 
             const auto format = producer ? producer->Format : filter_surface_format::RGBA8;
             if (format != filter_surface_format::VECTOR_F32) {
-               if (eval.Read IS math_read::BROADCAST) value[1] = value[0];
-               if ((eval.Read IS math_read::RGBA) and (format IS filter_surface_format::SCALAR_F32)) {
+               if (read IS math_read::BROADCAST) value[1] = value[0];
+               if ((read IS math_read::RGBA) and (format IS filter_surface_format::SCALAR_F32)) {
                   value.fill(value[0]);
                }
             }
@@ -246,7 +251,9 @@ struct cluster {
 
             // A broadcast input aliases lane zero.  Compare immediate bits to distinguish signed zero.
             int count = 1;
-            for (const auto &input : inputs) {
+            for (int k = 0; k < 3; ++k) {
+               if (expr->Inputs[k] != math_expr::input_role::LANE) continue;
+               const auto &input = inputs[k];
                for (int j = 1; j < eval.Lanes; ++j) {
                   if ((input[j].ID != input[0].ID) or
                       (std::bit_cast<uint64_t>(input[j].Value) != std::bit_cast<uint64_t>(input[0].Value))) {
@@ -254,11 +261,8 @@ struct cluster {
                   }
                }
             }
-            for (int j = 0; j < count; ++j) {
-               out[j] = math_expr::emit_expression_lane<Ops>(*expr, Code, a[j], b[j], c[j], u, v, time,
-                  round_step, strict);
-            }
-            if (count IS 1) std::fill_n(out.begin(), eval.Lanes, out[0]);
+            out = math_expr::emit_expression<Ops>(*expr, Code, inputs, u, v, time, count, round_step, strict);
+            if ((count IS 1) and (not expr->IsVector)) std::fill_n(out.begin(), eval.Lanes, out[0]);
          }
          else if (eval.Kind IS math_kind::COMPONENTWISE) {
             for (int j = 0; j < eval.Lanes; j++) {

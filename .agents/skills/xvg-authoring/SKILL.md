@@ -483,7 +483,7 @@ and derive caps from `$width * $height`.
 
 ### MathFX expressions
 
-Use a single `<xvg:feMath in="field" expression="smoothstep(0, 0.2, a) * (1 - v)^2"/>` for componentwise arithmetic.
+Use a single `<xvg:feMath in="field" expression="smoothstep(0, 0.2, a) * (1 - v)^2"/>` for scalar or 2D vector maths.
 Omit `operator`.  Only referenced inputs are read.  The names `a`, `b`, `c` use `in`, `in2`, `in3` or, for `none`, the
 animatable constants `valueA`, `valueB`, `valueC`.  Preserved alpha is opaque without `a`.  Use `u`, `v` for normalised
 pixel centres and `time` for scene seconds.  XVG templates expand first, e.g. `expression="a * {$gain}"`.
@@ -499,6 +499,19 @@ or use `lt(a,b) and ne(c,0)`.  All branches run.  Under `domainPolicy="error"`, 
 | Powers | `pow(x,y)`, `sqrt(x)`, `inversesqrt(x)`, `hypot(x,y)`, `exp(x)`, `log(x)`, `exp2(x)`, `log2(x)` |
 | Angles | `sin(x)`, `cos(x)`, `tan(x)`, `asin(x)`, `acos(x)`, `atan(x)`, `atan(y,x)`, `atan2(y,x)`, `radians(d)`, `degrees(r)` |
 | Conditions | `lt(x,y)`, `le(x,y)`, `gt(x,y)`, `ge(x,y)`, `eq(x,y)`, `ne(x,y)`, `not(x)`, `select(cond,t,f)` |
+| Vectors | `pos`, `vec2(x,y)`, `vec2(s)`, `dot(p,q)`, `length(p)`, `distance(p,q)`, `normalise(p)`, `.x`, `.y`, `.xx`, `.xy`, `.yx`, `.yy` |
+
+Write coordinate warps and distance fields as vector expressions instead of `position`, `pack`, `vecX`, `vecY` and
+`length` chains, e.g. `expression="pos + (vec2(a, b) - 0.5) * 0.2" outputMode="vector"`.  Other functions work on each
+component, and scalars apply to both.
+
+- A vector result needs `outputMode="vector"`, `image` or `hdr`.  In the default scalar mode the filter does not draw.
+- A single value reads as `(s, s)` when combined with a vector (`a + pos`), but as `(s, 0)` when given directly to a
+  swizzle or vector function (`a.y`, `length(a)`).  The second rule wins if both apply.
+- The arguments of `vec2(x, y)` must be scalars, and an operand cannot be both kinds.  Use `vec2(a.x, a.y)`, not
+  `vec2(a, a.y)`.
+- `a * smoothstep(0.75, 0.3, length(pos - 0.5))` with `outputMode="image"` keeps the colour of `a`.  The mask is
+  evaluated once for all channels.
 
 ### `xvg:feMath` fusion and numeric pipelines
 
