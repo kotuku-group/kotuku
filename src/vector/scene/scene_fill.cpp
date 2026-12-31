@@ -41,47 +41,10 @@ bool SceneRenderer::try_render_height_gradient(const TClipRectangle<double> &Bou
 
 //********************************************************************************************************************
 
-void SceneRenderer::render_height_fill(VectorState &State, extVector &Vector, agg::rasterizer_scanline_aa<> &Raster,
-   extPainter &Painter)
+static void apply_fill_rule(agg::rasterizer_scanline_aa<> &Raster, VFR Rule)
 {
-   if (Vector.FillRule IS VFR::NON_ZERO) Raster.filling_rule(agg::fill_non_zero);
-   else if (Vector.FillRule IS VFR::EVEN_ODD) Raster.filling_rule(agg::fill_even_odd);
-
-   if ((Painter.Colour.Alpha > 0) and (not Vector.DisableFillColour)) {
-      const double paint_alpha = Painter.Colour.Alpha * Vector.FillOpacity * State.mOpacity;
-      render_height_solid(Raster, paint_alpha, is_aliased(Vector.PathQuality));
-   }
-
-   if (Painter.Image) {
-      render_bitmap_fallback("image fill", Vector, [&]() {
-         fill_image(Vector.Bounds, Vector.BasePath, Vector.Scene->SampleMethod,
-            build_fill_transform(Vector, Painter.Image->Units IS VUNIT::USERSPACE),
-            mView->vpFixedWidth, mView->vpFixedHeight, *((extVectorImage *)Painter.Image), mRenderBase, Raster,
-            Vector.FillOpacity * State.mOpacity, this);
-      });
-   }
-
-   if (Painter.Gradient) {
-      auto &gradient = *((extGradient *)Painter.Gradient);
-      const auto transform = build_fill_transform(Vector, gradient.Units IS VUNIT::USERSPACE);
-      const double opacity = State.mOpacity * Vector.FillOpacity;
-      const gradient_view view(mView);
-      if (not try_render_height_gradient(Vector.Bounds, transform, view, gradient, opacity, Raster)) {
-         render_bitmap_fallback("gradient fill", Vector, [&]() {
-            fill_gradient_dispatch(Vector.Bounds, Vector.BasePath, transform, view, gradient, opacity,
-               mRenderBase, Raster, &Painter, this);
-         });
-      }
-   }
-
-   if (Painter.Pattern) {
-      render_bitmap_fallback("pattern fill", Vector, [&]() {
-         fill_pattern(State, Vector.Bounds, &Vector.BasePath, Vector.Scene->SampleMethod,
-            build_fill_transform(Vector, Painter.Pattern->Units IS VUNIT::USERSPACE),
-            view_width(), view_height(), *((extVectorPattern *)Painter.Pattern), mRenderBase, Raster,
-            State.mOpacity * Vector.FillOpacity, this);
-      });
-   }
+   if (Rule IS VFR::NON_ZERO) Raster.filling_rule(agg::fill_non_zero);
+   else if (Rule IS VFR::EVEN_ODD) Raster.filling_rule(agg::fill_even_odd);
 }
 
 //********************************************************************************************************************
@@ -104,44 +67,51 @@ void SceneRenderer::render_fills(VectorState &State, extVector &Vector, agg::ras
 void SceneRenderer::render_fill(VectorState &State, extVector &Vector, agg::rasterizer_scanline_aa<> &Raster,
    extPainter &Painter)
 {
-   if (mHeightTarget) {
-      render_height_fill(State, Vector, Raster, Painter);
-      return;
-   }
+   // The path masks the paint. Images, gradients and patterns have their own transforms.
+   apply_fill_rule(Raster, Vector.FillRule);
+   const double opacity = Vector.FillOpacity * State.mOpacity;
 
-   // Think of the vector's path as representing a mask for the fill algorithm.  Any transforms applied to
-   // an image/gradient fill are independent of the path.
-
-   if (Vector.FillRule IS VFR::NON_ZERO) Raster.filling_rule(agg::fill_non_zero);
-   else if (Vector.FillRule IS VFR::EVEN_ODD) Raster.filling_rule(agg::fill_even_odd);
+   auto render_paint = [&](const char *Reason, auto Draw) {
+      if (mHeightTarget) render_bitmap_fallback(Reason, Vector, Draw);
+      else Draw();
+   };
 
    // Bitmap fonts disable the solid colour so that only the texture is painted.
 
    if ((Painter.Colour.Alpha > 0) and (not Vector.DisableFillColour)) {
       const double alpha = Painter.Colour.Alpha * Vector.FillOpacity * State.mOpacity;
-      render_solid(Raster, agg::rgba(Painter.Colour, alpha), Vector.PathQuality);
+      if (mHeightTarget) render_height_solid(Raster, alpha, is_aliased(Vector.PathQuality));
+      else render_solid(Raster, agg::rgba(Painter.Colour, alpha), Vector.PathQuality);
    }
 
    if (Painter.Image) {
-      fill_image(Vector.Bounds, Vector.BasePath, Vector.Scene->SampleMethod,
-         build_fill_transform(Vector, Painter.Image->Units IS VUNIT::USERSPACE),
-         mView->vpFixedWidth, mView->vpFixedHeight, *((extVectorImage *)Painter.Image), mRenderBase, Raster,
-         Vector.FillOpacity * State.mOpacity, this);
+      render_paint("image fill", [&] {
+         fill_image(Vector.Bounds, Vector.BasePath, Vector.Scene->SampleMethod,
+            build_fill_transform(Vector, Painter.Image->Units IS VUNIT::USERSPACE),
+            mView->vpFixedWidth, mView->vpFixedHeight, *((extVectorImage *)Painter.Image), mRenderBase, Raster,
+            opacity, this);
+      });
    }
 
    if (Painter.Gradient) {
       auto &gradient = *((extGradient *)Painter.Gradient);
-      fill_gradient_dispatch(Vector.Bounds, Vector.BasePath,
-         build_fill_transform(Vector, gradient.Units IS VUNIT::USERSPACE),
-         gradient_view(mView), gradient, State.mOpacity * Vector.FillOpacity,
-         mRenderBase, Raster, &Painter, this);
+      const auto transform = build_fill_transform(Vector, gradient.Units IS VUNIT::USERSPACE);
+      const gradient_view view(mView);
+      if ((not mHeightTarget) or
+          (not try_render_height_gradient(Vector.Bounds, transform, view, gradient, opacity, Raster))) {
+         render_paint("gradient fill", [&] {
+            fill_gradient_dispatch(Vector.Bounds, Vector.BasePath, transform, view, gradient, opacity,
+               mRenderBase, Raster, &Painter, this);
+         });
+      }
    }
 
    if (Painter.Pattern) {
-      fill_pattern(State, Vector.Bounds, &Vector.BasePath, Vector.Scene->SampleMethod,
-         build_fill_transform(Vector, Painter.Pattern->Units IS VUNIT::USERSPACE),
-         view_width(), view_height(), *((extVectorPattern *)Painter.Pattern), mRenderBase, Raster,
-         State.mOpacity * Vector.FillOpacity, this);
+      render_paint("pattern fill", [&] {
+         fill_pattern(State, Vector.Bounds, &Vector.BasePath, Vector.Scene->SampleMethod,
+            build_fill_transform(Vector, Painter.Pattern->Units IS VUNIT::USERSPACE),
+            view_width(), view_height(), *((extVectorPattern *)Painter.Pattern), mRenderBase, Raster, opacity, this);
+      });
    }
 }
 
@@ -346,12 +316,11 @@ static bool build_gouraud_path_mask(agg::rasterizer_scanline_aa<> &Raster,
    solid.color(agg::gray8(0xff, 0xff));
    agg::render_scanlines(Raster, scanline, solid);
 
-   if ((Render) and (!Render->clip_stack_empty())) {
-      auto alpha_mask = Render->clip_stack_top().mask();
+   if (auto mask = Render ? Render->active_mask() : std::nullopt) {
       for (unsigned y=0; y < height; y++) {
          auto mask_row = Buffer.row_ptr(int(y));
          for (unsigned x=0; x < width; x++) {
-            const auto coverage = alpha_mask.pixel(int(x), int(y));
+            const auto coverage = mask->pixel(int(x), int(y));
             mask_row[x] = uint8_t((int(mask_row[x]) * int(coverage) + 127) / 255);
          }
       }
@@ -2228,6 +2197,195 @@ void SceneRenderer::render_height_gradient(const TClipRectangle<double> &Bounds,
 }
 
 //********************************************************************************************************************
+
+static void render_analytic_gradient(const analytic_gradient_setup &Setup, VSPREAD Spread, auto RenderSpread,
+   auto RenderGradient)
+{
+   if (Setup.Kind IS analytic_gradient_kind::LINEAR) {
+      agg::gradient_x gradient_func;
+      RenderSpread(gradient_func, Setup.Span);
+   }
+   else if (Setup.Kind IS analytic_gradient_kind::RADIAL) {
+      agg::gradient_radial gradient_func;
+      RenderSpread(gradient_func, Setup.Span);
+   }
+   else if (Setup.Kind IS analytic_gradient_kind::RADIAL_FOCUS) {
+      agg::gradient_radial_focus gradient_func(Setup.FocalRadius, Setup.FocusX, Setup.FocusY);
+      RenderSpread(gradient_func, Setup.Span);
+   }
+   else if (Setup.Kind IS analytic_gradient_kind::DIAMOND) {
+      agg::gradient_diamond gradient_func;
+      RenderSpread(gradient_func, Setup.Span);
+   }
+   else if (Setup.Kind IS analytic_gradient_kind::CONIC) {
+      agg::gradient_conic gradient_func;
+      if (Spread IS VSPREAD::REFLECT) {
+         if (Setup.ConicSpan < 1.0) {
+            agg::gradient_conic_reflect_span span_func(Setup.ConicSpan);
+            agg::gradient_reflect_adaptor<agg::gradient_conic_reflect_span> spread_method(span_func);
+            RenderGradient(spread_method, Setup.Span);
+         }
+         else RenderGradient(gradient_func, Setup.Span);
+      }
+      else if (Spread IS VSPREAD::REPEAT) {
+         agg::gradient_conic_span span_func(Setup.ConicSpan);
+         agg::gradient_repeat_adaptor<agg::gradient_conic_span> spread_method(span_func);
+         RenderGradient(spread_method, Setup.Span);
+      }
+      else if (Spread IS VSPREAD::CLIP) {
+         agg::gradient_conic_span span_func(Setup.ConicSpan);
+         agg::gradient_clip_adaptor<agg::gradient_conic_span> spread_method(span_func);
+         RenderGradient(spread_method, Setup.Span);
+      }
+      else RenderGradient(gradient_func, Setup.Span);
+   }
+}
+
+//********************************************************************************************************************
+
+static agg::gradient_contour & prepare_contour_gradient(extGradientContour &Contour, agg::path_storage &Path,
+   const TClipRectangle<double> &Bounds, const agg::trans_affine &Transform, agg::trans_affine &Sampling)
+{
+   // The contour's distance transform buffer depends only on the path content and the display resolution, so it
+   // is cached with the gradient and reused until either changes.  The d1/d2 values only affect a small
+   // lookup table and can be updated freely on the cached object.
+
+   auto multiplier = std::clamp<double>(Contour.Multiplier, 0.01, 10.0);
+   auto floor = std::clamp<double>(Contour.Floor, 0.0, multiplier);
+
+   bool rebuild = false;
+   if (!Contour.ContourCache) {
+      Contour.ContourCache = std::make_unique<agg::gradient_contour>();
+      rebuild = true;
+   }
+
+   auto &gradient_func = *Contour.ContourCache;
+   gradient_func.d1(floor * 256.0);  // d1 is added to the DT base values
+   gradient_func.d2(multiplier);  // d2 is a multiplier of the base DT value
+
+   Sampling.translate(Bounds.left, Bounds.top);
+   apply_gradient_transforms(Contour, Sampling, Bounds);
+   Sampling *= Transform;
+
+   // The buffer is computed at display resolution, so sampling coordinates are scaled to match.
+
+   const double pixel_scale = field_scale(Sampling, Bounds.width(), Bounds.height());
+   const auto hash = mix_fingerprint(path_fingerprint(Path), std::bit_cast<uint64_t>(pixel_scale));
+   if ((rebuild) or (hash != Contour.ContourHash)) {
+      gradient_func.contour_create(Path, pixel_scale);
+      Contour.ContourHash = hash;
+   }
+
+   Sampling.premultiply(agg::trans_affine_scaling(1.0 / pixel_scale));
+   Sampling.invert();
+
+   return gradient_func;
+}
+
+//********************************************************************************************************************
+
+static agg::gradient_sdf & prepare_distal_gradient(extGradientDistal &Distal, agg::path_storage &Path,
+   const TClipRectangle<double> &Bounds, const agg::trans_affine &Transform, const gradient_view &View,
+   agg::trans_affine &Sampling, TClipRectangle<double> &Region, agg::trans_affine &RegionTransform)
+{
+   // The SDF gradient's signed distance field buffer depends on the path content, the configured padding and
+   // the display resolution, so it is cached with the gradient and reused until any of them change.  Unlike the
+   // contour buffer, it is padded outward so that the exterior half of the colour ramp has room to be rendered.
+
+   auto multiplier = std::clamp<double>(Distal.Multiplier, 0.01, 10.0);
+   auto floor = std::clamp<double>(Distal.Floor, 0.0, multiplier);
+
+   bool rebuild = false;
+   if (!Distal.SDFCache) {
+      Distal.SDFCache = std::make_unique<agg::gradient_sdf>();
+      rebuild = true;
+   }
+
+   auto &gradient_func = *Distal.SDFCache;
+   const double max_bound = (Bounds.width() > Bounds.height()) ? Bounds.width() : Bounds.height();
+   const double radius = resolve_span(Distal.Radius, max_bound);
+   gradient_func.padding(radius);
+   gradient_func.inner_radius(resolve_span(Distal.InnerRadius, max_bound));
+   gradient_func.d1(floor * 256.0);  // d1 is added to the signed DT base values
+   gradient_func.d2(multiplier);  // d2 is a multiplier of the base DT value
+
+   // The InnerFall / OuterFall curves are baked into the SDF alpha buffer, so a curve change invalidates the cache
+   // exactly like a Radius change (see the field setters, which reset SDFHash).  The GFALL enum values map 1:1 to
+   // agg::sdf_falloff_curve; NIL falls back to smoothstep.
+
+   auto fall_curve = [](GFALL Value) {
+      if (Value IS GFALL::NIL) return agg::sdf_falloff_curve::smoothstep;
+      return agg::sdf_falloff_curve(int(Value));
+   };
+   gradient_func.inner_fall(fall_curve(Distal.InnerFall));
+   gradient_func.outer_fall(fall_curve(Distal.OuterFall));
+
+   // The spread method selects how the exterior fade behaves beyond the first Radius cycle.  PAD fades once and
+   // stops; REPEAT and REFLECT tile the cycle outward until the parent area is covered.  The unsupported VSPREAD
+   // variants (PAD-equivalents, REFLECT_X/Y, plus the CLIP handling below) collapse to a single padded fade.
+
+   agg::sdf_spread spread = agg::sdf_spread::pad;
+   if (Distal.SpreadMethod IS VSPREAD::REPEAT) spread = agg::sdf_spread::repeat;
+   else if (Distal.SpreadMethod IS VSPREAD::REFLECT) spread = agg::sdf_spread::reflect;
+   gradient_func.spread(spread);
+
+   // For REPEAT/REFLECT the exterior must extend far enough to fill the parent area.  The cycle length stays at
+   // Radius; the fill extent is the furthest the field has to reach from the path bounds to cover the view, so a
+   // tiled fade always paints out to (and a little past) the parent edges regardless of where the shape sits.
+
+   const double fill_extent = distal_fill_extent(radius, Distal.SpreadMethod, Bounds, View.Width, View.Height);
+   gradient_func.fill_extent(fill_extent);
+
+   // Resolution stepping is baked into the SDF alpha buffer too.  The base Resolution setter does not touch the
+   // SDF cache, so a change is detected here and forces a rebuild alongside the path fingerprint check.
+
+   const double resolution = std::clamp(Distal.Resolution, 0.0, 1.0);
+   gradient_func.resolution(resolution);
+
+   // The field is computed at display resolution, so sampling coordinates are scaled to match.  Only the linear
+   // part of the gradient transform affects the resolution, so it can be resolved before the buffer's origin is
+   // known.
+
+   agg::trans_affine field_transform;
+   apply_gradient_transforms(Distal, field_transform, Bounds);
+   field_transform *= Transform;
+   const double pixel_scale = field_scale(field_transform, Bounds.width() + (fill_extent * 2.0),
+      Bounds.height() + (fill_extent * 2.0));
+
+   const auto hash = mix_fingerprint(path_fingerprint(Path), std::bit_cast<uint64_t>(pixel_scale));
+   if ((rebuild) or (hash != Distal.SDFHash) or (resolution != Distal.SDFResolution) or
+       (int(spread) != Distal.SDFSpread) or (fill_extent != Distal.SDFExtent)) {
+      gradient_func.sdf_create(Path, pixel_scale);
+      Distal.SDFHash = hash;
+      Distal.SDFResolution = resolution;
+      Distal.SDFSpread = int(spread);
+      Distal.SDFExtent = fill_extent;
+   }
+
+   // The path is rendered into the SDF buffer at an inset of (origin_x, origin_y) to leave a margin for the
+   // exterior field.  Offset the gradient sampling transform by the same amount so the outline stays aligned
+   // with the path edge.  The buffer's origin and dimensions are in pixels and are converted to path units.
+   //
+   // The inset is measured from the bounds of the path itself, which is what the buffer was built from.  Bounds
+   // can't be used for this because it doesn't always hug the path, e.g. text bounds are derived from font metrics.
+
+   const double margin_x = gradient_func.sdf_origin_x() / pixel_scale;
+   const double margin_y = gradient_func.sdf_origin_y() / pixel_scale;
+   const double region_x = gradient_func.sdf_path_x() - margin_x;
+   const double region_y = gradient_func.sdf_path_y() - margin_y;
+   Region = { region_x, region_y, region_x + gradient_func.sdf_width() / pixel_scale,
+      region_y + gradient_func.sdf_height() / pixel_scale };
+   RegionTransform = field_transform;
+
+   Sampling.translate(region_x, region_y);
+   Sampling *= field_transform;
+   Sampling.premultiply(agg::trans_affine_scaling(1.0 / pixel_scale));
+   Sampling.invert();
+
+   return gradient_func;
+}
+
+//********************************************************************************************************************
 // Gradient fills.
 
 static void fill_gradient(const TClipRectangle<double> &Bounds, agg::path_storage *Path,
@@ -2245,40 +2403,34 @@ static void fill_gradient(const TClipRectangle<double> &Bounds, agg::path_storag
 
    Path->approximation_scale(Transform.scale());
 
-   // Most gradients are masked by the target vector's own path, which is carried by Raster.  An SDF gradient is the
-   // exception: it describes a signed field that extends beyond the path, so its branch redirects active_raster at a
-   // padded coverage region to expose the exterior half of the ramp.
-
-   agg::rasterizer_scanline_aa<> *active_raster = &Raster;
-
-   auto render_gradient = [&]<typename Method>(Method SpreadMethod, double SpanA, double SpanB) {
+   auto render_gradient = [&]<typename Method>(Method SpreadMethod, double Span) {
       typedef agg::span_gradient<agg::rgba8, interpolator_type, Method, color_array_type> span_gradient_type;
 
-      span_gradient_type span_gradient(span_interpolator, SpreadMethod, *Table, SpanA, SpanB);
+      span_gradient_type span_gradient(span_interpolator, SpreadMethod, *Table, 0, Span);
       if (Gradient.SpreadMethod IS VSPREAD::PAD) span_gradient.before_start(Table->before_start);
 
       // Spans are clipped to RenderBase before colours are generated, so a zoomed gradient only pays for its visible
       // pixels.
 
       with_scanline(Render, [&](auto &Line) {
-         agg::render_scanlines_clipped(*active_raster, Line, RenderBase, span_allocator, span_gradient);
+         agg::render_scanlines_clipped(Raster, Line, RenderBase, span_allocator, span_gradient);
       });
    };
 
    auto render_spread = [&]<class GradientFunc>(GradientFunc &Func, double Span) {
       if (Gradient.SpreadMethod IS VSPREAD::REFLECT) {
          agg::gradient_reflect_adaptor<GradientFunc> spread_method(Func);
-         render_gradient(spread_method, 0, Span);
+         render_gradient(spread_method, Span);
       }
       else if (Gradient.SpreadMethod IS VSPREAD::REPEAT) {
          agg::gradient_repeat_adaptor<GradientFunc> spread_method(Func);
-         render_gradient(spread_method, 0, Span);
+         render_gradient(spread_method, Span);
       }
       else if (Gradient.SpreadMethod IS VSPREAD::CLIP) {
          agg::gradient_clip_adaptor<GradientFunc> spread_method(Func);
-         render_gradient(spread_method, 0, Span);
+         render_gradient(spread_method, Span);
       }
-      else render_gradient(Func, 0, Span);
+      else render_gradient(Func, Span);
    };
 
    const auto id = Gradient.classID();
@@ -2289,189 +2441,30 @@ static void fill_gradient(const TClipRectangle<double> &Bounds, agg::path_storag
 
       transform = setup.Transform;
 
-      if (setup.Kind IS analytic_gradient_kind::LINEAR) {
-         agg::gradient_x gradient_func;
-         render_spread(gradient_func, setup.Span);
-      }
-      else if (setup.Kind IS analytic_gradient_kind::RADIAL) {
-         agg::gradient_radial gradient_func;
-         render_spread(gradient_func, setup.Span);
-      }
-      else if (setup.Kind IS analytic_gradient_kind::RADIAL_FOCUS) {
-         agg::gradient_radial_focus gradient_func(setup.FocalRadius, setup.FocusX, setup.FocusY);
-         render_spread(gradient_func, setup.Span);
-      }
-      else if (setup.Kind IS analytic_gradient_kind::DIAMOND) {
-         agg::gradient_diamond gradient_func;
-         render_spread(gradient_func, setup.Span);
-      }
-      else if (setup.Kind IS analytic_gradient_kind::CONIC) {
-         agg::gradient_conic gradient_func;
-         if (Gradient.SpreadMethod IS VSPREAD::REFLECT) {
-            if (setup.ConicSpan < 1.0) {
-               agg::gradient_conic_reflect_span span_func(setup.ConicSpan);
-               agg::gradient_reflect_adaptor<agg::gradient_conic_reflect_span> spread_method(span_func);
-               render_gradient(spread_method, 0, setup.Span);
-            }
-            else render_gradient(gradient_func, 0, setup.Span);
-         }
-         else if (Gradient.SpreadMethod IS VSPREAD::REPEAT) {
-            agg::gradient_conic_span span_func(setup.ConicSpan);
-            agg::gradient_repeat_adaptor<agg::gradient_conic_span> spread_method(span_func);
-            render_gradient(spread_method, 0, setup.Span);
-         }
-         else if (Gradient.SpreadMethod IS VSPREAD::CLIP) {
-            agg::gradient_conic_span span_func(setup.ConicSpan);
-            agg::gradient_clip_adaptor<agg::gradient_conic_span> spread_method(span_func);
-            render_gradient(spread_method, 0, setup.Span);
-         }
-         else render_gradient(gradient_func, 0, setup.Span);
-      }
+      render_analytic_gradient(setup, Gradient.SpreadMethod, render_spread, render_gradient);
    }
-   else if (Gradient.classID() IS CLASSID::GRADIENTCONTOUR) {
-      auto &contour = (extGradientContour &)Gradient;
-      // The contour's distance transform buffer depends only on the path content and the display resolution, so it
-      // is cached with the gradient and reused until either changes.  The d1/d2 values only affect a small
-      // lookup table and can be updated freely on the cached object.
-
-      auto multiplier = std::clamp<double>(contour.Multiplier, 0.01, 10.0);
-      auto floor = std::clamp<double>(contour.Floor, 0.0, multiplier);
-
-      bool rebuild = false;
-      if (!contour.ContourCache) {
-         contour.ContourCache = std::make_unique<agg::gradient_contour>();
-         rebuild = true;
-      }
-
-      auto &gradient_func = *contour.ContourCache;
-      gradient_func.d1(floor * 256.0);  // d1 is added to the DT base values
-      gradient_func.d2(multiplier);  // d2 is a multiplier of the base DT value
-
-      transform.translate(Bounds.left, Bounds.top);
-      apply_gradient_transforms(Gradient, transform, Bounds);
-      transform *= Transform;
-
-      // The buffer is computed at display resolution, so sampling coordinates are scaled to match.
-
-      const double pixel_scale = field_scale(transform, Bounds.width(), Bounds.height());
-      const auto hash = mix_fingerprint(path_fingerprint(*Path), std::bit_cast<uint64_t>(pixel_scale));
-      if ((rebuild) or (hash != contour.ContourHash)) {
-         gradient_func.contour_create(*Path, pixel_scale);
-         contour.ContourHash = hash;
-      }
-
-      transform.premultiply(agg::trans_affine_scaling(1.0 / pixel_scale));
-      transform.invert();
-
-      render_spread(gradient_func, 256.0);
+   else if (id IS CLASSID::GRADIENTCONTOUR) {
+      auto &field = prepare_contour_gradient((extGradientContour &)Gradient, *Path, Bounds, Transform, transform);
+      render_spread(field, 256.0);
    }
-   else if (Gradient.classID() IS CLASSID::GRADIENTDISTAL) {
+   else if (id IS CLASSID::GRADIENTDISTAL) {
       auto &distal = (extGradientDistal &)Gradient;
-
       if (std::isnan(distal.Radius) or std::isnan(distal.InnerRadius)) return;
 
-      // The SDF gradient's signed distance field buffer depends on the path content, the configured padding and
-      // the display resolution, so it is cached with the gradient and reused until any of them change.  Unlike the
-      // contour buffer, it is padded outward so that the exterior half of the colour ramp has room to be rendered.
-
-      auto multiplier = std::clamp<double>(distal.Multiplier, 0.01, 10.0);
-      auto floor = std::clamp<double>(distal.Floor, 0.0, multiplier);
-
-      bool rebuild = false;
-      if (!distal.SDFCache) {
-         distal.SDFCache = std::make_unique<agg::gradient_sdf>();
-         rebuild = true;
-      }
-
-      auto &gradient_func = *distal.SDFCache;
-      const double max_bound = (Bounds.width() > Bounds.height()) ? Bounds.width() : Bounds.height();
-      const double radius = resolve_span(distal.Radius, max_bound);
-      gradient_func.padding(radius);
-      gradient_func.inner_radius(resolve_span(distal.InnerRadius, max_bound));
-      gradient_func.d1(floor * 256.0);  // d1 is added to the signed DT base values
-      gradient_func.d2(multiplier);  // d2 is a multiplier of the base DT value
-
-      // The InnerFall / OuterFall curves are baked into the SDF alpha buffer, so a curve change invalidates the cache
-      // exactly like a Radius change (see the field setters, which reset SDFHash).  The GFALL enum values map 1:1 to
-      // agg::sdf_falloff_curve; NIL falls back to smoothstep.
-
-      auto fall_curve = [](GFALL Value) {
-         if (Value IS GFALL::NIL) return agg::sdf_falloff_curve::smoothstep;
-         return agg::sdf_falloff_curve(int(Value));
-      };
-      gradient_func.inner_fall(fall_curve(distal.InnerFall));
-      gradient_func.outer_fall(fall_curve(distal.OuterFall));
-
-      // The spread method selects how the exterior fade behaves beyond the first Radius cycle.  PAD fades once and
-      // stops; REPEAT and REFLECT tile the cycle outward until the parent area is covered.  The unsupported VSPREAD
-      // variants (PAD-equivalents, REFLECT_X/Y, plus the CLIP handling below) collapse to a single padded fade.
-
-      agg::sdf_spread spread = agg::sdf_spread::pad;
-      if (Gradient.SpreadMethod IS VSPREAD::REPEAT) spread = agg::sdf_spread::repeat;
-      else if (Gradient.SpreadMethod IS VSPREAD::REFLECT) spread = agg::sdf_spread::reflect;
-      gradient_func.spread(spread);
-
-      // For REPEAT/REFLECT the exterior must extend far enough to fill the parent area.  The cycle length stays at
-      // Radius; the fill extent is the furthest the field has to reach from the path bounds to cover the view, so a
-      // tiled fade always paints out to (and a little past) the parent edges regardless of where the shape sits.
-
-      const double fill_extent = distal_fill_extent(radius, Gradient.SpreadMethod, Bounds, View.Width, View.Height);
-      gradient_func.fill_extent(fill_extent);
-
-      // Resolution stepping is baked into the SDF alpha buffer too.  The base Resolution setter does not touch the
-      // SDF cache, so a change is detected here and forces a rebuild alongside the path fingerprint check.
-
-      const double resolution = std::clamp(Gradient.Resolution, 0.0, 1.0);
-      gradient_func.resolution(resolution);
-
-      // The field is computed at display resolution, so sampling coordinates are scaled to match.  Only the linear
-      // part of the gradient transform affects the resolution, so it can be resolved before the buffer's origin is
-      // known.
-
-      agg::trans_affine field_transform;
-      apply_gradient_transforms(Gradient, field_transform, Bounds);
-      field_transform *= Transform;
-      const double pixel_scale = field_scale(field_transform, Bounds.width() + (fill_extent * 2.0),
-         Bounds.height() + (fill_extent * 2.0));
-
-      const auto hash = mix_fingerprint(path_fingerprint(*Path), std::bit_cast<uint64_t>(pixel_scale));
-      if ((rebuild) or (hash != distal.SDFHash) or (resolution != distal.SDFResolution) or
-          (int(spread) != distal.SDFSpread) or (fill_extent != distal.SDFExtent)) {
-         gradient_func.sdf_create(*Path, pixel_scale);
-         distal.SDFHash = hash;
-         distal.SDFResolution = resolution;
-         distal.SDFSpread = int(spread);
-         distal.SDFExtent = fill_extent;
-      }
-
-      // The path is rendered into the SDF buffer at an inset of (origin_x, origin_y) to leave a margin for the
-      // exterior field.  Offset the gradient sampling transform by the same amount so the outline stays aligned
-      // with the path edge.  The buffer's origin and dimensions are in pixels and are converted to path units.
-      //
-      // The inset is measured from the bounds of the path itself, which is what the buffer was built from.  Bounds
-      // can't be used for this because it doesn't always hug the path, e.g. text bounds are derived from font metrics.
-
-      const double margin_x = gradient_func.sdf_origin_x() / pixel_scale;
-      const double margin_y = gradient_func.sdf_origin_y() / pixel_scale;
-      const double region_x = gradient_func.sdf_path_x() - margin_x;
-      const double region_y = gradient_func.sdf_path_y() - margin_y;
-      const double region_w = gradient_func.sdf_width() / pixel_scale;
-      const double region_h = gradient_func.sdf_height() / pixel_scale;
-
-      transform.translate(region_x, region_y);
-      transform *= field_transform;
-      transform.premultiply(agg::trans_affine_scaling(1.0 / pixel_scale));
-      transform.invert();
+      TClipRectangle<double> region;
+      agg::trans_affine region_transform;
+      auto &gradient_func = prepare_distal_gradient(distal, *Path, Bounds, Transform, View, transform,
+         region, region_transform);
 
       agg::rasterizer_scanline_aa<> sdf_raster;
+      auto *active_raster = &Raster;
 
       if (Gradient.SpreadMethod != VSPREAD::CLIP) {
          // Unlike the path-masked gradients, the SDF describes a signed field that extends beyond the target path.
          // To expose the exterior half of the ramp the coverage is widened to the full padded field extent rather
          // than the path itself.  Any active clip stack still constrains the result inside render_gradient.
 
-         const TClipRectangle<double> region(region_x, region_y, region_x + region_w, region_y + region_h);
-         auto coverage = region.as_path(field_transform);
+         auto coverage = region.as_path(region_transform);
          sdf_raster.add_path(coverage);
          active_raster = &sdf_raster;
       }
@@ -2657,10 +2650,7 @@ static void fill_pattern(VectorState &State, const TClipRectangle<double> &Bound
    }
 
    agg::trans_affine pattern_matrix;
-   if (not Pattern.Matrices.empty()) { // Client used the 'patternTransform' SVG attribute
-      auto &m = Pattern.Matrices[0];
-      pattern_matrix = agg::trans_affine(m.ScaleX, m.ShearY, m.ShearX, m.ScaleY, m.TranslateX, m.TranslateY);
-   }
+   apply_transforms(Pattern, pattern_matrix);
 
    if (update_pattern_tile(Pattern, State, Bounds, pattern_matrix * Transform, target_width, target_height)
        != ERR::Okay) return;

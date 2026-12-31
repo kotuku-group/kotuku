@@ -151,6 +151,12 @@ static void append_light(extVectorLighting *Self, light_record Light)
    lighting_modified(Self);
 }
 
+static light_record * light_at(extVectorLighting *Self, int Index)
+{
+   if ((Index < 0) or (size_t(Index) >= Self->Lights.size())) return nullptr;
+   return &Self->Lights[Index];
+}
+
 //********************************************************************************************************************
 // Opens an SVG document and returns its native dimensions, using the same defaults as SVG.SaveImage().
 
@@ -447,9 +453,10 @@ static ERR VECTORLIGHTING_GetLight(extVectorLighting *Self, struct vl::GetLight 
    kt::Log log;
 
    if ((not Args) or (not Args->Light)) return log.warning(ERR::NullArgs);
-   if ((Args->Index < 0) or (size_t(Args->Index) >= Self->Lights.size())) return log.warning(ERR::OutOfRange);
+   auto light = light_at(Self, Args->Index);
+   if (not light) return log.warning(ERR::OutOfRange);
 
-   read_light_geometry(Self->Lights[Args->Index], *Args->Light);
+   read_light_geometry(*light, *Args->Light);
    return ERR::Okay;
 }
 
@@ -479,9 +486,10 @@ static ERR VECTORLIGHTING_GetLightOptions(extVectorLighting *Self, struct vl::Ge
    kt::Log log;
 
    if ((not Args) or (not Args->Options)) return log.warning(ERR::NullArgs);
-   if ((Args->Index < 0) or (size_t(Args->Index) >= Self->Lights.size())) return log.warning(ERR::OutOfRange);
+   auto light = light_at(Self, Args->Index);
+   if (not light) return log.warning(ERR::OutOfRange);
 
-   read_light_options(Self->Lights[Args->Index], *Args->Options);
+   read_light_options(*light, *Args->Options);
    return ERR::Okay;
 }
 
@@ -561,9 +569,10 @@ static ERR VECTORLIGHTING_SetLight(extVectorLighting *Self, struct vl::SetLight 
    kt::Log log;
 
    if ((not Args) or (not Args->Light)) return log.warning(ERR::NullArgs);
-   if ((Args->Index < 0) or (size_t(Args->Index) >= Self->Lights.size())) return log.warning(ERR::OutOfRange);
+   auto light = light_at(Self, Args->Index);
+   if (not light) return log.warning(ERR::OutOfRange);
 
-   if (auto error = apply_light_geometry(Self->Lights[Args->Index], *Args->Light); error != ERR::Okay) return error;
+   if (auto error = apply_light_geometry(*light, *Args->Light); error != ERR::Okay) return error;
    lighting_modified(Self);
    return ERR::Okay;
 }
@@ -612,10 +621,11 @@ static ERR VECTORLIGHTING_SetLightOptions(extVectorLighting *Self, struct vl::Se
    kt::Log log;
 
    if ((not Args) or (not Args->Options)) return log.warning(ERR::NullArgs);
-   if ((Args->Index < 0) or (size_t(Args->Index) >= Self->Lights.size())) return log.warning(ERR::OutOfRange);
+   auto light = light_at(Self, Args->Index);
+   if (not light) return log.warning(ERR::OutOfRange);
 
-   if (auto error = apply_light_options(Self->Lights[Args->Index], *Args->Options); error != ERR::Okay) return error;
-   if (Args->Index IS 0) Self->Intensity = Self->Lights[0].Intensity;
+   if (auto error = apply_light_options(*light, *Args->Options); error != ERR::Okay) return error;
+   if (Args->Index IS 0) Self->Intensity = light->Intensity;
    lighting_modified(Self);
    return ERR::Okay;
 }
@@ -728,8 +738,7 @@ static ERR VECTORLIGHTING_GET_Ambient(extVectorLighting *Self, FRGB **Value)
 static ERR VECTORLIGHTING_SET_Ambient(extVectorLighting *Self, FRGB *Value)
 {
    if (Value) {
-      if ((not std::isfinite(Value->Red)) or (not std::isfinite(Value->Green)) or (not std::isfinite(Value->Blue)) or
-          (not std::isfinite(Value->Alpha))) return ERR::InvalidValue;
+      if (not all_finite({ Value->Red, Value->Green, Value->Blue, Value->Alpha })) return ERR::InvalidValue;
       Self->Ambient = *Value;
       Self->AmbientConfigured = true;
    }
@@ -817,8 +826,7 @@ static ERR VECTORLIGHTING_GET_Colour(extVectorLighting *Self, FRGB **Value)
 static ERR VECTORLIGHTING_SET_Colour(extVectorLighting *Self, FRGB *Value)
 {
    if (Value) {
-      if ((not std::isfinite(Value->Red)) or (not std::isfinite(Value->Green)) or (not std::isfinite(Value->Blue)) or
-          (not std::isfinite(Value->Alpha))) return ERR::InvalidValue;
+      if (not all_finite({ Value->Red, Value->Green, Value->Blue, Value->Alpha })) return ERR::InvalidValue;
       Self->Colour = *Value;
    }
    else Self->Colour = { 1, 1, 1, 1 };
@@ -955,6 +963,15 @@ static ERR VECTORLIGHTING_SET_Matcap(extVectorLighting *Self, objBitmap *Value)
    return ERR::Okay;
 }
 
+//********************************************************************************************************************
+
+static ERR set_matcap_axis(extVectorLighting *Self, double &Axis, double Value, double Other1, double Other2)
+{
+   if (not std::isfinite(Value)) return ERR::OutOfRange;
+   if ((Value IS 0) and (Other1 IS 0) and (Other2 IS 0)) return ERR::OutOfRange;
+   return update_lighting(Self, Axis, Value);
+}
+
 /*********************************************************************************************************************
 
 -FIELD-
@@ -973,9 +990,7 @@ static ERR VECTORLIGHTING_GET_MatcapAxisX(extVectorLighting *Self, double &Value
 
 static ERR VECTORLIGHTING_SET_MatcapAxisX(extVectorLighting *Self, double Value)
 {
-   if (not std::isfinite(Value)) return ERR::OutOfRange;
-   if ((Value IS 0) and (Self->MatcapAxisY IS 0) and (Self->MatcapAxisZ IS 0)) return ERR::OutOfRange;
-   return update_lighting(Self, Self->MatcapAxisX, Value);
+   return set_matcap_axis(Self, Self->MatcapAxisX, Value, Self->MatcapAxisY, Self->MatcapAxisZ);
 }
 
 /*********************************************************************************************************************
@@ -996,9 +1011,7 @@ static ERR VECTORLIGHTING_GET_MatcapAxisY(extVectorLighting *Self, double &Value
 
 static ERR VECTORLIGHTING_SET_MatcapAxisY(extVectorLighting *Self, double Value)
 {
-   if (not std::isfinite(Value)) return ERR::OutOfRange;
-   if ((Value IS 0) and (Self->MatcapAxisX IS 0) and (Self->MatcapAxisZ IS 0)) return ERR::OutOfRange;
-   return update_lighting(Self, Self->MatcapAxisY, Value);
+   return set_matcap_axis(Self, Self->MatcapAxisY, Value, Self->MatcapAxisX, Self->MatcapAxisZ);
 }
 
 /*********************************************************************************************************************
@@ -1019,9 +1032,7 @@ static ERR VECTORLIGHTING_GET_MatcapAxisZ(extVectorLighting *Self, double &Value
 
 static ERR VECTORLIGHTING_SET_MatcapAxisZ(extVectorLighting *Self, double Value)
 {
-   if (not std::isfinite(Value)) return ERR::OutOfRange;
-   if ((Value IS 0) and (Self->MatcapAxisX IS 0) and (Self->MatcapAxisY IS 0)) return ERR::OutOfRange;
-   return update_lighting(Self, Self->MatcapAxisZ, Value);
+   return set_matcap_axis(Self, Self->MatcapAxisZ, Value, Self->MatcapAxisX, Self->MatcapAxisY);
 }
 
 /*********************************************************************************************************************
