@@ -9,20 +9,12 @@
 
 static ERR parse_gradient_interpolation(objGradient *Gradient, std::string_view Value)
 {
-   auto next_word = [&Value]() {
-      constexpr std::string_view whitespace = " \t\r\n";
-      Value.remove_prefix(std::min(Value.find_first_not_of(whitespace), Value.size()));
-      const auto word = Value.substr(0, Value.find_first_of(whitespace));
-      Value.remove_prefix(word.size());
-      return word;
-   };
-
-   const auto space = next_word();
-   const auto method = next_word();
+   const auto space = next_xml_word(Value);
+   const auto method = next_xml_word(Value);
    if (iequals(space, "oklch")) {
       auto hue_method = GHM::SHORTER;
       if (not method.empty()) {
-         if ((not iequals(next_word(), "hue")) or (not next_word().empty())) return ERR::InvalidValue;
+         if ((not iequals(next_xml_word(Value), "hue")) or (not next_xml_word(Value).empty())) return ERR::InvalidValue;
          if (iequals(method, "longer"))          hue_method = GHM::LONGER;
          else if (iequals(method, "increasing")) hue_method = GHM::INCREASING;
          else if (iequals(method, "decreasing")) hue_method = GHM::DECREASING;
@@ -55,6 +47,22 @@ static ERR parse_gradient_interpolation(objGradient *Gradient, std::string_view 
    return error;
 }
 
+// SVG easing names are case-sensitive.  The gradient map filter also accepts other capitalisations.
+
+static std::optional<GEZ> read_easing(std::string_view Value, bool IgnoreCase = false) noexcept
+{
+   static constexpr std::pair<std::string_view, GEZ> names[] = {
+      { "linear", GEZ::LINEAR }, { "in", GEZ::IN }, { "out", GEZ::OUT }, { "inOut", GEZ::IN_OUT },
+      { "cubicIn", GEZ::CUBIC_IN }, { "cubicOut", GEZ::CUBIC_OUT }, { "cubicInOut", GEZ::CUBIC_IN_OUT },
+      { "circleIn", GEZ::CIRCLE_IN }, { "circleOut", GEZ::CIRCLE_OUT }, { "circleInOut", GEZ::CIRCLE_IN_OUT }
+   };
+
+   for (const auto &[name, easing] : names) {
+      if (IgnoreCase ? iequals(Value, name) : (Value IS name)) return easing;
+   }
+   return std::nullopt;
+}
+
 static ERR gradient_defaults(objGradient *Gradient, uint32_t Attrib, const std::string &Value)
 {
    switch (Attrib) {
@@ -67,19 +75,8 @@ static ERR gradient_defaults(objGradient *Gradient, uint32_t Attrib, const std::
          return parse_gradient_interpolation(Gradient, Value);
 
       case SVF_easing:
-         switch (strhash(Value)) {
-            case SVF_linear:      Gradient->setEasing(GEZ::LINEAR); break;
-            case SVF_in:          Gradient->setEasing(GEZ::IN); break;
-            case SVF_out:         Gradient->setEasing(GEZ::OUT); break;
-            case SVF_inOut:       Gradient->setEasing(GEZ::IN_OUT); break;
-            case SVF_cubicIn:     Gradient->setEasing(GEZ::CUBIC_IN); break;
-            case SVF_cubicOut:    Gradient->setEasing(GEZ::CUBIC_OUT); break;
-            case SVF_cubicInOut:  Gradient->setEasing(GEZ::CUBIC_IN_OUT); break;
-            case SVF_circleIn:    Gradient->setEasing(GEZ::CIRCLE_IN); break;
-            case SVF_circleOut:   Gradient->setEasing(GEZ::CIRCLE_OUT); break;
-            case SVF_circleInOut: Gradient->setEasing(GEZ::CIRCLE_IN_OUT); break;
-            default: svg_log().warning("Unrecognised gradient easing '%s'", Value.c_str());
-         }
+         if (auto easing = read_easing(Value)) Gradient->setEasing(*easing);
+         else svg_log().warning("Unrecognised gradient easing '%s'", Value.c_str());
          return ERR::Okay;
 
       case SVF_gamma: {
@@ -172,7 +169,8 @@ FRGB svgState::resolve_stop_colour(const XTag &Tag, double *Opacity) noexcept
    FRGB colour(0,0,0,1);
    double stop_opacity = 1.0;
    std::string local_colour = m_colour;
-   for (const auto &attr : Tag.Attribs) {
+   for (size_t a=1; a < Tag.Attribs.size(); a++) {
+      const auto &attr = Tag.Attribs[a];
       if (((attr.Name IS "color") or (attr.Name IS "colour")) and (attr.Value != "inherit")) local_colour = attr.Value;
    }
 
@@ -288,13 +286,13 @@ const kt::vector<GradientStop> svgState::process_gradient_stops(const XTag &Tag)
 
 //********************************************************************************************************************
 
-ERR svgState::parse_gradient_href(const std::string &Value, objGradient *Gradient, bool &ProcessStops) noexcept
+ERR svgState::parse_gradient_href(const std::string &Value, objGradient *Gradient, bool *ProcessStops) noexcept
 {
    if (Value.starts_with("url(#cmap:")) {
       auto end = Value.find(')');
       if (end != std::string::npos) {
          auto cmap = Value.substr(5, end - 5);
-         if (Gradient->setColourMap(cmap) IS ERR::Okay) ProcessStops = false;
+         if ((Gradient->setColourMap(cmap) IS ERR::Okay) and ProcessStops) *ProcessStops = false;
       }
    }
    else if (auto other = find_href_tag(Self, Value)) {
@@ -311,22 +309,22 @@ ERR svgState::parse_gradient_href(const std::string &Value, objGradient *Gradien
 
       // Parse matching gradients into the destination before applying its local overrides.
       if ((tag IS SVF_radialGradient) and (type IS CLASSID::GRADIENTRADIAL)) {
-         parse_radialgradient(*other, (objGradientRadial *)Gradient, dummy);
+         parse_stop_gradient(*other, (objGradientRadial *)Gradient, dummy);
       }
       else if ((tag IS SVF_linearGradient) and (type IS CLASSID::GRADIENTLINEAR)) {
-         parse_lineargradient(*other, (objGradientLinear *)Gradient, dummy);
+         parse_stop_gradient(*other, (objGradientLinear *)Gradient, dummy);
       }
       else if ((tag IS SVF_diamondGradient) and (type IS CLASSID::GRADIENTDIAMOND)) {
-         parse_diamondgradient(*other, (objGradientDiamond *)Gradient, dummy);
+         parse_stop_gradient(*other, (objGradientDiamond *)Gradient, dummy);
       }
       else if ((tag IS SVF_contourGradient) and (type IS CLASSID::GRADIENTCONTOUR)) {
-         parse_contourgradient(*other, (objGradientContour *)Gradient, dummy);
+         parse_stop_gradient(*other, (objGradientContour *)Gradient, dummy);
       }
       else if ((tag IS SVF_distalGradient) and (type IS CLASSID::GRADIENTDISTAL)) {
-         parse_distalgradient(*other, (objGradientDistal *)Gradient, dummy);
+         parse_stop_gradient(*other, (objGradientDistal *)Gradient, dummy);
       }
       else if ((tag IS SVF_conicGradient) and (type IS CLASSID::GRADIENTCONIC)) {
-         parse_conicgradient(*other, (objGradientConic *)Gradient, dummy);
+         parse_stop_gradient(*other, (objGradientConic *)Gradient, dummy);
       }
       else if ((tag IS SVF_meshgradient) and (type IS CLASSID::GRADIENTMESH)) {
          parse_meshgradient(*other, (objGradientMesh *)Gradient, dummy);
@@ -339,7 +337,7 @@ ERR svgState::parse_gradient_href(const std::string &Value, objGradient *Gradien
                (tag IS SVF_contourGradient) or (tag IS SVF_distalGradient) or (tag IS SVF_conicGradient)) {
          // Different shapes share ramp settings and stops.  Geometry setters use shape-specific field dictionaries.
          bool process_stops = true;
-         if (auto error = parse_gradient_hrefs(*other, Gradient, process_stops); error != ERR::Okay) return error;
+         if (auto error = parse_gradient_hrefs(*other, Gradient, &process_stops); error != ERR::Okay) return error;
          set_gradient_units(*other, Gradient);
          std::optional<std::string_view> interpolation;
          for (size_t a=1; a < other->Attribs.size(); a++) {
@@ -366,7 +364,7 @@ ERR svgState::parse_gradient_href(const std::string &Value, objGradient *Gradien
 
 //********************************************************************************************************************
 
-ERR svgState::parse_gradient_hrefs(const XTag &Tag, objGradient *Gradient, bool &ProcessStops) noexcept
+ERR svgState::parse_gradient_hrefs(const XTag &Tag, objGradient *Gradient, bool *ProcessStops) noexcept
 {
    for (int a=1; a < std::ssize(Tag.Attribs); a++) {
       auto &val = Tag.Attribs[a].Value;
@@ -619,8 +617,7 @@ void svgState::parse_meshgradient(const XTag &Tag, objGradientMesh *Gradient, st
 {
    svg_log log(__FUNCTION__);
 
-   bool process_stops = false;
-   parse_gradient_hrefs(Tag, Gradient, process_stops);
+   parse_gradient_hrefs(Tag, Gradient);
    set_gradient_units(Tag, Gradient);
 
    double start_x = 0;
@@ -843,36 +840,6 @@ void svgState::scan_gradient_animations(XTag &Tag, objGradient *Gradient) noexce
 
 //********************************************************************************************************************
 
-ERR svgState::proc_meshgradient(XTag &Tag) noexcept
-{
-   objGradientMesh *gradient;
-   std::string id;
-
-   auto state = *this;
-   state.applyTag(Tag);
-
-   if (!NewObject(CLASSID::GRADIENTMESH, &gradient)) {
-      SetOwner(gradient, Self->Scene);
-      gradient->setName("SVGMeshGrad");
-      gradient->setUnits(VUNIT::BOUNDING_BOX);
-
-      state.parse_meshgradient(Tag, gradient, id);
-
-      if (!InitObject(gradient)) {
-         if (!id.empty()) {
-            SetName(gradient, id.c_str());
-            state.scan_gradient_animations(Tag, gradient);
-            track_object(Self, gradient);
-            return Self->Scene->addDef(id.c_str(), gradient);
-         }
-         else return ERR::Okay;
-      }
-      else return ERR::Init;
-   }
-   else return ERR::NewObject;
-}
-
-//********************************************************************************************************************
 // Diffusion curves accept a single open subpath using M/m, L/l, C/c and S/s with complete operand tuples.
 // Parse directly into cubic MeshControl segments in one pass without invoking vec::ParsePath().
 
@@ -1280,8 +1247,7 @@ ERR svgState::parse_diffusiongradient(const XTag &Tag, objGradientDiffusion *Gra
 {
    svg_log log(__FUNCTION__);
 
-   bool process_stops = false;
-   auto error = parse_gradient_hrefs(Tag, Gradient, process_stops);
+   auto error = parse_gradient_hrefs(Tag, Gradient);
 
    // Resolve currentColor independently for each gradient, after the referenced curves have been expanded.
    applyTag(Tag);
@@ -1334,437 +1300,115 @@ ERR svgState::parse_diffusiongradient(const XTag &Tag, objGradientDiffusion *Gra
 
 //********************************************************************************************************************
 
-ERR svgState::proc_diffusiongradient(XTag &Tag) noexcept
+template<class Grad> void svgState::parse_stop_gradient(const XTag &Tag, Grad *Gradient, std::string &ID) noexcept
 {
-   objGradientDiffusion *gradient;
-   std::string id;
+   svg_log log(__FUNCTION__);
 
+   bool process_stops = true;
+   parse_gradient_hrefs(Tag, Gradient, &process_stops);
+   set_gradient_units(Tag, Gradient);
+
+   for (size_t a=1; a < Tag.Attribs.size(); a++) {
+      const auto &attr = Tag.Attribs[a];
+      const auto &val = attr.Value;
+      if (val.empty()) continue;
+
+      const auto hash = strhash(attr.Name);
+      if constexpr (std::is_same_v<Grad, objGradientLinear>) {
+         switch (hash) {
+            case SVF_x1: set_gradient_unit(Gradient, val, &Grad::setX1); continue;
+            case SVF_y1: set_gradient_unit(Gradient, val, &Grad::setY1); continue;
+            case SVF_x2: set_gradient_unit(Gradient, val, &Grad::setX2); continue;
+            case SVF_y2: set_gradient_unit(Gradient, val, &Grad::setY2); continue;
+         }
+      }
+      else if constexpr (std::is_same_v<Grad, objGradientContour> or std::is_same_v<Grad, objGradientDistal>) {
+         switch (hash) {
+            case SVF_floor:
+            case SVF_x1: Gradient->setFloor(svtonum<double>(val)); continue;
+            case SVF_multiplier:
+            case SVF_x2: Gradient->setMultiplier(svtonum<double>(val)); continue;
+         }
+         if constexpr (std::is_same_v<Grad, objGradientDistal>) {
+            if (hash IS SVF_radius) {
+               Gradient->setRadius(Unit(svtonum<double>(val)));
+               continue;
+            }
+         }
+      }
+      else {
+         switch (hash) {
+            case SVF_cx: set_gradient_unit(Gradient, val, &Grad::setCX); continue;
+            case SVF_cy: set_gradient_unit(Gradient, val, &Grad::setCY); continue;
+            case SVF_r:  set_gradient_unit(Gradient, val, &Grad::setRadius); continue;
+         }
+         if constexpr (std::is_same_v<Grad, objGradientRadial>) {
+            switch (hash) {
+               case SVF_fx: set_gradient_unit(Gradient, val, &Grad::setFX); continue;
+               case SVF_fy: set_gradient_unit(Gradient, val, &Grad::setFY); continue;
+               case SVF_focalPoint:
+                  if (iequals("unbound", val)) Gradient->setContainFocal(0);
+                  continue;
+            }
+         }
+         else if constexpr (std::is_same_v<Grad, objGradientConic>) {
+            if (hash IS SVF_span) {
+               Gradient->setSpan(svtonum<double>(val));
+               continue;
+            }
+         }
+      }
+
+      parse_gradient_defaults(log, Tag, Gradient, hash, attr.Name, val, ID);
+   }
+
+   set_gradient_stops(Tag, Gradient, process_stops);
+}
+
+//********************************************************************************************************************
+
+template<class Grad> ERR svgState::proc_gradient(XTag &Tag, CSTRING Name) noexcept
+{
    auto state = *this;
+   // Diffusion gradients apply their own presentation attributes after expanding inherited curves.
+   if constexpr (not std::is_same_v<Grad, objGradientDiffusion>) state.applyTag(Tag);
 
-   if (!NewObject(CLASSID::GRADIENTDIFFUSION, &gradient)) {
-      SetOwner(gradient, Self->Scene);
-      gradient->setName("SVGDiffusionGrad");
-      gradient->setUnits(VUNIT::BOUNDING_BOX);
+   Grad *gradient;
+   if (NewObject(Grad::CLASS_ID, &gradient) != ERR::Okay) return ERR::NewObject;
+   SetOwner(gradient, Self->Scene);
+   gradient->setName(Name);
+   gradient->setUnits(VUNIT::BOUNDING_BOX);
 
+   std::string id;
+   if constexpr (std::is_same_v<Grad, objGradientMesh>) state.parse_meshgradient(Tag, gradient, id);
+   else if constexpr (std::is_same_v<Grad, objGradientDiffusion>) {
       if (state.parse_diffusiongradient(Tag, gradient, id) != ERR::Okay) {
-         // As for a malformed path, keep an empty definition so inherited curves cannot paint in a fallback space.
+         // Keep an empty definition so inherited curves cannot paint in a fallback space.
          gradient->setCurves(std::span<const DiffusionCurveRecord>());
       }
-
-      if (!InitObject(gradient)) {
-         if (!id.empty()) {
-            SetName(gradient, id.c_str());
-            state.scan_gradient_animations(Tag, gradient);
-            track_object(Self, gradient);
-            return Self->Scene->addDef(id.c_str(), gradient);
-         }
-         else return ERR::Okay;
-      }
-      else return ERR::Init;
    }
-   else return ERR::NewObject;
-}
-
-//********************************************************************************************************************
-
-void svgState::parse_lineargradient(const XTag &Tag, objGradientLinear *Gradient, std::string &ID) noexcept
-{
-   svg_log log(__FUNCTION__);
-
-   bool process_stops = true;
-   parse_gradient_hrefs(Tag, Gradient, process_stops);
-   set_gradient_units(Tag, Gradient);
-
-   for (int a=1; a < std::ssize(Tag.Attribs); a++) {
-      auto &val = Tag.Attribs[a].Value;
-      if (val.empty()) continue;
-
-      auto attrib = strhash(Tag.Attribs[a].Name);
-      switch(attrib) {
-         case SVF_x1: set_gradient_unit(Gradient, val, &objGradientLinear::setX1); break;
-         case SVF_y1: set_gradient_unit(Gradient, val, &objGradientLinear::setY1); break;
-         case SVF_x2: set_gradient_unit(Gradient, val, &objGradientLinear::setX2); break;
-         case SVF_y2: set_gradient_unit(Gradient, val, &objGradientLinear::setY2); break;
-
-         default:
-            parse_gradient_defaults(log, Tag, Gradient, attrib, Tag.Attribs[a].Name, val, ID);
-            break;
+   else {
+      if constexpr (std::is_same_v<Grad, objGradientLinear>) {
+         gradient->setX1(Unit(0));
+         gradient->setY1(Unit(0));
+         gradient->setX2(Unit(1.0, FD_SCALED));
+         gradient->setY2(Unit(0));
       }
+      else if constexpr (std::is_same_v<Grad, objGradientRadial> or std::is_same_v<Grad, objGradientDiamond> or
+         std::is_same_v<Grad, objGradientConic>) {
+         gradient->setCX(Unit(0.5, FD_SCALED));
+         gradient->setCY(Unit(0.5, FD_SCALED));
+         gradient->setRadius(Unit(0.5, FD_SCALED));
+         if constexpr (std::is_same_v<Grad, objGradientRadial>) gradient->setContainFocal(1);
+      }
+      state.parse_stop_gradient(Tag, gradient, id);
    }
 
-   set_gradient_stops(Tag, Gradient, process_stops);
-}
-
-//********************************************************************************************************************
-
-void svgState::parse_radialgradient(const XTag &Tag, objGradientRadial *Gradient, std::string &ID) noexcept
-{
-   svg_log log(__FUNCTION__);
-
-   bool process_stops = true;
-   parse_gradient_hrefs(Tag, Gradient, process_stops);
-   set_gradient_units(Tag, Gradient);
-
-   for (int a=1; a < std::ssize(Tag.Attribs); a++) {
-      auto &val = Tag.Attribs[a].Value;
-      if (val.empty()) continue;
-      log.trace("Processing radial gradient attribute %s = %s", Tag.Attribs[a].Name.c_str(), val.c_str());
-
-      auto attrib = strhash(Tag.Attribs[a].Name);
-      switch(attrib) {
-         case SVF_cx: set_gradient_unit(Gradient, val, &objGradientRadial::setCX); break;
-         case SVF_cy: set_gradient_unit(Gradient, val, &objGradientRadial::setCY); break;
-         case SVF_fx: set_gradient_unit(Gradient, val, &objGradientRadial::setFX); break;
-         case SVF_fy: set_gradient_unit(Gradient, val, &objGradientRadial::setFY); break;
-         case SVF_r:  set_gradient_unit(Gradient, val, &objGradientRadial::setRadius); break;
-
-         case SVF_focalPoint: {
-            if (iequals("unbound", val)) Gradient->setContainFocal(0);
-            break;
-         }
-
-         default:
-            parse_gradient_defaults(log, Tag, Gradient, attrib, Tag.Attribs[a].Name, val, ID);
-            break;
-      }
-   }
-
-   set_gradient_stops(Tag, Gradient, process_stops);
-}
-
-//********************************************************************************************************************
-
-void svgState::parse_diamondgradient(const XTag &Tag, objGradientDiamond *Gradient, std::string &ID) noexcept
-{
-   svg_log log(__FUNCTION__);
-
-   bool process_stops = true;
-   parse_gradient_hrefs(Tag, Gradient, process_stops);
-   set_gradient_units(Tag, Gradient);
-
-   for (int a=1; a < std::ssize(Tag.Attribs); a++) {
-      auto &val = Tag.Attribs[a].Value;
-      if (val.empty()) continue;
-
-      log.trace("Processing diamond gradient attribute %s = %s", Tag.Attribs[a].Name.c_str(), val.c_str());
-
-      auto attrib = strhash(Tag.Attribs[a].Name);
-      switch(attrib) {
-         case SVF_cx: set_gradient_unit(Gradient, val, &objGradientDiamond::setCX); break;
-         case SVF_cy: set_gradient_unit(Gradient, val, &objGradientDiamond::setCY); break;
-         case SVF_r:  set_gradient_unit(Gradient, val, &objGradientDiamond::setRadius); break;
-
-         default:
-            parse_gradient_defaults(log, Tag, Gradient, attrib, Tag.Attribs[a].Name, val, ID);
-            break;
-      }
-   }
-
-   set_gradient_stops(Tag, Gradient, process_stops);
-}
-
-//********************************************************************************************************************
-
-void svgState::parse_contourgradient(const XTag &Tag, objGradientContour *Gradient, std::string &ID) noexcept
-{
-   svg_log log(__FUNCTION__);
-
-   bool process_stops = true;
-   parse_gradient_hrefs(Tag, Gradient, process_stops);
-   set_gradient_units(Tag, Gradient);
-
-   for (int a=1; a < std::ssize(Tag.Attribs); a++) {
-      auto &val = Tag.Attribs[a].Value;
-      if (val.empty()) continue;
-
-      log.trace("Processing contour gradient attribute %s = %s", Tag.Attribs[a].Name.c_str(), val.c_str());
-
-      auto attrib = strhash(Tag.Attribs[a].Name);
-      switch(attrib) {
-         // Floor and Multiplier adjust the colour ramp bias and scale.
-         case SVF_floor:
-         case SVF_x1: Gradient->setFloor(svtonum<double>(val)); break;
-         case SVF_multiplier:
-         case SVF_x2: Gradient->setMultiplier(svtonum<double>(val)); break;
-
-         default:
-            parse_gradient_defaults(log, Tag, Gradient, attrib, Tag.Attribs[a].Name, val, ID);
-            break;
-      }
-   }
-
-   set_gradient_stops(Tag, Gradient, process_stops);
-}
-
-//********************************************************************************************************************
-
-ERR svgState::proc_lineargradient(XTag &Tag) noexcept
-{
-   objGradientLinear *gradient;
-
-   std::string id;
-
-   auto state = *this;
-   state.applyTag(Tag); // Apply all attribute values to the current state.
-
-   if (!NewObject(CLASSID::GRADIENTLINEAR, &gradient)) {
-      SetOwner(gradient, Self->Scene);
-      gradient->setName("SVGLinearGrad");
-      gradient->setUnits(VUNIT::BOUNDING_BOX);
-      gradient->setX1(Unit(0));
-      gradient->setY1(Unit(0));
-      gradient->setX2(Unit(1.0, FD_SCALED));
-      gradient->setY2(Unit(0));
-
-      state.parse_lineargradient(Tag, gradient, id);
-
-      if (!InitObject(gradient)) {
-         if (!id.empty()) {
-            SetName(gradient, id.c_str());
-            state.scan_gradient_animations(Tag, gradient);
-            track_object(Self, gradient);
-            return Self->Scene->addDef(id.c_str(), gradient);
-         }
-         else return ERR::Okay;
-      }
-      else return ERR::Init;
-   }
-   else return ERR::NewObject;
-}
-
-//********************************************************************************************************************
-
-ERR svgState::proc_radialgradient(XTag &Tag) noexcept
-{
-   objGradientRadial *gradient;
-
-   auto state = *this;
-   state.applyTag(Tag); // Apply all attribute values to the current state.
-
-   if (!NewObject(CLASSID::GRADIENTRADIAL, &gradient)) {
-      SetOwner(gradient, Self->Scene);
-      gradient->setName("SVGRadialGrad");
-      gradient->setUnits(VUNIT::BOUNDING_BOX);
-      gradient->setCX(Unit(0.5, FD_SCALED));
-      gradient->setCY(Unit(0.5, FD_SCALED));
-      gradient->setRadius(Unit(0.5, FD_SCALED));
-      gradient->setContainFocal(1); // Enforce SVG limits on focal point, can be overridden with focal="unbound"
-
-      std::string id;
-      state.parse_radialgradient(Tag, gradient, id);
-
-      if (!InitObject(gradient)) {
-         if (!id.empty()) {
-            SetName(gradient, id.c_str());
-            state.scan_gradient_animations(Tag, gradient);
-            track_object(Self, gradient);
-            return Self->Scene->addDef(id.c_str(), gradient);
-         }
-         else return ERR::Okay;
-      }
-      else return ERR::Init;
-   }
-   else return ERR::NewObject;
-}
-
-//********************************************************************************************************************
-
-ERR svgState::proc_diamondgradient(XTag &Tag) noexcept
-{
-   objGradientDiamond *gradient;
-   std::string id;
-
-   auto state = *this;
-   state.applyTag(Tag); // Apply all attribute values to the current state.
-
-   if (!NewObject(CLASSID::GRADIENTDIAMOND, &gradient)) {
-      SetOwner(gradient, Self->Scene);
-
-      gradient->setName("SVGDiamondGrad");
-      gradient->setUnits(VUNIT::BOUNDING_BOX);
-      gradient->setCX(Unit(0.5, FD_SCALED));
-      gradient->setCY(Unit(0.5, FD_SCALED));
-      gradient->setRadius(Unit(0.5, FD_SCALED));
-
-      state.parse_diamondgradient(Tag, gradient, id);
-
-      if (!InitObject(gradient)) {
-         if (!id.empty()) {
-            SetName(gradient, id);
-            state.scan_gradient_animations(Tag, gradient);
-            track_object(Self, gradient);
-            return Self->Scene->addDef(id, gradient);
-         }
-         else return ERR::Okay;
-      }
-      else return ERR::Init;
-   }
-   else return ERR::NewObject;
-}
-
-//********************************************************************************************************************
-// NB: Contour gradients are not part of the SVG standard.
-
-ERR svgState::proc_contourgradient(XTag &Tag) noexcept
-{
-   objGradientContour *gradient;
-   std::string id;
-
-   auto state = *this;
-   state.applyTag(Tag); // Apply all attribute values to the current state.
-
-   if (!NewObject(CLASSID::GRADIENTCONTOUR, &gradient)) {
-      SetOwner(gradient, Self->Scene);
-      gradient->setName("SVGContourGrad");
-      gradient->setUnits(VUNIT::BOUNDING_BOX);
-
-      state.parse_contourgradient(Tag, gradient, id);
-
-      if (!InitObject(gradient)) {
-         if (!id.empty()) {
-            SetName(gradient, id);
-            state.scan_gradient_animations(Tag, gradient);
-            track_object(Self, gradient);
-            return Self->Scene->addDef(id, gradient);
-         }
-         else return ERR::Okay;
-      }
-      else return ERR::Init;
-   }
-   else return ERR::NewObject;
-}
-
-//********************************************************************************************************************
-// NB: Distal gradients are not part of the SVG standard.
-
-void svgState::parse_distalgradient(const XTag &Tag, objGradientDistal *Gradient, std::string &ID) noexcept
-{
-   svg_log log(__FUNCTION__);
-
-   bool process_stops = true;
-   parse_gradient_hrefs(Tag, Gradient, process_stops);
-   set_gradient_units(Tag, Gradient);
-
-   for (int a=1; a < std::ssize(Tag.Attribs); a++) {
-      auto &val = Tag.Attribs[a].Value;
-      if (val.empty()) continue;
-
-      log.trace("Processing distal gradient attribute %s = %s", Tag.Attribs[a].Name.c_str(), val.c_str());
-
-      auto attrib = strhash(Tag.Attribs[a].Name);
-      switch(attrib) {
-         // Floor and Multiplier adjust the colour ramp bias and scale, as with contour gradients.
-         case SVF_floor:
-         case SVF_x1: Gradient->setFloor(svtonum<double>(val)); break;
-         case SVF_multiplier:
-         case SVF_x2: Gradient->setMultiplier(svtonum<double>(val)); break;
-         // Radius controls the exterior margin (in path units) around the path bounds.
-         case SVF_radius: Gradient->setRadius(Unit(svtonum<double>(val))); break;
-
-         default:
-            parse_gradient_defaults(log, Tag, Gradient, attrib, Tag.Attribs[a].Name, val, ID);
-            break;
-      }
-   }
-
-   set_gradient_stops(Tag, Gradient, process_stops);
-}
-
-//********************************************************************************************************************
-// NB: Distal gradients are not part of the SVG standard.
-
-ERR svgState::proc_distalgradient(XTag &Tag) noexcept
-{
-   objGradientDistal *gradient;
-   std::string id;
-
-   auto state = *this;
-   state.applyTag(Tag); // Apply all attribute values to the current state.
-
-   if (!NewObject(CLASSID::GRADIENTDISTAL, &gradient)) {
-      SetOwner(gradient, Self->Scene);
-      gradient->setName("SVGDistalGrad");
-      gradient->setUnits(VUNIT::BOUNDING_BOX);
-
-      state.parse_distalgradient(Tag, gradient, id);
-
-      if (!InitObject(gradient)) {
-         if (!id.empty()) {
-            SetName(gradient, id);
-            state.scan_gradient_animations(Tag, gradient);
-            track_object(Self, gradient);
-            return Self->Scene->addDef(id, gradient);
-         }
-         else return ERR::Okay;
-      }
-      else return ERR::Init;
-   }
-   else return ERR::NewObject;
-}
-
-//********************************************************************************************************************
-
-void svgState::parse_conicgradient(const XTag &Tag, objGradientConic *Gradient, std::string &ID) noexcept
-{
-   svg_log log(__FUNCTION__);
-
-   bool process_stops = true;
-   parse_gradient_hrefs(Tag, Gradient, process_stops);
-   set_gradient_units(Tag, Gradient);
-
-   for (int a=1; a < std::ssize(Tag.Attribs); a++) {
-      auto &val = Tag.Attribs[a].Value;
-      if (val.empty()) continue;
-
-      log.trace("Processing conic gradient attribute %s = %s", Tag.Attribs[a].Name.c_str(), val.c_str());
-
-      auto attrib = strhash(Tag.Attribs[a].Name);
-      switch(attrib) {
-         case SVF_cx: set_gradient_unit(Gradient, val, &objGradientConic::setCX); break;
-         case SVF_cy: set_gradient_unit(Gradient, val, &objGradientConic::setCY); break;
-         case SVF_r:  set_gradient_unit(Gradient, val, &objGradientConic::setRadius); break;
-         case SVF_span: Gradient->setSpan(svtonum<double>(val)); break;
-
-         default:
-            parse_gradient_defaults(log, Tag, Gradient, attrib, Tag.Attribs[a].Name, val, ID);
-            break;
-      }
-   }
-
-   set_gradient_stops(Tag, Gradient, process_stops);
-}
-
-//********************************************************************************************************************
-
-ERR svgState::proc_conicgradient(XTag &Tag) noexcept
-{
-   objGradientConic *gradient;
-
-   auto state = *this;
-   state.applyTag(Tag); // Apply all attribute values to the current state.
-
-   if (!NewObject(CLASSID::GRADIENTCONIC, &gradient)) {
-      SetOwner(gradient, Self->Scene);
-
-      gradient->setName("SVGConicGrad");
-      gradient->setUnits(VUNIT::BOUNDING_BOX);
-      gradient->setCX(Unit(0.5, FD_SCALED));
-      gradient->setCY(Unit(0.5, FD_SCALED));
-      gradient->setRadius(Unit(0.5, FD_SCALED));
-
-      std::string id;
-      state.parse_conicgradient(Tag, gradient, id);
-
-      if (!InitObject(gradient)) {
-         if (!id.empty()) {
-            SetName(gradient, id.c_str());
-            state.scan_gradient_animations(Tag, gradient);
-            track_object(Self, gradient);
-            return Self->Scene->addDef(id.c_str(), gradient);
-         }
-         else return ERR::Okay;
-      }
-      else return ERR::Init;
-   }
-   else return ERR::NewObject;
+   if (InitObject(gradient) != ERR::Okay) return ERR::Init;
+   if (id.empty()) return ERR::Okay;
+
+   SetName(gradient, id);
+   state.scan_gradient_animations(Tag, gradient);
+   track_object(Self, gradient);
+   return Self->Scene->addDef(id, gradient);
 }

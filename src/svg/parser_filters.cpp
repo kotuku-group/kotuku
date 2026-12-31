@@ -35,7 +35,7 @@ static void apply_primitive_colour_space(objFilterEffect *Effect, const XTag &Ta
 {
    for (int a=1; a < std::ssize(Tag.Attribs); a++) {
       if (not iequals(Tag.Attribs[a].Name, "color-interpolation-filters")) continue;
-      const auto value = kt::font_traits::trim(std::string_view(Tag.Attribs[a].Value));
+      const auto value = kt::font_traits::trim(Tag.Attribs[a].Value);
       if (iequals(value, "sRGB")) Effect->setColourSpace(VCS::SRGB);
       else if ((iequals(value, "linearRGB")) or (iequals(value, "auto"))) Effect->setColourSpace(VCS::LINEAR_RGB);
       else if (iequals(value, "inherit")) Effect->setColourSpace(VCS::INHERIT);
@@ -58,14 +58,14 @@ static void apply_primitive_resolution(extSVG *Self, objFilterEffect *Effect, co
 {
    svg_log log(__FUNCTION__);
    if (const auto value = find_filter_extension_attrib(Self, Tag, "resolutionScale")) {
-      const auto number = kt::font_traits::parse_number(kt::font_traits::trim(std::string_view(*value)));
+      const auto number = kt::font_traits::parse_number(*value);
       if ((not number) or (Effect->setResolutionScale(*number) != ERR::Okay)) {
          log.warning("Invalid resolutionScale '%s' on %s.", value->c_str(), Tag.name());
       }
    }
 
    if (const auto value = find_filter_extension_attrib(Self, Tag, "scaleFilter")) {
-      const auto name = kt::font_traits::trim(std::string_view(*value));
+      const auto name = kt::font_traits::trim(*value);
       std::optional<VSM> method;
       if (iequals(name, "auto")) method = VSM::AUTO;
       else if (iequals(name, "neighbour") or iequals(name, "neighbor")) method = VSM::NEIGHBOUR;
@@ -95,7 +95,7 @@ static void apply_primitive_profiles(extSVG *Self, objFilterEffect *Effect, cons
       if (not value) return;
       const auto field = FindField(Effect, kt::fieldhash(Field), nullptr);
       if (not field) return;
-      const auto expression = kt::font_traits::trim(std::string_view(*value));
+      const auto expression = kt::font_traits::trim(*value);
       ERR error;
 
       if (expression.starts_with('#')) {
@@ -154,12 +154,259 @@ static void apply_primitive_attributes(extSVG *Self, objFilterEffect *Effect, co
    apply_primitive_profiles(Self, Effect, Tag);
 }
 
-static void parse_filter_resampling(extSVG *Self, const XTag &Tag, auto *Effect)
+template<class FX> static ERR create_effect(objVectorFilter *Filter, FX *&Effect) noexcept
+{
+   if (auto error = NewObject(FX::CLASS_ID, &Effect); error != ERR::Okay) {
+      if constexpr (std::is_same_v<FX, objImageFX> or std::is_same_v<FX, objHalftoneFX>) return error;
+      return ERR::NewObject;
+   }
+   if (auto error = SetOwner(Effect, Filter); error != ERR::Okay) {
+      FreeResource(Effect);
+      Effect = nullptr;
+      return error;
+   }
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+
+static ERR init_effect(extSVG *Self, objFilterEffect *Effect, const XTag &Tag) noexcept
+{
+   apply_primitive_attributes(Self, Effect, Tag);
+   const auto error = Effect->init();
+   if (error != ERR::Okay) FreeResource(Effect);
+   return error;
+}
+
+void svgState::register_effect(objFilterEffect *Effect, XTag &Tag, std::string &Result) noexcept
+{
+   scan_effect_animations(Tag, Effect);
+   if (not Result.empty()) parse_result(Self, Effect, std::move(Result));
+}
+
+template<class FX> ERR svgState::finish_effect(objVectorFilter *Filter, FX *Effect, XTag &Tag,
+   std::string &Result, EffectOptions Options) noexcept
+{
+   if (auto error = init_effect(Self, Effect, Tag); error != ERR::Okay) {
+      return Options.DetailedError ? error : ERR::Init;
+   }
+
+   if (Options.ParamMaps) parse_fe_param_maps(Filter, Effect, Tag);
+   register_effect(Effect, Tag, Result);
+
+   if constexpr (requires { Effect->setStops(std::span<const GradientStop>()); }) {
+      if (Tag.hasChildTags()) {
+         auto stops = process_gradient_stops(Tag);
+         if (stops.size() >= 2) Effect->setStops(stops);
+      }
+   }
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+
+bool svgState::parse_effect_region_attrib(objFilterEffect *Effect, uint32_t Name, std::string_view Value,
+   std::string &Result) const noexcept
+{
+   switch (Name) {
+      case SVF_x:      Effect->setX(SVGUnit(Value)); break;
+      case SVF_y:      Effect->setY(SVGUnit(Value)); break;
+      case SVF_width:  Effect->setWidth(SVGUnit(Value)); break;
+      case SVF_height: Effect->setHeight(SVGUnit(Value)); break;
+      case SVF_result: Result = Value; break;
+      default:         return false;
+   }
+   return true;
+}
+
+//********************************************************************************************************************
+// SVGUnit() accepts trailing text.  Validate lengths first for effects that require a complete value.
+
+static bool valid_effect_length(std::string_view Value) noexcept
+{
+   constexpr std::string_view suffixes[] = { "", "%", "px", "em", "ex", "in", "cm", "mm", "pt", "pc" };
+   auto text = Value;
+   if (text.starts_with('+')) text.remove_prefix(1);
+
+   double number;
+   const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), number);
+   if (error != std::errc()) return false;
+
+   const auto suffix = text.substr(end - text.data());
+   return std::ranges::find(suffixes, suffix) != std::end(suffixes);
+}
+
+bool svgState::read_effect_length(std::string_view Value, Unit &Length) const noexcept
+{
+   if (not valid_effect_length(Value)) return false;
+   Length = SVGUnit(Value);
+   return std::isfinite(Length.Value);
+}
+
+bool svgState::set_effect_unit(auto *Effect, std::string_view Value, auto Setter) const noexcept
+{
+   Unit length;
+   return read_effect_length(Value, length) and ((Effect->*Setter)(length) IS ERR::Okay);
+}
+
+bool svgState::set_effect_unit_pair(auto *Effect, std::string_view Value, auto SetX, auto SetY, bool Positive)
+   const noexcept
+{
+   std::string_view x, y;
+   Unit length_x, length_y;
+   if (not read_value_pair(Value, x, y) or not read_effect_length(x, length_x) or
+       not read_effect_length(y, length_y)) {
+      return false;
+   }
+   if (Positive and ((length_x.Value <= 0) or (length_y.Value <= 0))) return false;
+   return ((Effect->*SetX)(length_x) IS ERR::Okay) and ((Effect->*SetY)(length_y) IS ERR::Okay);
+}
+
+template<class FX> bool svgState::parse_kernel_unit_length(FX *Effect, std::string_view Value) const noexcept
+{
+   // Standard primitives use numbers.  The extended effects also accept lengths and percentages.
+   if constexpr (std::is_same_v<FX, objConvolveFX> or std::is_same_v<FX, objLightingFX>) {
+      double x, y;
+      if (not read_positive_number_pair(Value, x, y)) return false;
+      const auto error = Effect->setUnitX(x);
+      if (std::is_same_v<FX, objConvolveFX> and (error != ERR::Okay)) return false;
+      return (Effect->setUnitY(y) IS ERR::Okay) and (error IS ERR::Okay);
+   }
+   else return set_effect_unit_pair(Effect, Value, &FX::setUnitX, &FX::setUnitY, true);
+}
+
+static bool set_effect_number(auto *Effect, std::string_view Value, auto Setter)
+{
+   const auto number = kt::font_traits::parse_number(Value);
+   return number and ((Effect->*Setter)(*number) IS ERR::Okay);
+}
+
+static bool parse_effect_int64(std::string_view Text, int64_t &Number) noexcept
+{
+   const auto [end, error] = std::from_chars(Text.data(), Text.data() + Text.size(), Number);
+   return (error IS std::errc()) and (end IS Text.data() + Text.size());
+}
+
+bool svgState::read_effect_colour(std::string_view Value, FRGB &Colour, bool AllowCurrentColour) noexcept
+{
+   if (iequals("currentColor", Value) or (AllowCurrentColour and iequals("currentColour", Value))) {
+      return current_colour(Self->Scene->Viewport, Colour);
+   }
+
+   VectorPainter painter;
+   if (vec::ReadPainter(nullptr, Value, &painter, nullptr) != ERR::Okay) return false;
+   Colour = painter.Colour;
+   return true;
+}
+
+bool svgState::set_effect_colour(auto *Effect, std::string_view Value, auto Setter) noexcept
+{
+   FRGB colour;
+   if (Value.empty()) return false;
+   if (iequals("none", Value)) {
+      if constexpr (std::is_same_v<decltype(Effect), objIsoLineFX *>) colour = { 0, 0, 0, 0 };
+      else return false;
+   }
+   else if (not read_effect_colour(Value, colour, not std::is_same_v<decltype(Effect), objScatterFX *>)) return false;
+   return (Effect->*Setter)(colour) IS ERR::Okay;
+}
+
+//********************************************************************************************************************
+
+// Scalar maps can use standard image inputs or a named effect, including one named FillPaint or StrokePaint.
+
+static VSF effect_map_input(std::string_view Value) noexcept
+{
+   if (Value IS "none") return VSF::NONE;
+   const auto type = standard_filter_input(Value);
+   return ((type IS VSF::FILL) or (type IS VSF::STROKE)) ? VSF::REFERENCE : type;
+}
+
+static bool set_effect_operand(extSVG *Self, auto *Effect, const std::string &Value, auto SetType, auto SetProducer)
+{
+   const auto type = (Value IS "none") ? VSF::NONE : standard_filter_input(Value);
+   if ((type IS VSF::FILL) or (type IS VSF::STROKE)) return false;
+   if (type != VSF::REFERENCE) return (Effect->*SetType)(type) IS ERR::Okay;
+   if (auto input = Self->Effects.find(Value); input != Self->Effects.end()) {
+      return (Effect->*SetProducer)(input->second) IS ERR::Okay;
+   }
+
+   // Preserve the unresolved binding so the planner rejects it if the operation reads it.
+   (Effect->*SetType)(VSF::REFERENCE);
+   return false;
+}
+
+//********************************************************************************************************************
+
+// Most extensions accept both the native names and the feConvolveMatrix aliases.
+
+static std::optional<FEM> read_effect_edge(std::string_view Value, bool Aliases = true) noexcept
+{
+   if (iequals("transparent", Value) or (Aliases and iequals("none", Value))) return FEM::TRANSPARENT;
+   if (iequals("clamp", Value) or (Aliases and iequals("duplicate", Value))) return FEM::CLAMP;
+   if (iequals("repeat", Value) or (Aliases and iequals("wrap", Value))) return FEM::REPEAT;
+   if (iequals("mirror", Value)) return FEM::MIRROR;
+   return std::nullopt;
+}
+
+static bool set_effect_edge(auto *Effect, std::string_view Value, auto Setter)
+{
+   const auto mode = read_effect_edge(Value);
+   return mode and ((Effect->*Setter)(*mode) IS ERR::Okay);
+}
+
+template<class FX> static bool set_effect_edge(FX *Effect, std::string_view Value)
+{
+   return set_effect_edge(Effect, Value, &FX::setEdgeMode);
+}
+
+static bool set_image_rendering(auto *Effect, std::string_view Value, VSM Speed = VSM::NEIGHBOUR,
+   VSM Quality = VSM::BILINEAR)
+{
+   if (Value IS "optimizeSpeed") Effect->setResampleMethod(Speed);
+   else if (Value IS "optimizeQuality") Effect->setResampleMethod(Quality);
+   else return (Value IS "auto") or (Value IS "inherit");
+   return true;
+}
+
+// The accepted aliases and numeric forms differ by primitive.  Pass a trimmed keyword here, keeping the
+// separate SVG image-rendering grammar case-sensitive.
+
+template<class FX> static bool set_effect_resampling(FX *Effect, std::string_view Value)
+{
+   if constexpr (not std::is_same_v<FX, objPavingFX>) {
+      if (iequals("auto", Value)) return Effect->setResampleMethod(VSM::AUTO) IS ERR::Okay;
+   }
+   if (iequals("bilinear", Value)) return Effect->setResampleMethod(VSM::BILINEAR) IS ERR::Okay;
+   constexpr bool nearest = std::is_same_v<FX, objTransformFX> or std::is_same_v<FX, objFeedbackFX>;
+   if (iequals("neighbour", Value) or (nearest and iequals("nearest", Value)) or
+       (not std::is_same_v<FX, objSlopeBlurFX> and iequals("neighbor", Value))) {
+      return Effect->setResampleMethod(VSM::NEIGHBOUR) IS ERR::Okay;
+   }
+   if constexpr (std::is_same_v<FX, objSymmetryFX>) {
+      int method;
+      if (read_integer_value(Value, method)) return Effect->setResampleMethod(VSM(method)) IS ERR::Okay;
+   }
+   return false;
+}
+
+template<class FX> static void parse_filter_resampling(extSVG *Self, const XTag &Tag, FX *Effect,
+   svg_log *Log = nullptr)
 {
    if (const auto value = find_kotuku_attrib(Self, Tag, "resampleMethod")) {
-      int method = 0;
-      if (read_integer_value(*value, method) and (method >= int(VSM::AUTO)) and (method <= int(VSM::BLACKMAN))) {
-         Effect->setResampleMethod(VSM(method));
+      int method;
+      if (read_integer_value(*value, method)) {
+         if constexpr (std::is_same_v<FX, objImageFX> or std::is_same_v<FX, objTransformFX> or
+            std::is_same_v<FX, objTileFX>) {
+            if ((method < int(VSM::AUTO)) or (method > int(VSM::BLACKMAN))) return;
+         }
+         if (Effect->setResampleMethod(VSM(method)) IS ERR::Okay) return;
+      }
+      if (Log) {
+         if constexpr (std::is_same_v<FX, objDisplacementFX>) {
+            Log->warning("Unsupported displacement resampleMethod.");
+         }
+         else Log->warning("Unsupported resampleMethod '%s' on %s.", value->c_str(), Tag.name());
       }
    }
 }
@@ -168,11 +415,9 @@ static void parse_filter_resampling(extSVG *Self, const XTag &Tag, auto *Effect)
 
 ERR svgState::parse_fe_blur(objVectorFilter *Filter, XTag &Tag) noexcept
 {
-   svg_log log(__FUNCTION__);
    objBlurFX *fx;
 
-   if (NewObject(CLASSID::BLURFX, &fx) != ERR::Okay) return ERR::NewObject;
-   SetOwner(fx, Filter);
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
 
    std::string result_name;
    auto edge_mode = FEM::TRANSPARENT;
@@ -182,7 +427,10 @@ ERR svgState::parse_fe_blur(objVectorFilter *Filter, XTag &Tag) noexcept
       if (val.empty()) continue;
 
       const std::string_view name(Tag.Attribs[a].Name);
-      switch (strhash(name)) {
+      const auto hash = strhash(name);
+      if (parse_effect_region_attrib(fx, hash, val, result_name)) continue;
+
+      switch (hash) {
          case SVF_stdDeviation: { // Y is optional, if not set then it is equivalent to X.
             double x = -1, y = -1;
             read_numseq(val, { &x, &y });
@@ -198,12 +446,7 @@ ERR svgState::parse_fe_blur(objVectorFilter *Filter, XTag &Tag) noexcept
             else if (iequals("none", val)) edge_mode = FEM::TRANSPARENT;
             break;
 
-         case SVF_x:      fx->setX(SVGUnit(val)); break;
-         case SVF_y:      fx->setY(SVGUnit(val)); break;
-         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
-         case SVF_height: fx->setHeight(SVGUnit(val)); break;
-         case SVF_in:     parse_input_source(Self, fx, val); break;
-         case SVF_result: result_name = val; break;
+         case SVF_in: parse_input_source(Self, fx, val); break;
 
          default: {
             const auto local = kotuku_attrib(Self, Tag, name);
@@ -218,17 +461,7 @@ ERR svgState::parse_fe_blur(objVectorFilter *Filter, XTag &Tag) noexcept
    }
 
    fx->setEdgeMode(mirror_edge ? FEM::MIRROR : edge_mode);
-   apply_primitive_attributes(Self, fx, Tag);
-   if (!fx->init()) {
-      parse_fe_param_maps(Filter, fx, Tag);
-      scan_effect_animations(Tag, fx);
-      if (not result_name.empty()) parse_result(Self, fx, result_name);
-      return ERR::Okay;
-   }
-   else {
-      FreeResource(fx);
-      return ERR::Init;
-   }
+   return finish_effect(Filter, fx, Tag, result_name, { .ParamMaps = true });
 }
 
 //********************************************************************************************************************
@@ -242,10 +475,10 @@ ERR svgState::parse_fe_drop_shadow(objVectorFilter *Filter, XTag &Tag) noexcept
       while (count) FreeResource(stages[--count]);
    });
 
-   auto make_stage = [&](CLASSID Class, auto &Stage) {
-      if (NewObject(Class, &Stage) != ERR::Okay) return false;
+   auto make_stage = [&](auto &Stage) {
+      if (create_effect(Filter, Stage) != ERR::Okay) return false;
       stages[count++] = Stage;
-      return SetOwner(Stage, Filter) IS ERR::Okay;
+      return true;
    };
 
    objBlurFX *blur;
@@ -253,18 +486,19 @@ ERR svgState::parse_fe_drop_shadow(objVectorFilter *Filter, XTag &Tag) noexcept
    objFloodFX *flood;
    objCompositeFX *mask;
    objMergeFX *output;
-   if (not make_stage(CLASSID::BLURFX, blur) or not make_stage(CLASSID::TRANSFORMFX, offset) or
-       not make_stage(CLASSID::FLOODFX, flood) or not make_stage(CLASSID::COMPOSITEFX, mask) or
-       not make_stage(CLASSID::MERGEFX, output)) return ERR::NewObject;
+   if (not make_stage(blur) or not make_stage(offset) or not make_stage(flood) or not make_stage(mask) or
+       not make_stage(output)) return ERR::NewObject;
 
    double sx = 2, sy = -1, dx = 2, dy = 2, opacity = 1;
    FRGB colour { 0, 0, 0, 1 };
    std::string result;
    for (const auto &attr : Tag.Attribs | std::views::drop(1)) {
       const auto &value = attr.Value;
-      switch (strhash(attr.Name)) {
+      const auto hash = strhash(attr.Name);
+      if (parse_effect_region_attrib(output, hash, value, result)) continue;
+
+      switch (hash) {
          case SVF_in: parse_input_source(Self, blur, value); break;
-         case SVF_result: result = value; break;
          case SVF_stdDeviation: read_numseq(value, { &sx, &sy }); break;
          case SVF_dx: read_numseq(value, { &dx }); break;
          case SVF_dy: read_numseq(value, { &dy }); break;
@@ -274,10 +508,6 @@ ERR svgState::parse_fe_drop_shadow(objVectorFilter *Filter, XTag &Tag) noexcept
             break;
          }
          case SVF_flood_opacity: opacity = std::clamp(svtonum<double>(value), 0.0, 1.0); break;
-         case SVF_x: output->setX(SVGUnit(value)); break;
-         case SVF_y: output->setY(SVGUnit(value)); break;
-         case SVF_width: output->setWidth(SVGUnit(value)); break;
-         case SVF_height: output->setHeight(SVGUnit(value)); break;
       }
    }
 
@@ -313,41 +543,27 @@ ERR svgState::parse_fe_drop_shadow(objVectorFilter *Filter, XTag &Tag) noexcept
 
 ERR svgState::parse_fe_offset(objVectorFilter *Filter, XTag &Tag) noexcept
 {
-   svg_log log(__FUNCTION__);
    objTransformFX *fx;
 
-   if (NewObject(CLASSID::TRANSFORMFX, &fx) != ERR::Okay) return ERR::NewObject;
-   SetOwner(fx, Filter);
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
 
    std::string result_name;
    for (int a=1; a < std::ssize(Tag.Attribs); a++) {
       auto &val = Tag.Attribs[a].Value;
       if (val.empty()) continue;
 
-      switch(strhash(Tag.Attribs[a].Name)) {
+      const auto hash = strhash(Tag.Attribs[a].Name);
+      if (parse_effect_region_attrib(fx, hash, val, result_name)) continue;
+
+      switch (hash) {
          case SVF_dx:     fx->setXOffset(svtonum<double>(val)); break;
          case SVF_dy:     fx->setYOffset(svtonum<double>(val)); break;
-         case SVF_x:      fx->setX(SVGUnit(val)); break;
-         case SVF_y:      fx->setY(SVGUnit(val)); break;
-         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
-         case SVF_height: fx->setHeight(SVGUnit(val)); break;
-         case SVF_in:     parse_input_source(Self, fx, val); break;
-         case SVF_result: result_name = val; break;
+         case SVF_in: parse_input_source(Self, fx, val); break;
       }
    }
 
    parse_filter_resampling(Self, Tag, fx);
-   apply_primitive_attributes(Self, fx, Tag);
-
-   if (!fx->init()) {
-      scan_effect_animations(Tag, fx);
-      if (not result_name.empty()) parse_result(Self, fx, result_name);
-      return ERR::Okay;
-   }
-   else {
-      FreeResource(fx);
-      return ERR::Init;
-   }
+   return finish_effect(Filter, fx, Tag, result_name, {});
 }
 
 //********************************************************************************************************************
@@ -359,8 +575,7 @@ ERR svgState::parse_fe_tile(objVectorFilter *Filter, XTag &Tag) noexcept
    svg_log log(__FUNCTION__);
    objTileFX *fx;
 
-   if (NewObject(CLASSID::TILEFX, &fx) != ERR::Okay) return ERR::NewObject;
-   SetOwner(fx, Filter);
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
 
    auto report = [&](std::string_view Name, const std::string &Value, ERR Error) {
       if (Error != ERR::Okay) log.warning("Invalid feTile %.*s value '%s'.", int(Name.size()), Name.data(),
@@ -372,13 +587,11 @@ ERR svgState::parse_fe_tile(objVectorFilter *Filter, XTag &Tag) noexcept
       auto &val = Tag.Attribs[a].Value;
       if (val.empty()) continue;
 
-      switch(strhash(Tag.Attribs[a].Name)) {
-         case SVF_x:      fx->setX(SVGUnit(val)); break;
-         case SVF_y:      fx->setY(SVGUnit(val)); break;
-         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
-         case SVF_height: fx->setHeight(SVGUnit(val)); break;
-         case SVF_in:     parse_input_source(Self, fx, val); break;
-         case SVF_result: result_name = val; break;
+      const auto hash = strhash(Tag.Attribs[a].Name);
+      if (parse_effect_region_attrib(fx, hash, val, result_name)) continue;
+
+      switch (hash) {
+         case SVF_in: parse_input_source(Self, fx, val); break;
 
          default: {
             const auto local = kotuku_attrib(Self, Tag, Tag.Attribs[a].Name);
@@ -399,17 +612,7 @@ ERR svgState::parse_fe_tile(objVectorFilter *Filter, XTag &Tag) noexcept
    }
 
    parse_filter_resampling(Self, Tag, fx);
-   apply_primitive_attributes(Self, fx, Tag);
-
-   if (!fx->init()) {
-      scan_effect_animations(Tag, fx);
-      if (not result_name.empty()) parse_result(Self, fx, result_name);
-      return ERR::Okay;
-   }
-   else {
-      FreeResource(fx);
-      return ERR::Init;
-   }
+   return finish_effect(Filter, fx, Tag, result_name, {});
 }
 
 //********************************************************************************************************************
@@ -419,21 +622,14 @@ ERR svgState::parse_fe_merge(objVectorFilter *Filter, XTag &Tag) noexcept
    svg_log log(__FUNCTION__);
    objMergeFX *fx;
 
-   if (NewObject(CLASSID::MERGEFX, &fx) != ERR::Okay) return ERR::NewObject;
-   SetOwner(fx, Filter);
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
 
    std::string result_name;
    for (int a=1; a < std::ssize(Tag.Attribs); a++) {
       auto &val = Tag.Attribs[a].Value;
       if (val.empty()) continue;
 
-      switch(strhash(Tag.Attribs[a].Name)) {
-         case SVF_x:      fx->setX(SVGUnit(val)); break;
-         case SVF_y:      fx->setY(SVGUnit(val)); break;
-         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
-         case SVF_height: fx->setHeight(SVGUnit(val)); break;
-         case SVF_result: result_name = val; break;
-      }
+      parse_effect_region_attrib(fx, strhash(Tag.Attribs[a].Name), val, result_name);
    }
 
    std::vector<MergeLayer> layers;
@@ -476,23 +672,14 @@ ERR svgState::parse_fe_merge(objVectorFilter *Filter, XTag &Tag) noexcept
          const auto &attr = child.Attribs[a];
          if (not iequals("in", attr.Name)) continue;
 
-         switch (strhash(attr.Value)) {
-            case SVF_SourceGraphic:   layer.SourceType = VSF::GRAPHIC; break;
-            case SVF_SourceAlpha:     layer.SourceType = VSF::ALPHA; break;
-            case SVF_BackgroundImage: layer.SourceType = VSF::BKGD; break;
-            case SVF_BackgroundAlpha: layer.SourceType = VSF::BKGD_ALPHA; break;
-            case SVF_FillPaint:       layer.SourceType = VSF::FILL; break;
-            case SVF_StrokePaint:     layer.SourceType = VSF::STROKE; break;
-            default: {
-               auto ref = attr.Value.c_str();
-               while ((*ref) and (*ref <= 0x20)) ref++;
-               layer.SourceType = VSF::REFERENCE;
-               if (auto effect = Self->Effects.find(ref); effect != Self->Effects.end()) {
-                  layer.EffectID = effect->second->UID;
-               }
-               else log.warning("Invalid 'in' reference '%s'", ref);
-               break;
+         layer.SourceType = standard_filter_input(attr.Value);
+         if (layer.SourceType IS VSF::REFERENCE) {
+            auto ref = attr.Value.c_str();
+            while ((*ref) and (*ref <= 0x20)) ref++;
+            if (auto effect = Self->Effects.find(ref); effect != Self->Effects.end()) {
+               layer.EffectID = effect->second->UID;
             }
+            else log.warning("Invalid 'in' reference '%s'", ref);
          }
 
          break;
@@ -518,22 +705,13 @@ ERR svgState::parse_fe_merge(objVectorFilter *Filter, XTag &Tag) noexcept
       return log.warning(error);
    }
 
-   apply_primitive_attributes(Self, fx, Tag);
-
-   if (!fx->init()) {
-      scan_effect_animations(Tag, fx);
-      if (not result_name.empty()) parse_result(Self, fx, result_name);
-      return ERR::Okay;
-   }
-   else {
-      FreeResource(fx);
-      return log.warning(ERR::Init);
-   }
+   const auto status = finish_effect(Filter, fx, Tag, result_name, {});
+   return (status IS ERR::Okay) ? status : log.warning(status);
 }
 
 //********************************************************************************************************************
 
-#define CM_SIZE 20
+constexpr int CM_SIZE = 20;
 
 static const std::array<double,20> glProtanopia = {
    0.567,0.433,0,0,0, 0.558,0.442,0,0,0,
@@ -564,8 +742,7 @@ ERR svgState::parse_fe_colour_matrix(objVectorFilter *Filter, XTag &Tag) noexcep
    svg_log log(__FUNCTION__);
    objColourFX *fx;
 
-   if (NewObject(CLASSID::COLOURFX, &fx) != ERR::Okay) return ERR::NewObject;
-   SetOwner(fx, Filter);
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
    fx->setMode(CM::MATRIX); // SVG's default type.  Without values the matrix is the identity.
 
    const auto extension_type = find_kotuku_attrib(Self, Tag, "type");
@@ -580,6 +757,8 @@ ERR svgState::parse_fe_colour_matrix(objVectorFilter *Filter, XTag &Tag) noexcep
       if (extension_values and (name IS "values")) continue;
 
       const auto hash = ((local IS "type") or (local IS "values")) ? strhash(local) : strhash(name);
+      if (parse_effect_region_attrib(fx, hash, val, result_name)) continue;
+
       switch (hash) {
          case SVF_type: {
             const std::array<double, 20> *m = nullptr;
@@ -623,36 +802,20 @@ ERR svgState::parse_fe_colour_matrix(objVectorFilter *Filter, XTag &Tag) noexcep
             break;
          }
 
-         case SVF_x:      fx->setX(SVGUnit(val)); break;
-         case SVF_y:      fx->setY(SVGUnit(val)); break;
-         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
-         case SVF_height: fx->setHeight(SVGUnit(val)); break;
-         case SVF_in:     parse_input_source(Self, fx, val); break;
-         case SVF_result: result_name = val; break;
+         case SVF_in: parse_input_source(Self, fx, val); break;
       }
    }
 
-   apply_primitive_attributes(Self, fx, Tag);
-   if (!fx->init()) {
-      scan_effect_animations(Tag, fx);
-      if (not result_name.empty()) parse_result(Self, fx, result_name);
-      return ERR::Okay;
-   }
-   else {
-      FreeResource(fx);
-      return ERR::Init;
-   }
+   return finish_effect(Filter, fx, Tag, result_name, {});
 }
 
 //********************************************************************************************************************
 
 ERR svgState::parse_fe_convolve_matrix(objVectorFilter *Filter, XTag &Tag) noexcept
 {
-   svg_log log(__FUNCTION__);
    objConvolveFX *fx;
 
-   if (NewObject(CLASSID::CONVOLVEFX, &fx) != ERR::Okay) return ERR::NewObject;
-   SetOwner(fx, Filter);
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
 
    auto fail = [fx](ERR Error) {
       FreeResource(fx);
@@ -664,7 +827,10 @@ ERR svgState::parse_fe_convolve_matrix(objVectorFilter *Filter, XTag &Tag) noexc
       auto &val = Tag.Attribs[a].Value;
       if (val.empty()) continue;
 
-      switch(strhash(Tag.Attribs[a].Name)) {
+      const auto hash = strhash(Tag.Attribs[a].Name);
+      if (parse_effect_region_attrib(fx, hash, val, result_name)) continue;
+
+      switch (hash) {
          case SVF_order: {
             int ox = 0, oy = 0;
             if (!read_positive_integer_pair(val, ox, oy)) return fail(ERR::InvalidValue);
@@ -714,25 +880,16 @@ ERR svgState::parse_fe_convolve_matrix(objVectorFilter *Filter, XTag &Tag) noexc
             else if (iequals("none", val)) fx->setEdgeMode(EM::NONE);
             break;
 
-         case SVF_kernelUnitLength: {
-            double kx = 1.0, ky = 1.0;
-            if (!read_positive_number_pair(val, kx, ky)) return fail(ERR::InvalidValue);
-            if (fx->setUnitX(kx) != ERR::Okay) return fail(ERR::InvalidValue);
-            if (fx->setUnitY(ky) != ERR::Okay) return fail(ERR::InvalidValue);
+         case SVF_kernelUnitLength:
+            if (not parse_kernel_unit_length(fx, val)) return fail(ERR::InvalidValue);
             break;
-         }
 
          // The modifications will apply to R,G,B only when preserveAlpha is true.
          case SVF_preserveAlpha:
             fx->setPreserveAlpha(iequals("true", val) or (std::string_view("1") IS val));
             break;
 
-         case SVF_x:      fx->setX(SVGUnit(val)); break;
-         case SVF_y:      fx->setY(SVGUnit(val)); break;
-         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
-         case SVF_height: fx->setHeight(SVGUnit(val)); break;
-         case SVF_in:     parse_input_source(Self, fx, val); break;
-         case SVF_result: result_name = val; break;
+         case SVF_in: parse_input_source(Self, fx, val); break;
          default: {
             const auto local = kotuku_attrib(Self, Tag, Tag.Attribs[a].Name);
             if ((local IS "kernelUnitX") or (local IS "kernelUnitY")) {
@@ -746,17 +903,7 @@ ERR svgState::parse_fe_convolve_matrix(objVectorFilter *Filter, XTag &Tag) noexc
       }
    }
 
-   apply_primitive_attributes(Self, fx, Tag);
-   if (!fx->init()) {
-      parse_fe_param_maps(Filter, fx, Tag);
-      scan_effect_animations(Tag, fx);
-      if (not result_name.empty()) parse_result(Self, fx, result_name);
-      return ERR::Okay;
-   }
-   else {
-      FreeResource(fx);
-      return ERR::Init;
-   }
+   return finish_effect(Filter, fx, Tag, result_name, { .ParamMaps = true });
 }
 
 //********************************************************************************************************************
@@ -1018,277 +1165,118 @@ static bool parse_light_options(extSVG *Self, XTag &Child, const auto &ReadColou
 }
 
 //********************************************************************************************************************
-// Parses the standard lighting elements and the Kōtuku combined lighting and normal map extensions.
-// Extension attributes can omit their prefix on elements in the Kōtuku namespace.
 
-ERR svgState::parse_fe_lighting(objVectorFilter *Filter, XTag &Tag, LT Type) noexcept
+template<class Target> static bool parse_matcap_attribute(extSVG *Self, Target *Lighting, const XTag &Tag,
+   std::string_view Name, const std::string &Value, bool Combined = true)
 {
    svg_log log(__FUNCTION__);
-   objLightingFX *fx;
 
-   if (NewObject(CLASSID::LIGHTINGFX, &fx) != ERR::Okay) return ERR::NewObject;
-   SetOwner(fx, Filter);
-
-   fx->setType(Type);
-   const bool combined = Type IS LT::COMBINED;
-   const bool normal_map = Type IS LT::NORMAL;
-
-   // Reads a colour, which may be currentColor.  Returns false if the value is not a colour.
-
-   auto read_light_colour = [this](std::string_view Value, FRGB &Colour) -> bool {
-      if (iequals("currentColor", Value)) return current_colour(Self->Scene->Viewport, Colour);
-
-      VectorPainter painter;
-      if (vec::ReadPainter(nullptr, Value, &painter, nullptr) != ERR::Okay) return false;
-      Colour = painter.Colour;
-      return true;
-   };
-
-   auto set_light_number = [&](CSTRING Name, std::string_view Value, auto Setter) {
-      auto number = kt::font_traits::parse_number(Value);
-      if ((not number) or ((fx->*Setter)(*number) != ERR::Okay)) {
-         log.warning("Invalid %s value for '%s': '%.*s'", Tag.name(), Name, int(Value.size()), Value.data());
+   auto set_number = [&](CSTRING Attribute, auto Setter) {
+      if (not set_effect_number(Lighting, Value, Setter)) {
+         log.warning("Invalid %s value for '%s': '%s'", Tag.name(), Attribute, Value.c_str());
       }
    };
 
-   auto set_light_map = [&](CSTRING Name, const std::string &Value, auto Setter) {
-      const auto input = Self->Effects.find(Value);
-      if ((input IS Self->Effects.end()) or ((fx->*Setter)(input->second) != ERR::Okay)) {
-         log.warning("Invalid %s map result '%s' on %s.", Name, Value.c_str(), Tag.name());
-      }
-   };
-
-   auto set_light_channel = [&](CSTRING Name, const std::string &Value, auto Setter) {
-      if (auto channel = read_map_channel(Value)) (fx->*Setter)(*channel);
-      else log.warning("Invalid %s '%s' on %s.", Name, Value.c_str(), Tag.name());
-   };
-
-   std::string result_name;
-   for (int a=1; a < std::ssize(Tag.Attribs); a++) {
-      auto &val = Tag.Attribs[a].Value;
-      if (val.empty()) continue;
-
-      switch(strhash(Tag.Attribs[a].Name)) {
-         case SVF_lighting_colour:
-         case SVF_lighting_color: {
-            FRGB rgb;
-            if (read_light_colour(val, rgb)) fx->setColour(rgb);
-            break;
-         }
-
-         case SVF_kernelUnitLength: { // An invalid value is ignored, leaving the kernel unit undefined
-            double kx = 1, ky = 1;
-            if (read_positive_number_pair(val, kx, ky)) {
-               fx->setUnitX(kx);
-               fx->setUnitY(ky);
-            }
-            break;
-         }
-
-         case SVF_specularConstant:
-            if (combined) set_light_number("specularConstant", val, &objLightingFX::setSpecularConstant);
-            else fx->setConstant(svtonum<double>(val));
-            break;
-
-         case SVF_diffuseConstant:  fx->setConstant(svtonum<double>(val)); break;
-         case SVF_surfaceScale:     fx->setScale(svtonum<double>(val)); break;
-         case SVF_specularExponent: fx->setExponent(svtonum<double>(val)); break;
-
-         case SVF_x:      fx->setX(SVGUnit(val)); break;
-         case SVF_y:      fx->setY(SVGUnit(val)); break;
-         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
-         case SVF_height: fx->setHeight(SVGUnit(val)); break;
-         case SVF_in:     parse_input_source(Self, fx, val); break;
-         case SVF_result: result_name = val; break;
-
-         case SVF_color_interpolation_filters: break; // Read by apply_primitive_attributes()
-
-         default: { // Kōtuku extensions
-            const std::string_view name = Tag.Attribs[a].Name;
-            const bool bare = (combined or normal_map) and (name.find(':') IS std::string_view::npos);
-            const auto local = bare ? name : kotuku_attrib(Self, Tag, name);
-
-            if ((name IS "in2") and (combined)) parse_input_mix(Self, fx, val);
-            else if (local IS "normalMap") set_light_map("normal", val, &objLightingFX::setNormalMap);
-            else if (local IS "occlusionMap") set_light_map("occlusion", val, &objLightingFX::setOcclusionMap);
-            else if (local IS "occlusionChannel") {
-               set_light_channel("occlusionChannel", val, &objLightingFX::setOcclusionChannel);
-            }
-            else if (local IS "occlusionStrength") {
-               set_light_number("occlusionStrength", val, &objLightingFX::setOcclusionStrength);
-            }
-            else if (local IS "roughnessMap") set_light_map("roughness", val, &objLightingFX::setRoughnessMap);
-            else if (local IS "roughnessChannel") {
-               set_light_channel("roughnessChannel", val, &objLightingFX::setRoughnessChannel);
-            }
-            else if ((local IS "metallicMap") or (local IS "combinedMetallicMap")) {
-               set_light_map("metallic", val, &objLightingFX::setMetallicMap);
-            }
-            else if ((local IS "metallicChannel") or (local IS "combinedMetallicChannel")) {
-               set_light_channel("metallicChannel", val, &objLightingFX::setMetallicChannel);
-            }
-            else if ((local IS "reflectivityMap") or (local IS "combinedReflectivityMap")) {
-               set_light_map("reflectivity", val, &objLightingFX::setReflectivityMap);
-            }
-            else if ((local IS "reflectivityChannel") or (local IS "combinedReflectivityChannel")) {
-               set_light_channel("reflectivityChannel", val, &objLightingFX::setReflectivityChannel);
-            }
-            else if (local IS "kernelUnitX") {
-               set_light_number("kernelUnitX", val, &objLightingFX::setUnitX);
-            }
-            else if (local IS "kernelUnitY") {
-               set_light_number("kernelUnitY", val, &objLightingFX::setUnitY);
-            }
-            else if (local IS "features") fx->setFeatures(read_lighting_features(val));
-            else if (local IS "cavity") set_light_number("cavity", val, &objLightingFX::setCavity);
-            else if (local IS "detail") set_light_number("detail", val, &objLightingFX::setDetail);
-            else if (local IS "penumbra") set_light_number("penumbra", val, &objLightingFX::setPenumbra);
-            else if (local IS "normalConvention") {
-               if (auto convention = read_normal_convention(val, normal_map)) fx->setNormalConvention(*convention);
-               else log.warning("Invalid normalConvention '%s' on %s.", val.c_str(), Tag.name());
-            }
-            else if (local IS "normalStrength") {
-               set_light_number("normalStrength", val, &objLightingFX::setNormalStrength);
-            }
-            else if (local IS "constant") set_light_number("constant", val, &objLightingFX::setConstant);
-            else if (local IS "combinedSpecularConstant") {
-               set_light_number("combinedSpecularConstant", val, &objLightingFX::setSpecularConstant);
-            }
-            else if (local IS "exponent") set_light_number("exponent", val, &objLightingFX::setExponent);
-            else if ((local IS "materialModel") or (local IS "combinedMaterialModel")) {
-               const auto model = kt::font_traits::trim(std::string_view(val));
-               if (iequals(model, "legacy")) fx->setMaterialModel(LMM::LEGACY);
-               else if (iequals(model, "standard")) {
-                  if (not combined) {
-                     log.warning("The standard material model requires xvg:feLighting, found %s.", Tag.name());
-                     FreeResource(fx);
-                     return ERR::InvalidState;
-                  }
-                  fx->setMaterialModel(LMM::STANDARD);
-               }
-               else log.warning("Invalid materialModel '%s' on %s.", val.c_str(), Tag.name());
-            }
-            else if ((combined and (local IS "roughness")) or (local IS "combinedRoughness")) {
-               set_light_number("roughness", val, &objLightingFX::setRoughness);
-            }
-            else if ((combined and (local IS "metalness")) or (local IS "combinedMetalness")) {
-               set_light_number("metalness", val, &objLightingFX::setMetalness);
-            }
-            else if ((combined and (local IS "fresnel")) or (local IS "combinedFresnel")) {
-               set_light_number("fresnel", val, &objLightingFX::setFresnel);
-            }
-            else if ((combined and (local IS "wrap")) or (local IS "combinedWrap")) {
-               set_light_number("wrap", val, &objLightingFX::setWrap);
-            }
-            else if ((combined and (local IS "anisotropy")) or (local IS "combinedAnisotropy")) {
-               set_light_number("anisotropy", val, &objLightingFX::setAnisotropy);
-            }
-            else if ((combined and (local IS "anisotropyAngle")) or (local IS "combinedAnisotropyAngle")) {
-               set_light_number("anisotropyAngle", val, &objLightingFX::setAnisotropyAngle);
-            }
-            else if ((combined and (local IS "matcapMode")) or (local IS "combinedMatcapMode")) {
-               const auto mode = kt::font_traits::trim(std::string_view(val));
-               if (iequals(mode, "reflect")) fx->setMatcapMode(MTC::REFLECT);
-               else if (iequals(mode, "light")) fx->setMatcapMode(MTC::LIGHT);
-               else if (iequals(mode, "environment")) fx->setMatcapMode(MTC::ENVIRONMENT);
-               else log.warning("Invalid matcapMode '%s' on %s.", val.c_str(), Tag.name());
-            }
-            else if ((combined and (local IS "matcapProjection")) or (local IS "combinedMatcapProjection")) {
-               const auto projection = kt::font_traits::trim(std::string_view(val));
-               if (iequals(projection, "sphere")) fx->setMatcapProjection(MTP::SPHERE);
-               else if (iequals(projection, "equirectangular")) fx->setMatcapProjection(MTP::EQUIRECTANGULAR);
-               else log.warning("Invalid matcapProjection '%s' on %s.", val.c_str(), Tag.name());
-            }
-            else if ((combined and (local IS "matcapBrightness")) or (local IS "combinedMatcapBrightness")) {
-               set_light_number("matcapBrightness", val, &objLightingFX::setMatcapBrightness);
-            }
-            else if ((combined and (local IS "matcapSaturation")) or (local IS "combinedMatcapSaturation")) {
-               set_light_number("matcapSaturation", val, &objLightingFX::setMatcapSaturation);
-            }
-            else if ((combined and (local IS "matcapRotation")) or (local IS "combinedMatcapRotation")) {
-               set_light_number("matcapRotation", val, &objLightingFX::setMatcapRotation);
-            }
-            else if ((combined and (local IS "matcapAxis")) or (local IS "combinedMatcapAxis")) {
-               // The non-zero components are set first, because the axis can never pass through a zero vector.
-               if (auto axis = read_matcap_axis(val)) {
-                  const auto [ x, y, z ] = *axis;
-                  for (const bool zeros : { false, true }) {
-                     if ((x IS 0) IS zeros) fx->setMatcapAxisX(x);
-                     if ((y IS 0) IS zeros) fx->setMatcapAxisY(y);
-                     if ((z IS 0) IS zeros) fx->setMatcapAxisZ(z);
-                  }
-               }
-               else log.warning("Invalid matcapAxis '%s' on %s.", val.c_str(), Tag.name());
-            }
-            else if ((combined and (local IS "reflectivity")) or (local IS "combinedReflectivity")) {
-               set_light_number("reflectivity", val, &objLightingFX::setReflectivity);
-            }
-            else if ((combined and (local IS "reflectionBlur")) or (local IS "combinedReflectionBlur")) {
-               set_light_number("reflectionBlur", val, &objLightingFX::setReflectionBlur);
-            }
-            else if (local IS "aoRadius") set_light_number("aoRadius", val, &objLightingFX::setAORadius);
-            else if (local IS "aoStrength") set_light_number("aoStrength", val, &objLightingFX::setAOStrength);
-            else if (local IS "albedo") parse_input_mix(Self, fx, val);
-            else if ((combined and (local IS "matcap")) or (local IS "combinedMatcap")) {
-               // '#name' refers to the result of an earlier primitive; any other value is a path.
-               if (val.starts_with('#')) {
-                  const auto input = Self->Effects.find(val.substr(1));
-                  if ((input IS Self->Effects.end()) or (fx->setMatcapEffect(input->second) != ERR::Okay)) {
-                     log.warning("Invalid matcap result '%s' on %s.", val.c_str(), Tag.name());
-                  }
-               }
-               else {
-                  std::string path;
-                  auto error = resolve_matcap_path(Self, val, path);
-                  if (error IS ERR::Okay) error = fx->setMatcapPath(path);
-                  if (error IS ERR::Okay) {
-                     const auto field = FindField(fx, kt::fieldhash("MatcapRef"), nullptr);
-                     error = field ? fx->set(field, val) : ERR::UnsupportedField;
-                  }
-
-                  if (error != ERR::Okay) {
-                     log.warning("Failed to load matcap '%s': %s", val.c_str(), GetErrorMsg(error));
-                  }
-               }
-            }
-            else if (local IS "ambient") {
-               FRGB rgb;
-               if (iequals("none", val)) fx->setAmbient(FRGB { 0, 0, 0, 0 });
-               else if (read_light_colour(val, rgb)) fx->setAmbient(rgb);
-               else log.warning("Invalid ambient colour '%s'", val.c_str());
-            }
-            else if (local IS "light") {
-               // Scene lighting replaces the light children, which remain as the fallback.
-               const auto source = kt::font_traits::trim(std::string_view(val));
-               if (normal_map) log.warning("%s does not support scene lighting.", Tag.name());
-               else if (iequals(source, "scene")) fx->setLightSource(LLS::SCENE);
-               else if (iequals(source, "local")) fx->setLightSource(LLS::LOCAL);
-               else log.warning("Invalid light '%s' on %s.", val.c_str(), Tag.name());
-            }
-            else if ((local IS "resolutionScale") or (local IS "scaleFilter")) { } // Shared primitive attributes
-            else if (not (is_general_attrib(Self, Tag, Tag.Attribs[a].Name) or
-                is_conditional_attrib(Tag.Attribs[a].Name))) {
-               log.warning("Unknown %s attribute %s", Tag.name(), Tag.Attribs[a].Name.c_str());
-            }
-         }
+   auto hash = strhash(Name);
+   if constexpr (std::is_same_v<Target, objLightingFX>) {
+      switch (hash) {
+         case strhash("combinedMatcap"):            hash = strhash("matcap"); break;
+         case strhash("combinedMatcapMode"):        hash = strhash("matcapMode"); break;
+         case strhash("combinedMatcapProjection"):  hash = strhash("matcapProjection"); break;
+         case strhash("combinedMatcapBrightness"):  hash = strhash("matcapBrightness"); break;
+         case strhash("combinedMatcapSaturation"):  hash = strhash("matcapSaturation"); break;
+         case strhash("combinedMatcapRotation"):    hash = strhash("matcapRotation"); break;
+         case strhash("combinedMatcapAxis"):        hash = strhash("matcapAxis"); break;
+         default: if (not Combined) return false;
       }
    }
+
+   switch (hash) {
+      case strhash("matcap"): {
+         if constexpr (std::is_same_v<Target, objLightingFX>) {
+            // Only a filter can refer to the result of an earlier primitive.
+            if (Value.starts_with('#')) {
+               const auto input = Self->Effects.find(Value.substr(1));
+               if ((input IS Self->Effects.end()) or (Lighting->setMatcapEffect(input->second) != ERR::Okay)) {
+                  log.warning("Invalid matcap result '%s' on %s.", Value.c_str(), Tag.name());
+               }
+               break;
+            }
+         }
+
+         std::string path;
+         auto error = resolve_matcap_path(Self, Value, path);
+         if (error IS ERR::Okay) error = Lighting->setMatcapPath(path);
+         if (error IS ERR::Okay) {
+            const auto field = FindField(Lighting, kt::fieldhash("MatcapRef"), nullptr);
+            error = field ? Lighting->set(field, Value) : ERR::UnsupportedField;
+         }
+         if (error != ERR::Okay) log.warning("Failed to load matcap '%s': %s", Value.c_str(), GetErrorMsg(error));
+         break;
+      }
+
+      case strhash("matcapMode"): {
+         const auto mode = kt::font_traits::trim(Value);
+         if (iequals(mode, "reflect")) Lighting->setMatcapMode(MTC::REFLECT);
+         else if (iequals(mode, "light")) Lighting->setMatcapMode(MTC::LIGHT);
+         else if (iequals(mode, "environment")) Lighting->setMatcapMode(MTC::ENVIRONMENT);
+         else log.warning("Invalid matcapMode '%s' on %s.", Value.c_str(), Tag.name());
+         break;
+      }
+
+      case strhash("matcapProjection"): {
+         const auto projection = kt::font_traits::trim(Value);
+         if (iequals(projection, "sphere")) Lighting->setMatcapProjection(MTP::SPHERE);
+         else if (iequals(projection, "equirectangular")) Lighting->setMatcapProjection(MTP::EQUIRECTANGULAR);
+         else log.warning("Invalid matcapProjection '%s' on %s.", Value.c_str(), Tag.name());
+         break;
+      }
+
+      case strhash("matcapBrightness"): set_number("matcapBrightness", &Target::setMatcapBrightness); break;
+      case strhash("matcapSaturation"): set_number("matcapSaturation", &Target::setMatcapSaturation); break;
+      case strhash("matcapRotation"):   set_number("matcapRotation", &Target::setMatcapRotation); break;
+
+      case strhash("matcapAxis"): {
+         // Set the non-zero components first because the axis cannot pass through a zero vector.
+         if (auto axis = read_matcap_axis(Value)) {
+            const auto [ x, y, z ] = *axis;
+            for (const bool zeros : { false, true }) {
+               if ((x IS 0) IS zeros) Lighting->setMatcapAxisX(x);
+               if ((y IS 0) IS zeros) Lighting->setMatcapAxisY(y);
+               if ((z IS 0) IS zeros) Lighting->setMatcapAxisZ(z);
+            }
+         }
+         else log.warning("Invalid matcapAxis '%s' on %s.", Value.c_str(), Tag.name());
+         break;
+      }
+
+      default: return false;
+   }
+   return true;
+}
+
+//********************************************************************************************************************
+
+static ERR parse_lighting_children(extSVG *Self, objLightingFX *Effect, XTag &Tag, bool Combined,
+   const auto &ReadColour) noexcept
+{
+   svg_log log(__FUNCTION__);
 
    // Configures a light from a light source element.  Append is true for xvg:feLighting, which renders every
    // light child in document order.
 
    int light_index = 0;
    auto parse_light = [&](XTag &Child, bool Append) -> ERR {
-      if (auto error = parse_light_geometry(Child, fx, Append, Tag); error != ERR::Okay) return error;
+      if (auto error = parse_light_geometry(Child, Effect, Append, Tag); error != ERR::Okay) return error;
 
       LightOptions options = { .Colour = { 1, 1, 1, 1 }, .Intensity = 1.0, .Range = 0, .Flags = LOF::NIL };
-      if (parse_light_options(Self, Child, read_light_colour, options)) {
-         if (auto error = fx->setLightOptions(light_index, &options); error != ERR::Okay) {
+      if (parse_light_options(Self, Child, ReadColour, options)) {
+         if (auto error = Effect->setLightOptions(light_index, &options); error != ERR::Okay) {
             log.warning("Failed to set the options of light %d: %s", light_index, GetErrorMsg(error));
          }
       }
 
-      Self->LightSettings.insert_or_assign(std::make_pair(fx->UID, light_index), options);
+      Self->LightSettings.insert_or_assign(std::make_pair(Effect->UID, light_index), options);
       light_index++;
       return ERR::Okay;
    };
@@ -1297,7 +1285,7 @@ ERR svgState::parse_fe_lighting(objVectorFilter *Filter, XTag &Tag, LT Type) noe
    // child in document order, skipping descriptive elements.  Without a light child the default light is used.
 
    ERR light_error = ERR::Okay;
-   if (combined) {
+   if (Combined) {
       for (auto &child : Tag.Children) {
          if (not child.isTag() or is_value_animation(svg_tag_hash(child))) continue;
          if (((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) and
@@ -1320,22 +1308,236 @@ ERR svgState::parse_fe_lighting(objVectorFilter *Filter, XTag &Tag, LT Type) noe
       }
    }
 
+   return light_error;
+}
+
+//********************************************************************************************************************
+// Parses the standard lighting elements and the Kotuku combined lighting and normal map extensions.
+
+ERR svgState::parse_fe_lighting(objVectorFilter *Filter, XTag &Tag, LT Type) noexcept
+{
+   svg_log log(__FUNCTION__);
+   objLightingFX *fx;
+
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
+
+   fx->setType(Type);
+   const bool combined = Type IS LT::COMBINED;
+   const bool normal_map = Type IS LT::NORMAL;
+
+   auto read_light_colour = [this](std::string_view Value, FRGB &Colour) {
+      return read_effect_colour(Value, Colour, false);
+   };
+
+   auto set_light_number = [&](CSTRING Name, std::string_view Value, auto Setter) {
+      if (not set_effect_number(fx, Value, Setter)) {
+         log.warning("Invalid %s value for '%s': '%.*s'", Tag.name(), Name, int(Value.size()), Value.data());
+      }
+   };
+
+   auto set_light_map = [&](CSTRING Name, const std::string &Value, auto Setter) {
+      const auto input = Self->Effects.find(Value);
+      if ((input IS Self->Effects.end()) or ((fx->*Setter)(input->second) != ERR::Okay)) {
+         log.warning("Invalid %s map result '%s' on %s.", Name, Value.c_str(), Tag.name());
+      }
+   };
+
+   auto set_light_channel = [&](CSTRING Name, const std::string &Value, auto Setter) {
+      if (auto channel = read_map_channel(Value)) (fx->*Setter)(*channel);
+      else log.warning("Invalid %s '%s' on %s.", Name, Value.c_str(), Tag.name());
+   };
+
+   std::string result_name;
+   for (int a=1; a < std::ssize(Tag.Attribs); a++) {
+      auto &val = Tag.Attribs[a].Value;
+      if (val.empty()) continue;
+
+      const auto hash = strhash(Tag.Attribs[a].Name);
+      if (parse_effect_region_attrib(fx, hash, val, result_name)) continue;
+
+      switch (hash) {
+         case SVF_lighting_colour:
+         case SVF_lighting_color: {
+            FRGB rgb;
+            if (read_light_colour(val, rgb)) fx->setColour(rgb);
+            continue;
+         }
+
+         case SVF_kernelUnitLength: parse_kernel_unit_length(fx, val); continue;
+
+         case SVF_specularConstant:
+            if (combined) set_light_number("specularConstant", val, &objLightingFX::setSpecularConstant);
+            else fx->setConstant(svtonum<double>(val));
+            continue;
+
+         case SVF_diffuseConstant:  fx->setConstant(svtonum<double>(val)); continue;
+         case SVF_surfaceScale:     fx->setScale(svtonum<double>(val)); continue;
+         case SVF_specularExponent: fx->setExponent(svtonum<double>(val)); continue;
+
+         case SVF_in: parse_input_source(Self, fx, val); continue;
+
+         case SVF_color_interpolation_filters: continue; // Read by apply_primitive_attributes()
+      }
+
+      // Only combined lighting and normal maps accept unprefixed extension attributes.
+      const std::string_view name = Tag.Attribs[a].Name;
+      const bool bare = (combined or normal_map) and (name.find(':') IS std::string_view::npos);
+      const auto local = bare ? name : kotuku_attrib(Self, Tag, name);
+
+      switch (strhash(local)) {
+         case SVF_in2:
+            if (combined and (name IS "in2")) {
+               parse_input_mix(Self, fx, val);
+               continue;
+            }
+            break;
+
+         case strhash("normalMap"): set_light_map("normal", val, &objLightingFX::setNormalMap); continue;
+         case strhash("occlusionMap"): set_light_map("occlusion", val, &objLightingFX::setOcclusionMap); continue;
+         case strhash("occlusionChannel"):
+            set_light_channel("occlusionChannel", val, &objLightingFX::setOcclusionChannel);
+            continue;
+         case strhash("occlusionStrength"):
+            set_light_number("occlusionStrength", val, &objLightingFX::setOcclusionStrength);
+            continue;
+         case strhash("roughnessMap"): set_light_map("roughness", val, &objLightingFX::setRoughnessMap); continue;
+         case strhash("roughnessChannel"):
+            set_light_channel("roughnessChannel", val, &objLightingFX::setRoughnessChannel);
+            continue;
+         case strhash("metallicMap"):
+         case strhash("combinedMetallicMap"):
+            set_light_map("metallic", val, &objLightingFX::setMetallicMap);
+            continue;
+         case strhash("metallicChannel"):
+         case strhash("combinedMetallicChannel"):
+            set_light_channel("metallicChannel", val, &objLightingFX::setMetallicChannel);
+            continue;
+         case strhash("reflectivityMap"):
+         case strhash("combinedReflectivityMap"):
+            set_light_map("reflectivity", val, &objLightingFX::setReflectivityMap);
+            continue;
+         case strhash("reflectivityChannel"):
+         case strhash("combinedReflectivityChannel"):
+            set_light_channel("reflectivityChannel", val, &objLightingFX::setReflectivityChannel);
+            continue;
+         case strhash("kernelUnitX"): set_light_number("kernelUnitX", val, &objLightingFX::setUnitX); continue;
+         case strhash("kernelUnitY"): set_light_number("kernelUnitY", val, &objLightingFX::setUnitY); continue;
+         case strhash("features"): fx->setFeatures(read_lighting_features(val)); continue;
+         case strhash("cavity"): set_light_number("cavity", val, &objLightingFX::setCavity); continue;
+         case strhash("detail"): set_light_number("detail", val, &objLightingFX::setDetail); continue;
+         case strhash("penumbra"): set_light_number("penumbra", val, &objLightingFX::setPenumbra); continue;
+         case strhash("normalConvention"): {
+            if (auto convention = read_normal_convention(val, normal_map)) fx->setNormalConvention(*convention);
+            else log.warning("Invalid normalConvention '%s' on %s.", val.c_str(), Tag.name());
+            continue;
+         }
+
+         case strhash("normalStrength"):
+            set_light_number("normalStrength", val, &objLightingFX::setNormalStrength);
+            continue;
+         case strhash("constant"): set_light_number("constant", val, &objLightingFX::setConstant); continue;
+         case strhash("combinedSpecularConstant"):
+            set_light_number("combinedSpecularConstant", val, &objLightingFX::setSpecularConstant);
+            continue;
+         case strhash("exponent"): set_light_number("exponent", val, &objLightingFX::setExponent); continue;
+         case strhash("materialModel"):
+         case strhash("combinedMaterialModel"): {
+            const auto model = kt::font_traits::trim(val);
+            if (iequals(model, "legacy")) fx->setMaterialModel(LMM::LEGACY);
+            else if (iequals(model, "standard")) {
+               if (not combined) {
+                  log.warning("The standard material model requires xvg:feLighting, found %s.", Tag.name());
+                  FreeResource(fx);
+                  return ERR::InvalidState;
+               }
+               fx->setMaterialModel(LMM::STANDARD);
+            }
+            else log.warning("Invalid materialModel '%s' on %s.", val.c_str(), Tag.name());
+            continue;
+         }
+
+         case strhash("roughness"):
+            if (not combined) break;
+            [[fallthrough]];
+         case strhash("combinedRoughness"):
+            set_light_number("roughness", val, &objLightingFX::setRoughness);
+            continue;
+         case strhash("metalness"):
+            if (not combined) break;
+            [[fallthrough]];
+         case strhash("combinedMetalness"):
+            set_light_number("metalness", val, &objLightingFX::setMetalness);
+            continue;
+         case strhash("fresnel"):
+            if (not combined) break;
+            [[fallthrough]];
+         case strhash("combinedFresnel"): set_light_number("fresnel", val, &objLightingFX::setFresnel); continue;
+         case strhash("wrap"):
+            if (not combined) break;
+            [[fallthrough]];
+         case strhash("combinedWrap"): set_light_number("wrap", val, &objLightingFX::setWrap); continue;
+         case strhash("anisotropy"):
+            if (not combined) break;
+            [[fallthrough]];
+         case strhash("combinedAnisotropy"):
+            set_light_number("anisotropy", val, &objLightingFX::setAnisotropy);
+            continue;
+         case strhash("anisotropyAngle"):
+            if (not combined) break;
+            [[fallthrough]];
+         case strhash("combinedAnisotropyAngle"):
+            set_light_number("anisotropyAngle", val, &objLightingFX::setAnisotropyAngle);
+            continue;
+         case strhash("reflectivity"):
+            if (not combined) break;
+            [[fallthrough]];
+         case strhash("combinedReflectivity"):
+            set_light_number("reflectivity", val, &objLightingFX::setReflectivity);
+            continue;
+         case strhash("reflectionBlur"):
+            if (not combined) break;
+            [[fallthrough]];
+         case strhash("combinedReflectionBlur"):
+            set_light_number("reflectionBlur", val, &objLightingFX::setReflectionBlur);
+            continue;
+         case strhash("aoRadius"): set_light_number("aoRadius", val, &objLightingFX::setAORadius); continue;
+         case strhash("aoStrength"): set_light_number("aoStrength", val, &objLightingFX::setAOStrength); continue;
+         case strhash("albedo"): parse_input_mix(Self, fx, val); continue;
+         case strhash("ambient"): {
+            FRGB rgb;
+            if (iequals("none", val)) fx->setAmbient(FRGB { 0, 0, 0, 0 });
+            else if (read_light_colour(val, rgb)) fx->setAmbient(rgb);
+            else log.warning("Invalid ambient colour '%s'", val.c_str());
+            continue;
+         }
+
+         case strhash("light"): {
+            // Scene lighting replaces the light children, which remain as the fallback.
+            const auto source = kt::font_traits::trim(val);
+            if (normal_map) log.warning("%s does not support scene lighting.", Tag.name());
+            else if (iequals(source, "scene")) fx->setLightSource(LLS::SCENE);
+            else if (iequals(source, "local")) fx->setLightSource(LLS::LOCAL);
+            else log.warning("Invalid light '%s' on %s.", val.c_str(), Tag.name());
+            continue;
+         }
+
+         case strhash("resolutionScale"):
+         case strhash("scaleFilter"): continue; // Shared primitive attributes
+      }
+
+      if (parse_matcap_attribute(Self, fx, Tag, local, val, combined)) continue;
+      if (not (is_general_attrib(Self, Tag, Tag.Attribs[a].Name) or is_conditional_attrib(Tag.Attribs[a].Name))) {
+         log.warning("Unknown %s attribute %s", Tag.name(), Tag.Attribs[a].Name.c_str());
+      }
+   }
+
+   const auto light_error = parse_lighting_children(Self, fx, Tag, combined, read_light_colour);
    if (light_error != ERR::Okay) {
       FreeResource(fx);
       return light_error;
    }
 
-   apply_primitive_attributes(Self, fx, Tag);
-   if (!fx->init()) {
-      if (combined) parse_fe_param_maps(Filter, fx, Tag);
-      scan_effect_animations(Tag, fx);
-      if (not result_name.empty()) parse_result(Self, fx, result_name);
-      return ERR::Okay;
-   }
-   else {
-      FreeResource(fx);
-      return ERR::Init;
-   }
+   return finish_effect(Filter, fx, Tag, result_name, { .ParamMaps = combined });
 }
 
 //********************************************************************************************************************
@@ -1364,21 +1566,8 @@ void svgState::proc_lighting(XTag &Tag) noexcept
    if (NewObject(CLASSID::VECTORLIGHTING, &lighting) != ERR::Okay) return;
    SetOwner(lighting, Self->Scene);
 
-   auto read_colour = [this](std::string_view Value, FRGB &Colour) -> bool {
-      if (iequals("currentColor", Value)) return current_colour(Self->Scene->Viewport, Colour);
-
-      VectorPainter painter;
-      if (vec::ReadPainter(nullptr, Value, &painter, nullptr) != ERR::Okay) return false;
-      Colour = painter.Colour;
-      return true;
-   };
-
-   auto set_number = [&](std::string_view Name, std::string_view Value, auto Setter) {
-      auto number = kt::font_traits::parse_number(Value);
-      if ((not number) or ((lighting->*Setter)(*number) != ERR::Okay)) {
-         log.warning("Invalid %s value for '%.*s': '%.*s'", Tag.name(), int(Name.size()), Name.data(),
-            int(Value.size()), Value.data());
-      }
+   auto read_colour = [this](std::string_view Value, FRGB &Colour) {
+      return read_effect_colour(Value, Colour, false);
    };
 
    bool no_lights = false;
@@ -1401,7 +1590,11 @@ void svgState::proc_lighting(XTag &Tag) noexcept
          if (read_colour(val, rgb)) lighting->setColour(rgb);
          else log.warning("Invalid colour '%s' on %s.", val.c_str(), Tag.name());
       }
-      else if (local IS "intensity") set_number(local, val, &objVectorLighting::setIntensity);
+      else if (local IS "intensity") {
+         if (not set_effect_number(lighting, val, &objVectorLighting::setIntensity)) {
+            log.warning("Invalid %s value for 'intensity': '%s'", Tag.name(), val.c_str());
+         }
+      }
       else if (local IS "ambient") {
          FRGB rgb;
          if (iequals("none", val)) lighting->setAmbient(FRGB { 0, 0, 0, 0 });
@@ -1409,47 +1602,10 @@ void svgState::proc_lighting(XTag &Tag) noexcept
          else log.warning("Invalid ambient colour '%s' on %s.", val.c_str(), Tag.name());
       }
       else if (local IS "lights") {
-         if (iequals(kt::font_traits::trim(std::string_view(val)), "none")) no_lights = true;
+         if (iequals(kt::font_traits::trim(val), "none")) no_lights = true;
          else log.warning("Invalid lights '%s' on %s.", val.c_str(), Tag.name());
       }
-      else if (local IS "matcap") {
-         std::string path;
-         auto error = resolve_matcap_path(Self, val, path);
-         if (error IS ERR::Okay) error = lighting->setMatcapPath(path);
-         if (error IS ERR::Okay) {
-            const auto field = FindField(lighting, kt::fieldhash("MatcapRef"), nullptr);
-            error = field ? lighting->set(field, val) : ERR::UnsupportedField;
-         }
-         if (error != ERR::Okay) log.warning("Failed to load matcap '%s': %s", val.c_str(), GetErrorMsg(error));
-      }
-      else if (local IS "matcapMode") {
-         const auto mode = kt::font_traits::trim(std::string_view(val));
-         if (iequals(mode, "reflect")) lighting->setMatcapMode(MTC::REFLECT);
-         else if (iequals(mode, "light")) lighting->setMatcapMode(MTC::LIGHT);
-         else if (iequals(mode, "environment")) lighting->setMatcapMode(MTC::ENVIRONMENT);
-         else log.warning("Invalid matcapMode '%s' on %s.", val.c_str(), Tag.name());
-      }
-      else if (local IS "matcapProjection") {
-         const auto projection = kt::font_traits::trim(std::string_view(val));
-         if (iequals(projection, "sphere")) lighting->setMatcapProjection(MTP::SPHERE);
-         else if (iequals(projection, "equirectangular")) lighting->setMatcapProjection(MTP::EQUIRECTANGULAR);
-         else log.warning("Invalid matcapProjection '%s' on %s.", val.c_str(), Tag.name());
-      }
-      else if (local IS "matcapBrightness") set_number(local, val, &objVectorLighting::setMatcapBrightness);
-      else if (local IS "matcapSaturation") set_number(local, val, &objVectorLighting::setMatcapSaturation);
-      else if (local IS "matcapRotation") set_number(local, val, &objVectorLighting::setMatcapRotation);
-      else if (local IS "matcapAxis") {
-         // The non-zero components are set first, because the axis can never pass through a zero vector.
-         if (auto axis = read_matcap_axis(val)) {
-            const auto [ x, y, z ] = *axis;
-            for (const bool zeros : { false, true }) {
-               if ((x IS 0) IS zeros) lighting->setMatcapAxisX(x);
-               if ((y IS 0) IS zeros) lighting->setMatcapAxisY(y);
-               if ((z IS 0) IS zeros) lighting->setMatcapAxisZ(z);
-            }
-         }
-         else log.warning("Invalid matcapAxis '%s' on %s.", val.c_str(), Tag.name());
-      }
+      else if (parse_matcap_attribute(Self, lighting, Tag, local, val)) continue;
       else if (not is_general_attrib(Self, Tag, Tag.Attribs[a].Name)) {
          log.warning("Unknown %s attribute %s", Tag.name(), Tag.Attribs[a].Name.c_str());
       }
@@ -1507,20 +1663,17 @@ ERR svgState::parse_fe_displacement_map(objVectorFilter *Filter, XTag &Tag) noex
    svg_log log(__FUNCTION__);
    objDisplacementFX *fx;
 
-   if (NewObject(CLASSID::DISPLACEMENTFX, &fx) != ERR::Okay) return ERR::NewObject;
-   SetOwner(fx, Filter);
-
-   auto set_number = [&](std::string_view Value, auto Setter) {
-      const auto number = kt::font_traits::parse_number(Value);
-      return number and ((fx->*Setter)(*number) IS ERR::Okay);
-   };
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
 
    std::string result_name;
    for (int a=1; a < std::ssize(Tag.Attribs); a++) {
       auto &val = Tag.Attribs[a].Value;
       if (val.empty()) continue;
 
-      switch(strhash(Tag.Attribs[a].Name)) {
+      const auto hash = strhash(Tag.Attribs[a].Name);
+      if (parse_effect_region_attrib(fx, hash, val, result_name)) continue;
+
+      switch (hash) {
          case SVF_xChannelSelector:
             switch(val[0]) {
                case 'r': case 'R': fx->setXChannel(CMP::RED); break;
@@ -1540,40 +1693,29 @@ ERR svgState::parse_fe_displacement_map(objVectorFilter *Filter, XTag &Tag) noex
             break;
 
          case SVF_scale:
-            if (not set_number(val, &objDisplacementFX::setScale)) log.warning("Invalid displacement scale.");
+            if (not set_effect_number(fx, val, &objDisplacementFX::setScale)) {
+               log.warning("Invalid displacement scale.");
+            }
             break;
 
-         case SVF_x:      fx->setX(SVGUnit(val)); break;
-         case SVF_y:      fx->setY(SVGUnit(val)); break;
-         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
-         case SVF_height: fx->setHeight(SVGUnit(val)); break;
-
-         case SVF_image_rendering: {
-            if ("optimizeSpeed" IS val) fx->setResampleMethod(VSM::NEIGHBOUR);
-            else if ("optimizeQuality" IS val) fx->setResampleMethod(VSM::BILINEAR);
-            else if ("auto" IS val); // Leave as internal default
-            else if ("inherit" IS val);
-            else log.warning("Unrecognised image-rendering option '%s'", val.c_str());
+         case SVF_image_rendering:
+            if (not set_image_rendering(fx, val)) {
+               log.warning("Unrecognised image-rendering option '%s'", val.c_str());
+            }
             break;
-         }
 
-         case SVF_in:     parse_input_source(Self, fx, val); break;
-         case SVF_in2:    parse_input_mix(Self, fx, val); break;
-
-         case SVF_result: result_name = val; break;
+         case SVF_in: parse_input_source(Self, fx, val); break;
+         case SVF_in2: parse_input_mix(Self, fx, val); break;
 
          default: {
             const auto local = kotuku_attrib(Self, Tag, Tag.Attribs[a].Name);
             bool valid = true;
-            if (local IS "scaleX") valid = set_number(val, &objDisplacementFX::setScaleX);
-            else if (local IS "scaleY") valid = set_number(val, &objDisplacementFX::setScaleY);
-            else if (local IS "neutralX") valid = set_number(val, &objDisplacementFX::setNeutralX);
-            else if (local IS "neutralY") valid = set_number(val, &objDisplacementFX::setNeutralY);
+            if (local IS "scaleX") valid = set_effect_number(fx, val, &objDisplacementFX::setScaleX);
+            else if (local IS "scaleY") valid = set_effect_number(fx, val, &objDisplacementFX::setScaleY);
+            else if (local IS "neutralX") valid = set_effect_number(fx, val, &objDisplacementFX::setNeutralX);
+            else if (local IS "neutralY") valid = set_effect_number(fx, val, &objDisplacementFX::setNeutralY);
             else if (local IS "edgeMode") {
-               if (iequals("transparent", val)) fx->setEdgeMode(FEM::TRANSPARENT);
-               else if (iequals("clamp", val)) fx->setEdgeMode(FEM::CLAMP);
-               else if (iequals("repeat", val)) fx->setEdgeMode(FEM::REPEAT);
-               else if (iequals("mirror", val)) fx->setEdgeMode(FEM::MIRROR);
+               if (const auto mode = read_effect_edge(val, false)) fx->setEdgeMode(*mode);
                else valid = false;
             }
             else if (local IS "normalConvention") {
@@ -1592,42 +1734,9 @@ ERR svgState::parse_fe_displacement_map(objVectorFilter *Filter, XTag &Tag) noex
       }
    }
 
-   if (const auto value = find_kotuku_attrib(Self, Tag, "resampleMethod")) {
-      int method;
-      if ((not read_integer_value(*value, method)) or (fx->setResampleMethod(VSM(method)) != ERR::Okay)) {
-         log.warning("Unsupported displacement resampleMethod.");
-      }
-   }
+   parse_filter_resampling(Self, Tag, fx, &log);
 
-   apply_primitive_attributes(Self, fx, Tag);
-
-   if (!fx->init()) {
-      scan_effect_animations(Tag, fx);
-      if (not result_name.empty()) parse_result(Self, fx, result_name);
-      return ERR::Okay;
-   }
-   else {
-      FreeResource(fx);
-      return ERR::Init;
-   }
-}
-
-//********************************************************************************************************************
-// Checks the syntax of a length for a Kōtuku source effect before it is converted by SVGUnit(), which would otherwise
-// accept trailing text.
-
-static bool valid_effect_length(std::string_view Value) noexcept
-{
-   constexpr std::string_view suffixes[] = { "", "%", "px", "em", "ex", "in", "cm", "mm", "pt", "pc" };
-   auto text = Value;
-   if (text.starts_with('+')) text.remove_prefix(1);
-
-   double number;
-   const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), number);
-   if (error != std::errc()) return false;
-
-   const auto suffix = text.substr(end - text.data());
-   return std::ranges::find(suffixes, suffix) != std::end(suffixes);
+   return finish_effect(Filter, fx, Tag, result_name, {});
 }
 
 //********************************************************************************************************************
@@ -1699,7 +1808,7 @@ bool svgState::parse_fe_param_maps(objVectorFilter *Filter, Object *Target, cons
 
          auto &value = map.Values[name - attributes.begin()];
          if (value.data()) map.Valid = false;
-         value = kt::font_traits::trim(std::string_view(attribute.Value));
+         value = kt::font_traits::trim(attribute.Value);
          if (value.empty() or (value.find_first_of(" \t\r\n\f\v=") != value.npos)) map.Valid = false;
       }
 
@@ -1790,21 +1899,15 @@ bool svgState::parse_fe_param_maps(objVectorFilter *Filter, Object *Target, cons
 //********************************************************************************************************************
 // Reads the fields specific to each cellular source. The shared parser handles their lattice, output and children.
 
-template<class FX> static bool set_cellular_number(FX *Effect, auto Setter, std::string_view Value)
-{
-   const auto number = kt::font_traits::parse_number(Value);
-   return number and ((Effect->*Setter)(*number) IS ERR::Okay);
-}
-
 static bool read_cellular_attribute(objCellularFX *FX, uint32_t Name, std::string_view Value)
 {
    switch (Name) {
-      case SVF_heightMin: return set_cellular_number(FX, &objCellularFX::setHeightMin, Value);
-      case SVF_heightMax: return set_cellular_number(FX, &objCellularFX::setHeightMax, Value);
-      case SVF_persistence: return set_cellular_number(FX, &objCellularFX::setPersistence, Value);
-      case SVF_lacunarity: return set_cellular_number(FX, &objCellularFX::setLacunarity, Value);
-      case SVF_smoothness: return set_cellular_number(FX, &objCellularFX::setSmoothness, Value);
-      case SVF_anisotropy: return set_cellular_number(FX, &objCellularFX::setAnisotropy, Value);
+      case SVF_heightMin: return set_effect_number(FX, Value, &objCellularFX::setHeightMin);
+      case SVF_heightMax: return set_effect_number(FX, Value, &objCellularFX::setHeightMax);
+      case SVF_persistence: return set_effect_number(FX, Value, &objCellularFX::setPersistence);
+      case SVF_lacunarity: return set_effect_number(FX, Value, &objCellularFX::setLacunarity);
+      case SVF_smoothness: return set_effect_number(FX, Value, &objCellularFX::setSmoothness);
+      case SVF_anisotropy: return set_effect_number(FX, Value, &objCellularFX::setAnisotropy);
       case SVF_numOctaves: {
          int octaves;
          return read_integer_value(Value, octaves) and (FX->setOctaves(octaves) IS ERR::Okay);
@@ -1836,13 +1939,23 @@ static bool read_cellular_attribute(objCellularFX *FX, uint32_t Name, std::strin
    }
 }
 
-template<class FX, class TYPE, size_t N>
-static bool set_cellstructure_lookup(FX *Effect, ERR (FX::*Setter)(TYPE) noexcept, std::string_view Value,
+template<class FX, class Choice, size_t N>
+static bool set_effect_choice(FX *Effect, std::string_view Value, ERR (FX::*Setter)(Choice) noexcept,
    const std::string_view (&Names)[N])
 {
    const auto text = kt::font_traits::trim(Value);
-   for (size_t i = 0; i < N; ++i) {
-      if (iequals(Names[i], text)) return (Effect->*Setter)(TYPE(i)) IS ERR::Okay;
+   for (size_t i=0; i < N; i++) {
+      if (iequals(Names[i], text)) return (Effect->*Setter)(Choice(i)) IS ERR::Okay;
+   }
+   return false;
+}
+
+template<class FX, class Choice>
+static bool set_effect_choice(FX *Effect, std::string_view Value, ERR (FX::*Setter)(Choice) noexcept,
+   std::initializer_list<std::pair<std::string_view, Choice>> Names)
+{
+   for (const auto &[name, choice] : Names) {
+      if (iequals(name, Value)) return (Effect->*Setter)(choice) IS ERR::Okay;
    }
    return false;
 }
@@ -1864,61 +1977,61 @@ static bool read_cellular_attribute(objCellStructureFX *FX, uint32_t Name, std::
 
    switch (Name) {
       case strhash("carrierPhase"):
-         return set_cellular_number(FX, &objCellStructureFX::setCarrierPhase, Value);
+         return set_effect_number(FX, Value, &objCellStructureFX::setCarrierPhase);
       case strhash("carrierPhaseJitter"):
-         return set_cellular_number(FX, &objCellStructureFX::setCarrierPhaseJitter, Value);
+         return set_effect_number(FX, Value, &objCellStructureFX::setCarrierPhaseJitter);
       case strhash("cellularBlend"):
-         return set_cellular_number(FX, &objCellStructureFX::setCellularBlend, Value);
+         return set_effect_number(FX, Value, &objCellStructureFX::setCellularBlend);
       case strhash("featureAngle"):
-         return set_cellular_number(FX, &objCellStructureFX::setFeatureAngle, Value);
+         return set_effect_number(FX, Value, &objCellStructureFX::setFeatureAngle);
       case strhash("featureAnisotropy"):
-         return set_cellular_number(FX, &objCellStructureFX::setFeatureAnisotropy, Value);
+         return set_effect_number(FX, Value, &objCellStructureFX::setFeatureAnisotropy);
       case strhash("featureCorrelation"):
-         return set_cellular_number(FX, &objCellStructureFX::setFeatureCorrelation, Value);
+         return set_effect_number(FX, Value, &objCellStructureFX::setFeatureCorrelation);
       case strhash("featureCurvature"):
-         return set_cellular_number(FX, &objCellStructureFX::setFeatureCurvature, Value);
+         return set_effect_number(FX, Value, &objCellStructureFX::setFeatureCurvature);
       case strhash("featureCycles"):
-         return set_cellular_number(FX, &objCellStructureFX::setFeatureCycles, Value);
+         return set_effect_number(FX, Value, &objCellStructureFX::setFeatureCycles);
       case strhash("featureDecay"):
-         return set_cellular_number(FX, &objCellStructureFX::setFeatureDecay, Value);
+         return set_effect_number(FX, Value, &objCellStructureFX::setFeatureDecay);
       case strhash("featureDecayVariation"):
-         return set_cellular_number(FX, &objCellStructureFX::setFeatureDecayVariation, Value);
+         return set_effect_number(FX, Value, &objCellStructureFX::setFeatureDecayVariation);
       case strhash("featureInversion"):
-         return set_cellular_number(FX, &objCellStructureFX::setFeatureInversion, Value);
+         return set_effect_number(FX, Value, &objCellStructureFX::setFeatureInversion);
       case strhash("featureNorm"):
-         return set_cellular_number(FX, &objCellStructureFX::setFeatureNorm, Value);
+         return set_effect_number(FX, Value, &objCellStructureFX::setFeatureNorm);
       case strhash("featureOrientation"):
-         return set_cellular_number(FX, &objCellStructureFX::setFeatureOrientation, Value);
+         return set_effect_number(FX, Value, &objCellStructureFX::setFeatureOrientation);
       case strhash("featureThickness"):
-         return set_cellular_number(FX, &objCellStructureFX::setFeatureThickness, Value);
+         return set_effect_number(FX, Value, &objCellStructureFX::setFeatureThickness);
       case strhash("fieldStrength"):
-         return set_cellular_number(FX, &objCellStructureFX::setFieldStrength, Value);
+         return set_effect_number(FX, Value, &objCellStructureFX::setFieldStrength);
       case strhash("rescaleX"):
-         return set_cellular_number(FX, &objCellStructureFX::setRescaleX, Value);
+         return set_effect_number(FX, Value, &objCellStructureFX::setRescaleX);
       case strhash("shiftX"):
-         return set_cellular_number(FX, &objCellStructureFX::setShiftX, Value);
+         return set_effect_number(FX, Value, &objCellStructureFX::setShiftX);
       case strhash("shiftY"):
-         return set_cellular_number(FX, &objCellStructureFX::setShiftY, Value);
+         return set_effect_number(FX, Value, &objCellStructureFX::setShiftY);
       case SVF_smoothness:
-         return set_cellular_number(FX, &objCellStructureFX::setSmoothness, Value);
+         return set_effect_number(FX, Value, &objCellStructureFX::setSmoothness);
       case strhash("threshold"):
-         return set_cellular_number(FX, &objCellStructureFX::setThreshold, Value);
+         return set_effect_number(FX, Value, &objCellStructureFX::setThreshold);
       case strhash("thresholdSoftness"):
-         return set_cellular_number(FX, &objCellStructureFX::setThresholdSoftness, Value);
+         return set_effect_number(FX, Value, &objCellStructureFX::setThresholdSoftness);
       case strhash("tileBlend"):
-         return set_cellular_number(FX, &objCellStructureFX::setTileBlend, Value);
+         return set_effect_number(FX, Value, &objCellStructureFX::setTileBlend);
       case strhash("warpAmplitude"):
-         return set_cellular_number(FX, &objCellStructureFX::setWarpAmplitude, Value);
+         return set_effect_number(FX, Value, &objCellStructureFX::setWarpAmplitude);
       case strhash("warpFrequency"):
-         return set_cellular_number(FX, &objCellStructureFX::setWarpFrequency, Value);
+         return set_effect_number(FX, Value, &objCellStructureFX::setWarpFrequency);
       case strhash("warpGain"):
-         return set_cellular_number(FX, &objCellStructureFX::setWarpGain, Value);
+         return set_effect_number(FX, Value, &objCellStructureFX::setWarpGain);
       case strhash("windowArity"):
-         return set_cellular_number(FX, &objCellStructureFX::setWindowArity, Value);
+         return set_effect_number(FX, Value, &objCellStructureFX::setWindowArity);
       case strhash("windowDecay"):
-         return set_cellular_number(FX, &objCellStructureFX::setWindowDecay, Value);
+         return set_effect_number(FX, Value, &objCellStructureFX::setWindowDecay);
       case strhash("windowNorm"):
-         return set_cellular_number(FX, &objCellStructureFX::setWindowNorm, Value);
+         return set_effect_number(FX, Value, &objCellStructureFX::setWindowNorm);
       case strhash("resolution"): {
          int number;
          return read_integer_value(Value, number) and (FX->setResolution(number) IS ERR::Okay);
@@ -1932,13 +2045,13 @@ static bool read_cellular_attribute(objCellStructureFX *FX, uint32_t Name, std::
          return read_integer_value(Value, number) and (FX->setFeatureMaxKernels(number) IS ERR::Okay);
       }
       case strhash("tiling"):
-         return set_cellstructure_lookup(FX, &objCellStructureFX::setTiling, Value, tilings);
+         return set_effect_choice(FX, Value, &objCellStructureFX::setTiling, tilings);
       case strhash("windowShape"):
-         return set_cellstructure_lookup(FX, &objCellStructureFX::setWindowShape, Value, shapes);
+         return set_effect_choice(FX, Value, &objCellStructureFX::setWindowShape, shapes);
       case strhash("featureMixture"):
-         return set_cellstructure_lookup(FX, &objCellStructureFX::setFeatureMixture, Value, mixtures);
+         return set_effect_choice(FX, Value, &objCellStructureFX::setFeatureMixture, mixtures);
       case strhash("mode"):
-         return set_cellstructure_lookup(FX, &objCellStructureFX::setMode, Value, modes);
+         return set_effect_choice(FX, Value, &objCellStructureFX::setMode, modes);
       case strhash("fieldMode"): {
          const auto text = kt::font_traits::trim(Value);
          if (iequals("none", text)) return FX->setFieldMode(GBF::NONE) IS ERR::Okay;
@@ -1966,24 +2079,7 @@ template<class FX> ERR svgState::parse_fe_cellular(objVectorFilter *Filter, XTag
    svg_log log(__FUNCTION__);
    FX *fx;
 
-   if (NewObject(FX::CLASS_ID, &fx) != ERR::Okay) return ERR::NewObject;
-   SetOwner(fx, Filter);
-
-   auto read_length = [&](std::string_view Value, Unit &Length) {
-      if (not valid_effect_length(Value)) return false;
-      Length = SVGUnit(Value);
-      return std::isfinite(Length.Value);
-   };
-
-   auto set_units = [&](std::string_view Value, auto SetX, auto SetY, bool Positive) {
-      std::string_view x, y;
-      Unit length_x, length_y;
-      if ((not read_value_pair(Value, x, y)) or (not read_length(x, length_x)) or (not read_length(y, length_y))) {
-         return false;
-      }
-      if (Positive and ((length_x.Value <= 0) or (length_y.Value <= 0))) return false;
-      return ((fx->*SetX)(length_x) IS ERR::Okay) and ((fx->*SetY)(length_y) IS ERR::Okay);
-   };
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
 
    constexpr bool structure = std::is_same_v<FX, objCellStructureFX>;
    std::string result_name;
@@ -1994,37 +2090,31 @@ template<class FX> ERR svgState::parse_fe_cellular(objVectorFilter *Filter, XTag
 
       bool valid = true;
       const auto name_hash = strhash(Tag.Attribs[a].Name);
+      if (parse_effect_region_attrib(fx, name_hash, val, result_name)) continue;
+
       switch (name_hash) {
          case SVF_seed: {
             if constexpr (not structure) {
-               const auto text = kt::font_traits::trim(std::string_view(val));
+               const auto text = kt::font_traits::trim(val);
                int64_t seed;
-               const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), seed);
-               valid = (error IS std::errc()) and (end IS text.data() + text.size()) and
-                  (fx->setSeed(seed) IS ERR::Okay);
+               valid = parse_effect_int64(text, seed) and (fx->setSeed(seed) IS ERR::Okay);
             }
             else valid = false;
             break;
          }
 
          case SVF_cellSize:
-            if constexpr (not structure) valid = set_units(val, &FX::setCellWidth, &FX::setCellHeight, true);
-            else {
-               valid = valid_effect_length(val);
-               if (valid) {
-                  const auto length = SVGUnit(val);
-                  valid = std::isfinite(length.Value) and (fx->setCellSize(length) IS ERR::Okay);
-               }
-            }
+            if constexpr (structure) valid = set_effect_unit(fx, val, &FX::setCellSize);
+            else valid = set_effect_unit_pair(fx, val, &FX::setCellWidth, &FX::setCellHeight, true);
             break;
 
          case SVF_origin:
-            if constexpr (not structure) valid = set_units(val, &FX::setOriginX, &FX::setOriginY, false);
+            if constexpr (not structure) valid = set_effect_unit_pair(fx, val, &FX::setOriginX, &FX::setOriginY);
             else valid = false;
             break;
 
-         case SVF_angle:  valid = set_cellular_number(fx, &FX::setAngle, val); break;
-         case SVF_jitter: valid = set_cellular_number(fx, &FX::setJitter, val); break;
+         case SVF_angle:  valid = set_effect_number(fx, val, &FX::setAngle); break;
+         case SVF_jitter: valid = set_effect_number(fx, val, &FX::setJitter); break;
 
          case SVF_period: {
             std::string_view x, y;
@@ -2039,11 +2129,6 @@ template<class FX> ERR svgState::parse_fe_cellular(objVectorFilter *Filter, XTag
          case strhash("colourMap"):
          case SVF_colourmap:
          case SVF_colormap: valid = (fx->setColourMap(val) IS ERR::Okay); break;
-         case SVF_x:        fx->setX(SVGUnit(val)); break;
-         case SVF_y:        fx->setY(SVGUnit(val)); break;
-         case SVF_width:    fx->setWidth(SVGUnit(val)); break;
-         case SVF_height:   fx->setHeight(SVGUnit(val)); break;
-         case SVF_result:   result_name = val; break;
 
          default: {
             const auto &name = Tag.Attribs[a].Name;
@@ -2054,7 +2139,7 @@ template<class FX> ERR svgState::parse_fe_cellular(objVectorFilter *Filter, XTag
                else valid = false;
             }
             else if (structure and (name_hash IS strhash("field"))) {
-               field_source = kt::font_traits::trim(std::string_view(val));
+               field_source = kt::font_traits::trim(val);
                valid = not field_source.empty();
             }
             else if (structure or ((name != "octaveProfile") and (qualified != "octaveProfile"))) {
@@ -2069,23 +2154,7 @@ template<class FX> ERR svgState::parse_fe_cellular(objVectorFilter *Filter, XTag
 
    if constexpr (structure) bind_direction_field(fx, Tag, field_source);
 
-   apply_primitive_attributes(Self, fx, Tag);
-   if (!fx->init()) {
-      parse_fe_param_maps(Filter, fx, Tag);
-      scan_effect_animations(Tag, fx);
-      if (not result_name.empty()) parse_result(Self, fx, result_name);
-
-      if (Tag.hasChildTags()) {
-         auto stops = process_gradient_stops(Tag);
-         if (stops.size() >= 2) fx->setStops(stops);
-      }
-
-      return ERR::Okay;
-   }
-   else {
-      FreeResource(fx);
-      return ERR::Init;
-   }
+   return finish_effect(Filter, fx, Tag, result_name, { .ParamMaps = true });
 }
 
 //********************************************************************************************************************
@@ -2093,79 +2162,12 @@ template<class FX> ERR svgState::parse_fe_cellular(objVectorFilter *Filter, XTag
 // unprefixed, and the shared outputMode attribute also accepts the Kōtuku namespace.  Invalid values are reported
 // and leave the field's default in place.
 
-//********************************************************************************************************************
-// Reads a GEZ easing name for xvg:feGradientMap.  Matching is case-insensitive.
-
-static std::optional<GEZ> read_easing(std::string_view Value) noexcept
-{
-   const auto text = kt::font_traits::trim(Value);
-   if (iequals("linear", text)) return GEZ::LINEAR;
-   else if (iequals("in", text)) return GEZ::IN;
-   else if (iequals("out", text)) return GEZ::OUT;
-   else if (iequals("inOut", text)) return GEZ::IN_OUT;
-   else if (iequals("cubicIn", text)) return GEZ::CUBIC_IN;
-   else if (iequals("cubicOut", text)) return GEZ::CUBIC_OUT;
-   else if (iequals("cubicInOut", text)) return GEZ::CUBIC_IN_OUT;
-   else if (iequals("circleIn", text)) return GEZ::CIRCLE_IN;
-   else if (iequals("circleOut", text)) return GEZ::CIRCLE_OUT;
-   else if (iequals("circleInOut", text)) return GEZ::CIRCLE_IN_OUT;
-   return std::nullopt;
-}
-
-//********************************************************************************************************************
-
 ERR svgState::parse_fe_paving(objVectorFilter *Filter, XTag &Tag) noexcept
 {
    svg_log log(__FUNCTION__);
    objPavingFX *fx;
 
-   if (NewObject(CLASSID::PAVINGFX, &fx) != ERR::Okay) return ERR::NewObject;
-   SetOwner(fx, Filter);
-
-   auto set_number = [&](std::string_view Value, auto Setter) {
-      const auto number = kt::font_traits::parse_number(Value);
-      return number and ((fx->*Setter)(*number) IS ERR::Okay);
-   };
-
-   auto read_length = [&](std::string_view Value, Unit &Length) {
-      if (not valid_effect_length(Value)) return false;
-      Length = SVGUnit(Value);
-      return std::isfinite(Length.Value);
-   };
-
-   auto set_unit = [&](std::string_view Value, auto Setter) {
-      Unit length;
-      const auto text = kt::font_traits::trim(Value);
-      return read_length(text, length) and ((fx->*Setter)(length) IS ERR::Okay);
-   };
-
-   auto set_units = [&](std::string_view Value, auto SetX, auto SetY, bool Positive) {
-      std::string_view x, y;
-      Unit length_x, length_y;
-      if ((not read_value_pair(Value, x, y)) or (not read_length(x, length_x)) or (not read_length(y, length_y))) {
-         return false;
-      }
-      if (Positive and ((length_x.Value <= 0) or (length_y.Value <= 0))) return false;
-      return ((fx->*SetX)(length_x) IS ERR::Okay) and ((fx->*SetY)(length_y) IS ERR::Okay);
-   };
-
-   auto read_colour = [this](std::string_view Value, FRGB &Colour) -> bool {
-      const auto text = kt::font_traits::trim(Value);
-      if (text.empty() or iequals("none", text)) return false;
-      if ((iequals("currentColor", text)) or (iequals("currentColour", text))) {
-         return current_colour(Self->Scene->Viewport, Colour);
-      }
-
-      VectorPainter painter;
-      if (vec::ReadPainter(nullptr, text, &painter, nullptr) != ERR::Okay) return false;
-      Colour = painter.Colour;
-      return true;
-   };
-
-   auto set_colour = [&](std::string_view Value, auto Setter) {
-      FRGB colour;
-      return read_colour(Value, colour) and ((fx->*Setter)(colour) IS ERR::Okay);
-   };
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
 
    std::string result_name;
    for (int a=1; a < std::ssize(Tag.Attribs); a++) {
@@ -2173,9 +2175,12 @@ ERR svgState::parse_fe_paving(objVectorFilter *Filter, XTag &Tag) noexcept
       if (val.empty()) continue;
 
       bool valid = true;
-      switch(strhash(Tag.Attribs[a].Name)) {
+      const auto hash = strhash(Tag.Attribs[a].Name);
+      if (parse_effect_region_attrib(fx, hash, val, result_name)) continue;
+
+      const auto text = kt::font_traits::trim(val);
+      switch (hash) {
          case SVF_layout: {
-            const auto text = kt::font_traits::trim(std::string_view(val));
             if (iequals("running", text)) fx->setLayout(LAY::RUNNING);
             else if (iequals("stack", text)) fx->setLayout(LAY::STACK);
             else if (iequals("basketWeave", text)) fx->setLayout(LAY::BASKET_WEAVE);
@@ -2192,7 +2197,6 @@ ERR svgState::parse_fe_paving(objVectorFilter *Filter, XTag &Tag) noexcept
          }
 
          case SVF_mode: {
-            const auto text = kt::font_traits::trim(std::string_view(val));
             if (iequals("colour", text) or iequals("color", text)) fx->setMode(LMD::COLOUR);
             else if (iequals("height", text)) fx->setMode(LMD::HEIGHT);
             else if (iequals("mask", text)) fx->setMode(LMD::MASK);
@@ -2202,57 +2206,48 @@ ERR svgState::parse_fe_paving(objVectorFilter *Filter, XTag &Tag) noexcept
          }
 
          case SVF_seed: {
-            const auto text = kt::font_traits::trim(std::string_view(val));
             int64_t seed;
-            const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), seed);
-            valid = (error IS std::errc()) and (end IS text.data() + text.size()) and (fx->setSeed(seed) IS ERR::Okay);
+            valid = parse_effect_int64(text, seed) and (fx->setSeed(seed) IS ERR::Okay);
             break;
          }
 
          case SVF_elementSize:
-            valid = set_units(val, &objPavingFX::setElementWidth, &objPavingFX::setElementHeight, true);
+            valid = set_effect_unit_pair(fx, val, &objPavingFX::setElementWidth, &objPavingFX::setElementHeight, true);
             break;
 
          case SVF_origin:
-            valid = set_units(val, &objPavingFX::setOriginX, &objPavingFX::setOriginY, false);
+            valid = set_effect_unit_pair(fx, val, &objPavingFX::setOriginX, &objPavingFX::setOriginY);
             break;
 
-         case SVF_jointWidth:   valid = set_unit(val, &objPavingFX::setJointWidth); break;
-         case SVF_bevelWidth:   valid = set_unit(val, &objPavingFX::setBevelWidth); break;
-         case SVF_cornerRadius: valid = set_unit(val, &objPavingFX::setCornerRadius); break;
-         case SVF_edgeSoftness: valid = set_unit(val, &objPavingFX::setEdgeSoftness); break;
+         case SVF_jointWidth:   valid = set_effect_unit(fx, text, &objPavingFX::setJointWidth); break;
+         case SVF_bevelWidth:   valid = set_effect_unit(fx, text, &objPavingFX::setBevelWidth); break;
+         case SVF_cornerRadius: valid = set_effect_unit(fx, text, &objPavingFX::setCornerRadius); break;
+         case SVF_edgeSoftness: valid = set_effect_unit(fx, text, &objPavingFX::setEdgeSoftness); break;
 
-         case SVF_angle:           valid = set_number(val, &objPavingFX::setAngle); break;
-         case SVF_rowOffset:       valid = set_number(val, &objPavingFX::setRowOffset); break;
-         case SVF_elementHeight:   valid = set_number(val, &objPavingFX::setElementHeightValue); break;
-         case SVF_jointHeight:     valid = set_number(val, &objPavingFX::setJointHeightValue); break;
-         case SVF_hueJitter:       valid = set_number(val, &objPavingFX::setHueJitter); break;
-         case SVF_chromaJitter:    valid = set_number(val, &objPavingFX::setChromaJitter); break;
-         case SVF_lightJitter:     valid = set_number(val, &objPavingFX::setLightJitter); break;
-         case SVF_heightJitter:    valid = set_number(val, &objPavingFX::setHeightJitter); break;
+         case SVF_angle:           valid = set_effect_number(fx, val, &objPavingFX::setAngle); break;
+         case SVF_rowOffset:       valid = set_effect_number(fx, val, &objPavingFX::setRowOffset); break;
+         case SVF_elementHeight:   valid = set_effect_number(fx, val, &objPavingFX::setElementHeightValue); break;
+         case SVF_jointHeight:     valid = set_effect_number(fx, val, &objPavingFX::setJointHeightValue); break;
+         case SVF_hueJitter:       valid = set_effect_number(fx, val, &objPavingFX::setHueJitter); break;
+         case SVF_chromaJitter:    valid = set_effect_number(fx, val, &objPavingFX::setChromaJitter); break;
+         case SVF_lightJitter:     valid = set_effect_number(fx, val, &objPavingFX::setLightJitter); break;
+         case SVF_heightJitter:    valid = set_effect_number(fx, val, &objPavingFX::setHeightJitter); break;
 
          case SVF_elementColour:
-         case SVF_elementColor:    valid = set_colour(val, &objPavingFX::setElementColour); break;
+         case SVF_elementColor:    valid = set_effect_colour(fx, text, &objPavingFX::setElementColour); break;
          case strhash("jointColour"):
-         case SVF_jointColor:      valid = set_colour(val, &objPavingFX::setJointColour); break;
+         case SVF_jointColor:      valid = set_effect_colour(fx, text, &objPavingFX::setJointColour); break;
          case SVF_alternateColour:
-         case SVF_alternateColor:  valid = set_colour(val, &objPavingFX::setAlternateColour); break;
+         case SVF_alternateColor:  valid = set_effect_colour(fx, text, &objPavingFX::setAlternateColour); break;
 
          case SVF_fillMode: {
-            const auto text = kt::font_traits::trim(std::string_view(val));
             if (iequals("local", text)) fx->setFillMode(LFM::LOCAL);
             else if (iequals("continuous", text)) fx->setFillMode(LFM::CONTINUOUS);
             else valid = false;
             break;
          }
 
-         case SVF_resampleMethod: {
-            const auto text = kt::font_traits::trim(std::string_view(val));
-            if (iequals("neighbour", text) or iequals("neighbor", text)) fx->setResampleMethod(VSM::NEIGHBOUR);
-            else if (iequals("bilinear", text)) fx->setResampleMethod(VSM::BILINEAR);
-            else valid = false;
-            break;
-         }
+         case SVF_resampleMethod: valid = set_effect_resampling(fx, text); break;
 
          case SVF_period: {
             std::string_view x, y;
@@ -2276,17 +2271,11 @@ ERR svgState::parse_fe_paving(objVectorFilter *Filter, XTag &Tag) noexcept
 
          case SVF_colourmap:
          case SVF_colormap: valid = (fx->setColourMap(val) IS ERR::Okay); break;
-         case SVF_x:        fx->setX(SVGUnit(val)); break;
-         case SVF_y:        fx->setY(SVGUnit(val)); break;
-         case SVF_width:    fx->setWidth(SVGUnit(val)); break;
-         case SVF_height:   fx->setHeight(SVGUnit(val)); break;
-         case SVF_result:   result_name = val; break;
 
          default: {
             const auto &name = Tag.Attribs[a].Name;
             if ((name IS "outputMode") or (kotuku_attrib(Self, Tag, name) IS "outputMode")) {
-               const auto text = kt::font_traits::trim(std::string_view(val));
-               if (iequals("height", text)) fx->setOutputMode(FOM::HEIGHT);
+                  if (iequals("height", text)) fx->setOutputMode(FOM::HEIGHT);
                else if (iequals("image", text)) fx->setOutputMode(FOM::IMAGE);
                else valid = false;
             }
@@ -2297,23 +2286,7 @@ ERR svgState::parse_fe_paving(objVectorFilter *Filter, XTag &Tag) noexcept
       if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
    }
 
-   apply_primitive_attributes(Self, fx, Tag);
-   if (!fx->init()) {
-      parse_fe_param_maps(Filter, fx, Tag);
-      scan_effect_animations(Tag, fx);
-      if (not result_name.empty()) parse_result(Self, fx, result_name);
-
-      if (Tag.hasChildTags()) {
-         auto stops = process_gradient_stops(Tag);
-         if (stops.size() >= 2) fx->setStops(stops);
-      }
-
-      return ERR::Okay;
-   }
-   else {
-      FreeResource(fx);
-      return ERR::Init;
-   }
+   return finish_effect(Filter, fx, Tag, result_name, { .ParamMaps = true });
 }
 
 //********************************************************************************************************************
@@ -2323,80 +2296,40 @@ ERR svgState::parse_fe_halftone(objVectorFilter *Filter, XTag &Tag) noexcept
 {
    svg_log log(__FUNCTION__);
    objHalftoneFX *fx;
-   if (auto error = NewObject(CLASSID::HALFTONEFX, &fx); error != ERR::Okay) return error;
-   if (auto error = SetOwner(fx, Filter); error != ERR::Okay) {
-      FreeResource(fx);
-      return error;
-   }
-
-   auto set_number = [&](std::string_view Value, auto Setter) {
-      const auto number = kt::font_traits::parse_number(Value);
-      return number and ((fx->*Setter)(*number) IS ERR::Okay);
-   };
-
-   auto set_choice = [&]<class Choice>(std::string_view Value, ERR (objHalftoneFX::*Setter)(Choice) noexcept,
-      std::initializer_list<std::string_view> Names) {
-      const auto name = std::ranges::find_if(Names, [&](auto Name) { return iequals(Name, Value); });
-      return (name != Names.end()) and ((fx->*Setter)(Choice(name - Names.begin())) IS ERR::Okay);
-   };
-
-   auto read_length = [&](std::string_view Value, Unit &Length) {
-      if (not valid_effect_length(Value)) return false;
-      Length = SVGUnit(Value);
-      return std::isfinite(Length.Value);
-   };
-
-   auto set_unit = [&](std::string_view Value, auto Setter) {
-      Unit length;
-      return read_length(Value, length) and ((fx->*Setter)(length) IS ERR::Okay);
-   };
-
-   auto set_units = [&](std::string_view Value, auto SetX, auto SetY) {
-      std::string_view x, y;
-      Unit length_x, length_y;
-      return read_value_pair(Value, x, y) and read_length(x, length_x) and read_length(y, length_y) and
-         ((fx->*SetX)(length_x) IS ERR::Okay) and ((fx->*SetY)(length_y) IS ERR::Okay);
-   };
-
-   auto set_colour = [&](std::string_view Value, auto Setter) {
-      FRGB colour;
-      if (iequals("currentColor", Value) or iequals("currentColour", Value)) {
-         if (not current_colour(Self->Scene->Viewport, colour)) return false;
-      }
-      else {
-         VectorPainter painter;
-         if (iequals("none", Value) or (vec::ReadPainter(nullptr, Value, &painter, nullptr) != ERR::Okay)) {
-            return false;
-         }
-         colour = painter.Colour;
-      }
-      return (fx->*Setter)(colour) IS ERR::Okay;
-   };
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
 
    std::string result_name;
    for (size_t i = 1; i < Tag.Attribs.size(); i++) {
       const auto &attrib = Tag.Attribs[i];
-      const auto value = kt::font_traits::trim(std::string_view(attrib.Value));
+      const auto value = kt::font_traits::trim(attrib.Value);
       if (value.empty()) continue;
 
       bool valid = true;
-      switch (strhash(attrib.Name)) {
+      const auto hash = strhash(attrib.Name);
+      if (parse_effect_region_attrib(fx, hash, value, result_name)) continue;
+
+      switch (hash) {
          case strhash("lattice"):
-            valid = set_choice(value, &objHalftoneFX::setLattice, { "square", "hexagonal", "triangular", "radial" });
+            valid = set_effect_choice(fx, value, &objHalftoneFX::setLattice,
+               { "square", "hexagonal", "triangular", "radial" });
             break;
-         case SVF_spacing: valid = set_unit(value, &objHalftoneFX::setSpacing); break;
-         case SVF_origin:  valid = set_units(value, &objHalftoneFX::setOriginX, &objHalftoneFX::setOriginY); break;
-         case SVF_angle:   valid = set_number(value, &objHalftoneFX::setAngle); break;
-         case strhash("swirl"):       valid = set_number(value, &objHalftoneFX::setSwirl); break;
-         case strhash("swirlRadius"): valid = set_unit(value, &objHalftoneFX::setSwirlRadius); break;
+         case SVF_spacing: valid = set_effect_unit(fx, value, &objHalftoneFX::setSpacing); break;
+         case SVF_origin:
+            valid = set_effect_unit_pair(fx, value, &objHalftoneFX::setOriginX, &objHalftoneFX::setOriginY);
+            break;
+         case SVF_angle:   valid = set_effect_number(fx, value, &objHalftoneFX::setAngle); break;
+         case strhash("swirl"):       valid = set_effect_number(fx, value, &objHalftoneFX::setSwirl); break;
+         case strhash("swirlRadius"): valid = set_effect_unit(fx, value, &objHalftoneFX::setSwirlRadius); break;
          case SVF_channel:
             if (const auto channel = read_map_channel(value)) valid = fx->setChannel(*channel) IS ERR::Okay;
             else valid = false;
             break;
-         case strhash("polarity"): valid = set_choice(value, &objHalftoneFX::setPolarity, { "dark", "light" }); break;
-         case strhash("inputMin"): valid = set_number(value, &objHalftoneFX::setInputMin); break;
-         case strhash("inputMax"): valid = set_number(value, &objHalftoneFX::setInputMax); break;
-         case strhash("gamma"):    valid = set_number(value, &objHalftoneFX::setGamma); break;
+         case strhash("polarity"):
+            valid = set_effect_choice(fx, value, &objHalftoneFX::setPolarity, { "dark", "light" });
+            break;
+         case strhash("inputMin"): valid = set_effect_number(fx, value, &objHalftoneFX::setInputMin); break;
+         case strhash("inputMax"): valid = set_effect_number(fx, value, &objHalftoneFX::setInputMax); break;
+         case strhash("gamma"):    valid = set_effect_number(fx, value, &objHalftoneFX::setGamma); break;
          case strhash("threshold"): {
             std::string_view low, high;
             valid = false;
@@ -2410,34 +2343,35 @@ ERR svgState::parse_fe_halftone(objVectorFilter *Filter, XTag &Tag) noexcept
             break;
          }
          case strhash("sampleMode"):
-            valid = set_choice(value, &objHalftoneFX::setSampleMode, { "area", "point" });
+            valid = set_effect_choice(fx, value, &objHalftoneFX::setSampleMode, { "area", "point" });
             break;
          case SVF_shape:
-            valid = set_choice(value, &objHalftoneFX::setShape,
+            valid = set_effect_choice(fx, value, &objHalftoneFX::setShape,
                { "circle", "square", "diamond", "triangle", "hexagon", "hexagram", "line", "cell" });
             break;
-         case strhash("dotScale"):   valid = set_number(value, &objHalftoneFX::setDotScale); break;
-         case strhash("dotAngle"):   valid = set_number(value, &objHalftoneFX::setDotAngle); break;
-         case strhash("modulation"): valid = set_number(value, &objHalftoneFX::setModulation); break;
+         case strhash("dotScale"):   valid = set_effect_number(fx, value, &objHalftoneFX::setDotScale); break;
+         case strhash("dotAngle"):   valid = set_effect_number(fx, value, &objHalftoneFX::setDotAngle); break;
+         case strhash("modulation"): valid = set_effect_number(fx, value, &objHalftoneFX::setModulation); break;
          case strhash("toneResponse"):
-            valid = set_choice(value, &objHalftoneFX::setToneResponse, { "area", "radius" });
+            valid = set_effect_choice(fx, value, &objHalftoneFX::setToneResponse, { "area", "radius" });
             break;
-         case strhash("strokeWidth"): valid = set_unit(value, &objHalftoneFX::setStrokeWidth); break;
+         case strhash("strokeWidth"): valid = set_effect_unit(fx, value, &objHalftoneFX::setStrokeWidth); break;
          case strhash("dotOffset"):
-            valid = set_units(value, &objHalftoneFX::setDotOffsetX, &objHalftoneFX::setDotOffsetY);
+            valid = set_effect_unit_pair(fx, value, &objHalftoneFX::setDotOffsetX, &objHalftoneFX::setDotOffsetY);
             break;
          case strhash("inkColor"):
-         case strhash("inkColour"):   valid = set_colour(value, &objHalftoneFX::setInkColour); break;
+         case strhash("inkColour"):   valid = set_effect_colour(fx, value, &objHalftoneFX::setInkColour); break;
          case strhash("paperColor"):
-         case strhash("paperColour"): valid = set_colour(value, &objHalftoneFX::setPaperColour); break;
+         case strhash("paperColour"): valid = set_effect_colour(fx, value, &objHalftoneFX::setPaperColour); break;
          case strhash("colorSource"):
          case strhash("colourSource"):
-            valid = set_choice(value, &objHalftoneFX::setColourSource, { "ink", "sample" });
+            valid = set_effect_choice(fx, value, &objHalftoneFX::setColourSource, { "ink", "sample" });
             break;
-         case strhash("shade"): valid = set_number(value, &objHalftoneFX::setShade); break;
-         case SVF_opacity:      valid = set_number(value, &objHalftoneFX::setOpacity); break;
+         case strhash("shade"): valid = set_effect_number(fx, value, &objHalftoneFX::setShade); break;
+         case SVF_opacity:      valid = set_effect_number(fx, value, &objHalftoneFX::setOpacity); break;
          case strhash("order"):
-            valid = set_choice(value, &objHalftoneFX::setOrder, { "lattice", "largestFirst", "smallestFirst" });
+            valid = set_effect_choice(fx, value, &objHalftoneFX::setOrder,
+               { "lattice", "largestFirst", "smallestFirst" });
             break;
          case strhash("toneMap"): {
             const auto input = Self->Effects.find(std::string(value));
@@ -2449,11 +2383,6 @@ ERR svgState::parse_fe_halftone(objVectorFilter *Filter, XTag &Tag) noexcept
             if (value IS "none") valid = fx->setSourceType(VSF::NONE) IS ERR::Okay;
             else parse_input_source(Self, fx, std::string(value));
             break;
-         case SVF_x:      fx->setX(SVGUnit(value)); break;
-         case SVF_y:      fx->setY(SVGUnit(value)); break;
-         case SVF_width:  fx->setWidth(SVGUnit(value)); break;
-         case SVF_height: fx->setHeight(SVGUnit(value)); break;
-         case SVF_result: result_name = value; break;
          default:
             if ((attrib.Name IS "outputMode") or (kotuku_attrib(Self, Tag, attrib.Name) IS "outputMode")) {
                if (iequals("image", value)) valid = fx->setOutputMode(FOM::IMAGE) IS ERR::Okay;
@@ -2466,15 +2395,7 @@ ERR svgState::parse_fe_halftone(objVectorFilter *Filter, XTag &Tag) noexcept
       if (not valid) log.warning("Invalid %s '%s' on %s.", attrib.Name.c_str(), attrib.Value.c_str(), Tag.name());
    }
 
-   apply_primitive_attributes(Self, fx, Tag);
-   if (auto error = fx->init(); error != ERR::Okay) {
-      FreeResource(fx);
-      return error;
-   }
-   parse_fe_param_maps(Filter, fx, Tag);
-   scan_effect_animations(Tag, fx);
-   if (not result_name.empty()) parse_result(Self, fx, result_name);
-   return ERR::Okay;
+   return finish_effect(Filter, fx, Tag, result_name, { .ParamMaps = true, .DetailedError = true });
 }
 
 //********************************************************************************************************************
@@ -2493,13 +2414,7 @@ ERR svgState::parse_fe_scatter(objVectorFilter *Filter, XTag &Tag) noexcept
    svg_log log(__FUNCTION__);
    objScatterFX *fx;
 
-   if (NewObject(CLASSID::SCATTERFX, &fx) != ERR::Okay) return ERR::NewObject;
-   SetOwner(fx, Filter);
-
-   auto set_number = [&](std::string_view Value, auto Setter) {
-      const auto number = kt::font_traits::parse_number(kt::font_traits::trim(Value));
-      return number and ((fx->*Setter)(*number) IS ERR::Okay);
-   };
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
 
    auto set_integer = [&](std::string_view Value, auto Setter) {
       const auto text = kt::font_traits::trim(Value);
@@ -2508,48 +2423,7 @@ ERR svgState::parse_fe_scatter(objVectorFilter *Filter, XTag &Tag) noexcept
       return (error IS std::errc()) and (end IS text.data() + text.size()) and ((fx->*Setter)(number) IS ERR::Okay);
    };
 
-   auto read_length = [&](std::string_view Value, Unit &Length) {
-      if (not valid_effect_length(Value)) return false;
-      Length = SVGUnit(Value);
-      return std::isfinite(Length.Value);
-   };
-
    // Both values are checked before either is set, so that an invalid pair leaves both defaults in place.
-
-   auto set_units = [&](std::string_view Value, auto SetX, auto SetY, bool Positive) {
-      std::string_view x, y;
-      Unit length_x, length_y;
-      if ((not read_value_pair(Value, x, y)) or (not read_length(x, length_x)) or (not read_length(y, length_y))) {
-         return false;
-      }
-      if (Positive and ((length_x.Value <= 0) or (length_y.Value <= 0))) return false;
-      return ((fx->*SetX)(length_x) IS ERR::Okay) and ((fx->*SetY)(length_y) IS ERR::Okay);
-   };
-
-   auto set_colour = [&](std::string_view Value, auto Setter) {
-      const auto text = kt::font_traits::trim(Value);
-      FRGB colour;
-      if (text.empty() or iequals("none", text)) return false;
-      if (iequals("currentColor", text)) {
-         if (not current_colour(Self->Scene->Viewport, colour)) return false;
-      }
-      else {
-         VectorPainter painter;
-         if (vec::ReadPainter(nullptr, text, &painter, nullptr) != ERR::Okay) return false;
-         colour = painter.Colour;
-      }
-      return (fx->*Setter)(colour) IS ERR::Okay;
-   };
-
-   auto standard_source = [](std::string_view Value) -> std::optional<VSF> {
-      switch (strhash(Value)) {
-         case SVF_SourceGraphic:   return VSF::GRAPHIC;
-         case SVF_SourceAlpha:     return VSF::ALPHA;
-         case SVF_BackgroundImage: return VSF::BKGD;
-         case SVF_BackgroundAlpha: return VSF::BKGD_ALPHA;
-         default:                  return std::nullopt;
-      }
-   };
 
    // The output mode is applied first, because it decides whether the background can be a native height.
 
@@ -2559,7 +2433,7 @@ ERR svgState::parse_fe_scatter(objVectorFilter *Filter, XTag &Tag) noexcept
 
    for (int a=1; a < std::ssize(Tag.Attribs); a++) {
       if (not output_mode(Tag.Attribs[a].Name)) continue;
-      const auto text = kt::font_traits::trim(std::string_view(Tag.Attribs[a].Value));
+      const auto text = kt::font_traits::trim(Tag.Attribs[a].Value);
       if (iequals("height", text)) fx->setOutputMode(FOM::HEIGHT);
       else if (iequals("image", text)) fx->setOutputMode(FOM::IMAGE);
       else {
@@ -2574,11 +2448,15 @@ ERR svgState::parse_fe_scatter(objVectorFilter *Filter, XTag &Tag) noexcept
       if (val.empty()) continue;
 
       bool valid = true;
-      switch(strhash(Tag.Attribs[a].Name)) {
+      const auto hash = strhash(Tag.Attribs[a].Name);
+      if (parse_effect_region_attrib(fx, hash, val, result_name)) continue;
+
+      const auto text = kt::font_traits::trim(val);
+      switch (hash) {
          case strhash("background"): {
-            const auto text = kt::font_traits::trim(std::string_view(val));
-            if (text IS "none") valid = fx->setBkgdType(VSF::NONE) IS ERR::Okay;
-            else if (const auto source = standard_source(text)) valid = fx->setBkgdType(*source) IS ERR::Okay;
+            if (const auto source = effect_map_input(text); source != VSF::REFERENCE) {
+               valid = fx->setBkgdType(source) IS ERR::Okay;
+            }
             else {
                const auto input = Self->Effects.find(std::string(text));
                valid = (input != Self->Effects.end()) and (fx->setBkgdFilter(input->second) IS ERR::Okay);
@@ -2587,48 +2465,41 @@ ERR svgState::parse_fe_scatter(objVectorFilter *Filter, XTag &Tag) noexcept
          }
 
          case strhash("backgroundColour"):
-         case strhash("backgroundColor"): valid = set_colour(val, &objScatterFX::setBkgdColour); break;
-         case strhash("tint"):            valid = set_colour(val, &objScatterFX::setTint); break;
+         case strhash("backgroundColor"): valid = set_effect_colour(fx, text, &objScatterFX::setBkgdColour); break;
+         case strhash("tint"):            valid = set_effect_colour(fx, text, &objScatterFX::setTint); break;
 
          case SVF_seed: {
-            const auto text = kt::font_traits::trim(std::string_view(val));
             int64_t seed;
-            const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), seed);
-            valid = (error IS std::errc()) and (end IS text.data() + text.size()) and (fx->setSeed(seed) IS ERR::Okay);
+            valid = parse_effect_int64(text, seed) and (fx->setSeed(seed) IS ERR::Okay);
             break;
          }
 
          case SVF_cellSize:
-            valid = set_units(val, &objScatterFX::setCellWidth, &objScatterFX::setCellHeight, true);
+            valid = set_effect_unit_pair(fx, val, &objScatterFX::setCellWidth, &objScatterFX::setCellHeight, true);
             break;
 
          case SVF_origin:
-            valid = set_units(val, &objScatterFX::setOriginX, &objScatterFX::setOriginY, false);
+            valid = set_effect_unit_pair(fx, val, &objScatterFX::setOriginX, &objScatterFX::setOriginY);
             break;
 
-         case strhash("size"): {
-            Unit length;
-            valid = read_length(kt::font_traits::trim(std::string_view(val)), length) and
-               (fx->setSize(length) IS ERR::Okay);
-            break;
-         }
+         case strhash("size"): valid = set_effect_unit(fx, text, &objScatterFX::setSize); break;
 
-         case strhash("density"):           valid = set_number(val, &objScatterFX::setDensity); break;
-         case SVF_jitter:                   valid = set_number(val, &objScatterFX::setJitter); break;
-         case strhash("sizeJitter"):        valid = set_number(val, &objScatterFX::setSizeJitter); break;
-         case strhash("rotation"):          valid = set_number(val, &objScatterFX::setRotation); break;
-         case strhash("rotationJitter"):    valid = set_number(val, &objScatterFX::setRotationJitter); break;
-         case strhash("aspectJitter"):      valid = set_number(val, &objScatterFX::setAspectJitter); break;
-         case SVF_spacing:                 valid = set_number(val, &objScatterFX::setSpacing); break;
-         case strhash("flipX"):             valid = set_number(val, &objScatterFX::setFlipX); break;
-         case strhash("flipY"):             valid = set_number(val, &objScatterFX::setFlipY); break;
-         case SVF_opacity:                  valid = set_number(val, &objScatterFX::setOpacity); break;
-         case strhash("tintAmount"):        valid = set_number(val, &objScatterFX::setTintAmount); break;
-         case SVF_hueJitter:                valid = set_number(val, &objScatterFX::setHueJitter); break;
-         case SVF_chromaJitter:             valid = set_number(val, &objScatterFX::setChromaJitter); break;
-         case SVF_lightJitter:              valid = set_number(val, &objScatterFX::setLightJitter); break;
-         case strhash("layerScale"):        valid = set_number(val, &objScatterFX::setLayerScale); break;
-         case strhash("layerOpacity"):      valid = set_number(val, &objScatterFX::setLayerOpacity); break;
+         case strhash("density"):           valid = set_effect_number(fx, val, &objScatterFX::setDensity); break;
+         case SVF_jitter:                   valid = set_effect_number(fx, val, &objScatterFX::setJitter); break;
+         case strhash("sizeJitter"):        valid = set_effect_number(fx, val, &objScatterFX::setSizeJitter); break;
+         case strhash("rotation"):          valid = set_effect_number(fx, val, &objScatterFX::setRotation); break;
+         case strhash("rotationJitter"):    valid = set_effect_number(fx, val, &objScatterFX::setRotationJitter); break;
+         case strhash("aspectJitter"):      valid = set_effect_number(fx, val, &objScatterFX::setAspectJitter); break;
+         case SVF_spacing:                  valid = set_effect_number(fx, val, &objScatterFX::setSpacing); break;
+         case strhash("flipX"):             valid = set_effect_number(fx, val, &objScatterFX::setFlipX); break;
+         case strhash("flipY"):             valid = set_effect_number(fx, val, &objScatterFX::setFlipY); break;
+         case SVF_opacity:                  valid = set_effect_number(fx, val, &objScatterFX::setOpacity); break;
+         case strhash("tintAmount"):        valid = set_effect_number(fx, val, &objScatterFX::setTintAmount); break;
+         case SVF_hueJitter:                valid = set_effect_number(fx, val, &objScatterFX::setHueJitter); break;
+         case SVF_chromaJitter:             valid = set_effect_number(fx, val, &objScatterFX::setChromaJitter); break;
+         case SVF_lightJitter:              valid = set_effect_number(fx, val, &objScatterFX::setLightJitter); break;
+         case strhash("layerScale"):        valid = set_effect_number(fx, val, &objScatterFX::setLayerScale); break;
+         case strhash("layerOpacity"):      valid = set_effect_number(fx, val, &objScatterFX::setLayerOpacity); break;
          case strhash("layers"):            valid = set_integer(val, &objScatterFX::setLayers); break;
 
          case strhash("blendMode"): {
@@ -2637,14 +2508,7 @@ ERR svgState::parse_fe_scatter(objVectorFilter *Filter, XTag &Tag) noexcept
             break;
          }
 
-         case SVF_resampleMethod: {
-            const auto text = kt::font_traits::trim(std::string_view(val));
-            if (iequals("auto", text)) fx->setResampleMethod(VSM::AUTO);
-            else if (iequals("neighbour", text) or iequals("neighbor", text)) fx->setResampleMethod(VSM::NEIGHBOUR);
-            else if (iequals("bilinear", text)) fx->setResampleMethod(VSM::BILINEAR);
-            else valid = false;
-            break;
-         }
+         case SVF_resampleMethod: valid = set_effect_resampling(fx, text); break;
 
          case SVF_period: {
             std::string_view x, y;
@@ -2653,12 +2517,6 @@ ERR svgState::parse_fe_scatter(objVectorFilter *Filter, XTag &Tag) noexcept
                (fx->setPeriodX(px) IS ERR::Okay) and (fx->setPeriodY(py) IS ERR::Okay);
             break;
          }
-
-         case SVF_x:      fx->setX(SVGUnit(val)); break;
-         case SVF_y:      fx->setY(SVGUnit(val)); break;
-         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
-         case SVF_height: fx->setHeight(SVGUnit(val)); break;
-         case SVF_result: result_name = val; break;
       }
 
       if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
@@ -2679,11 +2537,9 @@ ERR svgState::parse_fe_scatter(objVectorFilter *Filter, XTag &Tag) noexcept
 
       ScatterParticle particle { VSF::GRAPHIC, 0, 0, 0, 0, 0, 1.0 };
       if (auto in = child.attrib("in")) {
-         const auto text = kt::font_traits::trim(std::string_view(*in));
-         if (text IS "none") particle.SourceType = VSF::NONE;
-         else if (const auto source = standard_source(text)) particle.SourceType = *source;
-         else {
-            particle.SourceType = VSF::REFERENCE;
+         const auto text = kt::font_traits::trim(*in);
+         particle.SourceType = effect_map_input(text);
+         if (particle.SourceType IS VSF::REFERENCE) {
             if (const auto input = Self->Effects.find(std::string(text)); input != Self->Effects.end()) {
                particle.EffectID = input->second->UID;
             }
@@ -2700,7 +2556,7 @@ ERR svgState::parse_fe_scatter(objVectorFilter *Filter, XTag &Tag) noexcept
       }
 
       if (auto weight = child.attrib("weight")) {
-         const auto number = kt::font_traits::parse_number(kt::font_traits::trim(std::string_view(*weight)));
+         const auto number = kt::font_traits::parse_number(*weight);
          if (number and std::isfinite(*number) and (*number >= 0)) particle.Weight = *number;
          else log.warning("Invalid particle weight '%s' at line %d", weight->c_str(), child.LineNo);
       }
@@ -2708,7 +2564,7 @@ ERR svgState::parse_fe_scatter(objVectorFilter *Filter, XTag &Tag) noexcept
       if (auto rect = child.attrib("rect")) {
          std::array<double, 4> values;
          size_t count = 0;
-         auto text = kt::font_traits::trim(std::string_view(*rect));
+         auto text = kt::font_traits::trim(*rect);
          while ((not text.empty()) and (count <= values.size())) {
             const auto end = text.find_first_of(" \t\r\n,");
             const auto number = kt::font_traits::parse_number(text.substr(0, end));
@@ -2739,17 +2595,7 @@ ERR svgState::parse_fe_scatter(objVectorFilter *Filter, XTag &Tag) noexcept
       }
    }
 
-   apply_primitive_attributes(Self, fx, Tag);
-   if (!fx->init()) {
-      parse_fe_param_maps(Filter, fx, Tag);
-      scan_effect_animations(Tag, fx);
-      if (not result_name.empty()) parse_result(Self, fx, result_name);
-      return ERR::Okay;
-   }
-   else {
-      FreeResource(fx);
-      return ERR::Init;
-   }
+   return finish_effect(Filter, fx, Tag, result_name, { .ParamMaps = true });
 }
 
 //********************************************************************************************************************
@@ -2759,14 +2605,7 @@ void svgState::bind_direction_field(objFilterEffect *Effect, XTag &Tag, std::str
 {
    if (Source.empty()) return;
    ERR error = ERR::Okay;
-   auto source = VSF::REFERENCE;
-   switch (strhash(Source)) {
-      case strhash("none"):     source = VSF::NONE; break;
-      case SVF_SourceGraphic:   source = VSF::GRAPHIC; break;
-      case SVF_SourceAlpha:     source = VSF::ALPHA; break;
-      case SVF_BackgroundImage: source = VSF::BKGD; break;
-      case SVF_BackgroundAlpha: source = VSF::BKGD_ALPHA; break;
-   }
+   const auto source = effect_map_input(Source);
 
    if (source IS VSF::REFERENCE) {
       const auto input = Self->Effects.find(std::string(Source));
@@ -2804,11 +2643,7 @@ ERR svgState::parse_fe_flow(objVectorFilter *Filter, XTag &Tag) noexcept
    svg_log log(__FUNCTION__);
    objFlowFX *fx;
 
-   if (NewObject(CLASSID::FLOWFX, &fx) != ERR::Okay) return ERR::NewObject;
-   if (auto error = SetOwner(fx, Filter); error != ERR::Okay) {
-      FreeResource(fx);
-      return error;
-   }
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
    fx->setFlags(FLF::SSAA);
 
    std::string_view field_source;
@@ -2816,7 +2651,7 @@ ERR svgState::parse_fe_flow(objVectorFilter *Filter, XTag &Tag) noexcept
    for (size_t i = 1; i < Tag.Attribs.size(); i++) {
       const auto &attribute = Tag.Attribs[i];
       auto name = std::string_view(attribute.Name);
-      const auto value = kt::font_traits::trim(std::string_view(attribute.Value));
+      const auto value = kt::font_traits::trim(attribute.Value);
       if (kotuku_attrib(Self, Tag, name) IS "outputMode") name = "outputMode";
 
       auto find_field = [&]() { return FindField(fx, kt::fieldhash(name), nullptr); };
@@ -2867,13 +2702,11 @@ ERR svgState::parse_fe_flow(objVectorFilter *Filter, XTag &Tag) noexcept
          case strhash("strandWidth"):
          case strhash("minSeparation"):
          case strhash("minGap"):
-         case strhash("foldLength"):
-            valid = valid_effect_length(value);
-            if (valid) {
-               const auto length = SVGUnit(value);
-               valid = std::isfinite(length.Value) and set(length);
-            }
+         case strhash("foldLength"): {
+            Unit length;
+            valid = read_effect_length(value, length) and set(length);
             break;
+         }
 
          case SVF_seed:
          case strhash("octaves"):
@@ -2884,8 +2717,7 @@ ERR svgState::parse_fe_flow(objVectorFilter *Filter, XTag &Tag) noexcept
             auto text = value;
             if (text.starts_with('+')) text.remove_prefix(1);
             int64_t number;
-            const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), number);
-            valid = (error IS std::errc()) and (end IS text.data() + text.size());
+            valid = parse_effect_int64(text, number);
             if (valid) valid = (name IS "seed") ? set(number) : (std::in_range<int>(number) and set(int(number)));
             break;
          }
@@ -2927,21 +2759,7 @@ ERR svgState::parse_fe_flow(objVectorFilter *Filter, XTag &Tag) noexcept
 
    bind_direction_field(fx, Tag, field_source);
 
-   apply_primitive_attributes(Self, fx, Tag);
-   if (auto error = fx->init(); error != ERR::Okay) {
-      FreeResource(fx);
-      return error;
-   }
-
-   parse_fe_param_maps(Filter, fx, Tag);
-   scan_effect_animations(Tag, fx);
-   if (not result_name.empty()) parse_result(Self, fx, result_name);
-
-   if (Tag.hasChildTags()) {
-      auto stops = process_gradient_stops(Tag);
-      if (stops.size() >= 2) fx->setStops(stops);
-   }
-   return ERR::Okay;
+   return finish_effect(Filter, fx, Tag, result_name, { .ParamMaps = true, .DetailedError = true });
 }
 
 //********************************************************************************************************************
@@ -2952,18 +2770,14 @@ ERR svgState::parse_fe_gabor(objVectorFilter *Filter, XTag &Tag, bool &Dynamic) 
    svg_log log(__FUNCTION__);
    objGaborFX *fx;
 
-   if (NewObject(CLASSID::GABORFX, &fx) != ERR::Okay) return ERR::NewObject;
-   if (auto error = SetOwner(fx, Filter); error != ERR::Okay) {
-      FreeResource(fx);
-      return error;
-   }
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
 
    std::string_view field_source;
    std::string result_name;
    for (size_t i = 1; i < Tag.Attribs.size(); i++) {
       const auto &attribute = Tag.Attribs[i];
       auto name = std::string_view(attribute.Name);
-      const auto value = kt::font_traits::trim(std::string_view(attribute.Value));
+      const auto value = kt::font_traits::trim(attribute.Value);
       if (kotuku_attrib(Self, Tag, name) IS "outputMode") name = "outputMode";
 
       auto find_field = [&]() { return FindField(fx, kt::fieldhash(name), nullptr); };
@@ -3002,13 +2816,11 @@ ERR svgState::parse_fe_gabor(objVectorFilter *Filter, XTag &Tag, bool &Dynamic) 
          case SVF_y:
          case SVF_width:
          case SVF_height:
-         case strhash("wavelength"):
-            valid = valid_effect_length(value);
-            if (valid) {
-               const auto length = SVGUnit(value);
-               valid = std::isfinite(length.Value) and set(length);
-            }
+         case strhash("wavelength"): {
+            Unit length;
+            valid = read_effect_length(value, length) and set(length);
             break;
+         }
 
          case SVF_origin:
          case SVF_period: {
@@ -3032,8 +2844,7 @@ ERR svgState::parse_fe_gabor(objVectorFilter *Filter, XTag &Tag, bool &Dynamic) 
             auto text = value;
             if (text.starts_with('+')) text.remove_prefix(1);
             int64_t number;
-            const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), number);
-            valid = (error IS std::errc()) and (end IS text.data() + text.size());
+            valid = parse_effect_int64(text, number);
             if (valid) valid = set(number);
             break;
          }
@@ -3060,22 +2871,11 @@ ERR svgState::parse_fe_gabor(objVectorFilter *Filter, XTag &Tag, bool &Dynamic) 
 
    bind_direction_field(fx, Tag, field_source);
 
-   apply_primitive_attributes(Self, fx, Tag);
-   if (auto error = fx->init(); error != ERR::Okay) {
-      FreeResource(fx);
-      return error;
-   }
+   const auto error = finish_effect(Filter, fx, Tag, result_name, { .ParamMaps = true, .DetailedError = true });
+   if (error != ERR::Okay) return error;
 
-   parse_fe_param_maps(Filter, fx, Tag);
    double rate;
    if ((fx->getPhaseRate(rate) IS ERR::Okay) and (rate != 0)) Dynamic = true;
-   scan_effect_animations(Tag, fx);
-   if (not result_name.empty()) parse_result(Self, fx, result_name);
-
-   if (Tag.hasChildTags()) {
-      auto stops = process_gradient_stops(Tag);
-      if (stops.size() >= 2) fx->setStops(stops);
-   }
    return ERR::Okay;
 }
 
@@ -3089,29 +2889,13 @@ ERR svgState::parse_fe_weave(objVectorFilter *Filter, XTag &Tag) noexcept
    svg_log log(__FUNCTION__);
    objWeaveFX *fx;
 
-   if (NewObject(CLASSID::WEAVEFX, &fx) != ERR::Okay) return ERR::NewObject;
-   if (auto error = SetOwner(fx, Filter); error != ERR::Okay) {
-      FreeResource(fx);
-      return error;
-   }
-
-   auto read_colour = [this](std::string_view Value, FRGB &Colour) -> bool {
-      if (Value.empty() or iequals("none", Value)) return false;
-      if ((iequals("currentColor", Value)) or (iequals("currentColour", Value))) {
-         return current_colour(Self->Scene->Viewport, Colour);
-      }
-
-      VectorPainter painter;
-      if (vec::ReadPainter(nullptr, Value, &painter, nullptr) != ERR::Okay) return false;
-      Colour = painter.Colour;
-      return true;
-   };
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
 
    std::string result_name;
    for (size_t i = 1; i < Tag.Attribs.size(); i++) {
       const auto &attribute = Tag.Attribs[i];
       auto name = std::string_view(attribute.Name);
-      const auto value = kt::font_traits::trim(std::string_view(attribute.Value));
+      const auto value = kt::font_traits::trim(attribute.Value);
       if (kotuku_attrib(Self, Tag, name) IS "outputMode") name = "outputMode";
 
       auto find_field = [&](std::string_view Field) { return FindField(fx, kt::fieldhash(Field), nullptr); };
@@ -3146,22 +2930,19 @@ ERR svgState::parse_fe_weave(objVectorFilter *Filter, XTag &Tag) noexcept
 
          case strhash("warpColour"):
          case strhash("warpColor"): {
-            FRGB colour;
-            valid = read_colour(value, colour) and (fx->setWarpColour(colour) IS ERR::Okay);
+            valid = set_effect_colour(fx, value, &objWeaveFX::setWarpColour);
             break;
          }
 
          case strhash("weftColour"):
          case strhash("weftColor"): {
-            FRGB colour;
-            valid = read_colour(value, colour) and (fx->setWeftColour(colour) IS ERR::Okay);
+            valid = set_effect_colour(fx, value, &objWeaveFX::setWeftColour);
             break;
          }
 
          case strhash("gapColour"):
          case strhash("gapColor"): {
-            FRGB colour;
-            valid = read_colour(value, colour) and (fx->setGapColour(colour) IS ERR::Okay);
+            valid = set_effect_colour(fx, value, &objWeaveFX::setGapColour);
             break;
          }
 
@@ -3175,23 +2956,12 @@ ERR svgState::parse_fe_weave(objVectorFilter *Filter, XTag &Tag) noexcept
          case strhash("pattern"):
          case SVF_fillMode:
          case SVF_resampleMethod:
-         case strhash("outputMode"): {
-            valid = false;
-            if (const auto field = find_field(name)) {
-               // Require a named choice.  The generic string setter also accepts numeric values.
-               for (auto choice = (const FieldDef *)field->Arg; choice and choice->Name; choice++) {
-                  if (iequals(value, choice->Name)) {
-                     valid = fx->set(field, choice->Value) IS ERR::Okay;
-                     break;
-                  }
-               }
-               // Neighbor is the US spelling of neighbour.
-               if ((not valid) and (name IS "resampleMethod") and iequals(value, "neighbor")) {
-                  valid = fx->set(field, int(VSM::NEIGHBOUR)) IS ERR::Okay;
-               }
+         case strhash("outputMode"):
+            valid = set_effect_choice(fx, name, value);
+            if ((not valid) and (name IS "resampleMethod") and iequals(value, "neighbor")) {
+               valid = set(int(VSM::NEIGHBOUR));
             }
             break;
-         }
 
          case SVF_x:
          case SVF_y:
@@ -3203,13 +2973,11 @@ ERR svgState::parse_fe_weave(objVectorFilter *Filter, XTag &Tag) noexcept
          case strhash("weftWidth"):
          case strhash("originX"):
          case strhash("originY"):
-         case strhash("wobbleScale"):
-            valid = valid_effect_length(value);
-            if (valid) {
-               const auto length = SVGUnit(value);
-               valid = std::isfinite(length.Value) and set(length);
-            }
+         case strhash("wobbleScale"): {
+            Unit length;
+            valid = read_effect_length(value, length) and set(length);
             break;
+         }
 
          case SVF_seed:
          case strhash("floatOver"):
@@ -3222,8 +2990,7 @@ ERR svgState::parse_fe_weave(objVectorFilter *Filter, XTag &Tag) noexcept
             auto text = value;
             if (text.starts_with('+')) text.remove_prefix(1);
             int64_t number;
-            const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), number);
-            valid = (error IS std::errc()) and (end IS text.data() + text.size());
+            valid = parse_effect_int64(text, number);
             if (valid) valid = (name IS "seed") ? set(number) : (std::in_range<int>(number) and set(int(number)));
             break;
          }
@@ -3254,21 +3021,7 @@ ERR svgState::parse_fe_weave(objVectorFilter *Filter, XTag &Tag) noexcept
       }
    }
 
-   apply_primitive_attributes(Self, fx, Tag);
-   if (auto error = fx->init(); error != ERR::Okay) {
-      FreeResource(fx);
-      return error;
-   }
-
-   parse_fe_param_maps(Filter, fx, Tag);
-   scan_effect_animations(Tag, fx);
-   if (not result_name.empty()) parse_result(Self, fx, result_name);
-
-   if (Tag.hasChildTags()) {
-      auto stops = process_gradient_stops(Tag);
-      if (stops.size() >= 2) fx->setStops(stops);
-   }
-   return ERR::Okay;
+   return finish_effect(Filter, fx, Tag, result_name, { .ParamMaps = true, .DetailedError = true });
 }
 
 //********************************************************************************************************************
@@ -3345,13 +3098,7 @@ ERR svgState::parse_fe_gradient_map(objVectorFilter *Filter, XTag &Tag) noexcept
    svg_log log(__FUNCTION__);
    objGradientMapFX *fx;
 
-   if (NewObject(CLASSID::GRADIENTMAPFX, &fx) != ERR::Okay) return ERR::NewObject;
-   SetOwner(fx, Filter);
-
-   auto set_number = [&](std::string_view Value, auto Setter) {
-      const auto number = kt::font_traits::parse_number(Value);
-      return number and ((fx->*Setter)(*number) IS ERR::Okay);
-   };
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
 
    // SVG 2 href takes precedence over xlink:href when both are present.
    bool has_href = false;
@@ -3368,7 +3115,10 @@ ERR svgState::parse_fe_gradient_map(objVectorFilter *Filter, XTag &Tag) noexcept
       if (val.empty()) continue;
 
       bool valid = true;
-      switch (strhash(Tag.Attribs[a].Name)) {
+      const auto hash = strhash(Tag.Attribs[a].Name);
+      if (parse_effect_region_attrib(fx, hash, val, result_name)) continue;
+
+      switch (hash) {
          case SVF_in: parse_input_source(Self, fx, val); break;
 
          case SVF_channel:
@@ -3393,13 +3143,13 @@ ERR svgState::parse_fe_gradient_map(objVectorFilter *Filter, XTag &Tag) noexcept
             if (not has_href) resolve_gradient_map_href(val, fx, log);
             break;
 
-         case SVF_inputMin: valid = set_number(val, &objGradientMapFX::setInputMin); break;
-         case SVF_inputMax: valid = set_number(val, &objGradientMapFX::setInputMax); break;
-         case SVF_repeat:   valid = set_number(val, &objGradientMapFX::setRepeat); break;
-         case SVF_offset:   valid = set_number(val, &objGradientMapFX::setOffset); break;
+         case SVF_inputMin: valid = set_effect_number(fx, val, &objGradientMapFX::setInputMin); break;
+         case SVF_inputMax: valid = set_effect_number(fx, val, &objGradientMapFX::setInputMax); break;
+         case SVF_repeat:   valid = set_effect_number(fx, val, &objGradientMapFX::setRepeat); break;
+         case SVF_offset:   valid = set_effect_number(fx, val, &objGradientMapFX::setOffset); break;
 
          case SVF_reverse: {
-            const auto text = kt::font_traits::trim(std::string_view(val));
+            const auto text = kt::font_traits::trim(val);
             if (iequals("true", text)) fx->setReverse(true);
             else if (iequals("false", text)) fx->setReverse(false);
             else valid = false;
@@ -3407,7 +3157,7 @@ ERR svgState::parse_fe_gradient_map(objVectorFilter *Filter, XTag &Tag) noexcept
          }
 
          case SVF_spreadMethod: {
-            const auto text = kt::font_traits::trim(std::string_view(val));
+            const auto text = kt::font_traits::trim(val);
             if (iequals("pad", text) or iequals("clamp", text)) fx->setSpreadMethod(VSPREAD::PAD);
             else if (iequals("repeat", text)) fx->setSpreadMethod(VSPREAD::REPEAT);
             else if (iequals("reflect", text) or iequals("mirror", text)) fx->setSpreadMethod(VSPREAD::REFLECT);
@@ -3417,7 +3167,7 @@ ERR svgState::parse_fe_gradient_map(objVectorFilter *Filter, XTag &Tag) noexcept
          }
 
          case SVF_alphaMode: {
-            const auto text = kt::font_traits::trim(std::string_view(val));
+            const auto text = kt::font_traits::trim(val);
             if (iequals("multiply", text)) fx->setAlphaMode(GMA::MULTIPLY);
             else if (iequals("input", text)) fx->setAlphaMode(GMA::INPUT);
             else if (iequals("ramp", text)) fx->setAlphaMode(GMA::RAMP);
@@ -3426,7 +3176,7 @@ ERR svgState::parse_fe_gradient_map(objVectorFilter *Filter, XTag &Tag) noexcept
          }
 
          case SVF_interpolation: {
-            const auto text = kt::font_traits::trim(std::string_view(val));
+            const auto text = kt::font_traits::trim(val);
             if (iequals("default", text)) fx->setInterpolation(GCI::DEFAULT);
             else if (iequals("oklab", text)) fx->setInterpolation(GCI::OKLAB);
             else if (iequals("oklch", text)) fx->setInterpolation(GCI::OKLCH);
@@ -3436,15 +3186,15 @@ ERR svgState::parse_fe_gradient_map(objVectorFilter *Filter, XTag &Tag) noexcept
          }
 
          case SVF_easing:
-            if (auto easing = read_easing(val)) fx->setEasing(*easing);
+            if (auto easing = read_easing(kt::font_traits::trim(val), true)) fx->setEasing(*easing);
             else valid = false;
             break;
 
-         case SVF_gamma:      valid = set_number(val, &objGradientMapFX::setGamma); break;
-         case SVF_resolution: valid = set_number(val, &objGradientMapFX::setResolution); break;
+         case SVF_gamma:      valid = set_effect_number(fx, val, &objGradientMapFX::setGamma); break;
+         case SVF_resolution: valid = set_effect_number(fx, val, &objGradientMapFX::setResolution); break;
 
          case SVF_hueMethod: {
-            const auto text = kt::font_traits::trim(std::string_view(val));
+            const auto text = kt::font_traits::trim(val);
             if (iequals("shorter", text)) fx->setHueMethod(GHM::SHORTER);
             else if (iequals("longer", text)) fx->setHueMethod(GHM::LONGER);
             else if (iequals("increasing", text)) fx->setHueMethod(GHM::INCREASING);
@@ -3452,39 +3202,18 @@ ERR svgState::parse_fe_gradient_map(objVectorFilter *Filter, XTag &Tag) noexcept
             else valid = false;
             break;
          }
-
-         case SVF_x:      fx->setX(SVGUnit(val)); break;
-         case SVF_y:      fx->setY(SVGUnit(val)); break;
-         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
-         case SVF_height: fx->setHeight(SVGUnit(val)); break;
-         case SVF_result: result_name = val; break;
       }
 
       if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
    }
 
-   apply_primitive_attributes(Self, fx, Tag);
-   if (!fx->init()) {
-      scan_effect_animations(Tag, fx);
-      if (not result_name.empty()) parse_result(Self, fx, result_name);
-
-      if (Tag.hasChildTags()) {
-         auto stops = process_gradient_stops(Tag);
-         if (stops.size() >= 2) fx->setStops(stops);
-      }
-
-      return ERR::Okay;
-   }
-   else {
-      FreeResource(fx);
-      return ERR::Init;
-   }
+   return finish_effect(Filter, fx, Tag, result_name, {});
 }
 
 //********************************************************************************************************************
-// Reads 1 to 4 finite numbers separated by whitespace or commas, as used by xvg:feMath valueA, valueB and valueC.
+// Reads up to Limit finite numbers separated by whitespace or commas.  An empty list is valid.
 
-static bool read_math_values(std::string_view Value, std::vector<double> &Values) noexcept
+static bool read_number_list(std::string_view Value, std::vector<double> &Values, size_t Limit) noexcept
 {
    Values.clear();
    size_t i = 0;
@@ -3494,10 +3223,10 @@ static bool read_math_values(std::string_view Value, std::vector<double> &Values
       const auto start = i;
       while ((i < Value.size()) and (Value[i] != ',') and (not std::isspace((unsigned char)Value[i]))) i++;
       const auto number = kt::font_traits::parse_number(Value.substr(start, i - start));
-      if ((not number) or (Values.size() >= 4)) return false;
+      if ((not number) or (Values.size() >= Limit)) return false;
       Values.push_back(*number);
    }
-   return not Values.empty();
+   return true;
 }
 
 //********************************************************************************************************************
@@ -3531,35 +3260,11 @@ ERR svgState::parse_fe_math(objVectorFilter *Filter, XTag &Tag, bool &Dynamic) n
    svg_log log(__FUNCTION__);
    objMathFX *fx;
 
-   if (NewObject(CLASSID::MATHFX, &fx) != ERR::Okay) return ERR::NewObject;
-   SetOwner(fx, Filter);
-
-   auto set_operand = [&](const std::string &Value, auto SetType, auto SetProducer) {
-      auto set_type = [&](VSF Type) { return (fx->*SetType)(Type) IS ERR::Okay; };
-
-      switch (strhash(Value)) {
-         case SVF_none:            return set_type(VSF::NONE);
-         case SVF_SourceGraphic:   return set_type(VSF::GRAPHIC);
-         case SVF_SourceAlpha:     return set_type(VSF::ALPHA);
-         case SVF_BackgroundImage: return set_type(VSF::BKGD);
-         case SVF_BackgroundAlpha: return set_type(VSF::BKGD_ALPHA);
-         case SVF_FillPaint:
-         case SVF_StrokePaint:     return false;
-         default:                  break;
-      }
-
-      if (auto input = Self->Effects.find(Value); input != Self->Effects.end()) {
-         return (fx->*SetProducer)(input->second) IS ERR::Okay;
-      }
-
-      // Preserve the unresolved binding so the planner rejects it if the operator needs it.
-      set_type(VSF::REFERENCE);
-      return false;
-   };
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
 
    auto set_values = [&](std::string_view Value, auto Setter) {
       std::vector<double> values;
-      return read_math_values(Value, values) and ((fx->*Setter)(values) IS ERR::Okay);
+      return read_number_list(Value, values, 4) and not values.empty() and ((fx->*Setter)(values) IS ERR::Okay);
    };
 
    std::string result_name;
@@ -3569,17 +3274,20 @@ ERR svgState::parse_fe_math(objVectorFilter *Filter, XTag &Tag, bool &Dynamic) n
       if (val.empty()) continue;
 
       bool valid = true;
-      switch(strhash(Tag.Attribs[a].Name)) {
+      const auto hash = strhash(Tag.Attribs[a].Name);
+      if (parse_effect_region_attrib(fx, hash, val, result_name)) continue;
+
+      switch (hash) {
          case SVF_in:
-            valid = set_operand(val, &objMathFX::setSourceType, &objMathFX::setInput);
+            valid = set_effect_operand(Self, fx, val, &objMathFX::setSourceType, &objMathFX::setInput);
             break;
 
          case SVF_in2:
-            valid = set_operand(val, &objMathFX::setMixType, &objMathFX::setMix);
+            valid = set_effect_operand(Self, fx, val, &objMathFX::setMixType, &objMathFX::setMix);
             break;
 
          case SVF_in3:
-            valid = set_operand(val, &objMathFX::setThirdType, &objMathFX::setThird);
+            valid = set_effect_operand(Self, fx, val, &objMathFX::setThirdType, &objMathFX::setThird);
             break;
 
          case SVF_expression:
@@ -3608,7 +3316,7 @@ ERR svgState::parse_fe_math(objVectorFilter *Filter, XTag &Tag, bool &Dynamic) n
             break;
 
          case SVF_alphaMode: {
-            const auto text = kt::font_traits::trim(std::string_view(val));
+            const auto text = kt::font_traits::trim(val);
             if (iequals("preserve", text)) fx->setAlphaMode(MAM::PRESERVE);
             else if (iequals("component", text)) fx->setAlphaMode(MAM::COMPONENT);
             else if (iequals("opaque", text)) fx->setAlphaMode(MAM::OPAQUE);
@@ -3617,23 +3325,17 @@ ERR svgState::parse_fe_math(objVectorFilter *Filter, XTag &Tag, bool &Dynamic) n
          }
 
          case SVF_domainPolicy: {
-            const auto text = kt::font_traits::trim(std::string_view(val));
+            const auto text = kt::font_traits::trim(val);
             if (iequals("zero", text)) fx->setDomainPolicy(MDP::ZERO);
             else if (iequals("error", text)) fx->setDomainPolicy(MDP::ERROR);
             else valid = false;
             break;
          }
 
-         case SVF_x:      fx->setX(SVGUnit(val)); break;
-         case SVF_y:      fx->setY(SVGUnit(val)); break;
-         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
-         case SVF_height: fx->setHeight(SVGUnit(val)); break;
-         case SVF_result: result_name = val; break;
-
          default: {
             const auto &name = Tag.Attribs[a].Name;
             if ((name IS "outputMode") or (kotuku_attrib(Self, Tag, name) IS "outputMode")) {
-               const auto text = kt::font_traits::trim(std::string_view(val));
+               const auto text = kt::font_traits::trim(val);
                if (iequals("scalar", text) or iequals("height", text)) fx->setOutputMode(FOM::SCALAR);
                else if (iequals("vector", text)) fx->setOutputMode(FOM::VECTOR);
                else if (iequals("hdr", text)) fx->setOutputMode(FOM::HDR);
@@ -3654,17 +3356,11 @@ ERR svgState::parse_fe_math(objVectorFilter *Filter, XTag &Tag, bool &Dynamic) n
          Tag.name(), Tag.LineNo);
    }
 
-   apply_primitive_attributes(Self, fx, Tag);
-   if (!fx->init()) {
-      if (svg_effect_uses_time(Filter, fx)) Dynamic = true;
-      scan_effect_animations(Tag, fx);
-      if (not result_name.empty()) parse_result(Self, fx, result_name);
-      return ERR::Okay;
-   }
-   else {
-      FreeResource(fx);
-      return ERR::Init;
-   }
+   const auto error = finish_effect(Filter, fx, Tag, result_name, {});
+   if (error != ERR::Okay) return error;
+
+   if (svg_effect_uses_time(Filter, fx)) Dynamic = true;
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
@@ -3674,20 +3370,19 @@ ERR svgState::parse_fe_tonemap(objVectorFilter *Filter, XTag &Tag) noexcept
 {
    svg_log log(__FUNCTION__);
    objToneMapFX *fx;
-   if (NewObject(CLASSID::TONEMAPFX, &fx) != ERR::Okay) return ERR::NewObject;
-   if (auto error = SetOwner(fx, Filter); error != ERR::Okay) {
-      FreeResource(fx);
-      return error;
-   }
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
 
    std::string result_name;
    for (int i = 1; i < std::ssize(Tag.Attribs); ++i) {
       const auto &attr = Tag.Attribs[i];
       auto &val = Tag.Attribs[i].Value;
       if (val.empty()) continue;
-      const auto text = kt::font_traits::trim(std::string_view(val));
+      const auto text = kt::font_traits::trim(val);
       bool valid = true;
-      switch (strhash(attr.Name)) {
+      const auto hash = strhash(attr.Name);
+      if (parse_effect_region_attrib(fx, hash, val, result_name)) continue;
+
+      switch (hash) {
          case SVF_in: parse_input_source(Self, fx, val); break;
          case SVF_operator:
             if (iequals(text, "clamp")) fx->setOperator(TMO::CLAMP);
@@ -3704,11 +3399,6 @@ ERR svgState::parse_fe_tonemap(objVectorFilter *Filter, XTag &Tag) noexcept
                fx->setWhitePoint(*number)) IS ERR::Okay);
             break;
          }
-         case SVF_x:      fx->setX(SVGUnit(val)); break;
-         case SVF_y:      fx->setY(SVGUnit(val)); break;
-         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
-         case SVF_height: fx->setHeight(SVGUnit(val)); break;
-         case SVF_result: result_name = val; break;
          default:
             if ((attr.Name IS "outputMode") or (kotuku_attrib(Self, Tag, attr.Name) IS "outputMode")) {
                if (iequals(text, "hdr")) fx->setOutputMode(FOM::HDR);
@@ -3720,14 +3410,7 @@ ERR svgState::parse_fe_tonemap(objVectorFilter *Filter, XTag &Tag) noexcept
       if (not valid) log.warning("Invalid %s '%s' on %s.", attr.Name.c_str(), val.c_str(), Tag.name());
    }
 
-   apply_primitive_attributes(Self, fx, Tag);
-   if (fx->init() != ERR::Okay) {
-      FreeResource(fx);
-      return ERR::Init;
-   }
-   scan_effect_animations(Tag, fx);
-   if (not result_name.empty()) parse_result(Self, fx, result_name);
-   return ERR::Okay;
+   return finish_effect(Filter, fx, Tag, result_name, {});
 }
 
 //********************************************************************************************************************
@@ -3738,16 +3421,7 @@ ERR svgState::parse_fe_grade(objVectorFilter *Filter, XTag &Tag) noexcept
    svg_log log(__FUNCTION__);
    objGradeFX *fx;
 
-   if (NewObject(CLASSID::GRADEFX, &fx) != ERR::Okay) return ERR::NewObject;
-   if (auto error = SetOwner(fx, Filter); error != ERR::Okay) {
-      FreeResource(fx);
-      return error;
-   }
-
-   auto set_value = [&](std::string_view Value, auto Setter) {
-      const auto number = kt::font_traits::parse_number(Value);
-      return number and ((fx->*Setter)(*number) IS ERR::Okay);
-   };
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
 
    std::string result_name;
    for (int a = 1; a < std::ssize(Tag.Attribs); a++) {
@@ -3755,20 +3429,23 @@ ERR svgState::parse_fe_grade(objVectorFilter *Filter, XTag &Tag) noexcept
       if (val.empty()) continue;
 
       bool valid = true;
-      switch (strhash(Tag.Attribs[a].Name)) {
+      const auto hash = strhash(Tag.Attribs[a].Name);
+      if (parse_effect_region_attrib(fx, hash, val, result_name)) continue;
+
+      switch (hash) {
          case SVF_in: parse_input_source(Self, fx, val); break;
 
-         case SVF_hue:          valid = set_value(val, &objGradeFX::setHue); break;
-         case strhash("exposure"): valid = set_value(val, &objGradeFX::setExposure); break;
-         case SVF_saturation:   valid = set_value(val, &objGradeFX::setSaturation); break;
-         case SVF_lightness:    valid = set_value(val, &objGradeFX::setLightness); break;
-         case SVF_brightness:   valid = set_value(val, &objGradeFX::setBrightness); break;
-         case SVF_contrast:     valid = set_value(val, &objGradeFX::setContrast); break;
-         case SVF_gamma:        valid = set_value(val, &objGradeFX::setGamma); break;
-         case SVF_blackPoint:   valid = set_value(val, &objGradeFX::setBlackPoint); break;
-         case SVF_whitePoint:   valid = set_value(val, &objGradeFX::setWhitePoint); break;
-         case SVF_outputBlack:  valid = set_value(val, &objGradeFX::setOutputBlack); break;
-         case SVF_outputWhite:  valid = set_value(val, &objGradeFX::setOutputWhite); break;
+         case SVF_hue:          valid = set_effect_number(fx, val, &objGradeFX::setHue); break;
+         case strhash("exposure"): valid = set_effect_number(fx, val, &objGradeFX::setExposure); break;
+         case SVF_saturation:   valid = set_effect_number(fx, val, &objGradeFX::setSaturation); break;
+         case SVF_lightness:    valid = set_effect_number(fx, val, &objGradeFX::setLightness); break;
+         case SVF_brightness:   valid = set_effect_number(fx, val, &objGradeFX::setBrightness); break;
+         case SVF_contrast:     valid = set_effect_number(fx, val, &objGradeFX::setContrast); break;
+         case SVF_gamma:        valid = set_effect_number(fx, val, &objGradeFX::setGamma); break;
+         case SVF_blackPoint:   valid = set_effect_number(fx, val, &objGradeFX::setBlackPoint); break;
+         case SVF_whitePoint:   valid = set_effect_number(fx, val, &objGradeFX::setWhitePoint); break;
+         case SVF_outputBlack:  valid = set_effect_number(fx, val, &objGradeFX::setOutputBlack); break;
+         case SVF_outputWhite:  valid = set_effect_number(fx, val, &objGradeFX::setOutputWhite); break;
 
          case SVF_preserveColour:
          case SVF_preserveColor:
@@ -3778,35 +3455,20 @@ ERR svgState::parse_fe_grade(objVectorFilter *Filter, XTag &Tag) noexcept
 
          case SVF_colourModel:
          case SVF_colorModel: {
-            const auto text = kt::font_traits::trim(std::string_view(val));
+            const auto text = kt::font_traits::trim(val);
             if (iequals("hsl", text)) fx->setColourModel(GCM::HSL);
             else if (iequals("hsy", text)) fx->setColourModel(GCM::HSY);
             else valid = false;
             break;
          }
 
-         case SVF_x:      fx->setX(SVGUnit(val)); break;
-         case SVF_y:      fx->setY(SVGUnit(val)); break;
-         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
-         case SVF_height: fx->setHeight(SVGUnit(val)); break;
-         case SVF_result: result_name = val; break;
          default: break;
       }
 
       if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
    }
 
-   apply_primitive_attributes(Self, fx, Tag);
-   if (!fx->init()) {
-      parse_fe_param_maps(Filter, fx, Tag);
-      scan_effect_animations(Tag, fx);
-      if (not result_name.empty()) parse_result(Self, fx, result_name);
-      return ERR::Okay;
-   }
-   else {
-      FreeResource(fx);
-      return ERR::Init;
-   }
+   return finish_effect(Filter, fx, Tag, result_name, { .ParamMaps = true });
 }
 
 //********************************************************************************************************************
@@ -3867,39 +3529,7 @@ ERR svgState::parse_fe_channel(objVectorFilter *Filter, XTag &Tag) noexcept
    svg_log log(__FUNCTION__);
    objChannelFX *fx;
 
-   if (NewObject(CLASSID::CHANNELFX, &fx) != ERR::Okay) return ERR::NewObject;
-   if (auto error = SetOwner(fx, Filter); error != ERR::Okay) {
-      FreeResource(fx);
-      return error;
-   }
-
-   auto set_component = [&](const std::string &Value, auto SetType, auto SetProducer) {
-      auto set_type = [&](VSF Type) { return (fx->*SetType)(Type) IS ERR::Okay; };
-
-      switch (strhash(Value)) {
-         case SVF_none:            return set_type(VSF::NONE);
-         case SVF_SourceGraphic:   return set_type(VSF::GRAPHIC);
-         case SVF_SourceAlpha:     return set_type(VSF::ALPHA);
-         case SVF_BackgroundImage: return set_type(VSF::BKGD);
-         case SVF_BackgroundAlpha: return set_type(VSF::BKGD_ALPHA);
-         case SVF_FillPaint:
-         case SVF_StrokePaint:     return false;
-         default:                  break;
-      }
-
-      if (auto input = Self->Effects.find(Value); input != Self->Effects.end()) {
-         return (fx->*SetProducer)(input->second) IS ERR::Okay;
-      }
-
-      // Preserve the unresolved binding so the planner rejects it if the operation reads it.
-      set_type(VSF::REFERENCE);
-      return false;
-   };
-
-   auto set_value = [&](std::string_view Value, auto Setter) {
-      const auto number = kt::font_traits::parse_number(Value);
-      return number and ((fx->*Setter)(*number) IS ERR::Okay);
-   };
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
 
    auto set_channel = [&](std::string_view Value, auto Setter) {
       const auto channel = read_map_channel(Value);
@@ -3914,16 +3544,27 @@ ERR svgState::parse_fe_channel(objVectorFilter *Filter, XTag &Tag) noexcept
       if (val.empty()) continue;
 
       bool valid = true;
-      switch (strhash(Tag.Attribs[a].Name)) {
+      const auto hash = strhash(Tag.Attribs[a].Name);
+      if (parse_effect_region_attrib(fx, hash, val, result_name)) continue;
+
+      switch (hash) {
          case SVF_in: parse_input_source(Self, fx, val); break;
 
-         case SVF_first:  valid = set_component(val, &objChannelFX::setFirstType, &objChannelFX::setFirst); break;
-         case SVF_second: valid = set_component(val, &objChannelFX::setSecondType, &objChannelFX::setSecond); break;
-         case SVF_third:  valid = set_component(val, &objChannelFX::setThirdType, &objChannelFX::setThird); break;
-         case SVF_alpha:  valid = set_component(val, &objChannelFX::setAlphaType, &objChannelFX::setAlpha); break;
+         case SVF_first:
+            valid = set_effect_operand(Self, fx, val, &objChannelFX::setFirstType, &objChannelFX::setFirst);
+            break;
+         case SVF_second:
+            valid = set_effect_operand(Self, fx, val, &objChannelFX::setSecondType, &objChannelFX::setSecond);
+            break;
+         case SVF_third:
+            valid = set_effect_operand(Self, fx, val, &objChannelFX::setThirdType, &objChannelFX::setThird);
+            break;
+         case SVF_alpha:
+            valid = set_effect_operand(Self, fx, val, &objChannelFX::setAlphaType, &objChannelFX::setAlpha);
+            break;
 
          case SVF_operation: {
-            const auto text = kt::font_traits::trim(std::string_view(val));
+            const auto text = kt::font_traits::trim(val);
             if (iequals("extract", text)) fx->setOperation(CHO::EXTRACT);
             else if (iequals("assemble", text)) fx->setOperation(CHO::ASSEMBLE);
             else if (iequals("replace", text)) fx->setOperation(CHO::REPLACE);
@@ -3933,7 +3574,7 @@ ERR svgState::parse_fe_channel(objVectorFilter *Filter, XTag &Tag) noexcept
 
          case SVF_colourModel:
          case SVF_colorModel: {
-            const auto text = kt::font_traits::trim(std::string_view(val));
+            const auto text = kt::font_traits::trim(val);
             if (iequals("rgb", text)) model = CHM::RGB;
             else if (iequals("hsl", text)) model = CHM::HSL;
             else if (iequals("hsv", text)) model = CHM::HSV;
@@ -3948,28 +3589,23 @@ ERR svgState::parse_fe_channel(objVectorFilter *Filter, XTag &Tag) noexcept
          case SVF_channel: channel_name = &val; break;
 
          case SVF_gamutMode: {
-            const auto text = kt::font_traits::trim(std::string_view(val));
+            const auto text = kt::font_traits::trim(val);
             if (iequals("clip", text)) fx->setGamutMode(CGM::CLIP);
             else if (iequals("error", text)) fx->setGamutMode(CGM::ERROR);
             else valid = false;
             break;
          }
 
-         case SVF_firstValue:  valid = set_value(val, &objChannelFX::setFirstValue); break;
-         case SVF_secondValue: valid = set_value(val, &objChannelFX::setSecondValue); break;
-         case SVF_thirdValue:  valid = set_value(val, &objChannelFX::setThirdValue); break;
-         case SVF_alphaValue:  valid = set_value(val, &objChannelFX::setAlphaValue); break;
+         case SVF_firstValue:  valid = set_effect_number(fx, val, &objChannelFX::setFirstValue); break;
+         case SVF_secondValue: valid = set_effect_number(fx, val, &objChannelFX::setSecondValue); break;
+         case SVF_thirdValue:  valid = set_effect_number(fx, val, &objChannelFX::setThirdValue); break;
+         case SVF_alphaValue:  valid = set_effect_number(fx, val, &objChannelFX::setAlphaValue); break;
 
          case SVF_firstChannel:  valid = set_channel(val, &objChannelFX::setFirstChannel); break;
          case SVF_secondChannel: valid = set_channel(val, &objChannelFX::setSecondChannel); break;
          case SVF_thirdChannel:  valid = set_channel(val, &objChannelFX::setThirdChannel); break;
          case SVF_alphaChannel:  valid = set_channel(val, &objChannelFX::setAlphaChannel); break;
 
-         case SVF_x:      fx->setX(SVGUnit(val)); break;
-         case SVF_y:      fx->setY(SVGUnit(val)); break;
-         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
-         case SVF_height: fx->setHeight(SVGUnit(val)); break;
-         case SVF_result: result_name = val; break;
          default: break;
       }
 
@@ -3981,16 +3617,7 @@ ERR svgState::parse_fe_channel(objVectorFilter *Filter, XTag &Tag) noexcept
       else log.warning("Invalid channel '%s' on %s.", channel_name->c_str(), Tag.name());
    }
 
-   apply_primitive_attributes(Self, fx, Tag);
-   if (!fx->init()) {
-      scan_effect_animations(Tag, fx);
-      if (not result_name.empty()) parse_result(Self, fx, result_name);
-      return ERR::Okay;
-   }
-   else {
-      FreeResource(fx);
-      return ERR::Init;
-   }
+   return finish_effect(Filter, fx, Tag, result_name, {});
 }
 
 //********************************************************************************************************************
@@ -4003,13 +3630,7 @@ ERR svgState::parse_fe_lookup(objVectorFilter *Filter, XTag &Tag) noexcept
    svg_log log(__FUNCTION__);
    objLookupFX *fx;
 
-   if (NewObject(CLASSID::LOOKUPFX, &fx) != ERR::Okay) return ERR::NewObject;
-   SetOwner(fx, Filter);
-
-   auto set_number = [&](std::string_view Value, auto Setter) {
-      const auto number = kt::font_traits::parse_number(Value);
-      return number and ((fx->*Setter)(*number) IS ERR::Okay);
-   };
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
 
    auto set_map = [&](const std::string &Value, auto Setter) {
       const auto input = Self->Effects.find(Value);
@@ -4027,7 +3648,10 @@ ERR svgState::parse_fe_lookup(objVectorFilter *Filter, XTag &Tag) noexcept
       if (val.empty()) continue;
 
       bool valid = true;
-      switch (strhash(Tag.Attribs[a].Name)) {
+      const auto hash = strhash(Tag.Attribs[a].Name);
+      if (parse_effect_region_attrib(fx, hash, val, result_name)) continue;
+
+      switch (hash) {
          case SVF_in: parse_input_source(Self, fx, val); break;
 
          case SVF_xMap:        valid = set_map(val, &objLookupFX::setXMap); break;
@@ -4038,73 +3662,37 @@ ERR svgState::parse_fe_lookup(objVectorFilter *Filter, XTag &Tag) noexcept
          case SVF_yChannelSelector: valid = set_channel(val, &objLookupFX::setYChannel); break;
 
          case SVF_coordinateMode: {
-            const auto text = kt::font_traits::trim(std::string_view(val));
+            const auto text = kt::font_traits::trim(val);
             if (iequals("normalised", text) or iequals("normalized", text)) fx->setCoordinateMode(LCM::NORMALISED);
             else if (iequals("primitive", text)) fx->setCoordinateMode(LCM::PRIMITIVE);
             else valid = false;
             break;
          }
 
-         case SVF_scaleX:  valid = set_number(val, &objLookupFX::setScaleX); break;
-         case SVF_scaleY:  valid = set_number(val, &objLookupFX::setScaleY); break;
-         case SVF_offsetX: valid = set_number(val, &objLookupFX::setOffsetX); break;
-         case SVF_offsetY: valid = set_number(val, &objLookupFX::setOffsetY); break;
+         case SVF_scaleX:  valid = set_effect_number(fx, val, &objLookupFX::setScaleX); break;
+         case SVF_scaleY:  valid = set_effect_number(fx, val, &objLookupFX::setScaleY); break;
+         case SVF_offsetX: valid = set_effect_number(fx, val, &objLookupFX::setOffsetX); break;
+         case SVF_offsetY: valid = set_effect_number(fx, val, &objLookupFX::setOffsetY); break;
 
          case strhash("antialias"): {
-            const auto text = kt::font_traits::trim(std::string_view(val));
+            const auto text = kt::font_traits::trim(val);
             if (iequals("true", text) or (text IS "1")) fx->setAntialias(1);
             else if (iequals("false", text) or (text IS "0")) fx->setAntialias(0);
             else valid = false;
             break;
          }
 
-         // The feConvolveMatrix keywords none, duplicate and wrap are accepted as aliases.
+         case SVF_edgeMode: valid = set_effect_edge(fx, kt::font_traits::trim(val)); break;
 
-         case SVF_edgeMode: {
-            const auto text = kt::font_traits::trim(std::string_view(val));
-            if (iequals("transparent", text) or iequals("none", text)) fx->setEdgeMode(FEM::TRANSPARENT);
-            else if (iequals("clamp", text) or iequals("duplicate", text)) fx->setEdgeMode(FEM::CLAMP);
-            else if (iequals("repeat", text) or iequals("wrap", text)) fx->setEdgeMode(FEM::REPEAT);
-            else if (iequals("mirror", text)) fx->setEdgeMode(FEM::MIRROR);
-            else valid = false;
-            break;
-         }
-
-         case SVF_image_rendering: {
-            if ("optimizeSpeed" IS val) fx->setResampleMethod(VSM::NEIGHBOUR);
-            else if ("optimizeQuality" IS val) fx->setResampleMethod(VSM::BILINEAR);
-            else if (("auto" IS val) or ("inherit" IS val)); // Leave as internal default
-            else valid = false;
-            break;
-         }
-
-         case SVF_x:      fx->setX(SVGUnit(val)); break;
-         case SVF_y:      fx->setY(SVGUnit(val)); break;
-         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
-         case SVF_height: fx->setHeight(SVGUnit(val)); break;
-         case SVF_result: result_name = val; break;
+         case SVF_image_rendering: valid = set_image_rendering(fx, val); break;
       }
 
       if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
    }
 
-   if (const auto value = find_kotuku_attrib(Self, Tag, "resampleMethod")) {
-      int method;
-      if ((not read_integer_value(*value, method)) or (fx->setResampleMethod(VSM(method)) != ERR::Okay)) {
-         log.warning("Unsupported resampleMethod '%s' on %s.", std::string(*value).c_str(), Tag.name());
-      }
-   }
+   parse_filter_resampling(Self, Tag, fx, &log);
 
-   apply_primitive_attributes(Self, fx, Tag);
-   if (!fx->init()) {
-      scan_effect_animations(Tag, fx);
-      if (not result_name.empty()) parse_result(Self, fx, result_name);
-      return ERR::Okay;
-   }
-   else {
-      FreeResource(fx);
-      return ERR::Init;
-   }
+   return finish_effect(Filter, fx, Tag, result_name, {});
 }
 
 //********************************************************************************************************************
@@ -4114,30 +3702,6 @@ template<class Effect>
 static bool set_filter_origin_ref(Effect *FX, std::string_view Text)
 {
    return Text.starts_with('#') and (Text.size() > 1) and (FX->setOriginRefName(Text.substr(1)) IS ERR::Okay);
-}
-
-//********************************************************************************************************************
-// Feedback and transform use the same sampling keywords.
-
-template<class Effect>
-static bool set_transform_edge(Effect *FX, std::string_view Text)
-{
-   if (iequals("transparent", Text) or iequals("none", Text)) return FX->setEdgeMode(FEM::TRANSPARENT) IS ERR::Okay;
-   if (iequals("clamp", Text) or iequals("duplicate", Text)) return FX->setEdgeMode(FEM::CLAMP) IS ERR::Okay;
-   if (iequals("repeat", Text) or iequals("wrap", Text)) return FX->setEdgeMode(FEM::REPEAT) IS ERR::Okay;
-   if (iequals("mirror", Text)) return FX->setEdgeMode(FEM::MIRROR) IS ERR::Okay;
-   return false;
-}
-
-template<class Effect>
-static bool set_transform_resampling(Effect *FX, std::string_view Text)
-{
-   if (iequals("auto", Text)) return FX->setResampleMethod(VSM::AUTO) IS ERR::Okay;
-   if (iequals("bilinear", Text)) return FX->setResampleMethod(VSM::BILINEAR) IS ERR::Okay;
-   if (iequals("neighbour", Text) or iequals("neighbor", Text) or iequals("nearest", Text)) {
-      return FX->setResampleMethod(VSM::NEIGHBOUR) IS ERR::Okay;
-   }
-   return false;
 }
 
 //********************************************************************************************************************
@@ -4151,16 +3715,7 @@ ERR svgState::parse_fe_feedback(objVectorFilter *Filter, XTag &Tag, feedback_sou
    svg_log log(__FUNCTION__);
    objFeedbackFX *fx;
 
-   if (NewObject(CLASSID::FEEDBACKFX, &fx) != ERR::Okay) return ERR::NewObject;
-   SetOwner(fx, Filter);
-
-   auto set_number = [&](std::string_view Text, auto Setter) {
-      const auto number = kt::font_traits::parse_number(Text);
-      return number and ((fx->*Setter)(*number) IS ERR::Okay);
-   };
-   auto set_unit = [&](std::string_view Text, auto Setter) {
-      return valid_effect_length(Text) and ((fx->*Setter)(SVGUnit(Text)) IS ERR::Okay);
-   };
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
 
    // Validate both scale factors together after reading timeMode, in either attribute order.
    FBT mode = FBT::FRAME;
@@ -4171,38 +3726,43 @@ ERR svgState::parse_fe_feedback(objVectorFilter *Filter, XTag &Tag, feedback_sou
       if (val.empty()) continue;
 
       bool valid = true;
-      switch (strhash(Tag.Attribs[a].Name)) {
+      const auto hash = strhash(Tag.Attribs[a].Name);
+      if (parse_effect_region_attrib(fx, hash, val, result_name)) continue;
+
+      switch (hash) {
          case SVF_in:
             if (val IS "none") fx->setSourceType(VSF::NONE);
             else parse_input_source(Self, fx, val);
             break;
 
-         case SVF_x:      fx->setX(SVGUnit(val)); break;
-         case SVF_y:      fx->setY(SVGUnit(val)); break;
-         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
-         case SVF_height: fx->setHeight(SVGUnit(val)); break;
-         case SVF_result: result_name = val; break;
-
          default: {
             const auto &name = Tag.Attribs[a].Name;
             const auto local = kotuku_attrib(Self, Tag, name);
-            const auto text = kt::font_traits::trim(std::string_view(val));
+            const auto text = kt::font_traits::trim(val);
 
             switch (strhash(local.empty() ? std::string_view(name) : local)) {
                case strhash("source"): source_name = text; break;
 
-               case SVF_decay: valid = set_number(text, &objFeedbackFX::setDecay); break;
-               case strhash("referenceRate"): valid = set_number(text, &objFeedbackFX::setReferenceRate); break;
-               case strhash("maxDeltaTime"):  valid = set_number(text, &objFeedbackFX::setMaxDeltaTime); break;
-               case strhash("deltaTime"):     valid = set_number(text, &objFeedbackFX::setDeltaTime); break;
-               case strhash("rotate"):        valid = set_number(text, &objFeedbackFX::setRotate); break;
-               case SVF_dx: case strhash("xOffset"): valid = set_unit(text, &objFeedbackFX::setXOffset); break;
-               case SVF_dy: case strhash("yOffset"): valid = set_unit(text, &objFeedbackFX::setYOffset); break;
+               case SVF_decay: valid = set_effect_number(fx, text, &objFeedbackFX::setDecay); break;
+               case strhash("referenceRate"):
+                  valid = set_effect_number(fx, text, &objFeedbackFX::setReferenceRate);
+                  break;
+               case strhash("maxDeltaTime"):
+                  valid = set_effect_number(fx, text, &objFeedbackFX::setMaxDeltaTime);
+                  break;
+               case strhash("deltaTime"):     valid = set_effect_number(fx, text, &objFeedbackFX::setDeltaTime); break;
+               case strhash("rotate"):        valid = set_effect_number(fx, text, &objFeedbackFX::setRotate); break;
+               case SVF_dx: case strhash("xOffset"):
+                  valid = set_effect_unit(fx, text, &objFeedbackFX::setXOffset);
+                  break;
+               case SVF_dy: case strhash("yOffset"):
+                  valid = set_effect_unit(fx, text, &objFeedbackFX::setYOffset);
+                  break;
                case strhash("originRef"): valid = set_filter_origin_ref(fx, text); break;
-               case strhash("originX"): valid = set_unit(text, &objFeedbackFX::setOriginX); break;
-               case strhash("originY"): valid = set_unit(text, &objFeedbackFX::setOriginY); break;
-               case SVF_edgeMode:       valid = set_transform_edge(fx, text); break;
-               case SVF_resampleMethod: valid = set_transform_resampling(fx, text); break;
+               case strhash("originX"): valid = set_effect_unit(fx, text, &objFeedbackFX::setOriginX); break;
+               case strhash("originY"): valid = set_effect_unit(fx, text, &objFeedbackFX::setOriginY); break;
+               case SVF_edgeMode:       valid = set_effect_edge(fx, text); break;
+               case SVF_resampleMethod: valid = set_effect_resampling(fx, text); break;
                case SVF_scale: scale = text; break;
 
                case strhash("timeMode"):
@@ -4271,19 +3831,13 @@ ERR svgState::parse_fe_feedback(objVectorFilter *Filter, XTag &Tag, feedback_sou
       if (not valid) log.warning("Invalid scale '%s' on %s.", std::string(scale).c_str(), Tag.name());
    }
 
-   apply_primitive_attributes(Self, fx, Tag);
-   if (!fx->init()) {
-      scan_effect_animations(Tag, fx);
-      int paused;
-      if ((fx->getPaused(paused) IS ERR::Okay) and (not paused)) Dynamic = true;
-      if (not source_name.empty()) Sources.emplace_back(fx, std::move(source_name));
-      if (not result_name.empty()) parse_result(Self, fx, result_name);
-      return ERR::Okay;
-   }
-   else {
-      FreeResource(fx);
-      return ERR::Init;
-   }
+   const auto error = finish_effect(Filter, fx, Tag, result_name, {});
+   if (error != ERR::Okay) return error;
+
+   int paused;
+   if ((fx->getPaused(paused) IS ERR::Okay) and (not paused)) Dynamic = true;
+   if (not source_name.empty()) Sources.emplace_back(fx, std::move(source_name));
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
@@ -4296,50 +3850,12 @@ ERR svgState::parse_fe_refraction(objVectorFilter *Filter, XTag &Tag) noexcept
    svg_log log(__FUNCTION__);
    objRefractionFX *fx;
 
-   if (NewObject(CLASSID::REFRACTIONFX, &fx) != ERR::Okay) return ERR::NewObject;
-   if (auto error = SetOwner(fx, Filter); error != ERR::Okay) {
-      FreeResource(fx);
-      return error;
-   }
-
-   auto set_number = [&](std::string_view Value, auto Setter) {
-      const auto number = kt::font_traits::parse_number(Value);
-      return number and ((fx->*Setter)(*number) IS ERR::Okay);
-   };
-
-   auto read_length = [&](std::string_view Value, Unit &Length) {
-      Value = kt::font_traits::trim(Value);
-      if (not valid_effect_length(Value)) return false;
-      Length = SVGUnit(Value);
-      return std::isfinite(Length.Value);
-   };
-
-   auto set_unit = [&](std::string_view Value, auto Setter) {
-      Unit length;
-      return read_length(Value, length) and ((fx->*Setter)(length) IS ERR::Okay);
-   };
-
-   // The feConvolveMatrix keywords none, duplicate and wrap are accepted as aliases.
-
-   auto set_edge = [&](std::string_view Value, auto Setter) {
-      const auto text = kt::font_traits::trim(Value);
-      std::optional<FEM> mode;
-      if (iequals("transparent", text) or iequals("none", text)) mode = FEM::TRANSPARENT;
-      else if (iequals("clamp", text) or iequals("duplicate", text)) mode = FEM::CLAMP;
-      else if (iequals("repeat", text) or iequals("wrap", text)) mode = FEM::REPEAT;
-      else if (iequals("mirror", text)) mode = FEM::MIRROR;
-      return mode and ((fx->*Setter)(*mode) IS ERR::Okay);
-   };
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
 
    auto set_height_map = [&](std::string_view Value) {
       const auto text = kt::font_traits::trim(Value);
-      switch (strhash(text)) {
-         case strhash("none"):     return fx->setHeightMapType(VSF::NONE) IS ERR::Okay;
-         case SVF_SourceGraphic:   return fx->setHeightMapType(VSF::GRAPHIC) IS ERR::Okay;
-         case SVF_SourceAlpha:     return fx->setHeightMapType(VSF::ALPHA) IS ERR::Okay;
-         case SVF_BackgroundImage: return fx->setHeightMapType(VSF::BKGD) IS ERR::Okay;
-         case SVF_BackgroundAlpha: return fx->setHeightMapType(VSF::BKGD_ALPHA) IS ERR::Okay;
-      }
+      const auto source = effect_map_input(text);
+      if (source != VSF::REFERENCE) return fx->setHeightMapType(source) IS ERR::Okay;
       const auto input = Self->Effects.find(std::string(text));
       return (input != Self->Effects.end()) and (fx->setHeightMap(input->second) IS ERR::Okay);
    };
@@ -4350,7 +3866,11 @@ ERR svgState::parse_fe_refraction(objVectorFilter *Filter, XTag &Tag) noexcept
       if (val.empty()) continue;
 
       bool valid = true;
-      switch (strhash(Tag.Attribs[a].Name)) {
+      const auto hash = strhash(Tag.Attribs[a].Name);
+      if (parse_effect_region_attrib(fx, hash, val, result_name)) continue;
+
+      const auto text = kt::font_traits::trim(val);
+      switch (hash) {
          case SVF_in: parse_input_source(Self, fx, val); break;
 
          case strhash("heightMap"): valid = set_height_map(val); break;
@@ -4361,61 +3881,28 @@ ERR svgState::parse_fe_refraction(objVectorFilter *Filter, XTag &Tag) noexcept
             break;
          }
 
-         case strhash("heightEdgeMode"): valid = set_edge(val, &objRefractionFX::setHeightEdgeMode); break;
-         case SVF_edgeMode:              valid = set_edge(val, &objRefractionFX::setEdgeMode); break;
+         case strhash("heightEdgeMode"): valid = set_effect_edge(fx, text, &objRefractionFX::setHeightEdgeMode); break;
+         case SVF_edgeMode:              valid = set_effect_edge(fx, text); break;
 
-         case strhash("heightScale"): valid = set_unit(val, &objRefractionFX::setHeightScale); break;
-         case strhash("thickness"):   valid = set_unit(val, &objRefractionFX::setThickness); break;
-         case strhash("unitX"):       valid = set_unit(val, &objRefractionFX::setUnitX); break;
-         case strhash("unitY"):       valid = set_unit(val, &objRefractionFX::setUnitY); break;
+         case strhash("heightScale"): valid = set_effect_unit(fx, text, &objRefractionFX::setHeightScale); break;
+         case strhash("thickness"):   valid = set_effect_unit(fx, text, &objRefractionFX::setThickness); break;
+         case strhash("unitX"):       valid = set_effect_unit(fx, text, &objRefractionFX::setUnitX); break;
+         case strhash("unitY"):       valid = set_effect_unit(fx, text, &objRefractionFX::setUnitY); break;
 
-         case SVF_kernelUnitLength: {
-            std::string_view x, y;
-            Unit unit_x, unit_y;
-            valid = read_value_pair(val, x, y) and read_length(x, unit_x) and read_length(y, unit_y) and
-               (unit_x.Value > 0) and (unit_y.Value > 0) and
-               (fx->setUnitX(unit_x) IS ERR::Okay) and (fx->setUnitY(unit_y) IS ERR::Okay);
-            break;
-         }
+         case SVF_kernelUnitLength: valid = parse_kernel_unit_length(fx, val); break;
 
-         case strhash("outsideIOR"): valid = set_number(val, &objRefractionFX::setOutsideIOR); break;
-         case strhash("insideIOR"):  valid = set_number(val, &objRefractionFX::setInsideIOR); break;
+         case strhash("outsideIOR"): valid = set_effect_number(fx, val, &objRefractionFX::setOutsideIOR); break;
+         case strhash("insideIOR"):  valid = set_effect_number(fx, val, &objRefractionFX::setInsideIOR); break;
 
-         case SVF_image_rendering: {
-            if ("optimizeSpeed" IS val) fx->setResampleMethod(VSM::NEIGHBOUR);
-            else if ("optimizeQuality" IS val) fx->setResampleMethod(VSM::BILINEAR);
-            else if (("auto" IS val) or ("inherit" IS val)); // Leave as internal default
-            else valid = false;
-            break;
-         }
-
-         case SVF_x:      fx->setX(SVGUnit(val)); break;
-         case SVF_y:      fx->setY(SVGUnit(val)); break;
-         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
-         case SVF_height: fx->setHeight(SVGUnit(val)); break;
-         case SVF_result: result_name = val; break;
+         case SVF_image_rendering: valid = set_image_rendering(fx, val); break;
       }
 
       if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
    }
 
-   if (const auto value = find_kotuku_attrib(Self, Tag, "resampleMethod")) {
-      int method;
-      if ((not read_integer_value(*value, method)) or (fx->setResampleMethod(VSM(method)) != ERR::Okay)) {
-         log.warning("Unsupported resampleMethod '%s' on %s.", std::string(*value).c_str(), Tag.name());
-      }
-   }
+   parse_filter_resampling(Self, Tag, fx, &log);
 
-   apply_primitive_attributes(Self, fx, Tag);
-   if (auto error = fx->init(); error != ERR::Okay) {
-      FreeResource(fx);
-      return error;
-   }
-
-   parse_fe_param_maps(Filter, fx, Tag);
-   scan_effect_animations(Tag, fx);
-   if (not result_name.empty()) parse_result(Self, fx, result_name);
-   return ERR::Okay;
+   return finish_effect(Filter, fx, Tag, result_name, { .ParamMaps = true, .DetailedError = true });
 }
 
 //********************************************************************************************************************
@@ -4428,50 +3915,12 @@ ERR svgState::parse_fe_slopeblur(objVectorFilter *Filter, XTag &Tag) noexcept
    svg_log log(__FUNCTION__);
    objSlopeBlurFX *fx;
 
-   if (NewObject(CLASSID::SLOPEBLURFX, &fx) != ERR::Okay) return ERR::NewObject;
-   if (auto error = SetOwner(fx, Filter); error != ERR::Okay) {
-      FreeResource(fx);
-      return error;
-   }
-
-   auto set_number = [&](std::string_view Value, auto Setter) {
-      const auto number = kt::font_traits::parse_number(Value);
-      return number and ((fx->*Setter)(*number) IS ERR::Okay);
-   };
-
-   auto read_length = [&](std::string_view Value, Unit &Length) {
-      Value = kt::font_traits::trim(Value);
-      if (not valid_effect_length(Value)) return false;
-      Length = SVGUnit(Value);
-      return std::isfinite(Length.Value);
-   };
-
-   auto set_unit = [&](std::string_view Value, auto Setter) {
-      Unit length;
-      return read_length(Value, length) and ((fx->*Setter)(length) IS ERR::Okay);
-   };
-
-   // The feConvolveMatrix keywords none, duplicate and wrap are accepted as aliases.
-
-   auto set_edge = [&](std::string_view Value, auto Setter) {
-      const auto text = kt::font_traits::trim(Value);
-      std::optional<FEM> mode;
-      if (iequals("transparent", text) or iequals("none", text)) mode = FEM::TRANSPARENT;
-      else if (iequals("clamp", text) or iequals("duplicate", text)) mode = FEM::CLAMP;
-      else if (iequals("repeat", text) or iequals("wrap", text)) mode = FEM::REPEAT;
-      else if (iequals("mirror", text)) mode = FEM::MIRROR;
-      return mode and ((fx->*Setter)(*mode) IS ERR::Okay);
-   };
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
 
    auto set_slope_map = [&](std::string_view Value) {
       const auto text = kt::font_traits::trim(Value);
-      switch (strhash(text)) {
-         case strhash("none"):     return fx->setSlopeMapType(VSF::NONE) IS ERR::Okay;
-         case SVF_SourceGraphic:   return fx->setSlopeMapType(VSF::GRAPHIC) IS ERR::Okay;
-         case SVF_SourceAlpha:     return fx->setSlopeMapType(VSF::ALPHA) IS ERR::Okay;
-         case SVF_BackgroundImage: return fx->setSlopeMapType(VSF::BKGD) IS ERR::Okay;
-         case SVF_BackgroundAlpha: return fx->setSlopeMapType(VSF::BKGD_ALPHA) IS ERR::Okay;
-      }
+      const auto source = effect_map_input(text);
+      if (source != VSF::REFERENCE) return fx->setSlopeMapType(source) IS ERR::Okay;
       const auto input = Self->Effects.find(std::string(text));
       return (input != Self->Effects.end()) and (fx->setSlopeMap(input->second) IS ERR::Okay);
    };
@@ -4482,7 +3931,11 @@ ERR svgState::parse_fe_slopeblur(objVectorFilter *Filter, XTag &Tag) noexcept
       if (val.empty()) continue;
 
       bool valid = true;
-      switch (strhash(Tag.Attribs[a].Name)) {
+      const auto hash = strhash(Tag.Attribs[a].Name);
+      if (parse_effect_region_attrib(fx, hash, val, result_name)) continue;
+
+      const auto text = kt::font_traits::trim(val);
+      switch (hash) {
          case SVF_in: parse_input_source(Self, fx, val); break;
 
          case strhash("slopeMap"): valid = set_slope_map(val); break;
@@ -4493,24 +3946,17 @@ ERR svgState::parse_fe_slopeblur(objVectorFilter *Filter, XTag &Tag) noexcept
             break;
          }
 
-         case strhash("slopeEdgeMode"): valid = set_edge(val, &objSlopeBlurFX::setSlopeEdgeMode); break;
-         case SVF_edgeMode:              valid = set_edge(val, &objSlopeBlurFX::setEdgeMode); break;
+         case strhash("slopeEdgeMode"): valid = set_effect_edge(fx, text, &objSlopeBlurFX::setSlopeEdgeMode); break;
+         case SVF_edgeMode:              valid = set_effect_edge(fx, text); break;
 
-         case strhash("heightScale"): valid = set_unit(val, &objSlopeBlurFX::setHeightScale); break;
-         case strhash("intensity"):   valid = set_unit(val, &objSlopeBlurFX::setIntensity); break;
-         case strhash("unitX"):       valid = set_unit(val, &objSlopeBlurFX::setUnitX); break;
-         case strhash("unitY"):       valid = set_unit(val, &objSlopeBlurFX::setUnitY); break;
+         case strhash("heightScale"): valid = set_effect_unit(fx, text, &objSlopeBlurFX::setHeightScale); break;
+         case strhash("intensity"):   valid = set_effect_unit(fx, text, &objSlopeBlurFX::setIntensity); break;
+         case strhash("unitX"):       valid = set_effect_unit(fx, text, &objSlopeBlurFX::setUnitX); break;
+         case strhash("unitY"):       valid = set_effect_unit(fx, text, &objSlopeBlurFX::setUnitY); break;
 
-         case SVF_kernelUnitLength: {
-            std::string_view x, y;
-            Unit unit_x, unit_y;
-            valid = read_value_pair(val, x, y) and read_length(x, unit_x) and read_length(y, unit_y) and
-               (unit_x.Value > 0) and (unit_y.Value > 0) and
-               (fx->setUnitX(unit_x) IS ERR::Okay) and (fx->setUnitY(unit_y) IS ERR::Okay);
-            break;
-         }
+         case SVF_kernelUnitLength: valid = parse_kernel_unit_length(fx, val); break;
 
-         case SVF_angle: valid = set_number(val, &objSlopeBlurFX::setAngle); break;
+         case SVF_angle: valid = set_effect_number(fx, val, &objSlopeBlurFX::setAngle); break;
 
          case strhash("samples"): {
             int count;
@@ -4519,7 +3965,6 @@ ERR svgState::parse_fe_slopeblur(objVectorFilter *Filter, XTag &Tag) noexcept
          }
 
          case strhash("mode"): {
-            const auto text = kt::font_traits::trim(std::string_view(val));
             if (iequals("blur", text)) fx->setMode(SBM::BLUR);
             else if (iequals("min", text)) fx->setMode(SBM::MIN);
             else if (iequals("max", text)) fx->setMode(SBM::MAX);
@@ -4528,7 +3973,6 @@ ERR svgState::parse_fe_slopeblur(objVectorFilter *Filter, XTag &Tag) noexcept
          }
 
          case strhash("rankMode"): {
-            const auto text = kt::font_traits::trim(std::string_view(val));
             if (iequals("components", text)) fx->setRankMode(PRM::COMPONENTS);
             else if (iequals("luminance", text)) fx->setRankMode(PRM::LUMINANCE);
             else if (iequals("alpha", text)) fx->setRankMode(PRM::ALPHA);
@@ -4537,7 +3981,6 @@ ERR svgState::parse_fe_slopeblur(objVectorFilter *Filter, XTag &Tag) noexcept
          }
 
          case strhash("method"): {
-            const auto text = kt::font_traits::trim(std::string_view(val));
             if (iequals("sobel", text)) fx->setMethod(FDM::SOBEL);
             else if (iequals("scharr", text)) fx->setMethod(FDM::SCHARR);
             else if (iequals("central", text)) fx->setMethod(FDM::CENTRAL);
@@ -4545,35 +3988,13 @@ ERR svgState::parse_fe_slopeblur(objVectorFilter *Filter, XTag &Tag) noexcept
             break;
          }
 
-         case strhash("resampleMethod"): {
-            const auto text = kt::font_traits::trim(std::string_view(val));
-            if (iequals("auto", text)) fx->setResampleMethod(VSM::AUTO);
-            else if (iequals("neighbour", text)) fx->setResampleMethod(VSM::NEIGHBOUR);
-            else if (iequals("bilinear", text)) fx->setResampleMethod(VSM::BILINEAR);
-            else valid = false;
-            break;
-         }
-
-         case SVF_x:      fx->setX(SVGUnit(val)); break;
-         case SVF_y:      fx->setY(SVGUnit(val)); break;
-         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
-         case SVF_height: fx->setHeight(SVGUnit(val)); break;
-         case SVF_result: result_name = val; break;
+         case SVF_resampleMethod: valid = set_effect_resampling(fx, text); break;
       }
 
       if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
    }
 
-   apply_primitive_attributes(Self, fx, Tag);
-   if (auto error = fx->init(); error != ERR::Okay) {
-      FreeResource(fx);
-      return error;
-   }
-
-   parse_fe_param_maps(Filter, fx, Tag);
-   scan_effect_animations(Tag, fx);
-   if (not result_name.empty()) parse_result(Self, fx, result_name);
-   return ERR::Okay;
+   return finish_effect(Filter, fx, Tag, result_name, { .ParamMaps = true, .DetailedError = true });
 }
 
 //********************************************************************************************************************
@@ -4586,35 +4007,7 @@ ERR svgState::parse_fe_symmetry(objVectorFilter *Filter, XTag &Tag) noexcept
    svg_log log(__FUNCTION__);
    objSymmetryFX *fx;
 
-   if (NewObject(CLASSID::SYMMETRYFX, &fx) != ERR::Okay) return ERR::NewObject;
-   if (auto error = SetOwner(fx, Filter); error != ERR::Okay) {
-      FreeResource(fx);
-      return error;
-   }
-
-   auto set_number = [&](std::string_view Value, auto Setter) {
-      const auto number = kt::font_traits::parse_number(Value);
-      return number and ((fx->*Setter)(*number) IS ERR::Okay);
-   };
-
-   auto set_unit = [&](std::string_view Value, auto Setter) {
-      Value = kt::font_traits::trim(Value);
-      if (not valid_effect_length(Value)) return false;
-      const auto length = SVGUnit(Value);
-      return std::isfinite(length.Value) and ((fx->*Setter)(length) IS ERR::Okay);
-   };
-
-   auto set_resample = [&](std::string_view Value) {
-      const auto text = kt::font_traits::trim(Value);
-      int method;
-      if (iequals("auto", text)) return fx->setResampleMethod(VSM::AUTO) IS ERR::Okay;
-      else if (iequals("neighbour", text) or iequals("neighbor", text)) {
-         return fx->setResampleMethod(VSM::NEIGHBOUR) IS ERR::Okay;
-      }
-      else if (iequals("bilinear", text)) return fx->setResampleMethod(VSM::BILINEAR) IS ERR::Okay;
-      else if (read_integer_value(text, method)) return fx->setResampleMethod(VSM(method)) IS ERR::Okay;
-      else return false;
-   };
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
 
    std::string result_name;
    for (int a = 1; a < std::ssize(Tag.Attribs); a++) {
@@ -4622,11 +4015,14 @@ ERR svgState::parse_fe_symmetry(objVectorFilter *Filter, XTag &Tag) noexcept
       if (val.empty()) continue;
 
       bool valid = true;
-      switch (strhash(Tag.Attribs[a].Name)) {
+      const auto hash = strhash(Tag.Attribs[a].Name);
+      if (parse_effect_region_attrib(fx, hash, val, result_name)) continue;
+
+      const auto text = kt::font_traits::trim(val);
+      switch (hash) {
          case SVF_in: parse_input_source(Self, fx, val); break;
 
          case SVF_shape: {
-            const auto text = kt::font_traits::trim(std::string_view(val));
             if (iequals("triangle", text)) fx->setShape(SYM::TRIANGLE);
             else if (iequals("square", text)) fx->setShape(SYM::SQUARE);
             else if (iequals("rhombus", text)) fx->setShape(SYM::RHOMBUS);
@@ -4635,63 +4031,32 @@ ERR svgState::parse_fe_symmetry(objVectorFilter *Filter, XTag &Tag) noexcept
             break;
          }
 
-         case strhash("cellWidth"):   valid = set_unit(val, &objSymmetryFX::setCellWidth); break;
-         case strhash("cellHeight"):  valid = set_unit(val, &objSymmetryFX::setCellHeight); break;
-         case strhash("originX"):     valid = set_unit(val, &objSymmetryFX::setOriginX); break;
-         case strhash("originY"):     valid = set_unit(val, &objSymmetryFX::setOriginY); break;
-         case strhash("sourceCX"):    valid = set_unit(val, &objSymmetryFX::setSourceCX); break;
-         case strhash("sourceCY"):    valid = set_unit(val, &objSymmetryFX::setSourceCY); break;
-         case strhash("sourceScale"): valid = set_number(val, &objSymmetryFX::setSourceScale); break;
-         case SVF_angle:              valid = set_number(val, &objSymmetryFX::setAngle); break;
+         case strhash("cellWidth"):   valid = set_effect_unit(fx, text, &objSymmetryFX::setCellWidth); break;
+         case strhash("cellHeight"):  valid = set_effect_unit(fx, text, &objSymmetryFX::setCellHeight); break;
+         case strhash("originX"):     valid = set_effect_unit(fx, text, &objSymmetryFX::setOriginX); break;
+         case strhash("originY"):     valid = set_effect_unit(fx, text, &objSymmetryFX::setOriginY); break;
+         case strhash("sourceCX"):    valid = set_effect_unit(fx, text, &objSymmetryFX::setSourceCX); break;
+         case strhash("sourceCY"):    valid = set_effect_unit(fx, text, &objSymmetryFX::setSourceCY); break;
+         case strhash("sourceScale"): valid = set_effect_number(fx, val, &objSymmetryFX::setSourceScale); break;
+         case SVF_angle:              valid = set_effect_number(fx, val, &objSymmetryFX::setAngle); break;
 
-         // The feConvolveMatrix keywords none, duplicate and wrap are accepted as aliases.
+         case SVF_edgeMode: valid = set_effect_edge(fx, text); break;
 
-         case SVF_edgeMode: {
-            const auto text = kt::font_traits::trim(std::string_view(val));
-            if (iequals("transparent", text) or iequals("none", text)) fx->setEdgeMode(FEM::TRANSPARENT);
-            else if (iequals("clamp", text) or iequals("duplicate", text)) fx->setEdgeMode(FEM::CLAMP);
-            else if (iequals("repeat", text) or iequals("wrap", text)) fx->setEdgeMode(FEM::REPEAT);
-            else if (iequals("mirror", text)) fx->setEdgeMode(FEM::MIRROR);
-            else valid = false;
-            break;
-         }
+         case SVF_image_rendering: valid = set_image_rendering(fx, val); break;
 
-         case SVF_image_rendering: {
-            if ("optimizeSpeed" IS val) fx->setResampleMethod(VSM::NEIGHBOUR);
-            else if ("optimizeQuality" IS val) fx->setResampleMethod(VSM::BILINEAR);
-            else if (("auto" IS val) or ("inherit" IS val)); // Leave as internal default
-            else valid = false;
-            break;
-         }
-
-         case SVF_resampleMethod: valid = set_resample(val); break;
-
-         case SVF_x:      fx->setX(SVGUnit(val)); break;
-         case SVF_y:      fx->setY(SVGUnit(val)); break;
-         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
-         case SVF_height: fx->setHeight(SVGUnit(val)); break;
-         case SVF_result: result_name = val; break;
+         case SVF_resampleMethod: valid = set_effect_resampling(fx, text); break;
       }
 
       if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
    }
 
    if (const auto value = find_kotuku_attrib(Self, Tag, "resampleMethod")) {
-      if (not set_resample(*value)) {
+      if (not set_effect_resampling(fx, kt::font_traits::trim(*value))) {
          log.warning("Unsupported resampleMethod '%s' on %s.", std::string(*value).c_str(), Tag.name());
       }
    }
 
-   apply_primitive_attributes(Self, fx, Tag);
-   if (auto error = fx->init(); error != ERR::Okay) {
-      FreeResource(fx);
-      return error;
-   }
-
-   scan_effect_animations(Tag, fx);
-
-   if (not result_name.empty()) parse_result(Self, fx, result_name);
-   return ERR::Okay;
+   return finish_effect(Filter, fx, Tag, result_name, { .DetailedError = true });
 }
 
 //********************************************************************************************************************
@@ -4704,11 +4069,7 @@ ERR svgState::parse_fe_contour(objVectorFilter *Filter, XTag &Tag) noexcept
    svg_log log(__FUNCTION__);
    objContourFX *fx;
 
-   if (NewObject(CLASSID::CONTOURFX, &fx) != ERR::Okay) return ERR::NewObject;
-   if (auto error = SetOwner(fx, Filter); error != ERR::Okay) {
-      FreeResource(fx);
-      return error;
-   }
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
 
    std::string result_name;
    for (int a = 1; a < std::ssize(Tag.Attribs); a++) {
@@ -4718,9 +4079,12 @@ ERR svgState::parse_fe_contour(objVectorFilter *Filter, XTag &Tag) noexcept
       auto name = std::string_view(Tag.Attribs[a].Name);
       if (kotuku_attrib(Self, Tag, name) IS "outputMode") name = "outputMode";
 
-      const auto text = kt::font_traits::trim(std::string_view(val));
+      const auto text = kt::font_traits::trim(val);
       bool valid = true;
-      switch (strhash(name)) {
+      const auto hash = strhash(name);
+      if (parse_effect_region_attrib(fx, hash, val, result_name)) continue;
+
+      switch (hash) {
          case SVF_in: parse_input_source(Self, fx, val); break;
 
          case strhash("range"): {
@@ -4766,11 +4130,12 @@ ERR svgState::parse_fe_contour(objVectorFilter *Filter, XTag &Tag) noexcept
 
          // The feConvolveMatrix keywords none and duplicate are accepted as aliases.
 
-         case SVF_edgeMode:
-            if (iequals("transparent", text) or iequals("none", text)) fx->setEdgeMode(FEM::TRANSPARENT);
-            else if (iequals("clamp", text) or iequals("duplicate", text)) fx->setEdgeMode(FEM::CLAMP);
+         case SVF_edgeMode: {
+            const auto mode = read_effect_edge(text);
+            if (mode and ((*mode IS FEM::TRANSPARENT) or (*mode IS FEM::CLAMP))) fx->setEdgeMode(*mode);
             else valid = false;
             break;
+         }
 
          case strhash("outputMode"):
             if (iequals("scalar", text) or iequals("height", text)) fx->setOutputMode(FOM::SCALAR);
@@ -4783,51 +4148,12 @@ ERR svgState::parse_fe_contour(objVectorFilter *Filter, XTag &Tag) noexcept
          case strhash("colourMap"):
          case SVF_colormap:
          case SVF_colourmap: valid = (fx->setColourMap(text) IS ERR::Okay); break;
-
-         case SVF_x:      fx->setX(SVGUnit(val)); break;
-         case SVF_y:      fx->setY(SVGUnit(val)); break;
-         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
-         case SVF_height: fx->setHeight(SVGUnit(val)); break;
-         case SVF_result: result_name = val; break;
       }
 
       if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
    }
 
-   apply_primitive_attributes(Self, fx, Tag);
-   if (auto error = fx->init(); error != ERR::Okay) {
-      FreeResource(fx);
-      return error;
-   }
-
-   scan_effect_animations(Tag, fx);
-
-   if (not result_name.empty()) parse_result(Self, fx, result_name);
-
-   if (Tag.hasChildTags()) {
-      auto stops = process_gradient_stops(Tag);
-      if (stops.size() >= 2) fx->setStops(stops);
-   }
-   return ERR::Okay;
-}
-
-//********************************************************************************************************************
-// Reads up to Limit finite numbers separated by whitespace or commas.  An empty list is valid.
-
-static bool read_number_list(std::string_view Value, std::vector<double> &Values, size_t Limit) noexcept
-{
-   Values.clear();
-   size_t i = 0;
-   while (i < Value.size()) {
-      while ((i < Value.size()) and ((Value[i] IS ',') or std::isspace((unsigned char)Value[i]))) i++;
-      if (i >= Value.size()) break;
-      const auto start = i;
-      while ((i < Value.size()) and (Value[i] != ',') and (not std::isspace((unsigned char)Value[i]))) i++;
-      const auto number = kt::font_traits::parse_number(Value.substr(start, i - start));
-      if ((not number) or (Values.size() >= Limit)) return false;
-      Values.push_back(*number);
-   }
-   return true;
+   return finish_effect(Filter, fx, Tag, result_name, { .DetailedError = true });
 }
 
 //********************************************************************************************************************
@@ -4840,46 +4166,11 @@ ERR svgState::parse_fe_isoline(objVectorFilter *Filter, XTag &Tag) noexcept
    svg_log log(__FUNCTION__);
    objIsoLineFX *fx;
 
-   if (NewObject(CLASSID::ISOLINEFX, &fx) != ERR::Okay) return ERR::NewObject;
-   if (auto error = SetOwner(fx, Filter); error != ERR::Okay) {
-      FreeResource(fx);
-      return error;
-   }
-
-   auto set_number = [&](std::string_view Value, auto Setter) {
-      const auto number = kt::font_traits::parse_number(Value);
-      return number and ((fx->*Setter)(*number) IS ERR::Okay);
-   };
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
 
    auto set_list = [&](std::string_view Value, auto Setter, size_t Limit) {
       std::vector<double> values;
       return read_number_list(Value, values, Limit) and ((fx->*Setter)(values) IS ERR::Okay);
-   };
-
-   auto set_choice = [&]<class Choice>(std::string_view Value, ERR (objIsoLineFX::*Setter)(Choice) noexcept,
-      std::initializer_list<std::pair<std::string_view, Choice>> Names) {
-      const auto name = std::ranges::find_if(Names, [&](auto &Name) { return iequals(Name.first, Value); });
-      return (name != Names.end()) and ((fx->*Setter)(name->second) IS ERR::Okay);
-   };
-
-   auto set_unit = [&](std::string_view Value, auto Setter) {
-      if (not valid_effect_length(Value)) return false;
-      const auto length = SVGUnit(Value);
-      return std::isfinite(length.Value) and ((fx->*Setter)(length) IS ERR::Okay);
-   };
-
-   auto set_colour = [&](std::string_view Value, auto Setter) {
-      FRGB colour;
-      if (iequals("currentColor", Value) or iequals("currentColour", Value)) {
-         if (not current_colour(Self->Scene->Viewport, colour)) return false;
-      }
-      else if (iequals("none", Value)) colour = { 0, 0, 0, 0 };
-      else {
-         VectorPainter painter;
-         if (vec::ReadPainter(nullptr, Value, &painter, nullptr) != ERR::Okay) return false;
-         colour = painter.Colour;
-      }
-      return (fx->*Setter)(colour) IS ERR::Okay;
    };
 
    std::string result_name;
@@ -4887,9 +4178,12 @@ ERR svgState::parse_fe_isoline(objVectorFilter *Filter, XTag &Tag) noexcept
       auto &val = Tag.Attribs[a].Value;
       if (val.empty()) continue;
 
-      const auto text = kt::font_traits::trim(std::string_view(val));
+      const auto text = kt::font_traits::trim(val);
       bool valid = true;
-      switch (strhash(Tag.Attribs[a].Name)) {
+      const auto hash = strhash(Tag.Attribs[a].Name);
+      if (parse_effect_region_attrib(fx, hash, val, result_name)) continue;
+
+      switch (hash) {
          case SVF_in: parse_input_source(Self, fx, val); break;
 
          case strhash("levels"):   valid = set_list(text, &objIsoLineFX::setLevels, 256); break;
@@ -4899,42 +4193,44 @@ ERR svgState::parse_fe_isoline(objVectorFilter *Filter, XTag &Tag) noexcept
                (fx->setCount(int(*number)) IS ERR::Okay);
             break;
          }
-         case strhash("levelMin"): valid = set_number(text, &objIsoLineFX::setLevelMin); break;
-         case strhash("levelMax"): valid = set_number(text, &objIsoLineFX::setLevelMax); break;
+         case strhash("levelMin"): valid = set_effect_number(fx, text, &objIsoLineFX::setLevelMin); break;
+         case strhash("levelMax"): valid = set_effect_number(fx, text, &objIsoLineFX::setLevelMax); break;
 
          case SVF_mode:
-            valid = set_choice(text, &objIsoLineFX::setMode,
+            valid = set_effect_choice(fx, text, &objIsoLineFX::setMode,
                { { "stroke", ILM::STROKE }, { "fill", ILM::FILL }, { "both", ILM::BOTH } });
             break;
 
-         case strhash("strokeWidth"): valid = set_unit(text, &objIsoLineFX::setStrokeWidth); break;
-         case strhash("dashOffset"):  valid = set_unit(text, &objIsoLineFX::setDashOffset); break;
+         case strhash("strokeWidth"): valid = set_effect_unit(fx, text, &objIsoLineFX::setStrokeWidth); break;
+         case strhash("dashOffset"):  valid = set_effect_unit(fx, text, &objIsoLineFX::setDashOffset); break;
          case strhash("dashArray"):
             valid = iequals("none", text) ? (fx->setDashArray({}) IS ERR::Okay) :
                set_list(text, &objIsoLineFX::setDashArray, 32);
             break;
 
          case strhash("strokeColor"):
-         case strhash("strokeColour"): valid = set_colour(text, &objIsoLineFX::setStrokeColour); break;
+         case strhash("strokeColour"): valid = set_effect_colour(fx, text, &objIsoLineFX::setStrokeColour); break;
          case strhash("fillColor"):
-         case strhash("fillColour"): valid = set_colour(text, &objIsoLineFX::setFillColour); break;
+         case strhash("fillColour"): valid = set_effect_colour(fx, text, &objIsoLineFX::setFillColour); break;
          case strhash("backgroundColor"):
-         case strhash("backgroundColour"): valid = set_colour(text, &objIsoLineFX::setBackgroundColour); break;
+         case strhash("backgroundColour"):
+            valid = set_effect_colour(fx, text, &objIsoLineFX::setBackgroundColour);
+            break;
 
          case strhash("lineCap"):
-            valid = set_choice(text, &objIsoLineFX::setLineCap,
+            valid = set_effect_choice(fx, text, &objIsoLineFX::setLineCap,
                { { "butt", VLC::BUTT }, { "square", VLC::SQUARE }, { "round", VLC::ROUND } });
             break;
 
          case strhash("lineJoin"):
-            valid = set_choice(text, &objIsoLineFX::setLineJoin, { { "miter", VLJ::MITER },
+            valid = set_effect_choice(fx, text, &objIsoLineFX::setLineJoin, { { "miter", VLJ::MITER },
                { "miter-smart", VLJ::MITER_SMART }, { "round", VLJ::ROUND }, { "bevel", VLJ::BEVEL },
                { "miter-round", VLJ::MITER_ROUND } });
             break;
 
-         case strhash("miterLimit"): valid = set_number(text, &objIsoLineFX::setMiterLimit); break;
-         case strhash("tolerance"):  valid = set_number(text, &objIsoLineFX::setTolerance); break;
-         case strhash("smoothness"): valid = set_number(text, &objIsoLineFX::setSmoothness); break;
+         case strhash("miterLimit"): valid = set_effect_number(fx, text, &objIsoLineFX::setMiterLimit); break;
+         case strhash("tolerance"):  valid = set_effect_number(fx, text, &objIsoLineFX::setTolerance); break;
+         case strhash("smoothness"): valid = set_effect_number(fx, text, &objIsoLineFX::setSmoothness); break;
 
          case SVF_channel: {
             const auto channel = read_map_channel(text);
@@ -4946,32 +4242,12 @@ ERR svgState::parse_fe_isoline(objVectorFilter *Filter, XTag &Tag) noexcept
          case strhash("colourMap"):
          case SVF_colormap:
          case SVF_colourmap: valid = (fx->setColourMap(text) IS ERR::Okay); break;
-
-         case SVF_x:      fx->setX(SVGUnit(val)); break;
-         case SVF_y:      fx->setY(SVGUnit(val)); break;
-         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
-         case SVF_height: fx->setHeight(SVGUnit(val)); break;
-         case SVF_result: result_name = val; break;
       }
 
       if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
    }
 
-   apply_primitive_attributes(Self, fx, Tag);
-   if (auto error = fx->init(); error != ERR::Okay) {
-      FreeResource(fx);
-      return error;
-   }
-
-   scan_effect_animations(Tag, fx);
-
-   if (not result_name.empty()) parse_result(Self, fx, result_name);
-
-   if (Tag.hasChildTags()) {
-      auto stops = process_gradient_stops(Tag);
-      if (stops.size() >= 2) fx->setStops(stops);
-   }
-   return ERR::Okay;
+   return finish_effect(Filter, fx, Tag, result_name, { .DetailedError = true });
 }
 
 //********************************************************************************************************************
@@ -4984,28 +4260,7 @@ ERR svgState::parse_fe_edge(objVectorFilter *Filter, XTag &Tag) noexcept
    svg_log log(__FUNCTION__);
    objEdgeFX *fx;
 
-   if (NewObject(CLASSID::EDGEFX, &fx) != ERR::Okay) return ERR::NewObject;
-   if (auto error = SetOwner(fx, Filter); error != ERR::Okay) {
-      FreeResource(fx);
-      return error;
-   }
-
-   auto set_number = [&](std::string_view Value, auto Setter) {
-      const auto number = kt::font_traits::parse_number(Value);
-      return number and ((fx->*Setter)(*number) IS ERR::Okay);
-   };
-
-   auto read_length = [&](std::string_view Value, Unit &Length) {
-      Value = kt::font_traits::trim(Value);
-      if (not valid_effect_length(Value)) return false;
-      Length = SVGUnit(Value);
-      return std::isfinite(Length.Value);
-   };
-
-   auto set_unit = [&](std::string_view Value, auto Setter) {
-      Unit length;
-      return read_length(Value, length) and ((fx->*Setter)(length) IS ERR::Okay);
-   };
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
 
    std::string result_name;
    for (int a = 1; a < std::ssize(Tag.Attribs); a++) {
@@ -5015,9 +4270,12 @@ ERR svgState::parse_fe_edge(objVectorFilter *Filter, XTag &Tag) noexcept
       auto name = std::string_view(Tag.Attribs[a].Name);
       if (kotuku_attrib(Self, Tag, name) IS "outputMode") name = "outputMode";
 
-      const auto text = kt::font_traits::trim(std::string_view(val));
+      const auto text = kt::font_traits::trim(val);
       bool valid = true;
-      switch (strhash(name)) {
+      const auto hash = strhash(name);
+      if (parse_effect_region_attrib(fx, hash, val, result_name)) continue;
+
+      switch (hash) {
          case SVF_in: parse_input_source(Self, fx, val); break;
 
          case SVF_channel: {
@@ -5041,51 +4299,21 @@ ERR svgState::parse_fe_edge(objVectorFilter *Filter, XTag &Tag) noexcept
             else valid = false;
             break;
 
-         // The feConvolveMatrix keywords none, duplicate and wrap are accepted as aliases.
+         case SVF_edgeMode: valid = set_effect_edge(fx, text); break;
 
-         case SVF_edgeMode:
-            if (iequals("transparent", text) or iequals("none", text)) fx->setEdgeMode(FEM::TRANSPARENT);
-            else if (iequals("clamp", text) or iequals("duplicate", text)) fx->setEdgeMode(FEM::CLAMP);
-            else if (iequals("repeat", text) or iequals("wrap", text)) fx->setEdgeMode(FEM::REPEAT);
-            else if (iequals("mirror", text)) fx->setEdgeMode(FEM::MIRROR);
-            else valid = false;
-            break;
+         case strhash("strength"):    valid = set_effect_number(fx, val, &objEdgeFX::setStrength); break;
+         case SVF_angle:              valid = set_effect_number(fx, val, &objEdgeFX::setAngle); break;
+         case strhash("heightScale"): valid = set_effect_unit(fx, text, &objEdgeFX::setHeightScale); break;
+         case strhash("unitX"):       valid = set_effect_unit(fx, text, &objEdgeFX::setUnitX); break;
+         case strhash("unitY"):       valid = set_effect_unit(fx, text, &objEdgeFX::setUnitY); break;
 
-         case strhash("strength"):    valid = set_number(val, &objEdgeFX::setStrength); break;
-         case SVF_angle:              valid = set_number(val, &objEdgeFX::setAngle); break;
-         case strhash("heightScale"): valid = set_unit(val, &objEdgeFX::setHeightScale); break;
-         case strhash("unitX"):       valid = set_unit(val, &objEdgeFX::setUnitX); break;
-         case strhash("unitY"):       valid = set_unit(val, &objEdgeFX::setUnitY); break;
-
-         case SVF_kernelUnitLength: {
-            std::string_view x, y;
-            Unit unit_x, unit_y;
-            valid = read_value_pair(val, x, y) and read_length(x, unit_x) and read_length(y, unit_y) and
-               (unit_x.Value > 0) and (unit_y.Value > 0) and
-               (fx->setUnitX(unit_x) IS ERR::Okay) and (fx->setUnitY(unit_y) IS ERR::Okay);
-            break;
-         }
-
-         case SVF_x:      fx->setX(SVGUnit(val)); break;
-         case SVF_y:      fx->setY(SVGUnit(val)); break;
-         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
-         case SVF_height: fx->setHeight(SVGUnit(val)); break;
-         case SVF_result: result_name = val; break;
+         case SVF_kernelUnitLength: valid = parse_kernel_unit_length(fx, val); break;
       }
 
       if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
    }
 
-   apply_primitive_attributes(Self, fx, Tag);
-   if (auto error = fx->init(); error != ERR::Okay) {
-      FreeResource(fx);
-      return error;
-   }
-
-   parse_fe_param_maps(Filter, fx, Tag);
-   scan_effect_animations(Tag, fx);
-   if (not result_name.empty()) parse_result(Self, fx, result_name);
-   return ERR::Okay;
+   return finish_effect(Filter, fx, Tag, result_name, { .ParamMaps = true, .DetailedError = true });
 }
 
 //********************************************************************************************************************
@@ -5097,33 +4325,27 @@ ERR svgState::parse_fe_motion_blur(objVectorFilter *Filter, XTag &Tag) noexcept
    svg_log log(__FUNCTION__);
    objMotionBlurFX *fx;
 
-   if (NewObject(CLASSID::MOTIONBLURFX, &fx) != ERR::Okay) return ERR::NewObject;
-   if (auto error = SetOwner(fx, Filter); error != ERR::Okay) {
-      FreeResource(fx);
-      return error;
-   }
-
-   auto set_number = [&](std::string_view Value, auto Setter) {
-      const auto number = kt::font_traits::parse_number(Value);
-      return number and ((fx->*Setter)(*number) IS ERR::Okay);
-   };
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
 
    std::string result_name;
    for (int a = 1; a < std::ssize(Tag.Attribs); a++) {
       auto &val = Tag.Attribs[a].Value;
       if (val.empty()) continue;
 
-      const auto text = kt::font_traits::trim(std::string_view(val));
+      const auto text = kt::font_traits::trim(val);
       bool valid = true;
-      switch (strhash(Tag.Attribs[a].Name)) {
+      const auto hash = strhash(Tag.Attribs[a].Name);
+      if (parse_effect_region_attrib(fx, hash, val, result_name)) continue;
+
+      switch (hash) {
          case SVF_in: parse_input_source(Self, fx, val); break;
 
          case SVF_length:
             valid = valid_effect_length(text) and (fx->setLength(SVGUnit(text)) IS ERR::Okay);
             break;
 
-         case SVF_angle:          valid = set_number(text, &objMotionBlurFX::setAngle); break;
-         case strhash("spread"): valid = set_number(text, &objMotionBlurFX::setSpread); break;
+         case SVF_angle:          valid = set_effect_number(fx, text, &objMotionBlurFX::setAngle); break;
+         case strhash("spread"): valid = set_effect_number(fx, text, &objMotionBlurFX::setSpread); break;
 
          case strhash("kernel"):
             if (iequals("gaussian", text)) fx->setKernel(MBK::GAUSSIAN);
@@ -5131,36 +4353,13 @@ ERR svgState::parse_fe_motion_blur(objVectorFilter *Filter, XTag &Tag) noexcept
             else valid = false;
             break;
 
-         // The feConvolveMatrix keywords none, duplicate and wrap are accepted as aliases.
-
-         case SVF_edgeMode:
-            if (iequals("transparent", text) or iequals("none", text)) fx->setEdgeMode(FEM::TRANSPARENT);
-            else if (iequals("clamp", text) or iequals("duplicate", text)) fx->setEdgeMode(FEM::CLAMP);
-            else if (iequals("repeat", text) or iequals("wrap", text)) fx->setEdgeMode(FEM::REPEAT);
-            else if (iequals("mirror", text)) fx->setEdgeMode(FEM::MIRROR);
-            else valid = false;
-            break;
-
-         case SVF_x:      fx->setX(SVGUnit(val)); break;
-         case SVF_y:      fx->setY(SVGUnit(val)); break;
-         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
-         case SVF_height: fx->setHeight(SVGUnit(val)); break;
-         case SVF_result: result_name = val; break;
+         case SVF_edgeMode: valid = set_effect_edge(fx, text); break;
       }
 
       if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
    }
 
-   apply_primitive_attributes(Self, fx, Tag);
-   if (auto error = fx->init(); error != ERR::Okay) {
-      FreeResource(fx);
-      return error;
-   }
-
-   parse_fe_param_maps(Filter, fx, Tag);
-   scan_effect_animations(Tag, fx);
-   if (not result_name.empty()) parse_result(Self, fx, result_name);
-   return ERR::Okay;
+   return finish_effect(Filter, fx, Tag, result_name, { .ParamMaps = true, .DetailedError = true });
 }
 
 //********************************************************************************************************************
@@ -5172,31 +4371,19 @@ ERR svgState::parse_fe_radial_blur(objVectorFilter *Filter, XTag &Tag) noexcept
    svg_log log(__FUNCTION__);
    objRadialBlurFX *fx;
 
-   if (NewObject(CLASSID::RADIALBLURFX, &fx) != ERR::Okay) return ERR::NewObject;
-   if (auto error = SetOwner(fx, Filter); error != ERR::Okay) {
-      FreeResource(fx);
-      return error;
-   }
-
-   auto set_number = [&](std::string_view Value, auto Setter) {
-      const auto number = kt::font_traits::parse_number(Value);
-      return number and ((fx->*Setter)(*number) IS ERR::Okay);
-   };
-
-   auto set_unit = [&](std::string_view Value, auto Setter) {
-      if (not valid_effect_length(Value)) return false;
-      const auto length = SVGUnit(Value);
-      return std::isfinite(length.Value) and ((fx->*Setter)(length) IS ERR::Okay);
-   };
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
 
    std::string result_name;
    for (int a = 1; a < std::ssize(Tag.Attribs); a++) {
       auto &val = Tag.Attribs[a].Value;
       if (val.empty()) continue;
 
-      const auto text = kt::font_traits::trim(std::string_view(val));
+      const auto text = kt::font_traits::trim(val);
       bool valid = true;
-      switch (strhash(Tag.Attribs[a].Name)) {
+      const auto hash = strhash(Tag.Attribs[a].Name);
+      if (parse_effect_region_attrib(fx, hash, val, result_name)) continue;
+
+      switch (hash) {
          case SVF_in: parse_input_source(Self, fx, val); break;
 
          case SVF_mode:
@@ -5206,41 +4393,18 @@ ERR svgState::parse_fe_radial_blur(objVectorFilter *Filter, XTag &Tag) noexcept
             break;
 
          case strhash("originRef"): valid = set_filter_origin_ref(fx, text); break;
-         case SVF_cx:            valid = set_unit(text, &objRadialBlurFX::setCX); break;
-         case SVF_cy:            valid = set_unit(text, &objRadialBlurFX::setCY); break;
-         case strhash("zoom"):   valid = set_number(text, &objRadialBlurFX::setZoom); break;
-         case SVF_angle:         valid = set_number(text, &objRadialBlurFX::setAngle); break;
+         case SVF_cx:            valid = set_effect_unit(fx, text, &objRadialBlurFX::setCX); break;
+         case SVF_cy:            valid = set_effect_unit(fx, text, &objRadialBlurFX::setCY); break;
+         case strhash("zoom"):   valid = set_effect_number(fx, text, &objRadialBlurFX::setZoom); break;
+         case SVF_angle:         valid = set_effect_number(fx, text, &objRadialBlurFX::setAngle); break;
 
-         // The feConvolveMatrix keywords none, duplicate and wrap are accepted as aliases.
-
-         case SVF_edgeMode:
-            if (iequals("transparent", text) or iequals("none", text)) fx->setEdgeMode(FEM::TRANSPARENT);
-            else if (iequals("clamp", text) or iequals("duplicate", text)) fx->setEdgeMode(FEM::CLAMP);
-            else if (iequals("repeat", text) or iequals("wrap", text)) fx->setEdgeMode(FEM::REPEAT);
-            else if (iequals("mirror", text)) fx->setEdgeMode(FEM::MIRROR);
-            else valid = false;
-            break;
-
-         case SVF_x:      fx->setX(SVGUnit(val)); break;
-         case SVF_y:      fx->setY(SVGUnit(val)); break;
-         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
-         case SVF_height: fx->setHeight(SVGUnit(val)); break;
-         case SVF_result: result_name = val; break;
+         case SVF_edgeMode: valid = set_effect_edge(fx, text); break;
       }
 
       if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
    }
 
-   apply_primitive_attributes(Self, fx, Tag);
-   if (auto error = fx->init(); error != ERR::Okay) {
-      FreeResource(fx);
-      return error;
-   }
-
-   parse_fe_param_maps(Filter, fx, Tag);
-   scan_effect_animations(Tag, fx);
-   if (not result_name.empty()) parse_result(Self, fx, result_name);
-   return ERR::Okay;
+   return finish_effect(Filter, fx, Tag, result_name, { .ParamMaps = true, .DetailedError = true });
 }
 
 //********************************************************************************************************************
@@ -5291,17 +4455,8 @@ ERR svgState::parse_fe_transform(objVectorFilter *Filter, XTag &Tag) noexcept
 {
    svg_log log(__FUNCTION__);
    objTransformFX *fx;
-   if (NewObject(CLASSID::TRANSFORMFX, &fx) != ERR::Okay) return ERR::NewObject;
-   if (auto error = SetOwner(fx, Filter); error != ERR::Okay) {
-      FreeResource(fx);
-      return error;
-   }
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
 
-   auto set_unit = [&](std::string_view Value, auto Setter) {
-      if (not valid_effect_length(Value)) return false;
-      const auto unit = SVGUnit(Value);
-      return std::isfinite(unit.Value) and ((fx->*Setter)(unit) IS ERR::Okay);
-   };
    auto read_offset = [](std::string_view Value, std::optional<double> &Offset) {
       double number;
       if (read_transform_numbers(Value, std::span(&number, 1)) != 1) return false;
@@ -5314,7 +4469,7 @@ ERR svgState::parse_fe_transform(objVectorFilter *Filter, XTag &Tag) noexcept
    std::optional<double> dx, dy;
    std::string result_name;
    for (const auto &attribute : Tag.Attribs | std::views::drop(1)) {
-      const auto text = kt::font_traits::trim(std::string_view(attribute.Value));
+      const auto text = kt::font_traits::trim(attribute.Value);
       bool valid = true;
       switch (strhash(attribute.Name)) {
          case SVF_transform:
@@ -5326,15 +4481,15 @@ ERR svgState::parse_fe_transform(objVectorFilter *Filter, XTag &Tag) noexcept
          case SVF_dx: case strhash("xOffset"): valid = read_offset(text, dx); break;
          case SVF_dy: case strhash("yOffset"): valid = read_offset(text, dy); break;
          case strhash("originRef"): valid = set_filter_origin_ref(fx, text); break;
-         case strhash("originX"): valid = set_unit(text, &objTransformFX::setOriginX); break;
-         case strhash("originY"): valid = set_unit(text, &objTransformFX::setOriginY); break;
-         case SVF_edgeMode:       valid = set_transform_edge(fx, text); break;
-         case SVF_resampleMethod: valid = set_transform_resampling(fx, text); break;
+         case strhash("originX"): valid = set_effect_unit(fx, text, &objTransformFX::setOriginX); break;
+         case strhash("originY"): valid = set_effect_unit(fx, text, &objTransformFX::setOriginY); break;
+         case SVF_edgeMode:       valid = set_effect_edge(fx, text); break;
+         case SVF_resampleMethod: valid = set_effect_resampling(fx, text); break;
          case SVF_in:     if (not text.empty()) parse_input_source(Self, fx, std::string(text)); break;
-         case SVF_x:      valid = set_unit(text, &objFilterEffect::setX); break;
-         case SVF_y:      valid = set_unit(text, &objFilterEffect::setY); break;
-         case SVF_width:  valid = set_unit(text, &objFilterEffect::setWidth); break;
-         case SVF_height: valid = set_unit(text, &objFilterEffect::setHeight); break;
+         case SVF_x:      valid = set_effect_unit(fx, text, &objFilterEffect::setX); break;
+         case SVF_y:      valid = set_effect_unit(fx, text, &objFilterEffect::setY); break;
+         case SVF_width:  valid = set_effect_unit(fx, text, &objFilterEffect::setWidth); break;
+         case SVF_height: valid = set_effect_unit(fx, text, &objFilterEffect::setHeight); break;
          case SVF_result: result_name = text; break;
       }
       if (not valid) log.warning("Invalid %s '%s' on %s at line %d.", attribute.Name.c_str(),
@@ -5344,16 +4499,7 @@ ERR svgState::parse_fe_transform(objVectorFilter *Filter, XTag &Tag) noexcept
    if (has_matrix) fx->setMatrix(matrix);
    if (dx) fx->setXOffset(*dx);
    if (dy) fx->setYOffset(*dy);
-   apply_primitive_attributes(Self, fx, Tag);
-   if (auto error = fx->init(); error != ERR::Okay) {
-      FreeResource(fx);
-      return error;
-   }
-
-   parse_fe_param_maps(Filter, fx, Tag);
-   scan_effect_animations(Tag, fx);
-   if (not result_name.empty()) parse_result(Self, fx, result_name);
-   return ERR::Okay;
+   return finish_effect(Filter, fx, Tag, result_name, { .ParamMaps = true, .DetailedError = true });
 }
 
 //********************************************************************************************************************
@@ -5366,11 +4512,7 @@ ERR svgState::parse_fe_percentile(objVectorFilter *Filter, XTag &Tag) noexcept
    svg_log log(__FUNCTION__);
    objPercentileFX *fx;
 
-   if (NewObject(CLASSID::PERCENTILEFX, &fx) != ERR::Okay) return ERR::NewObject;
-   if (auto error = SetOwner(fx, Filter); error != ERR::Okay) {
-      FreeResource(fx);
-      return error;
-   }
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
 
    auto read_radius = [&](std::string_view Value, Unit &Length) {
       Value = kt::font_traits::trim(Value);
@@ -5387,9 +4529,12 @@ ERR svgState::parse_fe_percentile(objVectorFilter *Filter, XTag &Tag) noexcept
       auto &val = Tag.Attribs[a].Value;
       if (val.empty()) continue;
 
-      const auto text = kt::font_traits::trim(std::string_view(val));
+      const auto text = kt::font_traits::trim(val);
       bool valid = true;
-      switch (strhash(Tag.Attribs[a].Name)) {
+      const auto hash = strhash(Tag.Attribs[a].Name);
+      if (parse_effect_region_attrib(fx, hash, val, result_name)) continue;
+
+      switch (hash) {
          case SVF_in: parse_input_source(Self, fx, val); break;
 
          case SVF_radius: {
@@ -5438,21 +4583,7 @@ ERR svgState::parse_fe_percentile(objVectorFilter *Filter, XTag &Tag) noexcept
             else valid = false;
             break;
 
-         // The feConvolveMatrix keywords none, duplicate and wrap are accepted as aliases.
-
-         case SVF_edgeMode:
-            if (iequals("transparent", text) or iequals("none", text)) fx->setEdgeMode(FEM::TRANSPARENT);
-            else if (iequals("clamp", text) or iequals("duplicate", text)) fx->setEdgeMode(FEM::CLAMP);
-            else if (iequals("repeat", text) or iequals("wrap", text)) fx->setEdgeMode(FEM::REPEAT);
-            else if (iequals("mirror", text)) fx->setEdgeMode(FEM::MIRROR);
-            else valid = false;
-            break;
-
-         case SVF_x:      fx->setX(SVGUnit(val)); break;
-         case SVF_y:      fx->setY(SVGUnit(val)); break;
-         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
-         case SVF_height: fx->setHeight(SVGUnit(val)); break;
-         case SVF_result: result_name = val; break;
+         case SVF_edgeMode: valid = set_effect_edge(fx, text); break;
       }
 
       if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
@@ -5461,16 +4592,7 @@ ERR svgState::parse_fe_percentile(objVectorFilter *Filter, XTag &Tag) noexcept
    if (radius_x_override.defined()) fx->setRadiusX(radius_x_override);
    if (radius_y_override.defined()) fx->setRadiusY(radius_y_override);
 
-   apply_primitive_attributes(Self, fx, Tag);
-   if (auto error = fx->init(); error != ERR::Okay) {
-      FreeResource(fx);
-      return error;
-   }
-
-   parse_fe_param_maps(Filter, fx, Tag);
-   scan_effect_animations(Tag, fx);
-   if (not result_name.empty()) parse_result(Self, fx, result_name);
-   return ERR::Okay;
+   return finish_effect(Filter, fx, Tag, result_name, { .ParamMaps = true, .DetailedError = true });
 }
 
 //********************************************************************************************************************
@@ -5480,21 +4602,18 @@ ERR svgState::parse_fe_component_xfer(objVectorFilter *Filter, XTag &Tag) noexce
    svg_log log(__FUNCTION__);
    objRemapFX *fx;
 
-   if (NewObject(CLASSID::REMAPFX, &fx) != ERR::Okay) return ERR::NewObject;
-   SetOwner(fx, Filter);
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
 
    std::string result_name;
    for (int a=1; a < std::ssize(Tag.Attribs); a++) {
       auto &val = Tag.Attribs[a].Value;
       if (val.empty()) continue;
 
-      switch(strhash(Tag.Attribs[a].Name)) {
-         case SVF_x:      fx->setX(SVGUnit(val)); break;
-         case SVF_y:      fx->setY(SVGUnit(val)); break;
-         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
-         case SVF_height: fx->setHeight(SVGUnit(val)); break;
-         case SVF_in:     parse_input_source(Self, fx, val); break;
-         case SVF_result: result_name = val; break;
+      const auto hash = strhash(Tag.Attribs[a].Name);
+      if (parse_effect_region_attrib(fx, hash, val, result_name)) continue;
+
+      switch (hash) {
+         case SVF_in: parse_input_source(Self, fx, val); break;
       }
    }
 
@@ -5572,16 +4691,7 @@ ERR svgState::parse_fe_component_xfer(objVectorFilter *Filter, XTag &Tag) noexce
       else log.warning("Unrecognised feComponentTransfer child node '%s'", child.name());
    }
 
-   apply_primitive_attributes(Self, fx, Tag);
-   if (!fx->init()) {
-      scan_effect_animations(Tag, fx);
-      if (not result_name.empty()) parse_result(Self, fx, result_name);
-      return ERR::Okay;
-   }
-   else {
-      FreeResource(fx);
-      return ERR::Init;
-   }
+   return finish_effect(Filter, fx, Tag, result_name, {});
 }
 
 //********************************************************************************************************************
@@ -5624,8 +4734,7 @@ ERR svgState::parse_fe_composite(objVectorFilter *Filter, XTag &Tag) noexcept
    }
 
    objCompositeFX *fx;
-   if (NewObject(CLASSID::COMPOSITEFX, &fx) != ERR::Okay) return ERR::NewObject;
-   SetOwner(fx, Filter);
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
    auto cleanup = kt::Defer([&]() { if (fx) FreeResource(fx); });
    if (auto error = fx->setOperator(op); error != ERR::Okay) return error;
 
@@ -5642,7 +4751,10 @@ ERR svgState::parse_fe_composite(objVectorFilter *Filter, XTag &Tag) noexcept
          if ((name != "k1") and (name != "k2") and (name != "k3") and (name != "k4")) continue;
       }
 
-      switch (strhash(name)) {
+      const auto hash = strhash(name);
+      if (parse_effect_region_attrib(fx, hash, val, result_name)) continue;
+
+      switch (hash) {
          case SVF_k1:
          case SVF_k2:
          case SVF_k3:
@@ -5662,13 +4774,8 @@ ERR svgState::parse_fe_composite(objVectorFilter *Filter, XTag &Tag) noexcept
             break;
          }
 
-         case SVF_x:      fx->setX(SVGUnit(val)); break;
-         case SVF_y:      fx->setY(SVGUnit(val)); break;
-         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
-         case SVF_height: fx->setHeight(SVGUnit(val)); break;
-         case SVF_in:     parse_input_source(Self, fx, val); break;
-         case SVF_in2:    parse_input_mix(Self, fx, val); break;
-         case SVF_result: result_name = val; break;
+         case SVF_in: parse_input_source(Self, fx, val); break;
+         case SVF_in2: parse_input_mix(Self, fx, val); break;
       }
    }
 
@@ -5715,14 +4822,9 @@ ERR svgState::parse_fe_composite(objVectorFilter *Filter, XTag &Tag) noexcept
       else fx->setMixType(VSF::GRAPHIC);
    }
 
-   apply_primitive_attributes(Self, fx, Tag);
-   if (auto error = fx->init(); error != ERR::Okay) return log.warning(error);
-
-   scan_effect_animations(Tag, fx);
-   if (not result_name.empty()) parse_result(Self, fx, result_name);
-
-   fx = nullptr; // The filter owns the initialised primitive.
-   return ERR::Okay;
+   const auto status = finish_effect(Filter, fx, Tag, result_name, { .DetailedError = true });
+   fx = nullptr; // finish_effect has either freed the primitive or left it with the filter.
+   return (status IS ERR::Okay) ? status : log.warning(status);
 }
 
 //********************************************************************************************************************
@@ -5732,8 +4834,7 @@ ERR svgState::parse_fe_flood(objVectorFilter *Filter, XTag &Tag) noexcept
    svg_log log(__FUNCTION__);
    objFloodFX *fx;
 
-   if (NewObject(CLASSID::FLOODFX, &fx) != ERR::Okay) return ERR::NewObject;
-   SetOwner(fx, Filter);
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
 
    ERR error = ERR::Okay;
    std::string result_name;
@@ -5741,14 +4842,14 @@ ERR svgState::parse_fe_flood(objVectorFilter *Filter, XTag &Tag) noexcept
       auto &val = Tag.Attribs[a].Value;
       if (val.empty()) continue;
 
-      switch(strhash(Tag.Attribs[a].Name)) {
+      const auto hash = strhash(Tag.Attribs[a].Name);
+      if (parse_effect_region_attrib(fx, hash, val, result_name)) continue;
+
+      switch (hash) {
          case SVF_flood_color:
          case SVF_flood_colour: {
-            VectorPainter painter;
-            if (iequals("currentColor", val) or iequals("currentColour", val)) {
-               if (current_colour(Self->Scene->Viewport, painter.Colour)) error = fx->setColour(painter.Colour);
-            }
-            else if (!vec::ReadPainter(nullptr, val, &painter, nullptr)) error = fx->setColour(painter.Colour);
+            FRGB colour;
+            if (read_effect_colour(val, colour)) error = fx->setColour(colour);
             break;
          }
 
@@ -5757,25 +4858,12 @@ ERR svgState::parse_fe_flood(objVectorFilter *Filter, XTag &Tag) noexcept
             break;
          }
 
-         case SVF_x:      fx->setX(SVGUnit(val)); break;
-         case SVF_y:      fx->setY(SVGUnit(val)); break;
-         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
-         case SVF_height: fx->setHeight(SVGUnit(val)); break;
-         case SVF_in:     parse_input_source(Self, fx, val); break;
-         case SVF_result: result_name = val; break;
+         case SVF_in: parse_input_source(Self, fx, val); break;
       }
    }
 
-   apply_primitive_attributes(Self, fx, Tag);
-   if (!fx->init()) {
-      scan_effect_animations(Tag, fx);
-      if (not result_name.empty()) parse_result(Self, fx, result_name);
-      return ERR::Okay;
-   }
-   else {
-      FreeResource(fx);
-      return log.warning(error);
-   }
+   const auto status = finish_effect(Filter, fx, Tag, result_name, {});
+   return (status IS ERR::Okay) ? status : log.warning(error);
 }
 
 //********************************************************************************************************************
@@ -5785,8 +4873,7 @@ ERR svgState::parse_fe_turbulence(objVectorFilter *Filter, XTag &Tag, bool &Dyna
    svg_log log(__FUNCTION__);
    objTurbulenceFX *fx;
 
-   if (NewObject(CLASSID::TURBULENCEFX, &fx) != ERR::Okay) return ERR::NewObject;
-   SetOwner(fx, Filter);
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
 
    // Preserve the standard kernel for ordinary feTurbulence.  A phase rate or parameter map enables extensions.
 
@@ -5798,7 +4885,10 @@ ERR svgState::parse_fe_turbulence(objVectorFilter *Filter, XTag &Tag, bool &Dyna
       auto &val = Tag.Attribs[a].Value;
       if (val.empty()) continue;
 
-      switch(strhash(Tag.Attribs[a].Name)) {
+      const auto hash = strhash(Tag.Attribs[a].Name);
+      if (parse_effect_region_attrib(fx, hash, val, result_name)) continue;
+
+      switch (hash) {
          case SVF_baseFrequency: {
             double bfx = -1, bfy = -1;
             read_numseq(val, { &bfx, &bfy });
@@ -5818,12 +4908,7 @@ ERR svgState::parse_fe_turbulence(objVectorFilter *Filter, XTag &Tag, bool &Dyna
             else fx->setType(TB::NIL);
             break;
 
-         case SVF_x:      fx->setX(SVGUnit(val)); break;
-         case SVF_y:      fx->setY(SVGUnit(val)); break;
-         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
-         case SVF_height: fx->setHeight(SVGUnit(val)); break;
-         case SVF_in:     parse_input_source(Self, fx, val); break;
-         case SVF_result: result_name = val; break;
+         case SVF_in: parse_input_source(Self, fx, val); break;
          default:
             const auto name = kotuku_attrib(Self, Tag, Tag.Attribs[a].Name);
             if (iequals("height", val) and (name IS "outputMode")) fx->setOutputMode(FOM::HEIGHT);
@@ -5836,23 +4921,18 @@ ERR svgState::parse_fe_turbulence(objVectorFilter *Filter, XTag &Tag, bool &Dyna
       }
    }
 
-   apply_primitive_attributes(Self, fx, Tag);
-   if (!fx->init()) {
-      if (parse_fe_param_maps(Filter, fx, Tag) or animated) {
-         if (auto error = fx->setCompliance(animated ? FXC::NONE : FXC::INHERIT); error != ERR::Okay) {
-            FreeResource(fx);
-            return log.warning(error);
-         }
+   // Standard turbulence must select compliance after binding maps and before registering animations.
+   if (init_effect(Self, fx, Tag) != ERR::Okay) return ERR::Init;
+   if (parse_fe_param_maps(Filter, fx, Tag) or animated) {
+      if (auto error = fx->setCompliance(animated ? FXC::NONE : FXC::INHERIT); error != ERR::Okay) {
+         FreeResource(fx);
+         return log.warning(error);
       }
-      Dynamic |= animated;
-      scan_effect_animations(Tag, fx);
-      if (not result_name.empty()) parse_result(Self, fx, result_name);
-      return ERR::Okay;
    }
-   else {
-      FreeResource(fx);
-      return ERR::Init;
-   }
+
+   Dynamic |= animated;
+   register_effect(fx, Tag, result_name);
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
@@ -5866,25 +4946,13 @@ ERR svgState::parse_fe_fractal_noise(objVectorFilter *Filter, XTag &Tag, bool &D
    svg_log log(__FUNCTION__);
    objTurbulenceFX *fx;
 
-   if (NewObject(CLASSID::TURBULENCEFX, &fx) != ERR::Okay) return ERR::NewObject;
-   SetOwner(fx, Filter);
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
    fx->setCompliance(FXC::NONE);
    if (Tag.attrib("blend")) fx->setFlags(TBF::BLEND);
-
-   auto set_number = [&](std::string_view Value, auto Setter) {
-      const auto number = kt::font_traits::parse_number(Value);
-      return number and ((fx->*Setter)(*number) IS ERR::Okay);
-   };
 
    auto set_integer = [&](std::string_view Value, auto Setter) {
       int number;
       return read_integer_value(Value, number) and ((fx->*Setter)(number) IS ERR::Okay);
-   };
-
-   auto read_length = [&](std::string_view Value, Unit &Length) {
-      if (not valid_effect_length(Value)) return false;
-      Length = SVGUnit(Value);
-      return std::isfinite(Length.Value);
    };
 
    auto set_output_mode = [&](std::string_view Value) {
@@ -5901,7 +4969,10 @@ ERR svgState::parse_fe_fractal_noise(objVectorFilter *Filter, XTag &Tag, bool &D
       if (val.empty()) continue;
 
       bool valid = true;
-      switch(strhash(Tag.Attribs[a].Name)) {
+      const auto hash = strhash(Tag.Attribs[a].Name);
+      if (parse_effect_region_attrib(fx, hash, val, result_name)) continue;
+
+      switch (hash) {
          case SVF_baseFrequency: {
             std::string_view x, y;
             valid = read_value_pair(val, x, y);
@@ -5924,7 +4995,7 @@ ERR svgState::parse_fe_fractal_noise(objVectorFilter *Filter, XTag &Tag, bool &D
          case SVF_seed:        valid = set_integer(val, &objTurbulenceFX::setSeed); break;
 
          case SVF_stitchTiles: {
-            const auto text = kt::font_traits::trim(std::string_view(val));
+            const auto text = kt::font_traits::trim(val);
             if (iequals("stitch", text)) fx->setStitch(true);
             else if (iequals("noStitch", text)) fx->setStitch(false);
             else valid = false;
@@ -5932,7 +5003,7 @@ ERR svgState::parse_fe_fractal_noise(objVectorFilter *Filter, XTag &Tag, bool &D
          }
 
          case SVF_type: {
-            const auto text = kt::font_traits::trim(std::string_view(val));
+            const auto text = kt::font_traits::trim(val);
             if (iequals("fractalNoise", text)) valid = fx->setType(TB::NOISE) IS ERR::Okay;
             else if (iequals("turbulence", text)) valid = fx->setType(TB::TURBULENCE) IS ERR::Okay;
             else if (iequals("billow", text)) valid = fx->setType(TB::BILLOW) IS ERR::Okay;
@@ -5941,27 +5012,23 @@ ERR svgState::parse_fe_fractal_noise(objVectorFilter *Filter, XTag &Tag, bool &D
             break;
          }
 
-         case SVF_persistence: valid = set_number(val, &objTurbulenceFX::setPersistence); break;
-         case SVF_lacunarity:  valid = set_number(val, &objTurbulenceFX::setLacunarity); break;
-         case SVF_amplitude:   valid = set_number(val, &objTurbulenceFX::setAmplitude); break;
-         case SVF_offset:      valid = set_number(val, &objTurbulenceFX::setOffset); break;
-         case SVF_angle:       valid = set_number(val, &objTurbulenceFX::setAngle); break;
+         case SVF_persistence: valid = set_effect_number(fx, val, &objTurbulenceFX::setPersistence); break;
+         case SVF_lacunarity:  valid = set_effect_number(fx, val, &objTurbulenceFX::setLacunarity); break;
+         case SVF_amplitude:   valid = set_effect_number(fx, val, &objTurbulenceFX::setAmplitude); break;
+         case SVF_offset:      valid = set_effect_number(fx, val, &objTurbulenceFX::setOffset); break;
+         case SVF_angle:       valid = set_effect_number(fx, val, &objTurbulenceFX::setAngle); break;
 
          case SVF_normalise: {
-            const auto text = kt::font_traits::trim(std::string_view(val));
+            const auto text = kt::font_traits::trim(val);
             if (iequals("true", text)) fx->setNormalise(true);
             else if (iequals("false", text)) fx->setNormalise(false);
             else valid = false;
             break;
          }
 
-         case SVF_origin: {
-            std::string_view x, y;
-            Unit origin_x, origin_y;
-            valid = read_value_pair(val, x, y) and read_length(x, origin_x) and read_length(y, origin_y) and
-               (fx->setOriginX(origin_x) IS ERR::Okay) and (fx->setOriginY(origin_y) IS ERR::Okay);
+         case SVF_origin:
+            valid = set_effect_unit_pair(fx, val, &objTurbulenceFX::setOriginX, &objTurbulenceFX::setOriginY);
             break;
-         }
 
          case SVF_period: {
             std::string_view x, y;
@@ -5971,18 +5038,13 @@ ERR svgState::parse_fe_fractal_noise(objVectorFilter *Filter, XTag &Tag, bool &D
             break;
          }
 
-         case SVF_phase:            valid = set_number(val, &objTurbulenceFX::setPhase); break;
+         case SVF_phase:            valid = set_effect_number(fx, val, &objTurbulenceFX::setPhase); break;
          case SVF_phasePeriod:      valid = set_integer(val, &objTurbulenceFX::setPhasePeriod); break;
-         case strhash("phaseRate"): valid = set_number(val, &objTurbulenceFX::setPhaseRate); break;
+         case strhash("phaseRate"): valid = set_effect_number(fx, val, &objTurbulenceFX::setPhaseRate); break;
 
          case SVF_colourmap:
          case SVF_colormap: valid = (fx->setColourMap(val) IS ERR::Okay); break;
-         case SVF_x:        fx->setX(SVGUnit(val)); break;
-         case SVF_y:        fx->setY(SVGUnit(val)); break;
-         case SVF_width:    fx->setWidth(SVGUnit(val)); break;
-         case SVF_height:   fx->setHeight(SVGUnit(val)); break;
          case SVF_in:       parse_input_source(Self, fx, val); break;
-         case SVF_result:   result_name = val; break;
 
          default: {
             const auto &name = Tag.Attribs[a].Name;
@@ -5996,25 +5058,12 @@ ERR svgState::parse_fe_fractal_noise(objVectorFilter *Filter, XTag &Tag, bool &D
       if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
    }
 
-   apply_primitive_attributes(Self, fx, Tag);
-   if (!fx->init()) {
-      parse_fe_param_maps(Filter, fx, Tag);
-      double rate;
-      if ((fx->getPhaseRate(rate) IS ERR::Okay) and (rate != 0)) Dynamic = true;
-      scan_effect_animations(Tag, fx);
-      if (not result_name.empty()) parse_result(Self, fx, result_name);
+   const auto error = finish_effect(Filter, fx, Tag, result_name, { .ParamMaps = true });
+   if (error != ERR::Okay) return error;
 
-      if (Tag.hasChildTags()) {
-         auto stops = process_gradient_stops(Tag);
-         if (stops.size() >= 2) fx->setStops(stops);
-      }
-
-      return ERR::Okay;
-   }
-   else {
-      FreeResource(fx);
-      return ERR::Init;
-   }
+   double rate;
+   if ((fx->getPhaseRate(rate) IS ERR::Okay) and (rate != 0)) Dynamic = true;
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
@@ -6024,15 +5073,17 @@ ERR svgState::parse_fe_morphology(objVectorFilter *Filter, XTag &Tag) noexcept
    svg_log log(__FUNCTION__);
    objMorphologyFX *fx;
 
-   if (NewObject(CLASSID::MORPHOLOGYFX, &fx) != ERR::Okay) return ERR::NewObject;
-   SetOwner(fx, Filter);
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
 
    std::string result_name;
    for (int a=1; a < std::ssize(Tag.Attribs); a++) {
       auto &val = Tag.Attribs[a].Value;
       if (val.empty()) continue;
 
-      switch(strhash(Tag.Attribs[a].Name)) {
+      const auto hash = strhash(Tag.Attribs[a].Name);
+      if (parse_effect_region_attrib(fx, hash, val, result_name)) continue;
+
+      switch (hash) {
          case SVF_radius: {
             // A single value applies to both axes.  Negative values are in error and leave the default of zero,
             // which disables the effect.
@@ -6054,12 +5105,7 @@ ERR svgState::parse_fe_morphology(objVectorFilter *Filter, XTag &Tag) noexcept
 
             break;
 
-         case SVF_x:      fx->setX(SVGUnit(val)); break;
-         case SVF_y:      fx->setY(SVGUnit(val)); break;
-         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
-         case SVF_height: fx->setHeight(SVGUnit(val)); break;
-         case SVF_in:     parse_input_source(Self, fx, val); break;
-         case SVF_result: result_name = val; break;
+         case SVF_in: parse_input_source(Self, fx, val); break;
          default: {
             const auto local = kotuku_attrib(Self, Tag, Tag.Attribs[a].Name);
             if (local IS "kernelShape") {
@@ -6078,16 +5124,7 @@ ERR svgState::parse_fe_morphology(objVectorFilter *Filter, XTag &Tag) noexcept
       }
    }
 
-   apply_primitive_attributes(Self, fx, Tag);
-   if (!fx->init()) {
-      scan_effect_animations(Tag, fx);
-      if (not result_name.empty()) parse_result(Self, fx, result_name);
-      return ERR::Okay;
-   }
-   else {
-      FreeResource(fx);
-      return ERR::Init;
-   }
+   return finish_effect(Filter, fx, Tag, result_name, {});
 }
 
 //********************************************************************************************************************
@@ -6179,8 +5216,7 @@ ERR svgState::parse_fe_source(objVectorFilter *Filter, XTag &Tag, std::string_vi
    svg_log log(__FUNCTION__);
    objSourceFX *fx;
 
-   if (NewObject(CLASSID::SOURCEFX, &fx) != ERR::Okay) return ERR::NewObject;
-   SetOwner(fx, Filter);
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
 
    bool required = false;
    std::string result_name;
@@ -6189,14 +5225,12 @@ ERR svgState::parse_fe_source(objVectorFilter *Filter, XTag &Tag, std::string_vi
       auto &val = Tag.Attribs[a].Value;
       if (val.empty()) continue;
 
-      switch(strhash(Tag.Attribs[a].Name)) {
-         case SVF_x:      fx->setX(SVGUnit(val)); break;
-         case SVF_y:      fx->setY(SVGUnit(val)); break;
-         case SVF_width:  fx->setWidth(SVGUnit(val)); break;
-         case SVF_height: fx->setHeight(SVGUnit(val)); break;
+      const auto hash = strhash(Tag.Attribs[a].Name);
+      if (parse_effect_region_attrib(fx, hash, val, result_name)) continue;
+
+      switch (hash) {
          case SVF_preserveAspectRatio: fx->setAspectRatio(parse_aspect_ratio(val)); break;
          case SVF_externalResourcesRequired: required = iequals("true", val); break;
-         case SVF_result: result_name = val; break;
          default: {
             if (kotuku_attrib(Self, Tag, Tag.Attribs[a].Name) IS "outputMode") {
                if (iequals("height", val)) fx->setOutputMode(FOM::HEIGHT);
@@ -6212,17 +5246,10 @@ ERR svgState::parse_fe_source(objVectorFilter *Filter, XTag &Tag, std::string_vi
    auto error = parse_filter_view_box(Self, Tag, fx);
    if (error IS ERR::Okay) error = resolve_filter_source(Tag, Reference);
    if (error IS ERR::Okay) error = fx->setSourceName(filter_source_name(Self, uri_name(Reference)));
-   if (error IS ERR::Okay) {
-      apply_primitive_attributes(Self, fx, Tag);
-      error = fx->init();
-   }
-   if (error IS ERR::Okay) {
-      scan_effect_animations(Tag, fx);
-      if (not result_name.empty()) parse_result(Self, fx, result_name);
-      return ERR::Okay;
-   }
+   if (error IS ERR::Okay) error = finish_effect(Filter, fx, Tag, result_name, { .DetailedError = true });
+   else FreeResource(fx);
 
-   FreeResource(fx);
+   if (error IS ERR::Okay) return ERR::Okay;
    log.warning("Unable to use feImage source '%.*s' at line %d: %s", int(Reference.size()), Reference.data(),
       Tag.LineNo, GetErrorMsg(error));
    return required ? error : ERR::Okay; // Default behaviour is not to force a failure despite the error.
@@ -6404,14 +5431,11 @@ ERR svgState::configure_filter_image(const XTag &Tag, image_output &Output, std:
          case SVF_width:  fx->setWidth(SVGUnit(val)); break;
          case SVF_height: fx->setHeight(SVGUnit(val)); break;
 
-         case SVF_image_rendering: {
-            if ("optimizeSpeed" IS val) fx->setResampleMethod(VSM::BILINEAR);
-            else if ("optimizeQuality" IS val) fx->setResampleMethod(VSM::LANCZOS);
-            else if ("auto" IS val);
-            else if ("inherit" IS val);
-            else log.warning("Unrecognised image-rendering option '%s'", val.c_str());
+         case SVF_image_rendering:
+            if (not set_image_rendering(fx, val, VSM::BILINEAR, VSM::LANCZOS)) {
+               log.warning("Unrecognised image-rendering option '%s'", val.c_str());
+            }
             break;
-         }
 
          case SVF_preserveAspectRatio:
             fx->setAspectRatio(parse_aspect_ratio(val));
@@ -6487,8 +5511,7 @@ ERR svgState::parse_fe_image(objVectorFilter *Filter, XTag &Tag) noexcept
 
    for (auto &output : outputs) {
       const bool mandatory = required and iequals(*required, "true") and (&output IS &outputs.back());
-      auto error = NewObject(CLASSID::IMAGEFX, &output.Effect);
-      if (error IS ERR::Okay) error = SetOwner(output.Effect, Filter);
+      auto error = create_effect(Filter, output.Effect);
 
       const bool created = error IS ERR::Okay;
 
@@ -6553,7 +5576,7 @@ void svgState::scan_effect_animations(XTag &Tag, objFilterEffect *Effect) noexce
             auto key = child.attrib("target");
             if ((not key) and filter_param_name_alias(Effect->classID())) key = child.attrib("name");
             if (key) {
-               const auto name = kt::font_traits::trim(std::string_view(*key));
+               const auto name = kt::font_traits::trim(*key);
                std::string existing;
                if (acGetKey(Effect, name, existing) IS ERR::Okay) {
                   scan_definition_animations(child, Effect, -1, name);
@@ -6727,416 +5750,267 @@ static bool parse_filter_padding(objVectorFilter *Filter, std::string_view Value
 
 //********************************************************************************************************************
 
+std::string svgState::parse_filter_attributes(objVectorFilter *Filter, const XTag &Tag) noexcept
+{
+   svg_log log(__FUNCTION__);
+   std::string id;
+
+   for (int a=1; a < std::ssize(Tag.Attribs); a++) {
+      auto &val = Tag.Attribs[a].Value;
+
+      if (Tag.Attribs[a].Name.find(':') != std::string::npos) {
+         const auto local = kotuku_attrib(Self, Tag, Tag.Attribs[a].Name);
+         if (local IS "pad") {
+            if (not parse_filter_padding(Filter, val)) {
+               log.warning("Invalid xvg:pad '%s' at line %d.  Expected one to four non-negative lengths.",
+                  val.c_str(), Tag.LineNo);
+            }
+         }
+         else if (val.empty()) continue;
+         else if (local IS "opacity") Filter->setOpacity(svtonum<double>(val));
+         else if ((local IS "aspectRatio") and (val IS "none")) Filter->setAspectRatio(VFA::NONE);
+         else if (local IS "precision") {
+            if (iequals(val, "hdr")) Filter->setPrecision(VFP::HDR);
+            else if (iequals(val, "sdr")) Filter->setPrecision(VFP::SDR);
+            else log.warning("Invalid filter precision '%s' at line %d.", val.c_str(), Tag.LineNo);
+         }
+         continue;
+      }
+
+      if (val.empty()) continue;
+      switch(strhash(Tag.Attribs[a].Name)) {
+         case SVF_filterUnits:
+            if (iequals("userSpaceOnUse", val)) Filter->Units = VUNIT::USERSPACE;
+            else if (iequals("objectBoundingBox", val)) Filter->Units = VUNIT::BOUNDING_BOX;
+            break;
+
+         case SVF_id:     id = val; break;
+
+         case SVF_x:       Filter->setX(SVGUnit(val)); break;
+         case SVF_y:       Filter->setY(SVGUnit(val)); break;
+         case SVF_width:   Filter->setWidth(SVGUnit(val)); break;
+         case SVF_height:  Filter->setHeight(SVGUnit(val)); break;
+         case SVF_opacity: Filter->setOpacity(std::clamp(svtonum<double>(val), 0.0, 1.0)); break;
+
+         case SVF_filterRes: {
+            double x = 0, y = 0;
+            read_numseq(val, { &x, &y });
+            Filter->setResX(int(x));
+            Filter->setResY(int(y));
+            break;
+         }
+
+         case SVF_colour_interpolation_filters:
+         case SVF_color_interpolation_filters: // The default is linearRGB
+            if ("auto" IS val) Filter->setColourSpace(VCS::LINEAR_RGB);
+            else if ("sRGB" IS val) Filter->setColourSpace(VCS::SRGB);
+            else if ("linearRGB" IS val) Filter->setColourSpace(VCS::LINEAR_RGB);
+            else if ("inherit" IS val) Filter->setColourSpace(VCS::INHERIT);
+            break;
+
+         case SVF_primitiveUnits:
+            if ("userSpaceOnUse" IS val) Filter->PrimitiveUnits = VUNIT::USERSPACE; // Default
+            else if ("objectBoundingBox" IS val) Filter->PrimitiveUnits = VUNIT::BOUNDING_BOX;
+            break;
+
+         default:
+            if (is_general_attrib(Self, Tag, Tag.Attribs[a].Name)) break;
+            log.warning("<%s> attribute '%s' unrecognised @ line %d", Tag.name(),
+               Tag.Attribs[a].Name.c_str(), Tag.LineNo);
+            break;
+      }
+   }
+   return id;
+}
+
+//********************************************************************************************************************
+
+struct filter_primitives {
+   filter_image_scope Images;
+   feedback_sources Feedback;
+   const XTag *Maps = nullptr;
+   bool Combined = false;
+   bool Dynamic = false;
+};
+
+ERR svgState::dispatch_filter_primitive(objVectorFilter *Filter, XTag &Child, filter_primitives &State) noexcept
+{
+   svg_log log(__FUNCTION__);
+   const auto hash = svg_tag_hash(Child);
+   const bool is_kotuku = (Child.NamespaceID IS glKotukuNamespace) or (Child.NamespaceID IS glKotukuSVGNamespace);
+
+   switch (hash) {
+      case SVF_feBlur:
+      case SVF_feGaussianBlur:      return parse_fe_blur(Filter, Child);
+      case SVF_feOffset:            return parse_fe_offset(Filter, Child);
+      case SVF_feMerge:             return parse_fe_merge(Filter, Child);
+      case SVF_feColorMatrix:
+      case SVF_feColourMatrix:      return parse_fe_colour_matrix(Filter, Child);
+      case SVF_feConvolveMatrix:    return parse_fe_convolve_matrix(Filter, Child);
+      case SVF_feDropShadow:        return parse_fe_drop_shadow(Filter, Child);
+      case SVF_feBlend:
+      case SVF_feComposite:         return parse_fe_composite(Filter, Child);
+      case SVF_feFlood:             return parse_fe_flood(Filter, Child);
+      case SVF_feTurbulence:        return parse_fe_turbulence(Filter, Child, State.Dynamic);
+      case SVF_feMorphology:        return parse_fe_morphology(Filter, Child);
+      case SVF_feComponentTransfer: return parse_fe_component_xfer(Filter, Child);
+      case SVF_feDiffuseLighting:   return parse_fe_lighting(Filter, Child, LT::DIFFUSE);
+      case SVF_feSpecularLighting:  return parse_fe_lighting(Filter, Child, LT::SPECULAR);
+      case SVF_feDisplacementMap:   return parse_fe_displacement_map(Filter, Child);
+      case SVF_feTile:              return parse_fe_tile(Filter, Child);
+
+      case SVF_feImage: {
+         const auto error = parse_fe_image(Filter, Child);
+         State.Images.finish(Self, Child);
+         return error;
+      }
+
+      case SVF_kotuku_maps:
+         if (State.Maps) log.warning("Duplicate map declaration at line %d.", Child.LineNo);
+         else State.Maps = &Child;
+         return ERR::Okay;
+
+      case SVF_kotuku_feLighting: {
+         const auto error = parse_fe_lighting(Filter, Child, LT::COMBINED);
+         if (error IS ERR::Okay) State.Combined = true;
+         return error;
+      }
+
+      case SVF_kotuku_feNormalMap: return parse_fe_lighting(Filter, Child, LT::NORMAL);
+   }
+
+   if (is_kotuku) {
+      switch (hash) {
+         case SVF_kotuku_feCellular:         return parse_fe_cellular<objCellularFX>(Filter, Child);
+         case SVF_kotuku_feCellStructure:    return parse_fe_cellular<objCellStructureFX>(Filter, Child);
+         case SVF_kotuku_fePaving:           return parse_fe_paving(Filter, Child);
+         case SVF_kotuku_feHalftone:         return parse_fe_halftone(Filter, Child);
+         case SVF_kotuku_feScatter:          return parse_fe_scatter(Filter, Child);
+         case SVF_kotuku_feFlow:             return parse_fe_flow(Filter, Child);
+         case SVF_kotuku_feGabor:            return parse_fe_gabor(Filter, Child, State.Dynamic);
+         case SVF_kotuku_feWeave:            return parse_fe_weave(Filter, Child);
+         case SVF_kotuku_feGradientMap:      return parse_fe_gradient_map(Filter, Child);
+         case SVF_kotuku_feChannel:          return parse_fe_channel(Filter, Child);
+         case SVF_kotuku_feGrade:            return parse_fe_grade(Filter, Child);
+         case SVF_kotuku_feToneMap:          return parse_fe_tonemap(Filter, Child);
+         case SVF_kotuku_feMath:             return parse_fe_math(Filter, Child, State.Dynamic);
+         case SVF_kotuku_feLookup:           return parse_fe_lookup(Filter, Child);
+         case SVF_kotuku_feRefraction:       return parse_fe_refraction(Filter, Child);
+         case SVF_kotuku_feSlopeBlur:        return parse_fe_slopeblur(Filter, Child);
+         case SVF_kotuku_feSymmetry:         return parse_fe_symmetry(Filter, Child);
+         case SVF_kotuku_feContour:          return parse_fe_contour(Filter, Child);
+         case SVF_kotuku_feIsoLine:          return parse_fe_isoline(Filter, Child);
+         case SVF_kotuku_feEdge:             return parse_fe_edge(Filter, Child);
+         case SVF_kotuku_feFeedback:
+            Self->HasFeedback = true;
+            return parse_fe_feedback(Filter, Child, State.Feedback, State.Dynamic);
+         case SVF_kotuku_feMotionBlur:       return parse_fe_motion_blur(Filter, Child);
+         case SVF_kotuku_fePercentile:       return parse_fe_percentile(Filter, Child);
+         case SVF_kotuku_feRadialBlur:       return parse_fe_radial_blur(Filter, Child);
+         case SVF_kotuku_feTransform:        return parse_fe_transform(Filter, Child);
+         case SVF_kotuku_feFractalNoise:     return parse_fe_fractal_noise(Filter, Child, State.Dynamic);
+      }
+   }
+
+   log.warning("Filter element '%s' not recognised.", Child.name());
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+
 void svgState::proc_filter(XTag &Tag) noexcept
 {
    svg_log log(__FUNCTION__);
    svg_error_tag error_tag(Self, Tag);
 
    objVectorFilter *filter;
-   std::string id;
+   if (NewObject(CLASSID::VECTORFILTER, &filter) != ERR::Okay) return;
+   filter->setOwner(Self->Scene->UID);
+   filter->setName("SVGFilter");
+   filter->setUnits(VUNIT::BOUNDING_BOX);
+   filter->setColourSpace(VCS::LINEAR_RGB);
 
-   if (!NewObject(CLASSID::VECTORFILTER, &filter)) {
-      filter->setOwner(Self->Scene->UID);
-      filter->setName("SVGFilter");
-      filter->setUnits(VUNIT::BOUNDING_BOX);
-      filter->setColourSpace(VCS::LINEAR_RGB);
-
-      for (int a=1; a < std::ssize(Tag.Attribs); a++) {
-         auto &val = Tag.Attribs[a].Value;
-
-         int j;
-         for (j=0; Tag.Attribs[a].Name[j] and (Tag.Attribs[a].Name[j] != ':'); j++);
-         if (Tag.Attribs[a].Name[j] IS ':') {
-            const auto local = kotuku_attrib(Self, Tag, Tag.Attribs[a].Name);
-            if (local IS "pad") {
-               if (not parse_filter_padding(filter, val)) {
-                  log.warning("Invalid xvg:pad '%s' at line %d.  Expected one to four non-negative lengths.",
-                     val.c_str(), Tag.LineNo);
-               }
-            }
-            else if (val.empty()) continue;
-            else if (local IS "opacity") filter->setOpacity(svtonum<double>(val));
-            else if ((local IS "aspectRatio") and (val IS "none")) filter->setAspectRatio(VFA::NONE);
-            else if (local IS "precision") {
-               if (iequals(val, "hdr")) filter->setPrecision(VFP::HDR);
-               else if (iequals(val, "sdr")) filter->setPrecision(VFP::SDR);
-               else log.warning("Invalid filter precision '%s' at line %d.", val.c_str(), Tag.LineNo);
-            }
-            continue;
-         }
-
-         if (val.empty()) continue;
-         switch(strhash(Tag.Attribs[a].Name)) {
-            case SVF_filterUnits:
-               if (iequals("userSpaceOnUse", val)) filter->Units = VUNIT::USERSPACE;
-               else if (iequals("objectBoundingBox", val)) filter->Units = VUNIT::BOUNDING_BOX;
-               break;
-
-            case SVF_id:     id = val; break;
-
-            case SVF_x:       filter->setX(SVGUnit(val)); break;
-            case SVF_y:       filter->setY(SVGUnit(val)); break;
-            case SVF_width:   filter->setWidth(SVGUnit(val)); break;
-            case SVF_height:  filter->setHeight(SVGUnit(val)); break;
-            case SVF_opacity: filter->setOpacity(std::clamp(svtonum<double>(val), 0.0, 1.0)); break;
-
-            case SVF_filterRes: {
-               double x = 0, y = 0;
-               read_numseq(val, { &x, &y });
-               filter->setResX(int(x));
-               filter->setResY(int(y));
-               break;
-            }
-
-            case SVF_colour_interpolation_filters:
-            case SVF_color_interpolation_filters: // The default is linearRGB
-               if ("auto" IS val) filter->setColourSpace(VCS::LINEAR_RGB);
-               else if ("sRGB" IS val) filter->setColourSpace(VCS::SRGB);
-               else if ("linearRGB" IS val) filter->setColourSpace(VCS::LINEAR_RGB);
-               else if ("inherit" IS val) filter->setColourSpace(VCS::INHERIT);
-               break;
-
-            case SVF_primitiveUnits:
-               if ("userSpaceOnUse" IS val) filter->PrimitiveUnits = VUNIT::USERSPACE; // Default
-               else if ("objectBoundingBox" IS val) filter->PrimitiveUnits = VUNIT::BOUNDING_BOX;
-               break;
-
-            default:
-               if (is_general_attrib(Self, Tag, Tag.Attribs[a].Name)) break;
-               log.warning("<%s> attribute '%s' unrecognised @ line %d", Tag.name(),
-                  Tag.Attribs[a].Name.c_str(), Tag.LineNo);
-               break;
-         }
-      }
-
-      if ((!id.empty()) and (!filter->init())) {
-         SetName(filter, id);
-
-         auto outer_results = std::move(Self->Effects);
-         auto outer_curve_ids = std::move(Self->CurveIDs);
-         Self->Effects.clear();
-         Self->CurveIDs.clear();
-         scan_definition_animations(Tag, filter);
-
-         // Test the conditions of each child once.  A child that fails is treated as if it were absent, so an omitted
-         // 'in' refers to the previous active primitive.  The standard SVG tests do not apply to primitives.
-
-         std::vector<XTag *> curve_tags, primitives;
-         for (auto &child : Tag.Children) {
-            if (not child.isTag() or is_value_animation(svg_tag_hash(child))) continue;
-            if (not conditions_pass(child, false)) continue;
-            if (is_filter_curve_tag(child)) curve_tags.push_back(&child);
-            else primitives.push_back(&child);
-         }
-
-         // Create the resources before binding any primitives.  Their map producers are known after this filter
-         // has registered its results.
-         std::vector<std::pair<const XTag *, objFilterCurve *>> curves;
-         for (const auto tag : curve_tags) {
-            const auto &child = *tag;
-            const auto name = child.attrib("id");
-            if (name and Self->CurveIDs.contains(*name)) {
-               log.warning("Duplicate curve '%s' at line %d.", name->c_str(), child.LineNo);
-            }
-            else if (auto curve = parse_filter_curve(filter, child)) {
-               Self->CurveIDs.emplace(*name, curve->UID);
-               curves.emplace_back(&child, curve);
-            }
-         }
-
-         filter_image_scope images(Self, filter, primitives);
-         feedback_sources feedback;
-         const XTag *maps = nullptr;
-         bool combined = false;
-         bool dynamic = false;
-         for (const auto tag : primitives) {
-            auto &child = *tag;
-            log.trace("Parsing filter element '%s'", child.name());
-            svg_error_tag child_tag(Self, child);
-            ERR error = ERR::Okay;
-
-            switch(svg_tag_hash(child)) {
-               case SVF_feBlur:              error = parse_fe_blur(filter, child); break;
-               case SVF_feGaussianBlur:      error = parse_fe_blur(filter, child); break;
-               case SVF_feOffset:            error = parse_fe_offset(filter, child); break;
-               case SVF_feMerge:             error = parse_fe_merge(filter, child); break;
-               case SVF_feColorMatrix:       // American spelling
-               case SVF_feColourMatrix:      error = parse_fe_colour_matrix(filter, child); break;
-               case SVF_feConvolveMatrix:    error = parse_fe_convolve_matrix(filter, child); break;
-               case SVF_feDropShadow:        error = parse_fe_drop_shadow(filter, child); break;
-               case SVF_feBlend:             // Blend and composite share the same code.
-               case SVF_feComposite:         error = parse_fe_composite(filter, child); break;
-               case SVF_feFlood:             error = parse_fe_flood(filter, child); break;
-               case SVF_feTurbulence:        error = parse_fe_turbulence(filter, child, dynamic); break;
-               case SVF_feMorphology:        error = parse_fe_morphology(filter, child); break;
-               case SVF_feImage:
-                  error = parse_fe_image(filter, child);
-                  images.finish(Self, child);
-                  break;
-               case SVF_feComponentTransfer: error = parse_fe_component_xfer(filter, child); break;
-               case SVF_feDiffuseLighting:   error = parse_fe_lighting(filter, child, LT::DIFFUSE); break;
-               case SVF_feSpecularLighting:  error = parse_fe_lighting(filter, child, LT::SPECULAR); break;
-               case SVF_kotuku_maps:
-                  if (maps) log.warning("Duplicate map declaration at line %d.", child.LineNo);
-                  else maps = &child;
-                  break;
-
-               case SVF_kotuku_feLighting:
-                  error = parse_fe_lighting(filter, child, LT::COMBINED);
-                  if (error IS ERR::Okay) combined = true;
-                  break;
-               case SVF_kotuku_feNormalMap:  error = parse_fe_lighting(filter, child, LT::NORMAL); break;
-               case SVF_feDisplacementMap:   error = parse_fe_displacement_map(filter, child); break;
-               case SVF_feTile:              error = parse_fe_tile(filter, child); break;
-
-               case SVF_kotuku_feCellular:
-                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     error = parse_fe_cellular<objCellularFX>(filter, child);
-                     break;
-                  }
-                  log.warning("Filter element '%s' not recognised.", child.name());
-                  break;
-
-               case SVF_kotuku_feCellStructure:
-                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     error = parse_fe_cellular<objCellStructureFX>(filter, child);
-                     break;
-                  }
-                  log.warning("Filter element '%s' not recognised.", child.name());
-                  break;
-
-               case SVF_kotuku_fePaving:
-                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     error = parse_fe_paving(filter, child);
-                     break;
-                  }
-                  log.warning("Filter element '%s' not recognised.", child.name());
-                  break;
-
-               case SVF_kotuku_feHalftone:
-                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     error = parse_fe_halftone(filter, child);
-                     break;
-                  }
-                  log.warning("Filter element '%s' not recognised.", child.name());
-                  break;
-
-               case SVF_kotuku_feScatter:
-                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     error = parse_fe_scatter(filter, child);
-                     break;
-                  }
-                  log.warning("Filter element '%s' not recognised.", child.name());
-                  break;
-
-               case SVF_kotuku_feFlow:
-                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     error = parse_fe_flow(filter, child);
-                     break;
-                  }
-                  log.warning("Filter element '%s' not recognised.", child.name());
-                  break;
-
-               case SVF_kotuku_feGabor:
-                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     error = parse_fe_gabor(filter, child, dynamic);
-                     break;
-                  }
-                  log.warning("Filter element '%s' not recognised.", child.name());
-                  break;
-
-               case SVF_kotuku_feWeave:
-                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     error = parse_fe_weave(filter, child);
-                     break;
-                  }
-                  log.warning("Filter element '%s' not recognised.", child.name());
-                  break;
-
-               case SVF_kotuku_feGradientMap:
-                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     error = parse_fe_gradient_map(filter, child);
-                     break;
-                  }
-                  log.warning("Filter element '%s' not recognised.", child.name());
-                  break;
-
-               case SVF_kotuku_feChannel:
-                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     error = parse_fe_channel(filter, child);
-                     break;
-                  }
-                  log.warning("Filter element '%s' not recognised.", child.name());
-                  break;
-
-               case SVF_kotuku_feGrade:
-                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     error = parse_fe_grade(filter, child);
-                     break;
-                  }
-                  log.warning("Filter element '%s' not recognised.", child.name());
-                  break;
-
-               case SVF_kotuku_feToneMap:
-                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     error = parse_fe_tonemap(filter, child);
-                     break;
-                  }
-                  log.warning("Filter element '%s' not recognised.", child.name());
-                  break;
-
-               case SVF_kotuku_feMath:
-                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     error = parse_fe_math(filter, child, dynamic);
-                     break;
-                  }
-                  log.warning("Filter element '%s' not recognised.", child.name());
-                  break;
-
-               case SVF_kotuku_feLookup:
-                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     error = parse_fe_lookup(filter, child);
-                     break;
-                  }
-                  log.warning("Filter element '%s' not recognised.", child.name());
-                  break;
-
-               case SVF_kotuku_feRefraction:
-                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     error = parse_fe_refraction(filter, child);
-                     break;
-                  }
-                  log.warning("Filter element '%s' not recognised.", child.name());
-                  break;
-
-               case SVF_kotuku_feSlopeBlur:
-                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     error = parse_fe_slopeblur(filter, child);
-                     break;
-                  }
-                  log.warning("Filter element '%s' not recognised.", child.name());
-                  break;
-
-               case SVF_kotuku_feSymmetry:
-                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     error = parse_fe_symmetry(filter, child);
-                     break;
-                  }
-                  log.warning("Filter element '%s' not recognised.", child.name());
-                  break;
-
-               case SVF_kotuku_feContour:
-                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     error = parse_fe_contour(filter, child);
-                     break;
-                  }
-                  log.warning("Filter element '%s' not recognised.", child.name());
-                  break;
-
-               case SVF_kotuku_feIsoLine:
-                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     error = parse_fe_isoline(filter, child);
-                     break;
-                  }
-                  log.warning("Filter element '%s' not recognised.", child.name());
-                  break;
-
-               case SVF_kotuku_feEdge:
-                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     error = parse_fe_edge(filter, child);
-                     break;
-                  }
-                  log.warning("Filter element '%s' not recognised.", child.name());
-                  break;
-
-               case SVF_kotuku_feFeedback:
-                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     Self->HasFeedback = true;
-                     error = parse_fe_feedback(filter, child, feedback, dynamic);
-                     break;
-                  }
-                  log.warning("Filter element '%s' not recognised.", child.name());
-                  break;
-
-               case SVF_kotuku_feMotionBlur:
-                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     error = parse_fe_motion_blur(filter, child);
-                     break;
-                  }
-                  log.warning("Filter element '%s' not recognised.", child.name());
-                  break;
-
-               case SVF_kotuku_fePercentile:
-                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     error = parse_fe_percentile(filter, child);
-                     break;
-                  }
-                  log.warning("Filter element '%s' not recognised.", child.name());
-                  break;
-
-               case SVF_kotuku_feRadialBlur:
-                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     error = parse_fe_radial_blur(filter, child);
-                     break;
-                  }
-                  log.warning("Filter element '%s' not recognised.", child.name());
-                  break;
-
-               case SVF_kotuku_feTransform:
-                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     error = parse_fe_transform(filter, child);
-                  }
-                  else log.warning("Filter element '%s' not recognised.", child.name());
-                  break;
-
-               case SVF_kotuku_feFractalNoise:
-                  if ((child.NamespaceID IS glKotukuNamespace) or (child.NamespaceID IS glKotukuSVGNamespace)) {
-                     error = parse_fe_fractal_noise(filter, child, dynamic);
-                     break;
-                  }
-                  [[fallthrough]];
-               default:
-                  log.warning("Filter element '%s' not recognised.", child.name());
-                  break;
-            }
-
-            if (error != ERR::Okay) {
-               log.warning("<%s> at line %d was ignored: %s", child.name(), child.LineNo, GetErrorMsg(error));
-            }
-         }
-
-         // A feedback source is read after the draw, so it can name any result in the filter.  A reused name refers
-         // to the last primitive that declared it.  An unknown name leaves the final result to be retained, as an
-         // unknown 'in' reference falls back to its default.
-
-         for (const auto &[effect, name] : feedback) {
-            const auto source = Self->Effects.find(name);
-            const auto error = (source IS Self->Effects.end()) ? ERR::Search :
-               effect->setFeedbackSource(source->second);
-            if (error != ERR::Okay) {
-               log.warning("Invalid feedback source '%s' in filter '%s': %s", name.c_str(), id.c_str(),
-                  GetErrorMsg(error));
-            }
-         }
-
-         for (const auto &[tag, curve] : curves) parse_fe_param_maps(filter, curve, *tag);
-         const bool explicit_maps = maps and bind_surface_maps(Self, filter, *maps);
-
-         Self->FilterSources.emplace(filter->UID, extSVG::FilterSource { id, Tag.LineNo });
-         auto &results = Self->FilterResults[filter->UID];
-         for (const auto &[name, effect] : Self->Effects) results.emplace(name, effect->UID);
-         Self->Effects = std::move(outer_results);
-         Self->CurveIDs = std::move(outer_curve_ids);
-
-         if (not Self->Cloning) {
-            const auto added = Self->Scene->addDef(id, filter);
-            if (added IS ERR::Okay) {
-               Self->SurfaceFilters.emplace(filter->UID, extSVG::SurfaceFilter { explicit_maps, combined, dynamic });
-            }
-         }
-
-         track_object(Self, filter);
-      }
-      else FreeResource(filter);
+   const auto id = parse_filter_attributes(filter, Tag);
+   if (id.empty() or (filter->init() != ERR::Okay)) {
+      FreeResource(filter);
+      return;
    }
+
+   SetName(filter, id);
+
+   auto outer_results = std::move(Self->Effects);
+   auto outer_curve_ids = std::move(Self->CurveIDs);
+   Self->Effects.clear();
+   Self->CurveIDs.clear();
+   scan_definition_animations(Tag, filter);
+
+   // Test the conditions of each child once.  A child that fails is treated as if it were absent, so an omitted
+   // 'in' refers to the previous active primitive.  The standard SVG tests do not apply to primitives.
+
+   std::vector<XTag *> curve_tags, primitives;
+   for (auto &child : Tag.Children) {
+      if (not child.isTag() or is_value_animation(svg_tag_hash(child))) continue;
+      if (not conditions_pass(child, false)) continue;
+      if (is_filter_curve_tag(child)) curve_tags.push_back(&child);
+      else primitives.push_back(&child);
+   }
+
+   // Create the resources before binding any primitives.  Their map producers are known after this filter
+   // has registered its results.
+   std::vector<std::pair<const XTag *, objFilterCurve *>> curves;
+   for (const auto tag : curve_tags) {
+      const auto &child = *tag;
+      const auto name = child.attrib("id");
+      if (name and Self->CurveIDs.contains(*name)) {
+         log.warning("Duplicate curve '%s' at line %d.", name->c_str(), child.LineNo);
+      }
+      else if (auto curve = parse_filter_curve(filter, child)) {
+         Self->CurveIDs.emplace(*name, curve->UID);
+         curves.emplace_back(&child, curve);
+      }
+   }
+
+   filter_primitives state { .Images = { Self, filter, primitives }, .Feedback = {} };
+   for (const auto tag : primitives) {
+      auto &child = *tag;
+      log.trace("Parsing filter element '%s'", child.name());
+      svg_error_tag child_tag(Self, child);
+      const auto error = dispatch_filter_primitive(filter, child, state);
+      if (error != ERR::Okay) {
+         log.warning("<%s> at line %d was ignored: %s", child.name(), child.LineNo, GetErrorMsg(error));
+      }
+   }
+
+   // A feedback source is read after the draw, so it can name any result in the filter.  A reused name refers
+   // to the last primitive that declared it.  An unknown name leaves the final result to be retained, as an
+   // unknown 'in' reference falls back to its default.
+
+   for (const auto &[effect, name] : state.Feedback) {
+      const auto source = Self->Effects.find(name);
+      const auto error = (source IS Self->Effects.end()) ? ERR::Search :
+         effect->setFeedbackSource(source->second);
+      if (error != ERR::Okay) {
+         log.warning("Invalid feedback source '%s' in filter '%s': %s", name.c_str(), id.c_str(),
+            GetErrorMsg(error));
+      }
+   }
+
+   for (const auto &[tag, curve] : curves) parse_fe_param_maps(filter, curve, *tag);
+   const bool explicit_maps = state.Maps and bind_surface_maps(Self, filter, *state.Maps);
+
+   Self->FilterSources.emplace(filter->UID, extSVG::FilterSource { id, Tag.LineNo });
+   auto &results = Self->FilterResults[filter->UID];
+   for (const auto &[name, effect] : Self->Effects) results.emplace(name, effect->UID);
+   Self->Effects = std::move(outer_results);
+   Self->CurveIDs = std::move(outer_curve_ids);
+
+   if (not Self->Cloning) {
+      const auto added = Self->Scene->addDef(id, filter);
+      if (added IS ERR::Okay) {
+         Self->SurfaceFilters.emplace(filter->UID,
+            extSVG::SurfaceFilter { explicit_maps, state.Combined, state.Dynamic });
+      }
+   }
+
+   track_object(Self, filter);
 }

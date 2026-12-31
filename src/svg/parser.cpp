@@ -5,14 +5,14 @@ void svgState::proc_paint_server(XTag &Tag) noexcept
    if (not passes_xvg_condition(Self, Tag, m_param_scope)) return;
 
    switch(svg_tag_hash(Tag)) {
-      case SVF_contourGradient:   proc_contourgradient(Tag); break;
-      case SVF_distalGradient:    proc_distalgradient(Tag); break;
-      case SVF_radialGradient:    proc_radialgradient(Tag); break;
-      case SVF_diamondGradient:   proc_diamondgradient(Tag); break;
-      case SVF_conicGradient:     proc_conicgradient(Tag); break;
-      case SVF_linearGradient:    proc_lineargradient(Tag); break;
-      case SVF_meshgradient:      proc_meshgradient(Tag); break;
-      case SVF_diffusionGradient: proc_diffusiongradient(Tag); break;
+      case SVF_contourGradient:   proc_gradient<objGradientContour>(Tag, "SVGContourGrad"); break;
+      case SVF_distalGradient:    proc_gradient<objGradientDistal>(Tag, "SVGDistalGrad"); break;
+      case SVF_radialGradient:    proc_gradient<objGradientRadial>(Tag, "SVGRadialGrad"); break;
+      case SVF_diamondGradient:   proc_gradient<objGradientDiamond>(Tag, "SVGDiamondGrad"); break;
+      case SVF_conicGradient:     proc_gradient<objGradientConic>(Tag, "SVGConicGrad"); break;
+      case SVF_linearGradient:    proc_gradient<objGradientLinear>(Tag, "SVGLinearGrad"); break;
+      case SVF_meshgradient:      proc_gradient<objGradientMesh>(Tag, "SVGMeshGrad"); break;
+      case SVF_diffusionGradient: proc_gradient<objGradientDiffusion>(Tag, "SVGDiffusionGrad"); break;
    }
 }
 

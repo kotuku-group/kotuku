@@ -454,6 +454,8 @@ private:
    ERR  proc_animate_transform(XTag &, OBJECTPTR) noexcept;
    void proc_def_image(XTag &) noexcept;
    void proc_filter(XTag &) noexcept;
+   std::string parse_filter_attributes(objVectorFilter *, const XTag &) noexcept;
+   ERR dispatch_filter_primitive(objVectorFilter *, XTag &, struct filter_primitives &) noexcept;
    void proc_group(XTag &, OBJECTPTR, objVector * &) noexcept;
    ERR  proc_image(XTag &, OBJECTPTR, objVector * &) noexcept;
    void proc_link(XTag &, OBJECTPTR, objVector * &Vector) noexcept;
@@ -469,14 +471,7 @@ private:
    void proc_use(XTag &, OBJECTPTR, OBJECTID * = nullptr) noexcept;
    void proc_clippath(XTag &) noexcept;
    void proc_guide_path(XTag &Tag, OBJECTPTR Parent) noexcept;
-   ERR  proc_conicgradient(XTag &) noexcept;
-   ERR  proc_contourgradient(XTag &) noexcept;
-   ERR  proc_diamondgradient(XTag &) noexcept;
-   ERR  proc_diffusiongradient(XTag &) noexcept;
-   ERR  proc_distalgradient(XTag &) noexcept;
-   ERR  proc_lineargradient(XTag &) noexcept;
-   ERR  proc_meshgradient(XTag &) noexcept;
-   ERR  proc_radialgradient(XTag &) noexcept;
+   template<class Grad> ERR proc_gradient(XTag &, CSTRING) noexcept;
 
    void process_attrib(XTag &, objVector *) noexcept;
    void process_inherit_refs(XTag &) noexcept;
@@ -485,21 +480,31 @@ private:
    void proc_paint_server(XTag &) noexcept;
    bool current_colour(objVector *, FRGB &) noexcept;
 
-   void parse_contourgradient(const XTag &, objGradientContour *, std::string &) noexcept;
-   void parse_conicgradient(const XTag &, objGradientConic *, std::string &) noexcept;
-   void parse_diamondgradient(const XTag &, objGradientDiamond *, std::string &) noexcept;
+   template<class Grad> void parse_stop_gradient(const XTag &, Grad *, std::string &) noexcept;
    ERR  parse_diffusiongradient(const XTag &, objGradientDiffusion *, std::string &) noexcept;
    bool parse_diffusion_curve(const XTag &, objGradientDiffusion *, std::vector<DiffusionCurveRecord> &,
       struct SVGDiffusionScratch &) noexcept;
-   void parse_distalgradient(const XTag &, objGradientDistal *, std::string &) noexcept;
-   void parse_lineargradient(const XTag &, objGradientLinear *, std::string &) noexcept;
    void parse_meshgradient(const XTag &, objGradientMesh *, std::string &) noexcept;
-   void parse_radialgradient(const XTag &, objGradientRadial *, std::string &) noexcept;
-   ERR  parse_gradient_href(const std::string &, objGradient *, bool &) noexcept;
-   ERR  parse_gradient_hrefs(const XTag &, objGradient *, bool &) noexcept;
+   ERR  parse_gradient_href(const std::string &, objGradient *, bool *ProcessStops = nullptr) noexcept;
+   ERR  parse_gradient_hrefs(const XTag &, objGradient *, bool *ProcessStops = nullptr) noexcept;
    void parse_gradient_defaults(svg_log &, const XTag &, objGradient *, uint32_t, const std::string &,
       const std::string &, std::string &) noexcept;
    void set_gradient_stops(const XTag &, objGradient *, bool) noexcept;
+
+   struct EffectOptions {
+      bool ParamMaps = false;
+      bool DetailedError = false;
+   };
+
+   void register_effect(objFilterEffect *, XTag &, std::string &) noexcept;
+   template<class FX> ERR finish_effect(objVectorFilter *, FX *, XTag &, std::string &, EffectOptions) noexcept;
+   bool parse_effect_region_attrib(objFilterEffect *, uint32_t, std::string_view, std::string &) const noexcept;
+   bool read_effect_length(std::string_view, Unit &) const noexcept;
+   bool set_effect_unit(auto *, std::string_view, auto) const noexcept;
+   bool set_effect_unit_pair(auto *, std::string_view, auto, auto, bool Positive = false) const noexcept;
+   template<class FX> bool parse_kernel_unit_length(FX *, std::string_view) const noexcept;
+   bool read_effect_colour(std::string_view, FRGB &, bool AllowCurrentColour = true) noexcept;
+   bool set_effect_colour(auto *, std::string_view, auto) noexcept;
 
    ERR  parse_fe_blur(objVectorFilter *, XTag &) noexcept;
    template<class FX> ERR parse_fe_cellular(objVectorFilter *, XTag &) noexcept;
@@ -900,7 +905,6 @@ inline constexpr auto SVF_order               = kt::strhash("order");
 inline constexpr auto SVF_origin              = kt::strhash("origin");
 inline constexpr auto SVF_outputBlack         = kt::strhash("outputBlack");
 inline constexpr auto SVF_outputWhite         = kt::strhash("outputWhite");
-inline constexpr auto SVF_out                 = kt::strhash("out");
 inline constexpr auto SVF_overflow            = kt::strhash("overflow");
 inline constexpr auto SVF_overflow_wrap       = kt::strhash("overflow-wrap");
 inline constexpr auto SVF_pointer_events      = kt::strhash("pointer-events");
@@ -1069,13 +1073,6 @@ inline constexpr auto SVF_guidePath        = kt::strhash("guidePath");
 inline constexpr auto SVF_pathTransition   = kt::strhash("pathTransition");
 inline constexpr auto SVF_shape            = kt::strhash("shape");
 inline constexpr auto SVF_wave             = kt::strhash("wave");
-inline constexpr auto SVF_inOut            = kt::strhash("inOut");
-inline constexpr auto SVF_cubicIn          = kt::strhash("cubicIn");
-inline constexpr auto SVF_cubicOut         = kt::strhash("cubicOut");
-inline constexpr auto SVF_cubicInOut       = kt::strhash("cubicInOut");
-inline constexpr auto SVF_circleIn         = kt::strhash("circleIn");
-inline constexpr auto SVF_circleOut        = kt::strhash("circleOut");
-inline constexpr auto SVF_circleInOut      = kt::strhash("circleInOut");
 inline constexpr auto SVF_easing           = kt::strhash("easing");
 inline constexpr auto glSVGNamespace       = kt::strhash("http://www.w3.org/2000/svg");
 inline constexpr auto glKotukuNamespace    = kt::strhash("http://www.kotuku.dev/namespaces/kotuku");
