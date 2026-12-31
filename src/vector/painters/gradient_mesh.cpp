@@ -274,13 +274,10 @@ static ERR GRADIENTMESH_GET_XMLDef(extGradientMesh *, std::string &Value)
 #include "gradient_mesh_def.cpp"
 
 static const FieldArray clGradientMeshFields[] = {
-   // Mark these fields as unsupported
-   { "Colour",       FDF_SYSTEM|FDF_VIRTUAL|FD_FLOAT|FDF_ARRAY|FD_RW|FDF_PURE, nullptr, GRADIENT_UNSUPPORTED_Colour },
-   { "ColourMap",    FDF_SYSTEM|FDF_VIRTUAL|FDF_CPPSTRING|FDF_W|FDF_PURE, nullptr, GRADIENT_UNSUPPORTED_ColourMap },
-   { "SpreadMethod", FDF_SYSTEM|FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW, nullptr,
-      GRADIENT_UNSUPPORTED_SpreadMethod, &clGradientSpreadMethod },
-   { "Stops",        FDF_SYSTEM|FDF_VIRTUAL|FDF_ARRAY|FDF_STRUCT|FDF_RW|FDF_PURE, nullptr,
-      GRADIENT_UNSUPPORTED_Stops, "GradientStop" },
+   glUnsupportedColour,
+   glUnsupportedColourMap,
+   glUnsupportedSpreadMethod,
+   glUnsupportedStops,
    // Mesh fields
    { "Mode",         FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, GRADIENTMESH_SET_Mode, &clGradientMeshGMT },
    { "Rows",         FDF_VIRTUAL|FDF_INT|FDF_RW|FDF_PURE, GRADIENTMESH_GET_Rows, GRADIENTMESH_SET_Rows },

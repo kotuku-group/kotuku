@@ -327,6 +327,7 @@ distant lights.  <code>SVG1</code> and <code>SVG2</code> use the exact algorithm
       <type>INT64</type>
       <description>
 <p>RenderTime returns the rendering time of the last scene that was drawn, measured in microseconds.  This value can also be used to compute frames-per-second with <code>1000000 / RenderTime</code>.</p>
+<p>The value includes the time taken to render any patterns and other nested scenes that the drawing operation had to refresh.  If callbacks to <class name="Vector" field="ResizeEvent">Vector.ResizeEvent</class> subscribers cause the scene to be rendered a second time in the same operation, the value is the total for both passes.  Time spent in the callbacks is not included.</p>
 <p>The <code>RENDER_TIME</code> flag must be set before fetching this value, as it is required to enable the timing feature.  If <code>RENDER_TIME</code> is not set, it will be set automatically so that subsequent calls return a correct value.</p>
       </description>
     </field>

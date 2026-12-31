@@ -117,12 +117,10 @@ static ERR GRADIENTGOURAUD_SET_Vertices(extGradientGouraud *Self, std::span<cons
 #include "gradient_gouraud_def.cpp"
 
 static const FieldArray clGradientGouraudFields[] = {
-   { "Colour",       FDF_SYSTEM|FDF_VIRTUAL|FD_FLOAT|FDF_ARRAY|FD_RW|FDF_PURE, nullptr, GRADIENT_UNSUPPORTED_Colour },
-   { "ColourMap",    FDF_SYSTEM|FDF_VIRTUAL|FDF_CPPSTRING|FDF_W|FDF_PURE, nullptr, GRADIENT_UNSUPPORTED_ColourMap },
-   { "SpreadMethod", FDF_SYSTEM|FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW, nullptr,
-      GRADIENT_UNSUPPORTED_SpreadMethod, &clGradientSpreadMethod },
-   { "Stops",        FDF_SYSTEM|FDF_VIRTUAL|FDF_ARRAY|FDF_STRUCT|FDF_RW|FDF_PURE, nullptr,
-      GRADIENT_UNSUPPORTED_Stops, "GradientStop" },
+   glUnsupportedColour,
+   glUnsupportedColourMap,
+   glUnsupportedSpreadMethod,
+   glUnsupportedStops,
    { "Vertices",     FDF_VIRTUAL|FDF_VECTOR|FDF_STRUCT|FDF_RW|FDF_PURE, GRADIENTGOURAUD_GET_Vertices,
       GRADIENTGOURAUD_SET_Vertices, "GouraudVertex" },
    { "Indices",      FDF_VIRTUAL|FDF_VECTOR|FDF_INT|FDF_RW|FDF_PURE, GRADIENTGOURAUD_GET_Indices,

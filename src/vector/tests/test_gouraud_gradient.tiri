@@ -44,7 +44,7 @@ function expectUnsupported(FieldName, Body)
    local rejected = false
    try
       Body()
-   except ex
+   except ex when ERR_UnsupportedField
       rejected = true
    end
    assert(rejected, 'GradientGouraud should reject inherited ramp field ' .. FieldName)
@@ -264,7 +264,7 @@ end
 
 @Test function RampFieldsAreRejected()
    local scene, gradient = newTriangleScene()
-   expectUnsupported('Colour', function() gradient.colour = array<float> { 1.0, 0.0, 0.0, 1.0 } end)
+   expectUnsupported('Colour', function() gradient.colour = struct<FRGB> { red=1, green=0, blue=0, alpha=1 } end)
    expectUnsupported('ColourMap', function() gradient.colourMap = 'cmap:magma' end)
    expectUnsupported('SpreadMethod', function() gradient.spreadMethod = VSPREAD_REPEAT end)
    expectUnsupported('Stops', function() gradient.stops = rampStops() end)

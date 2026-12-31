@@ -158,7 +158,6 @@ static ERR MODInit(OBJECTPTR argModule, struct CoreBase *argCoreBase)
    glPatternArchive = mount_collection("patterns", "patternsource");
    glEffectArchive  = mount_collection("effects", "effectsource");
 
-   update_dpi();
    return error;
 }
 

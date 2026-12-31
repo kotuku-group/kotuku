@@ -209,6 +209,9 @@ constexpr uint64_t DIFFUSION_OUTPUT_FORMAT_VERSION   = 2;
 constexpr size_t DIFFUSION_MAX_FIELDS = 8;
 constexpr size_t DIFFUSION_CACHE_TEXELS = 2 * DIFFUSION_MAX_AXIS * DIFFUSION_MAX_AXIS;
 
+constexpr double DIFFUSION_SOURCE_DISTANCE = 1.5;  // Solve-texel offset from centre line to left/right lanes
+constexpr double DIFFUSION_LANE_RADIUS     = 0.75; // Half-width of each lane (> 0.5 prevents 4-connected leaks)
+
 constexpr double DIFFUSION_FLATNESS_TOL     = 0.15;  // Maximum chord error in solve texels
 constexpr double DIFFUSION_COS_MAX_TURN     = 0.965; // ~15 degrees maximum tangent rotation per flattened segment
 constexpr double DIFFUSION_MAX_SEG_LENGTH   = 4.0;   // Maximum flattened segment length in solve texels
@@ -1189,13 +1192,10 @@ std::span<agg::rgba16> extGradientDiffusion::get_field(const diffusion::Grid &Gr
 #include "gradient_diffusion_def.cpp"
 
 static const FieldArray clGradientDiffusionFields[] = {
-   // Inherited fields
-   { "Colour",        FDF_SYSTEM|FDF_VIRTUAL|FD_FLOAT|FDF_ARRAY|FD_RW|FDF_PURE, nullptr, GRADIENT_UNSUPPORTED_Colour },
-   { "ColourMap",     FDF_SYSTEM|FDF_VIRTUAL|FDF_CPPSTRING|FDF_W|FDF_PURE, nullptr, GRADIENT_UNSUPPORTED_ColourMap },
-   { "SpreadMethod",  FDF_SYSTEM|FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW, nullptr,
-      GRADIENT_UNSUPPORTED_SpreadMethod, &clGradientSpreadMethod },
-   { "Stops",         FDF_SYSTEM|FDF_VIRTUAL|FDF_ARRAY|FDF_STRUCT|FDF_RW|FDF_PURE, nullptr,
-      GRADIENT_UNSUPPORTED_Stops, "GradientStop" },
+   glUnsupportedColour,
+   glUnsupportedColourMap,
+   glUnsupportedSpreadMethod,
+   glUnsupportedStops,
    { "Interpolation", FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, GRADIENTDIFFUSION_SET_Interpolation,
       &clGradientInterpolation },
    // Diffusion fields

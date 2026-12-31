@@ -442,8 +442,6 @@ void apply_parent_transforms(extVector *Start, agg::trans_affine &AGGTransform)
 
          auto view = (extVectorViewport *)node;
 
-         DBG_TRANSFORM("Parent view #%d x/y: %.2f %.2f", node->UID, view->FinalX, view->FinalY);
-
          auto source = viewport_source(view);
          AGGTransform.tx -= source.X;
          AGGTransform.ty -= source.Y;
@@ -452,10 +450,7 @@ void apply_parent_transforms(extVector *Start, agg::trans_affine &AGGTransform)
             if (std::isnan(view->vpXScale) or std::isnan(view->vpYScale)) {
                log.warning("[%d] Invalid viewport scale values: %f, %f", view->UID, view->vpXScale, view->vpYScale);
             }
-            else {
-               DBG_TRANSFORM("Viewport scales this vector to %.2f %.2f", view->vpXScale, view->vpYScale);
-               AGGTransform.scale(view->vpXScale, view->vpYScale);
-            }
+            else AGGTransform.scale(view->vpXScale, view->vpYScale);
          }
 
          for (auto t=node->matrices(); t; t=t->Next) {
