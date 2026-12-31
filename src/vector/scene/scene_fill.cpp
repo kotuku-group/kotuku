@@ -316,7 +316,7 @@ static bool build_gouraud_path_mask(agg::rasterizer_scanline_aa<> &Raster,
    solid.color(agg::gray8(0xff, 0xff));
    agg::render_scanlines(Raster, scanline, solid);
 
-   if (auto mask = Render ? Render->active_mask() : std::nullopt) {
+   if (auto mask = Render ? Render->active_mask() : std::optional<scene_alpha_mask>{}) {
       for (unsigned y=0; y < height; y++) {
          auto mask_row = Buffer.row_ptr(int(y));
          for (unsigned x=0; x < width; x++) {
