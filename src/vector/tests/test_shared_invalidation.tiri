@@ -265,6 +265,44 @@ end
    assert(changed_hash != first_hash, 'Changing pattern content should invalidate the cached pattern bitmap')
 end
 
+function checkPatternImageSource(Host:obj)
+   local source <close> = newBitmap(20, 20)
+   source.bkgd = '255,255,255,255'
+   check source.acClear()
+   local bitmap <close> = newBitmap(80, 40)
+   local scene <close> = obj.new('VectorScene', { pageWidth=80, pageHeight=40, bitmap=bitmap, hostScene=Host })
+   local root = scene.new('VectorViewport', { width=80, height=40 })
+   local view = root.new('VectorViewport', { width=80, height=40, buffered=true })
+   local definitions = Host or scene
+   local pattern = definitions.new('VectorPattern', { width=20, height=20, units=VUNIT_USERSPACE })
+   check definitions.mtAddDef('tiles', pattern)
+   local image = pattern.scene.new('VectorImage', { bitmap=source })
+   check pattern.scene.mtAddDef('source', image)
+   pattern.viewport.new('VectorRectangle', { width=20, height=20, fill='url(#source)' })
+   view.new('VectorRectangle', { width=80, height=40, fill='url(#tiles)' })
+
+   function red():num
+      check bitmap.acClear()
+      check scene.acDraw()
+      return mGfx.ReadRGBPixel(bitmap, 25, 5).red
+   end
+
+   assert(red() is 255, 'The second tile should show the white image')
+   image.bitmap = nil
+   assert(red() is 0, 'Clearing the image should expose the black background through the cached tile')
+   image.bitmap = source
+   assert(red() is 255, 'Restoring the image should refresh the tile and its buffered consumer')
+end
+
+@Test function ImageSourceRefreshesCachedPattern()
+   checkPatternImageSource(nil)
+end
+
+@Test function ImageSourceRefreshesHostedPatternConsumer()
+   local host <close> = obj.new('VectorScene', { pageWidth=80, pageHeight=40 })
+   checkPatternImageSource(host)
+end
+
 -- The two consumers need different tile sizes.  Switching between them during a draw must leave the completed
 -- viewport buffer reusable until the pattern content changes.
 

@@ -43,11 +43,21 @@ static ERR set_painter_transform(Obj *Self, const std::string_view &Commands)
 {
    if (Commands.empty()) return kt::Log().warning(ERR::InvalidValue);
 
-   if (Self->initialised()) Self->modified();
+   VectorMatrix matrix {};
+   if (auto error = vec::ParseTransform(&matrix, Commands); error != ERR::Okay) return error;
 
-   if (Self->Matrices.empty()) Self->Matrices.resize(1);
-   else vec::ResetMatrix(Self->Matrices.data());
-   return vec::ParseTransform(Self->Matrices.data(), Commands);
+   const std::span<const VectorMatrix> matrices(&matrix, 1);
+   return set_painter_matrices(Self, &matrices);
+}
+
+template <class Obj, auto Field = &Obj::Units>
+static ERR set_painter_units(Obj *Self, VUNIT Value)
+{
+   if ((Value < VUNIT::NIL) or (Value >= VUNIT::END)) return ERR::OutOfRange;
+   if (Self->*Field IS Value) return ERR::Okay;
+   Self->*Field = Value;
+   if (Self->initialised()) Self->modified();
+   return ERR::Okay;
 }
 
 static ERR validate_spread_and_units(VSPREAD Spread, VUNIT Units)

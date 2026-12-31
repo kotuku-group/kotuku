@@ -56,7 +56,7 @@
     <field>
       <name>ContentUnits</name>
       <comment>Defines the coordinate system for the content of the pattern.</comment>
-      <access read="R" write="W">Read/Write</access>
+      <access read="R" write="S">Read/Set</access>
       <type lookup="VUNIT">VUNIT</type>
       <description>
 <p>ContentUnits declares the coordinate system of the vectors in the pattern's <fl>Viewport</fl>.  The default setting is <code>USERSPACE</code>, in which content coordinates are expressed in the same units as the pattern tile.  If set to <code>BOUNDING_BOX</code>, content coordinates are expressed as fractions of the bounding box of the vector that is consuming the pattern, e.g. a coordinate of <code>(0.5,0.5)</code> refers to the centre of that bounding box.  In this case the content is stretched independently on each axis and the <fl>AspectRatio</fl> has no effect.  The mapping is always relative to the consumer's bounding box, regardless of the <fl>Units</fl> setting.</p>
@@ -141,7 +141,7 @@
     <field>
       <name>Units</name>
       <comment>Defines the coordinate system for fields X, Y, Width and Height.</comment>
-      <access read="R" write="W">Read/Write</access>
+      <access read="R" write="S">Read/Set</access>
       <type lookup="VUNIT">VUNIT</type>
       <description>
 <p>This field declares the coordinate system that is used for values in the <fl>X</fl>, <fl>Y</fl>, <fl>Width</fl> and <fl>Height</fl> fields.  The default setting is <code>BOUNDING_BOX</code>, which means the pattern tile is sized relative to the bounding box of each vector that uses it.  With <code>USERSPACE</code>, the tile size is independent of the consumer, which makes it the most efficient choice when a pattern is shared by vectors of different sizes.</p>

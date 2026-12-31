@@ -2233,8 +2233,8 @@ class objVectorImage : public Object {
    }
 
    inline ERR setUnits(const VUNIT Value) noexcept {
-      this->Units = Value;
-      return ERR::Okay;
+      auto field = &this->Class->Dictionary[2];
+      return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setSpreadMethod(const VSPREAD Value) noexcept {
@@ -2413,13 +2413,13 @@ class objVectorPattern : public Object {
    }
 
    inline ERR setUnits(const VUNIT Value) noexcept {
-      this->Units = Value;
-      return ERR::Okay;
+      auto field = &this->Class->Dictionary[2];
+      return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setContentUnits(const VUNIT Value) noexcept {
-      this->ContentUnits = Value;
-      return ERR::Okay;
+      auto field = &this->Class->Dictionary[1];
+      return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setAspectRatio(const ARF Value) noexcept {

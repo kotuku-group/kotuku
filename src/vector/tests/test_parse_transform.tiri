@@ -57,6 +57,26 @@ end
    assert(err is ERR_NullArgs, 'Null matrix should be rejected')
 end
 
+@Test function PainterTransformReplacesMatrixChain()
+   for name in values(array<str> { 'GradientLinear', 'VectorPattern' }) do
+      local painter <close> = obj.new(name, { })
+      painter.matrices = { parseTransform('scale(2)'), parseTransform('translate(3 4)') }
+      try
+         painter.transform = ''
+      except e when ERR_InvalidValue
+      success
+         raise f'{name} should reject an empty transform'
+      end
+      local chain = painter.matrices
+      assert(#chain is 2 and chain[0].scaleX is 2 and chain[1].translateY is 4,
+         f'{name} should preserve the matrix chain after a rejected transform')
+      painter.transform = 'translate(10 20) scale(3)'
+      local result = painter.matrices
+      assert(#result is 1, f'{name} should replace the entire matrix chain')
+      assertMatrix(result[0], 3, 0, 0, 3, 10, 20, name)
+   end
+end
+
 @Test function MatrixTransform()
    matrix = parseTransform('matrix(1,2,3,4,5,6)')
    assertMatrix(matrix, 1, 2, 3, 4, 5, 6, 'matrix()')

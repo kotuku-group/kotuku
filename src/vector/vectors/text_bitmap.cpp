@@ -216,78 +216,89 @@ static void raster_text_to_bitmap(extVectorText *Vector)
    Vector->Fill.Image = Vector->txBitmapImage;
    Vector->DisableFillColour = true;
 
-   Vector->txBitmapFont->Bitmap = Vector->txAlphaBitmap;
-
    gfx::DrawRectangle(Vector->txAlphaBitmap, 0, 0, Vector->txAlphaBitmap->Width, Vector->txAlphaBitmap->Height,
       0x00000000, BAF::FILL);
 
-   // Draw each visual line as split by the layout above, so that the Font class cannot apply a different wrapping
-   // policy.  Trailing whitespace before a wrap stays with the earlier line, matching the caret layout.
+   // The cached font is shared with other text objects and DrawText().  Only borrow the target for this draw.
 
-   Vector->txBitmapFont->WrapEdge = 0;
-   Vector->txBitmapFont->Colour.Red   = int(Vector->Fill.Colour.Red * 255.0);
-   Vector->txBitmapFont->Colour.Green = int(Vector->Fill.Colour.Green * 255.0);
-   Vector->txBitmapFont->Colour.Blue  = int(Vector->Fill.Colour.Blue * 255.0);
-   Vector->txBitmapFont->Colour.Alpha = int(Vector->Fill.Colour.Alpha * 255.0);
+   {
+      const std::lock_guard lock(glFontMutex);
+      auto font = Vector->txBitmapFont;
+      const auto bitmap = std::exchange(font->Bitmap, Vector->txAlphaBitmap);
+      const auto wrap_edge = std::exchange(font->WrapEdge, 0);
+      auto restore = kt::Defer([&] {
+         font->Bitmap = bitmap;
+         font->WrapEdge = wrap_edge;
+      });
 
-   const auto colour = Vector->txAlphaBitmap->getColour(Vector->txBitmapFont->Colour);
-   const auto spacing = Vector->txBitmapFont->GlyphSpacing;
-   const int tab_width = pointer_cells ?
-      int16_t(fnt::CharWidth(Vector->txBitmapFont, 'o') * spacing * Vector->txBitmapFont->TabSize) : 0;
-   int y = Vector->txBitmapFont->Leading - bitmap_top;
-   size_t row_index = 0;
-   auto draw_line = [&](std::string_view Line) {
-      const auto row = record_rows ? &rows[row_index++] : nullptr;
-      const int x = align_rows ? int(row_alignment_shift(Vector, longest_line_width, row->width)) : 0;
-      if (not Line.empty()) {
-         Vector->txBitmapFont->setString(Line);
-         Vector->txBitmapFont->X = x;
-         Vector->txBitmapFont->Y = y;
-         acDraw(Vector->txBitmapFont);
+      // Draw each visual line as split by the layout above, so that the Font class cannot apply a different wrapping
+      // policy.  Trailing whitespace before a wrap stays with the earlier line, matching the caret layout.
 
-         if (pointer_cells) {
-            // Use the rendered row origin and the tab stops used by Font's bitmap drawing loop.
-            const int top = y + bitmap_top - Vector->txBitmapFont->Leading;
-            if ((spacing <= 1.0) and (Line.find('\t') IS std::string_view::npos)) {
-               const int width = row ? int(row->width) : fnt::StringWidth(Vector->txBitmapFont, Line, -1);
-               add_text_cell(Vector, agg::trans_affine_translation(x, 0), width, top, top + font_height);
-            }
-            else {
-               int offset = 0;
-               for (auto remaining = Line; not remaining.empty(); ) {
-                  uint32_t unicode;
-                  const auto length = get_utf8(remaining, unicode);
-                  const bool tab = remaining.front() IS '\t';
-                  const int width = tab ?
-                     (tab_width ? tab_width - offset % tab_width : 0) :
-                     fnt::StringWidth(Vector->txBitmapFont, remaining, 1);
-                  add_text_cell(Vector, agg::trans_affine_translation(x + offset, 0), width, top, top + font_height);
-                  offset += tab ? width : int(width * spacing);
-                  remaining.remove_prefix(length);
+      font->Colour.Red   = int(Vector->Fill.Colour.Red * 255.0);
+      font->Colour.Green = int(Vector->Fill.Colour.Green * 255.0);
+      font->Colour.Blue  = int(Vector->Fill.Colour.Blue * 255.0);
+      font->Colour.Alpha = int(Vector->Fill.Colour.Alpha * 255.0);
+
+      const auto colour = Vector->txAlphaBitmap->getColour(font->Colour);
+      const auto spacing = font->GlyphSpacing;
+      const int tab_width = pointer_cells ?
+         int16_t(fnt::CharWidth(font, 'o') * spacing * font->TabSize) : 0;
+      int y = font->Leading - bitmap_top;
+      size_t row_index = 0;
+      auto draw_line = [&](std::string_view Line) {
+         const auto row = record_rows ? &rows[row_index++] : nullptr;
+         const int x = align_rows ? int(row_alignment_shift(Vector, longest_line_width, row->width)) : 0;
+         if (not Line.empty()) {
+            font->setString(Line);
+            font->X = x;
+            font->Y = y;
+            acDraw(font);
+
+            if (pointer_cells) {
+               // Use the rendered row origin and the tab stops used by Font's bitmap drawing loop.
+               const int top = y + bitmap_top - font->Leading;
+               if ((spacing <= 1.0) and (Line.find('\t') IS std::string_view::npos)) {
+                  const int width = row ? int(row->width) : fnt::StringWidth(font, Line, -1);
+                  add_text_cell(Vector, agg::trans_affine_translation(x, 0), width, top, top + font_height);
+               }
+               else {
+                  int offset = 0;
+                  for (auto remaining = Line; not remaining.empty(); ) {
+                     uint32_t unicode;
+                     const auto length = get_utf8(remaining, unicode);
+                     const bool tab = remaining.front() IS '\t';
+                     const int width = tab ?
+                        (tab_width ? tab_width - offset % tab_width : 0) :
+                        fnt::StringWidth(font, remaining, 1);
+                     add_text_cell(Vector, agg::trans_affine_translation(x + offset, 0), width, top, top + font_height);
+                     offset += tab ? width : int(width * spacing);
+                     remaining.remove_prefix(length);
+                  }
                }
             }
          }
-      }
-      if (decorate and (row->visible_width > 0)) {
-         for (size_t i=0; i < line_flags.size(); i++) {
-            if ((Vector->txFlags & line_flags[i]) IS VTXF::NIL) continue;
-            gfx::DrawRectangle(Vector->txAlphaBitmap, x, int(row->baseline) + line_tops[i] - bitmap_top,
-               int(row->visible_width), line_weight, colour, BAF::FILL);
+         if (decorate and (row->visible_width > 0)) {
+            for (size_t i=0; i < line_flags.size(); i++) {
+               if ((Vector->txFlags & line_flags[i]) IS VTXF::NIL) continue;
+               gfx::DrawRectangle(Vector->txAlphaBitmap, x, int(row->baseline) + line_tops[i] - bitmap_top,
+                  int(row->visible_width), line_weight, colour, BAF::FILL);
+            }
          }
-      }
-      y += line_pitch;
-   };
+         y += line_pitch;
+      };
 
-   for (const auto &line : lines) {
-      const std::string_view text(line);
-      size_t start = 0;
-      for (auto offset : line.wrapOffsets) {
-         draw_line(text.substr(start, size_t(offset) - start));
-         start = size_t(offset);
+      for (const auto &line : lines) {
+         const std::string_view text(line);
+         size_t start = 0;
+         for (auto offset : line.wrapOffsets) {
+            draw_line(text.substr(start, size_t(offset) - start));
+            start = size_t(offset);
+         }
+         draw_line(text.substr(start));
+         if (&line != &lines.back()) y += paragraph_spacing;
       }
-      draw_line(text.substr(start));
-      if (&line != &lines.back()) y += paragraph_spacing;
    }
+
    merge_text_cells(Vector);
    update_text_cell_bounds(Vector);
 

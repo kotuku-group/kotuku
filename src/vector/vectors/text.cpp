@@ -67,7 +67,6 @@ Some notes about font rendering:
 TODO
 ----
 * ShapeInside and ShapeSubtract require implementation
-* The use of globally shared Font objects currently isn't thread-safe.
 
 *********************************************************************************************************************/
 
@@ -3073,12 +3072,17 @@ static ERR reset_font(extVectorText *Vector, bool Force)
          // different strikes can have the same metrics, and TEXT_SET_FontSize() would then ignore a change of strike.
          Vector->txFontSize = std::max(1.0, std::round(Vector->txBitmapFont->Point * (DISPLAY_DPI / 72.0)));
       }
+      else {
+         Vector->txBitmapFont = nullptr;
+         Vector->DisableFillColour = false;
+         if (Vector->Fill.Image IS Vector->txBitmapImage) Vector->Fill.Image = nullptr;
+      }
       mark_dirty(Vector, RC::DIRTY);
       if (Vector->txEffectsPending) return update_text_effects(Vector);
       return ERR::Okay;
    }
    else return log.warning(error);
- }
+}
 
 //********************************************************************************************************************
 

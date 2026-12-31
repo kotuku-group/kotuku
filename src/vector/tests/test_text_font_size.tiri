@@ -1,4 +1,4 @@
-   include 'vector', 'filter'
+   include 'vector', 'filter', 'display', 'font'
 
 -- VectorText resolves FontSize to a whole number of pixels.  Physical units convert at the fixed 96 DPI reference
 -- and are rounded to the nearest pixel rather than truncated.
@@ -37,6 +37,50 @@ end
 
 function tinyText(Parent:obj!, Size:str!, Style:str):obj
    return Parent.new('VectorText', { face='Tiny', fontSize=Size, string='Hgx', textFlags=VTXF_RASTER, mergeStyle=Style })
+end
+
+@Test function CachedBitmapFontReleasesTarget()
+   local scene <close> = obj.new('VectorScene', { pageWidth=100, pageHeight=50 })
+   local bmp <close> = obj.new('Bitmap', { width=100, height=50, bitsPerPixel=32 })
+   scene.bitmap = bmp
+   local text = tinyText(scene.new('VectorViewport'), '6pt')
+   text.y = 20
+   check scene.acDraw()
+
+   -- All strikes share the same object name, and earlier tests may have cached a different size.
+   local cached = obj.find('vector_cached_font', 'Font')
+   assert(cached, 'Expected a cached bitmap font')
+   for _, id in cached.owner.children('Font') do
+      assert(not obj.find(id).bitmap, 'The shared font must release the private text texture after drawing')
+   end
+end
+
+@Test function SwitchingToScalableFaceRestoresFill()
+   local scene <close> = obj.new('VectorScene', { pageWidth=100, pageHeight=50 })
+   local bmp <close> = obj.new('Bitmap', { width=100, height=50, bitsPerPixel=32, bkgd='0,0,0,255' })
+   scene.bitmap = bmp
+   local view = scene.new('VectorViewport')
+   local text = tinyText(view, '6pt')
+   text.{ y=30, fill='red' }
+
+   function draw()
+      check bmp.acClear()
+      check scene.acDraw()
+      return mSys.GenCRC32(0, bmp.data, bmp.size)
+   end
+
+   local tiny = draw()
+   text.{ face='Noto Sans', fontSize=24 }
+   local switched = draw()
+   local height = text.displayHeight
+   text.face = 'Tiny'
+   assert(draw() is tiny, 'Returning to Tiny should restore the original bitmap text')
+   text.free()
+   local fresh = view.new('VectorText', {
+      face='Noto Sans', fontSize=24, string='Hgx', y=30, fill='red', textFlags=VTXF_RASTER
+   })
+   assert(height is fresh.displayHeight, 'Switching face should use the scalable metrics')
+   assert(switched is draw(), 'Switched text should match the outlines and fill of fresh scalable text')
 end
 
 @Test function BitmapStrikesCanBeSwitchedInBothDirections()
