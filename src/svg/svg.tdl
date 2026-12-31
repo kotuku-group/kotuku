@@ -5,7 +5,7 @@ module({ name="SVG", copyright="Paul Manias © 2010-2026", version=1.0, timestam
 
   flags("SVF", { comment="SVG flags." },
     "AUTOSCALE: In auto-resize mode, vector dimensions are scaled to the width and height of the vector page.  The @VectorScene.PageWidth and @VectorScene.PageHeight must be set for this.",
-    "ALPHA: Generate an alpha channel in the rendered image.",
+    "ALPHA: Reserved.  Has no effect on rendering.",
     "ENFORCE_TRACKING: Enforce tracking of definition objects when a Target is used.",
     "ALLOW_EXTERNAL_DATA: Permit XVG datasets to load local files outside the SVG folder or from statements.",
     "STATIC: Read-only.  The document has no animations, active time-driven filters or feedback filters.",
@@ -36,7 +36,7 @@ module({ name="SVG", copyright="Paul Manias © 2010-2026", version=1.0, timestam
     string Colour      # Defines the default fill to use for `currentColor` references.
     obj(VectorViewport) Viewport # First viewport (the svg tag) to be created on parsing the SVG document.
     obj(VectorScene) Scene
-    int Frame          # Draw the SVG only when this frame number is a match to the target surface frame number.
+    int Frame          # Reserved.  Has no effect on rendering.
     int(SVF) Flags     # SVG processing options and document status.
     int FrameRate      # Maximum frame rate to use for animation.
     ~int(SVGM) AvailableMaps

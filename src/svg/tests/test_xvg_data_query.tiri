@@ -89,6 +89,16 @@ end
    assert(names is 'offset paint ', f'Unexpected parameter names: {names}')
 end
 
+@Test function AtomicQueriesMatchAttributeValues()
+   local scene <close>, svg <close> = openChart([[
+      <text id="query_text"><xvg:query expr="true()"/>/<xvg:query expr="1.25"/>/<xvg:query expr="'end'"/></text>
+      <text id="attribute_text" content-value="{true()}/{1.25}/{'end'}"/>
+   ]])
+   local text = obj.find('query_text').string
+   assert(text is 'true/1.25/end', f'Unexpected generated text {text}')
+   assert(text is obj.find('attribute_text').string, 'Query nodes and attribute templates must agree')
+end
+
 @Test function GeneratedSceneLightingUsesSVGChildren()
    local scene <close>, svg <close> = openChart([=[
       <defs><xvg:query><![CDATA[

@@ -145,7 +145,8 @@ bool anim_value::sample_list(uint32_t Attribute, number_list &Result, objVectorT
    }
 
    const bool underlying_start = values.empty() and from.empty();
-   number_list base;
+   auto &base = list_original;
+   base.clear();
    if (underlying_start or (additive IS ADD::SUM)) {
       if ((Attribute != SVF_stroke_dasharray) or not target_attrib_orig.empty()) {
          if (not parse_animation_list(target_attrib_orig, Attribute, base, Text, root_font_size)) return false;
@@ -156,8 +157,6 @@ bool anim_value::sample_list(uint32_t Attribute, number_list &Result, objVectorT
       if ((calc_mode != CMODE::DISCRETE) and (base.size() != last.size())) return false;
    }
 
-   double progress = seek;
-   size_t index = 0;
    if (calc_mode IS CMODE::DISCRETE) {
       const bool by_only = underlying_start and to.empty();
       const bool start = underlying_start and (discrete_index(2) IS 0);
@@ -172,18 +171,11 @@ bool anim_value::sample_list(uint32_t Attribute, number_list &Result, objVectorT
       }
       return std::ranges::all_of(Result, [](double V) { return std::isfinite(V); });
    }
-   if (count > 1) {
-      if (calc_mode IS CMODE::PACED) {
-         const auto position = seek * list_distances.back();
-         while ((index+2 < count) and (position >= list_distances[index+1])) index++;
-         progress = interval_seek(position, list_distances[index], list_distances[index+1]);
-      }
-      else index = value_interval(count, progress);
-   }
-   if (calc_mode IS CMODE::SPLINE) {
-      if (index >= spline_paths.size()) return false;
-      progress = spline_seek(spline_paths[index], progress);
-   }
+
+   double progress = seek;
+   // List frames at the same cumulative distance take effect together, even when a short final leg rounds away.
+   const auto index = select_interval(count, progress, list_distances, true);
+   if ((calc_mode IS CMODE::SPLINE) and (index >= spline_paths.size())) return false;
 
    const auto &a = underlying_start ? base : list_frames[index];
    const bool hold = index+1 IS count;
@@ -225,6 +217,6 @@ static bool apply_animation_sample(extSVG *SVG, Object *Target, const AnimTarget
 
 bool anim_value::set_value(Object &Target, const AnimAttrDesc &Attr, const AnimTarget &Loc)
 {
-   const AnimSample sample { this, { } };
+   const AnimSample sample { this, {}, list_scratch };
    return apply_animation_sample(svg, &Target, Loc, Attr, sample);
 }

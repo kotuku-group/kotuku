@@ -1,6 +1,5 @@
 
 #include "../link/linear_rgb.h"
-#include <cctype>
 
 //********************************************************************************************************************
 
@@ -148,20 +147,6 @@ double anim_motion::get_total_dist()
          prev = pt;
       }
    }
-   else if (not from.empty()) {
-      if (not to.empty()) {
-         POINT<double> a, b;
-         read_numseq(from, { &a.x, &a.y });
-         read_numseq(to, { &b.x, &b.y } );
-         total_dist = a - b;
-      }
-      else if (not by.empty()) {
-         POINT<double> a = { 0, 0 }, b;
-         read_numseq(by, { &b.x, &b.y } );
-         total_dist = a - b;
-      }
-   }
-   else return 0;
 
    return total_dist;
 }
@@ -219,6 +204,29 @@ size_t anim_base::value_interval(size_t Count, double &Progress) const noexcept
 }
 
 //********************************************************************************************************************
+// Select a continuous interval.  Only samplers with a distance metric supply cumulative paced distances.
+
+size_t anim_base::select_interval(size_t Count, double &Progress, std::span<const double> Distances,
+   bool SkipTies) const noexcept
+{
+   size_t index = 0;
+   if ((Count > 1) and (calc_mode IS CMODE::PACED) and not Distances.empty()) {
+      const double position = seek * Distances.back();
+      const auto boundaries = Distances.subspan(1, Count - 2);
+      const auto end = SkipTies ? std::ranges::upper_bound(boundaries, position) :
+         std::ranges::lower_bound(boundaries, position);
+      index = size_t(end - boundaries.begin());
+      Progress = interval_seek(position, Distances[index], Distances[index+1]);
+   }
+   else if (Count > 1) index = value_interval(Count, Progress);
+
+   if ((calc_mode IS CMODE::SPLINE) and (index < spline_paths.size())) {
+      Progress = spline_seek(spline_paths[index], Progress);
+   }
+   return index;
+}
+
+//********************************************************************************************************************
 // Each discrete frame holds until the next key time, including the final frame through the active end.
 
 size_t anim_base::discrete_index(size_t Count) const noexcept
@@ -272,7 +280,6 @@ template <class DISTANCE> void anim_base::select_values(DISTANCE &&Distance, siz
       return;
    }
 
-   size_t index = 0;
    if (calc_mode IS CMODE::PACED) { // keyTimes and keySplines are ignored
       // Transform keyframes are fixed, but colours and lengths can depend on the current style or viewport.
       if ((not CacheDistances) or distances.empty()) {
@@ -280,18 +287,9 @@ template <class DISTANCE> void anim_base::select_values(DISTANCE &&Distance, siz
          distances[0] = 0;
          for (size_t i=1; i < count; i++) distances[i] = distances[i-1] + Distance(i-1, i);
       }
-      const double position = seek * distances.back();
-      const auto end = std::lower_bound(distances.begin() + 1, distances.end(), position);
-      index = std::min(size_t(end - distances.begin() - 1), count - 2);
-      Progress = interval_seek(position, distances[index], distances[index+1]);
-   }
-   else {
-      index = value_interval(count, Progress);
-      if ((calc_mode IS CMODE::SPLINE) and (index < spline_paths.size())) {
-         Progress = spline_seek(spline_paths[index], Progress);
-      }
    }
 
+   const auto index = select_interval(count, Progress, distances);
    From = index;
    To   = index + 1;
 }
@@ -348,8 +346,10 @@ template <class PARSE> double anim_base::sample_scalar(PARSE &&Parse, bool Apply
 
    const bool underlying_start = values.empty() and from.empty();
    double repeat_offset = to_val;
-   if (not values.empty()) repeat_offset = read(values.back());
-   else if (underlying_start and to.empty()) repeat_offset = read(by);
+   if (accumulate and (repeat_index > 0)) {
+      if (not values.empty()) repeat_offset = read(values.back());
+      else if (underlying_start and to.empty()) repeat_offset = read(by);
+   }
 
    const bool adds_underlying = ApplyAdditive and (additive IS ADD::SUM) and (not underlying_start) and
       (not target_attrib_orig.empty());
@@ -365,11 +365,6 @@ static std::optional<double> anim_leading_number(std::string_view Value) noexcep
    read_numseq(Value, { &result });
    if (std::isnan(result)) return std::nullopt;
    return result;
-}
-
-double anim_base::get_dimension(objVector &, FIELD)
-{
-   return sample_scalar(anim_leading_number);
 }
 
 //********************************************************************************************************************
@@ -525,7 +520,6 @@ bool anim_value::prepare_path()
 bool anim_value::select_path_frames(const PATH *&From, const PATH *&To, double &Progress)
 {
    Progress = std::clamp(seek, 0.0, 1.0);
-   size_t index = 0;
 
    if (not values.empty()) {
       const size_t count = path_values.size();
@@ -535,16 +529,18 @@ bool anim_value::select_path_frames(const PATH *&From, const PATH *&To, double &
       }
 
       if (calc_mode IS CMODE::DISCRETE) {
-         index = discrete_index(count);
+         const auto index = discrete_index(count);
          From = To = &path_values[index];
          return true;
       }
 
-      index = value_interval(count, Progress);
+      const auto index = select_interval(count, Progress);
       From = &path_values[index];
       To   = &path_values[index+1];
+      return true;
    }
-   else if (from.empty()) { // to-only and by-only animations start from the underlying path
+
+   if (from.empty()) { // to-only and by-only animations start from the underlying path
       From = &path_original;
       To   = &path_values.front();
       if (to.empty()) {
@@ -559,9 +555,7 @@ bool anim_value::select_path_frames(const PATH *&From, const PATH *&To, double &
    }
    else return false;
 
-   if ((calc_mode IS CMODE::SPLINE) and (index < spline_paths.size())) {
-      Progress = spline_seek(spline_paths[index], Progress);
-   }
+   select_interval(1, Progress);
    return true;
 }
 

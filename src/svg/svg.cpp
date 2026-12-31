@@ -17,18 +17,17 @@ https://www.w3.org/Graphics/SVG/Test/Overview.html
 #define PRV_SVG
 #include "svg.h"
 
+#include <atomic>
 #include <bit>
 #include <filesystem>
 #include <format>
 #include <sstream>
-#include <set>
 #include <cfloat>
 #include <cmath>
 #include <charconv>
 #include <numbers>
 #include <kotuku/modules/compression.h>
 #include <kotuku/modules/filesystem.h>
-#include <kotuku/modules/processes.h>
 #include <kotuku/modules/script.h>
 #include <kotuku/modules/module.h>
 #include <kotuku/modules/xquery.h>
@@ -161,15 +160,16 @@ static ERR  animation_timer(extSVG *, int64_t, int64_t);
 static void collect_external_animations(extSVG *, XTag &);
 static std::optional<std::set<std::string>> href_choices(extSVG *, const XTag &);
 static bool is_value_animation(uint32_t);
+static bool is_definition_animation(uint32_t);
+static bool is_animation_tag(uint32_t);
+static bool svg_href_attrib(std::string_view);
 static void prepare_value_animations(extSVG *);
 static void clear_animation_input(extSVG *);
 static void prepare_animation_input(extSVG *);
-static std::optional<VPE> parse_pointer_events(std::string_view);
 static void resolve_animations(extSVG *);
 static void reset_animation_matrices(extSVG *);
 static void render_frame(extSVG *, double);
 static void refresh_animated_paints(extSVG *);
-static double read_unit(std::string_view &);
 
 static ERR  init_svg(void);
 static ERR  init_rsvg(void);
@@ -177,12 +177,7 @@ static ERR  init_rsvg(void);
 static void prepare_styles(extSVG *, objXML::TAGS &);
 static bool split_svg_query(std::string_view, std::string_view &, std::string_view &) noexcept;
 
-static ERR  save_svg_scan(extSVG *, objXML *, objVector *, int);
-static ERR  save_svg_defs(extSVG *, objXML *, objVectorScene *, int, int * = nullptr);
-static ERR  embed_collection_assets(extSVG *, objXML *, int);
-static ERR  save_svg_scan_std(extSVG *, objXML *, objVector *, int);
-static ERR  save_svg_transform(VectorMatrix *, std::stringstream &);
-static ERR  save_svg_scan_def(extSVG *, objXML *, objVector *, int, std::string_view);
+static ERR  save_svg_scan(objXML *, objVector *, int);
 
 //********************************************************************************************************************
 
@@ -266,7 +261,7 @@ static uint32_t svg_tag_hash(const XTag &Tag) noexcept
 
 //********************************************************************************************************************
 
-inline bool svg_tag_is(const XTag &Tag, uint32_t Hash) noexcept
+static bool svg_tag_is(const XTag &Tag, uint32_t Hash) noexcept
 {
    return svg_tag_hash(Tag) IS Hash;
 }

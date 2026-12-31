@@ -52,6 +52,16 @@ struct svgClassStyle {
    }
 };
 
+template <class MATCH>
+static void refresh_value_originals(extSVG *SVG, Object &Target, MATCH Matches, const std::string *Fallback = nullptr)
+{
+   for (auto &effect : SVG->ValueAnimations) {
+      if ((effect.target != Target.UID) or not Matches(effect)) continue;
+      effect.original = effect.animations.front()->read_base_value(Target, *effect.desc, effect.location,
+         Fallback ? *Fallback : effect.original);
+   }
+}
+
 static void apply_class_style(extSVG *SVG, OBJECTID ID, svgLiveStyle &Style, XTag &Tag,
    const svgClassStyle &Old, svgClassStyle &New)
 {
@@ -61,7 +71,7 @@ static void apply_class_style(extSVG *SVG, OBJECTID ID, svgLiveStyle &Style, XTa
    for (const auto &attr : Tag.Attribs) {
       if (auto key = paint_property(strhash(attr.Name))) {
          Style.declarations[key] = ((key IS SVF_fill) or (key IS SVF_stroke)) ?
-            New.state.resolve_paint_server(attr.Value) : attr.Value;
+            New.state.resolve_paint_server(attr.Value).value_or(attr.Value) : attr.Value;
       }
    }
    if (Style.gradient) {
@@ -89,12 +99,10 @@ static void apply_class_style(extSVG *SVG, OBJECTID ID, svgLiveStyle &Style, XTa
             New.state.set_property(*vector, key, Tag, attr.Value);
          }
       }
-      for (auto &effect : SVG->ValueAnimations) {
-         if ((effect.target IS ID) and (effect.field IS kt::fieldhash("Mask"))) {
-            effect.original = effect.animations.front()->read_base_value(**vector, *effect.desc,
-               effect.location, "none");
-         }
-      }
+      const std::string none = "none";
+      refresh_value_originals(SVG, **vector, [](const auto &Effect) {
+         return Effect.field IS kt::fieldhash("Mask");
+      }, &none);
    }
 
    // Keep only this element's declaration. The parent mode is resolved by Vector during each hit test.
@@ -109,12 +117,9 @@ static void apply_class_style(extSVG *SVG, OBJECTID ID, svgLiveStyle &Style, XTa
    const auto mode = pointer_mode(Tag);
    if (mode != pointer_mode(Style.tag)) {
       vector->setPointerEvents(mode);
-      for (auto &effect : SVG->ValueAnimations) {
-         if ((effect.target IS ID) and (strhash(effect.attribute) IS SVF_pointer_events)) {
-            effect.original = effect.animations.front()->read_base_value(**vector, *effect.desc,
-               effect.location, effect.original);
-         }
-      }
+      refresh_value_originals(SVG, **vector, [](const auto &Effect) {
+         return strhash(Effect.attribute) IS SVF_pointer_events;
+      });
    }
 
    const bool rectangle = vector->classID() IS CLASSID::VECTORRECTANGLE;
@@ -134,25 +139,25 @@ static void apply_class_style(extSVG *SVG, OBJECTID ID, svgLiveStyle &Style, XTa
       if ((key IS SVF_d) and (value IS "none")) value.clear();
       if (key IS SVF_paint_order) vector->setPaintOrder(parse_paint_order(value).value_or(VPO::NORMAL));
       else New.state.set_property(*vector, key, Tag, value);
-      for (auto &effect : SVG->ValueAnimations) {
-         if ((effect.target IS ID) and (strhash(effect.attribute) IS key)) {
-            effect.original = effect.animations.front()->read_base_value(**vector, *effect.desc,
-               effect.location, value);
-         }
-      }
+      refresh_value_originals(SVG, **vector, [&](const auto &Effect) {
+         return strhash(Effect.attribute) IS key;
+      }, &value);
    }
 }
 
 //********************************************************************************************************************
 // Later interval starts take priority. Stable ordering preserves document order for equal starts.
 
-static auto order_value_effects(const svgValueAnimation &Value)
+static std::span<anim_value *const> order_value_effects(const svgValueAnimation &Value,
+   std::vector<anim_value *> &Ordered)
 {
-   auto effects = Value.animations;
-   std::stable_sort(effects.begin(), effects.end(), [](const anim_value *Left, const anim_value *Right) {
+   if (Value.animations.size() <= 1) return Value.animations;
+
+   Ordered = Value.animations;
+   std::stable_sort(Ordered.begin(), Ordered.end(), [](const anim_value *Left, const anim_value *Right) {
       return Left->start_time < Right->start_time;
    });
-   return effects;
+   return Ordered;
 }
 
 //********************************************************************************************************************
@@ -161,12 +166,13 @@ static void update_animated_classes(extSVG *SVG)
 {
    if (SVG->StyleSource.empty()) return;
    std::set<OBJECTID> changed;
+   std::vector<anim_value *> ordered;
    for (auto &value : SVG->ValueAnimations) {
       if (strhash(value.attribute) != SVF_class) continue;
       auto it = SVG->LiveStyles.find(value.target);
       if (it IS SVG->LiveStyles.end()) continue;
       std::optional<std::string> selected;
-      for (auto anim : order_value_effects(value)) {
+      for (auto anim : order_value_effects(value, ordered)) {
          if (anim->contributes()) {
             anim->target_attrib_orig = selected.value_or(value.original);
             selected = anim->get_string();
@@ -180,6 +186,10 @@ static void update_animated_classes(extSVG *SVG)
 
    std::vector<CSSStyleSheet> sheets;
    collect_styles(SVG, SVG->StyleSource, sheets);
+   auto cleanup = kt::Defer([&sheets] {
+      for (const auto &sheet : sheets) katana_destroy_output(sheet.output);
+   });
+
    std::map<OBJECTID, XTag> updates;
    for (auto &[id, style] : SVG->LiveStyles) {
       std::vector<svgLiveStyle *> path;
@@ -209,7 +219,6 @@ static void update_animated_classes(extSVG *SVG)
       updates.emplace(id, std::move(*tag));
    }
    for (auto &[id, tag] : updates) SVG->LiveStyles.at(id).tag.Attribs = std::move(tag.Attribs);
-   for (const auto &sheet : sheets) katana_destroy_output(sheet.output);
 }
 
 // Gradient stops inherit from the definition tree. The consumer can use a different colour and opacity.
@@ -243,12 +252,9 @@ static void refresh_animated_paints(extSVG *SVG)
          // Refresh the underlying values before the active stop effects are sampled again.
          if (auto animated = SVG->AnimatedStops.find(id); animated != SVG->AnimatedStops.end()) {
             animated->second = std::move(stops);
-            for (auto &effect : SVG->ValueAnimations) {
-               if ((effect.target IS id) and (effect.location.tag_hash IS kt::strhash("stop"))) {
-                  effect.original = effect.animations.front()->read_base_value(**gradient, *effect.desc,
-                     effect.location, effect.original);
-               }
-            }
+            refresh_value_originals(SVG, **gradient, [](const auto &Effect) {
+               return Effect.location.tag_hash IS kt::strhash("stop");
+            });
          }
       }
       else {

@@ -3,10 +3,7 @@
 This document specifies `src/svg/animation.xml`, the declarative description of every SVG and XVG attribute that the
 SVG module can animate.  It is the reference for anyone adding an animatable element, attribute, enum or hook.
 
-The background, viability assessment and rollout history are in
-[docs/plans/graphics/svg_animation_xml_spec.md](../../docs/plans/graphics/svg_animation_xml_spec.md) and
-[svg_animation_generator_plan.md](../../docs/plans/graphics/svg_animation_generator_plan.md).  Where this document and
-the plans disagree, this document and `gen_animation.tiri` are authoritative.
+This document and `gen_animation.tiri` are the authoritative references for the format.
 
 ## 1. Overview
 
@@ -16,7 +13,17 @@ the plans disagree, this document and `gen_animation.tiri` are authoritative.
 | `gen_animation.tiri` | Generator.  Parses `animation.xml`, validates it against the class and module documentation, and emits C++ tables. |
 | `anim_generated.h` | Generated descriptor types, enums and hook prototypes.  Included by `anim.h`. |
 | `anim_generated.cpp` | Generated `constexpr` tables and lookup functions.  Included by `class_svg.cpp`. |
-| `anim_dispatch.cpp`, `anim_resources.cpp`, `anim_style.cpp`, `anim_timing.cpp` | Hand-written runtime: generic field appliers and readers, the hooks named in `animation.xml`, and frame evaluation. |
+| `anim.h`, `anim_timeline.h` | Animation classes, and the timing model for begin, end and repeat instances. |
+| `anim_parsing.cpp` | Parses the attributes of animation elements, including timing lists, `keyTimes` and `keySplines`. |
+| `anim_timing.cpp` | Resolves timelines, evaluates each frame and restores base values. |
+| `anim_input.cpp` | Pointer and access key input for event-based timing. |
+| `anim_metrics.cpp` | Seeking, interpolation and sampling of numbers, colours and paths, and motion distances. |
+| `anim_value.cpp` | Number list parsing and sampling, animated font properties, and the entry point that applies a sampled value. |
+| `anim_transform.cpp` | `<animateTransform>` evaluation. |
+| `anim_motion.cpp` | `<animateMotion>` evaluation, including path tangents and rotation. |
+| `anim_style.cpp` | CSS cascade for animated classes and live styles. |
+| `anim_dispatch.cpp` | Attribute lookup, the generic field appliers and readers, length resolution, and hooks for vectors and text. |
+| `anim_resources.cpp` | Pair, filter input and sub-element access, and hooks for filters, paint servers and other definitions. |
 | `tests/test_anim_generator.tiri` | Flute tests for the generator. |
 | `tests/test_animation.tiri` | Flute tests for animation behaviour. |
 
@@ -248,14 +255,13 @@ Child tags of `<element>` are `<include>`, `<auto-fields>` and `<attr>`.
 | `struct` | Element's `class` | Sub-elements: the struct that declares `member`. |
 | `count-member` | — | Sub-elements: struct member holding the length of a `number-list` member (`Count` for `Values`). |
 | `enum` | Inferred | Enum table for `enum` and `flags` codecs.  It must map the same lookup type as `field`.  Naming a table with any other codec is an error. |
-| `unit-context` | `none` | Reference for `%` and `em` values: `none`, `viewport-x\|y\|diag`, `object-bbox-x\|y\|diag`, `primitive-x\|y\|diag`, `font-size` or `fraction`. |
+| `unit-context` | `none` | Reference for `%` and `em` values: `none`, `viewport-x\|y\|diag`, `object-bbox-x\|y\|diag`, `primitive-x\|y\|diag`, `font-size`, `fraction` or `strand-width` (the resolved `StrandWidth` of a `FlowFX`). |
 | `min`, `max` | Unbounded | Numeric bounds.  `min` must not exceed `max`. |
-| `clamp` | `false` | Clamp interpolated values to `[min, max]`.  Without `clamp`, the bounds are recorded but not applied. |
+| `clamp` | `false` | Clamp interpolated values to `[min, max]`.  Without `clamp`, the outcome depends on the write path (§8.4). |
 | `eval-order` | Element's | `class`, `viewport`, `color`, `paint`, `normal`, `definition` or `transform`. |
 | `group-propagate` | `children` | When the attribute is animated on a container: `none` (the container only), `children` (copied to child vectors), `live-style` (applied to the container's live style) or `text-cascade` (applied through the text cascade). |
 | `hook` | — | C++ apply hook.  Required for non-generic codecs. |
 | `read-hook` | — | C++ base-value reader.  Without one, the generic reader is used. |
-| `restore-hook` | — | C++ hook called instead of `hook` when an unfrozen animation ends.  Currently unused. |
 | `initial`, `inherited`, `domain`, `invalidate`, `max-count` | — | Recorded for future use (§9.1).  `domain` is `xml`, `css` or `presentation`; `invalidate` takes a list of `redraw`, `live-paint`, `style-cascade`, `gradient-stops`, `filter-plan`, `clip-viewport` and `pattern-tile`. |
 | `spec` | Element's | Origin of the attribute, used in the report. |
 | `status` | `supported` | `deferred` and `unsupported` attributes are reported but neither validated nor emitted. |
@@ -331,8 +337,8 @@ values.
   This is a fallback for targets without an animation tag, such as groups generated for definitions;
 - `find_anim_attr(Element, Hash, Ns)`, a binary search over the element's keys;
 - `lookup_anim_enum()` and `format_anim_enum()`;
-- `apply_generated_attr()` and `read_generated_attr()`.  These dispatch to the restore hook, the hook, the generic
-  sub-element accessor or the generic field accessor, in that order;
+- `apply_generated_attr()` and `read_generated_attr()`.  These dispatch to the hook, the generic sub-element
+  accessor or the generic field accessor, in that order;
 - `visit_anim_member()` templates for each struct that is accessed through generic member access;
 - a `static_assert` for every hash, and `anim_tables_valid()`, which checks ordering and ranges at compile time.
 
@@ -341,7 +347,7 @@ Element tag hashes are `kt::strhash()` of the qualified name (`rect`, `xvg:shape
 
 ### 8.2 Hooks
 
-Every distinct `hook`, `read-hook` and `restore-hook` name is declared in `anim_generated.h` as:
+Every distinct `hook` and `read-hook` name is declared in `anim_generated.h` as:
 
 ```cpp
 static bool apply_x(extSVG *, Object *, const AnimTarget &, const AnimAttrDesc &, const AnimSample &) noexcept;
@@ -352,7 +358,7 @@ Hooks are `static`, so they must be defined in a source file compiled into the `
 of `anim_dispatch.cpp`, `anim_resources.cpp` or `anim_style.cpp`.  A hook named in the XML but not defined is a link
 or compile error; a defined hook that is no longer named produces an unused-function warning.  An apply hook receives
 a restore sample (`Sample.restoring()` is true) when an animation ends without `fill="freeze"`.  It should then
-restore the base value, unless the attribute has a `restore-hook`.  A hook returns `true` on success.
+restore the base value.  A hook returns `true` on success.
 
 ### 8.3 Descriptor fields the runtime honours
 
@@ -363,11 +369,21 @@ restore the base value, unless the attribute has a `restore-hook`.  A hook retur
 | `eval_order` | Only `viewport` (evaluated first), `definition` (evaluated after the paint cascade) and `class` (applied by `update_animated_classes()`) are consulted.  `color`, `paint`, `transform` and `normal` have no effect. |
 | `propagate` | Container behaviour in `anim_timing.cpp`. |
 | `enum_id`, slots, inputs | Generic enum, pair and filter-input writes. |
-| `hook`, `read_hook`, `restore_hook` | Dispatch. |
+| `hook`, `read_hook` | Dispatch. |
 | `ns` | Key lookup and enum namespace selection. |
 
 `initial`, `inherited`, `domain`, `invalidate`, `spec`, `status` and `base_class_id` are emitted but not yet read.
-Invalidation is currently performed by the hooks and generic appliers themselves.
+Invalidation is currently performed by the hooks and generic appliers themselves.  An element's `eval-order` is only the
+default for its attributes and is not emitted.
+
+### 8.4 Numeric bounds
+
+With `clamp="true"`, the generic appliers limit interpolated numbers and lengths to `[min, max]`.  Without it:
+
+- the generic field applier ignores the bounds and writes the value to the field, whose setter may still reject it;
+- `<bind>` slots and numeric sub-element members reject an out-of-range sample, so the next animation in the stack or
+  the base value applies instead.  Sub-element members that use the `length` codec are not checked;
+- a hook applies the bounds only if it samples through `anim_sample_number()`, which rejects out-of-range values.
 
 ## 9. Runtime resolution rules
 

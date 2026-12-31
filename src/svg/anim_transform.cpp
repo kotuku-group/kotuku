@@ -6,9 +6,6 @@ void anim_transform::perform()
 
    if (type IS AT::NIL) return;
 
-   kt::ScopedObjectLock<objVector> vector(target_vector, 1000);
-   if (not vector.granted()) return;
-
    auto read = [this](std::string_view Value) {
       FRAME frame {};
       switch (type) {
@@ -78,12 +75,8 @@ void anim_transform::perform()
             break;
 
          case AT::SCALE:
-            matrix.ScaleX     *= frame[0];
-            matrix.ShearX     *= frame[0];
-            matrix.TranslateX *= frame[0];
-            matrix.ShearY     *= frame[1];
-            matrix.ScaleY     *= frame[1];
-            matrix.TranslateY *= frame[1];
+            matrix.ScaleX = frame[0];
+            matrix.ScaleY = frame[1];
             break;
 
          case AT::ROTATE: vec::Rotate(&matrix, frame[0], frame[1], frame[2]); break;

@@ -50,7 +50,7 @@ static void prepare_filter_image_sources(extSVG *SVG)
    svgState state(SVG);
    for (const auto &record : SVG->Animations) {
       const auto anim = std::get_if<anim_value>(&record);
-      if (not anim or (anim->target_attrib != "href" and anim->target_attrib != "xlink:href")) continue;
+      if (not anim or not svg_href_attrib(anim->target_attrib)) continue;
 
       auto id = anim->target_vector;
       auto tag = anim->tag;
@@ -458,11 +458,7 @@ static bool apply_value_animation(svgValueAnimation &Value, Object &Target, doub
    struct Pending { size_t index; double time; };
    std::vector<Pending> pending;
    std::vector<anim_value *> ordered;
-   std::span<anim_value *const> effects(Value.animations);
-   if (effects.size() > 1) {
-      ordered = order_value_effects(Value);
-      effects = ordered;
-   }
+   const auto effects = order_value_effects(Value, ordered);
    size_t count = effects.size();
    double time = Time;
    bool applied = false;
@@ -504,31 +500,11 @@ static bool apply_value_animation(svgValueAnimation &Value, Object &Target, doub
 }
 
 //********************************************************************************************************************
-// Render a frame at the given document time in seconds.
 
-static void render_frame(extSVG *SVG, double Time)
+static void apply_value_animations(extSVG *SVG, double Time)
 {
-   if (not SVG->Scene) return; // The target scene has been freed
-
-   if (Time < SVG->LastAnimTime) {
-      for (auto &record : SVG->Animations) {
-         std::visit([SVG, Time](auto &Anim) {
-            if (Anim.discard_events_after(Time)) SVG->AnimTimingDirty = true;
-         }, record);
-      }
-   }
-
-   SVG->LastAnimTime = Time;
-   SVG->Scene->Time = Time;
-   resolve_animations(SVG);
-
-   reset_animation_matrices(SVG);
-   for (auto &record : SVG->Animations) {
-      std::visit([Time](auto &Anim) { Anim.evaluate(Time); }, record);
-   }
-
-   update_animated_classes(SVG);
-   svgState state(SVG);
+   std::optional<svgState> state;
+   std::vector<double> restored_list;
    bool refreshed_paints = false;
    for (auto &value : SVG->ValueAnimations) {
       if ((not refreshed_paints) and (value.desc->eval_order IS AnimEvalOrder::DEFINITION)) {
@@ -536,15 +512,11 @@ static void render_frame(extSVG *SVG, double Time)
          refreshed_paints = true;
       }
       if (value.desc->eval_order IS AnimEvalOrder::CLASS) continue;
-      anim_value *selected = nullptr;
-      for (auto anim : value.animations) {
-         if (anim->contributes()) selected = anim;
-      }
 
-      if (!selected and !value.applied) continue;
+      const bool selected = std::ranges::any_of(value.animations, [](auto Anim) { return Anim->contributes(); });
+      if (not selected and not value.applied) continue;
 
       kt::ScopedObjectLock<Object> target(value.target, 1000);
-
       if (not target.granted()) continue;
 
       const auto property = (value.desc->codec IS AnimCodec::PAINT) ? paint_property(strhash(value.desc->name)) : 0;
@@ -565,10 +537,11 @@ static void render_frame(extSVG *SVG, double Time)
       }
       if ((not applied) and (not property)) {
          // Restore the base value, falling back to the static attribute parser if the codec cannot.
-         const AnimSample restore { nullptr, value.original };
+         const AnimSample restore { nullptr, value.original, restored_list };
          if (not apply_animation_sample(SVG, *target, value.location, *value.desc, restore)) {
             if (value.tag and value.location.kind IS AnimTargetKind::VECTOR) {
-               state.set_property((objVector *)*target, strhash(value.attribute), *value.tag, value.original);
+               if (not state) state.emplace(SVG);
+               state->set_property((objVector *)*target, strhash(value.attribute), *value.tag, value.original);
             }
          }
       }
@@ -577,7 +550,12 @@ static void render_frame(extSVG *SVG, double Time)
 
    if (not refreshed_paints) refresh_animated_paints(SVG);
    apply_transition_stops(SVG);
+}
 
+//********************************************************************************************************************
+
+static void apply_transform_animations(extSVG *SVG, double Time)
+{
    for (auto &record : SVG->Animations) {
       if (auto motion = std::get_if<anim_motion>(&record)) {
          SVG->Animatrix[motion->target_vector].motions.push_back(motion);
@@ -614,28 +592,17 @@ static void render_frame(extSVG *SVG, double Time)
       //
       // Tested in: w3-animate-elem-(24|81)-t.svg
 
-      VectorMatrix *m = nullptr;
-      if (vt.transforms.front()->additive IS ADD::REPLACE) {
-         for (vector->getMatrices(m); (m); m=m->Next) {
-            if ((unsigned int)m->Tag IS MTAG_SVG_TRANSFORM) {
-               double d = 1.0 / (m->ScaleX * m->ScaleY - m->ShearY * m->ShearX);
-
-               double t0 = m->ScaleY * d;
-               vt.matrix->ScaleY = m->ScaleX * d;
-               vt.matrix->ShearY = -m->ShearY * d;
-               vt.matrix->ShearX = -m->ShearX * d;
-
-               double t4 = -m->TranslateX * t0 - m->TranslateY * vt.matrix->ShearX;
-               vt.matrix->TranslateY = -m->TranslateX * vt.matrix->ShearY - m->TranslateY * vt.matrix->ScaleY;
-
-               vt.matrix->ScaleX = t0;
-               vt.matrix->TranslateX = t4;
-               break;
-            }
-         }
+      auto m = (vt.transforms.front()->additive IS ADD::REPLACE) ? find_svg_transform_matrix(**vector, false) : nullptr;
+      if (m) {
+         const double d = 1.0 / (m->ScaleX * m->ScaleY - m->ShearY * m->ShearX);
+         vt.matrix->ScaleX = m->ScaleY * d;
+         vt.matrix->ScaleY = m->ScaleX * d;
+         vt.matrix->ShearY = -m->ShearY * d;
+         vt.matrix->ShearX = -m->ShearX * d;
+         vt.matrix->TranslateX = -m->TranslateX * vt.matrix->ScaleX - m->TranslateY * vt.matrix->ShearX;
+         vt.matrix->TranslateY = -m->TranslateX * vt.matrix->ShearY - m->TranslateY * vt.matrix->ScaleY;
       }
-
-      if (!m) vec::ResetMatrix(vt.matrix);
+      else vec::ResetMatrix(vt.matrix);
 
       // Apply the transforms in reverse.
 
@@ -645,12 +612,12 @@ static void render_frame(extSVG *SVG, double Time)
          if (t[0]->additive IS ADD::REPLACE) break;
       }
    }
+}
 
-   if (SVG->IsEffect) {
-      if (auto target = (objVector *)SVG->Target; target and target->Scene->SurfaceID) acDraw(target);
-   }
-   else if (SVG->Scene and SVG->Scene->SurfaceID and SVG->Scene->Viewport) SVG->Scene->Viewport->draw();
+//********************************************************************************************************************
 
+static void dispatch_frame_callback(extSVG *SVG)
+{
    // Inline input from a frame callback can update the sample immediately. Suppress recursive notification.
    if (SVG->InFrameCallback) return;
    if (SVG->FrameCallback.stale()) {
@@ -670,6 +637,42 @@ static void render_frame(extSVG *SVG, double Time)
          sc::Call(SVG->FrameCallback, std::to_array<ScriptArg>({ { "SVG", SVG, FD_OBJECTPTR } }));
       }
    }
+}
+
+//********************************************************************************************************************
+// Render a frame at the given document time in seconds.
+
+static void render_frame(extSVG *SVG, double Time)
+{
+   if (not SVG->Scene) return; // The target scene has been freed
+
+   if (Time < SVG->LastAnimTime) {
+      for (auto &record : SVG->Animations) {
+         std::visit([SVG, Time](auto &Anim) {
+            if (Anim.discard_events_after(Time)) SVG->AnimTimingDirty = true;
+         }, record);
+      }
+   }
+
+   SVG->LastAnimTime = Time;
+   SVG->Scene->Time = Time;
+   resolve_animations(SVG);
+
+   reset_animation_matrices(SVG);
+   for (auto &record : SVG->Animations) {
+      std::visit([Time](auto &Anim) { Anim.evaluate(Time); }, record);
+   }
+
+   update_animated_classes(SVG);
+   apply_value_animations(SVG, Time);
+   apply_transform_animations(SVG, Time);
+
+   if (SVG->IsEffect) {
+      if (auto target = (objVector *)SVG->Target; target and target->Scene->SurfaceID) acDraw(target);
+   }
+   else if (SVG->Scene and SVG->Scene->SurfaceID and SVG->Scene->Viewport) SVG->Scene->Viewport->draw();
+
+   dispatch_frame_callback(SVG);
 }
 
 //********************************************************************************************************************

@@ -78,7 +78,6 @@ struct anim_timeline {
    double min_duration = 0;
    double max_duration = std::numeric_limits<double>::infinity();
    double start_time = 0;
-   double end_time = 0;
    double sampled_duration = 0;
    double seek = 0;
    int repeat_index = 0;
@@ -129,7 +128,7 @@ struct anim_timeline {
    }
 
    void evaluate(double Time) {
-      start_time = end_time = seek = 0;
+      start_time = seek = 0;
       repeat_index = 0;
       state = ANIM_STATE::BEFORE;
       effect_ended = false;
@@ -155,7 +154,6 @@ struct anim_timeline {
       if (std::isfinite(effect) and (std::abs(elapsed - effect) <= effect_tolerance)) elapsed = effect;
       state = (elapsed < active) ? ANIM_STATE::ACTIVE : ANIM_STATE::AFTER;
       effect_ended = elapsed >= effect;
-      if (state IS ANIM_STATE::AFTER) end_time = start_time + active;
       if (duration < 0) return;
       if (!duration) { seek = 1; return; }
 

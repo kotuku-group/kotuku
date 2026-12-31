@@ -5,18 +5,23 @@ void svgState::proc_paint_server(XTag &Tag) noexcept
    if (not passes_xvg_condition(Self, Tag, m_param_scope)) return;
 
    switch(svg_tag_hash(Tag)) {
-      case SVF_contourGradient:   proc_contourgradient(Tag); break;
-      case SVF_distalGradient:    proc_distalgradient(Tag); break;
-      case SVF_radialGradient:    proc_radialgradient(Tag); break;
-      case SVF_diamondGradient:   proc_diamondgradient(Tag); break;
-      case SVF_conicGradient:     proc_conicgradient(Tag); break;
-      case SVF_linearGradient:    proc_lineargradient(Tag); break;
-      case SVF_meshgradient:      proc_meshgradient(Tag); break;
-      case SVF_diffusionGradient: proc_diffusiongradient(Tag); break;
+      case SVF_contourGradient:   proc_gradient<objGradientContour>(Tag, "SVGContourGrad"); break;
+      case SVF_distalGradient:    proc_gradient<objGradientDistal>(Tag, "SVGDistalGrad"); break;
+      case SVF_radialGradient:    proc_gradient<objGradientRadial>(Tag, "SVGRadialGrad"); break;
+      case SVF_diamondGradient:   proc_gradient<objGradientDiamond>(Tag, "SVGDiamondGrad"); break;
+      case SVF_conicGradient:     proc_gradient<objGradientConic>(Tag, "SVGConicGrad"); break;
+      case SVF_linearGradient:    proc_gradient<objGradientLinear>(Tag, "SVGLinearGrad"); break;
+      case SVF_meshgradient:      proc_gradient<objGradientMesh>(Tag, "SVGMeshGrad"); break;
+      case SVF_diffusionGradient: proc_gradient<objGradientDiffusion>(Tag, "SVGDiffusionGrad"); break;
    }
 }
 
 //********************************************************************************************************************
+
+static bool svg_href_attrib(std::string_view Name)
+{
+   return (Name IS "href") or (Name IS "xlink:href");
+}
 
 static bool is_gradient_tag(const XTag &Tag)
 {
@@ -162,11 +167,11 @@ std::string svgState::scoped_paint_id(const XTag &Tag, std::string_view ID) noex
 
 //********************************************************************************************************************
 // Initialise deferred paint servers in every layer.  Preserve the original spelling, replacing only the IDs that
-// need a parameter-scoped instance.
+// need a parameter-scoped instance.  Only return a replacement when a layer has changed.
 
-std::string svgState::resolve_paint_server(const std::string &Value) noexcept
+std::optional<std::string> svgState::resolve_paint_server(std::string_view Value) noexcept
 {
-   if (Value.find("url(#") IS Value.npos) return Value;
+   if (Value.find("url(#") IS Value.npos) return std::nullopt;
 
    std::string result;
    std::string_view remaining(Value), source(Value);
@@ -187,7 +192,7 @@ std::string svgState::resolve_paint_server(const std::string &Value) noexcept
       if (end IS remaining.size()) break;
       remaining.remove_prefix(end + 1);
    }
-   if (result.empty()) return Value;
+   if (result.empty()) return std::nullopt;
    result.append(source);
    return result;
 }
@@ -242,32 +247,25 @@ void svgState::process_inherit_refs(XTag &Tag) noexcept
             case SVF_stop_opacity: Tag.Attribs[a].Value = std::to_string(m_stop_opacity); break;
          }
       }
-      else if ((iequals("currentColor", Tag.Attribs[a].Value)) or (iequals("currentColour", Tag.Attribs[a].Value))) {
+      else if (is_current_colour(Tag.Attribs[a].Value)) {
          Tag.Attribs[a].Value = m_colour;
       }
    }
 
    // Replace all use of currentColor in child tags
 
-   std::function<void(kt::vector<XTag> &, const std::string &)> process_colour;
-
-   process_colour = [&process_colour](kt::vector<XTag> &Tags, const std::string &Colour) {
+   auto process_colour = [&](auto &Visit, kt::vector<XTag> &Tags) -> void {
       for (auto &scan : Tags) {
-         if (!scan.isTag()) continue;
-         for (int a=1; a < std::ssize(scan.Attribs); a++) {
+         if (not scan.isTag()) continue;
+         for (size_t a = 1; a < scan.Attribs.size(); ++a) {
             auto &value = scan.Attribs[a].Value;
-            if ((iequals("currentColor", value)) or (iequals("currentColour", value))) {
-               value = Colour;
-            }
+            if (is_current_colour(value)) value = m_colour;
          }
-
-         if (!scan.Children.empty()) process_colour(scan.Children, Colour);
+         Visit(Visit, scan.Children);
       }
    };
 
-   if (!Tag.Children.empty()) {
-      process_colour(Tag.Children, m_colour);
-   }
+   process_colour(process_colour, Tag.Children);
 }
 
 //********************************************************************************************************************
@@ -425,7 +423,7 @@ ERR svgState::collect_text(XTag &Tag, objVectorText *Text) noexcept
                if ((name IS "id") or (name IS "class") or (name IS "xml:space") or
                    (name IS "white-space") or (name IS "content-value") or
                    is_conditional_attrib(name)) continue;
-               if ((hash IS SVF_textPath) and ((name IS "href") or (name IS "xlink:href") or
+               if ((hash IS SVF_textPath) and (svg_href_attrib(name) or
                    (name IS "method") or (name IS "spacing") or (name IS "startOffset") or
                    (name IS "transition") or (name IS "align") or (name IS "path"))) continue;
                log.warning("Text child '%s' requires styled-run layout; collecting content only.", child.name());
@@ -624,6 +622,49 @@ static std::optional<double> parse_stroke_opacity(std::string_view Value, double
 }
 
 //********************************************************************************************************************
+
+static std::optional<VLJ> parse_line_join(uint32_t Hash)
+{
+   switch (Hash) {
+      case SVF_miter:       return VLJ::MITER;
+      case SVF_round:       return VLJ::ROUND;
+      case SVF_bevel:       return VLJ::BEVEL;
+      case SVF_miter_clip:  return VLJ::MITER_SMART;
+      case SVF_miter_round: return VLJ::MITER_ROUND;
+      default: return std::nullopt;
+   }
+}
+
+static std::optional<VIJ> parse_inner_join(uint32_t Hash)
+{
+   switch (Hash) {
+      case SVF_miter: return VIJ::MITER;
+      case SVF_round: return VIJ::ROUND;
+      case SVF_bevel: return VIJ::BEVEL;
+      case SVF_jag:   return VIJ::JAG;
+      default: return std::nullopt;
+   }
+}
+
+static std::optional<VLC> parse_line_cap(uint32_t Hash)
+{
+   switch (Hash) {
+      case SVF_butt:   return VLC::BUTT;
+      case SVF_square: return VLC::SQUARE;
+      case SVF_round:  return VLC::ROUND;
+      default: return std::nullopt;
+   }
+}
+
+static std::optional<VCS> parse_colour_space(std::string_view Value)
+{
+   if (iequals("auto", Value) or iequals("sRGB", Value)) return VCS::SRGB;
+   if (iequals("linearRGB", Value)) return VCS::LINEAR_RGB;
+   if (iequals("inherit", Value)) return VCS::INHERIT;
+   return std::nullopt;
+}
+
+//********************************************************************************************************************
 // Copy a tag's attributes to the current state.
 // If you're adding more to this, matching code is needed in svgState::applyStateToVector()
 
@@ -715,7 +756,8 @@ void svgState::applyTag(const XTag &Tag, OBJECTID Target) noexcept
       auto &val = Tag.Attribs[a].Value;
       if (val.empty()) continue;
 
-      switch (strhash(Tag.Attribs[a].Name)) {
+      const auto property = strhash(Tag.Attribs[a].Name);
+      switch (property) {
          case SVF_colour:
          case SVF_color: // Affects 'currentColour'
             if ("inherit" IS val) break;
@@ -725,20 +767,14 @@ void svgState::applyTag(const XTag &Tag, OBJECTID Target) noexcept
          // Within a parameter scope, inherited paint server references must point to the scoped instance.
 
          case SVF_fill:
-            if ("inherit" IS val);
-            else if ("currentColour" IS val) m_fill = m_colour;
-            else if ("currentColor" IS val) m_fill = m_colour;
-            else if (m_param_scope) m_fill = resolve_paint_server(val);
-            else m_fill = val;
+         case SVF_stroke: {
+            if (val IS "inherit") break;
+            auto &paint = (property IS SVF_fill) ? m_fill : m_stroke;
+            if (is_current_colour(val)) paint = m_colour;
+            else if (m_param_scope) paint = resolve_paint_server(val).value_or(val);
+            else paint = val;
             break;
-
-         case SVF_stroke:
-            if ("inherit" IS val);
-            else if ("currentColour" IS val) m_stroke = m_colour;
-            else if ("currentColor" IS val) m_stroke = m_colour;
-            else if (m_param_scope) m_stroke = resolve_paint_server(val);
-            else m_stroke = val;
-            break;
+         }
 
          case SVF_stop_colour:
          case SVF_stop_color:
@@ -746,33 +782,18 @@ void svgState::applyTag(const XTag &Tag, OBJECTID Target) noexcept
             break;
 
          case SVF_stroke_linejoin:
-            switch(strhash(val)) {
-               case SVF_miter:       m_line_join = VLJ::MITER; break;
-               case SVF_round:       m_line_join = VLJ::ROUND; break;
-               case SVF_bevel:       m_line_join = VLJ::BEVEL; break;
-               case SVF_inherit:     m_line_join = parent.m_line_join; break;
-               case SVF_miter_clip:  m_line_join = VLJ::MITER_SMART; break; // Special AGG only join type
-               case SVF_miter_round: m_line_join = VLJ::MITER_ROUND; break; // Special AGG only join type
-            }
+            if (auto hash = strhash(val); hash IS SVF_inherit) m_line_join = parent.m_line_join;
+            else if (auto join = parse_line_join(hash)) m_line_join = *join;
             break;
 
-         case SVF_stroke_innerjoin: // AGG ONLY
-            switch(strhash(val)) {
-               case SVF_miter:   m_inner_join = VIJ::MITER; break;
-               case SVF_round:   m_inner_join = VIJ::ROUND; break;
-               case SVF_bevel:   m_inner_join = VIJ::BEVEL; break;
-               case SVF_inherit: m_inner_join = parent.m_inner_join; break;
-               case SVF_jag:     m_inner_join = VIJ::JAG; break;
-            }
+         case SVF_stroke_innerjoin:
+            if (auto hash = strhash(val); hash IS SVF_inherit) m_inner_join = parent.m_inner_join;
+            else if (auto join = parse_inner_join(hash)) m_inner_join = *join;
             break;
 
          case SVF_stroke_linecap:
-            switch(strhash(val)) {
-               case SVF_butt:    m_line_cap = VLC::BUTT; break;
-               case SVF_square:  m_line_cap = VLC::SQUARE; break;
-               case SVF_round:   m_line_cap = VLC::ROUND; break;
-               case SVF_inherit: m_line_cap = parent.m_line_cap; break;
-            }
+            if (auto hash = strhash(val); hash IS SVF_inherit) m_line_cap = parent.m_line_cap;
+            else if (auto cap = parse_line_cap(hash)) m_line_cap = *cap;
             break;
 
          case SVF_stroke_width:
@@ -851,12 +872,12 @@ void svgState::process_shape_children(XTag &Tag, OBJECTPTR Vector) noexcept
       if (not element_conditions_pass(child, hash)) continue;
 
       switch(hash) {
-         case SVF_animate:          proc_animate(child, Tag, Vector); break;
+         case SVF_set:
          case SVF_animateColour:
-         case SVF_animateColor:     proc_animate_colour(child, Tag, Vector); break;
+         case SVF_animateColor:
+         case SVF_animate:          proc_animate(child, Tag, Vector); break;
          case SVF_animateTransform: proc_animate_transform(child, Vector); break;
          case SVF_animateMotion:    proc_animate_motion(child, Vector); break;
-         case SVF_set:              proc_set(child, Tag, Vector); break;
          case SVF_kotuku_guidePath: proc_guide_path(child, Vector); break;
          case SVF_param: case SVF_kotuku_param: break; // Consumed by proc_image() and proc_use()
          case SVF_kotuku_let:       break; // Validated before parsing the scene.
@@ -902,7 +923,7 @@ void svgState::proc_pathtransition(XTag &Tag) noexcept
       }
 
       if (!id.empty()) {
-         auto stops = process_transition_stops(Self, Tag.Children);
+         auto stops = process_transition_stops(Tag.Children);
          if (stops.size() >= 2) {
             trans->setStops(stops);
 
@@ -933,6 +954,18 @@ void svgState::proc_pathtransition(XTag &Tag) noexcept
 static bool is_value_animation(uint32_t Kind)
 {
    return (Kind IS SVF_animate) or (Kind IS SVF_set) or (Kind IS SVF_animateColor) or (Kind IS SVF_animateColour);
+}
+
+//********************************************************************************************************************
+
+static bool is_definition_animation(uint32_t Kind)
+{
+   return is_value_animation(Kind) or (Kind IS SVF_animateTransform);
+}
+
+static bool is_animation_tag(uint32_t Kind)
+{
+   return is_definition_animation(Kind) or (Kind IS SVF_animateMotion);
 }
 
 //********************************************************************************************************************
@@ -985,7 +1018,7 @@ void svgState::scan_definition_animations(XTag &Tag, Object *Target, int Index, 
       if (not child.isTag()) continue;
       const auto kind = svg_tag_hash(child);
       const bool transform = kind IS SVF_animateTransform;
-      if ((not is_value_animation(kind) and not transform) or not element_conditions_pass(child, kind)) continue;
+      if (not is_definition_animation(kind) or not element_conditions_pass(child, kind)) continue;
 
       const auto href = animation_href(child);
       if (transform and href) {
@@ -1002,8 +1035,7 @@ void svgState::scan_definition_animations(XTag &Tag, Object *Target, int Index, 
       if ((not href) and (not anim_attribute(*element, *name))) continue;
 
       const auto count = Self->Animations.size();
-      if (kind IS SVF_set) proc_set(child, Tag, Target);
-      else proc_animate(child, Tag, Target);
+      proc_animate(child, Tag, Target);
       if (Self->Animations.size() > count) {
          auto &animation = std::get<anim_value>(Self->Animations.back());
          if (animation.target_vector) animation.location = location;
@@ -1013,169 +1045,115 @@ void svgState::scan_definition_animations(XTag &Tag, Object *Target, int Index, 
 }
 
 //********************************************************************************************************************
+// Masks use the same clip viewport as clip paths, with fills and strokes contributing to luminance.
 
-void svgState::proc_clippath(XTag &Tag) noexcept
+void svgState::create_clip_definition(XTag &Tag, bool Mask) noexcept
 {
    svg_log log(__FUNCTION__);
-
    log.traceBranch("Tag: %d", Tag.ID);
 
-   std::string id, transform, units;
-   for (int a=1; a < std::ssize(Tag.Attribs); a++) {
-      auto &value = Tag.Attribs[a].Value;
-      if (value.empty()) continue;
+   std::string id;
+   std::string_view transform;
+   std::optional<VUNIT> units;
+   if (Mask) units = VUNIT::USERSPACE;
 
-      if (is_conditional_attrib(Tag.Attribs[a].Name)) continue;
+   for (size_t a = 1; a < Tag.Attribs.size(); ++a) {
+      const auto &[name, value] = Tag.Attribs[a];
+      if (value.empty() or is_conditional_attrib(name)) continue;
 
-      switch(strhash(Tag.Attribs[a].Name)) {
-         case SVF_id:            id        = value; break;
-         case SVF_transform:     transform = value; break;
-         case SVF_clipPathUnits: units     = value; break;
-         case SVF_externalResourcesRequired: break; // Deprecated SVG attribute
-         default:
-            if (is_general_attrib(Self, Tag, Tag.Attribs[a].Name)) break;
-            log.warning("<clipPath> attribute '%s' unrecognised @ line %d", Tag.Attribs[a].Name.c_str(), Tag.LineNo);
-            break;
+      const auto hash = strhash(name);
+      if (hash IS SVF_id) id = value;
+      else if (hash IS SVF_transform) transform = value;
+      else if (hash IS (Mask ? SVF_maskUnits : SVF_clipPathUnits)) {
+         if (iequals("userSpaceOnUse", value)) units = VUNIT::USERSPACE;
+         else if (iequals("objectBoundingBox", value)) units = VUNIT::BOUNDING_BOX;
+      }
+      else if (hash IS SVF_externalResourcesRequired) continue;
+      else if (Mask and ((hash IS SVF_maskContentUnits) or (hash IS SVF_color_interpolation) or
+         (hash IS SVF_filter) or (hash IS SVF_x) or (hash IS SVF_y) or (hash IS SVF_width) or (hash IS SVF_height))) {
+         continue;
+      }
+      else if (not is_general_attrib(Self, Tag, name)) {
+         log.warning("<%s> attribute '%s' unrecognised @ line %d", Mask ? "mask" : "clipPath", name.c_str(),
+            Tag.LineNo);
       }
    }
 
+   // Anonymous definitions can still contain referenced children.  A scene may receive multiple documents.
    if (id.empty()) {
-      // Declaring a clipPath without an id is poor form, but it is valid SVG and likely that at least
-      // one child object will specify an id in this case.
-      static int clip_id = 1;
-      id = "auto_clippath_" + std::to_string(clip_id++);
+      static std::atomic_uint64_t glNextClipID { 1 };
+      const auto number = glNextClipID.fetch_add(1, std::memory_order_relaxed);
+      id = (Mask ? "auto_mask_" : "auto_clippath_") + std::to_string(number);
+   }
+   if (Self->Scene->findDef(id, nullptr) IS ERR::Okay) return;
+
+   objVectorClip *clip;
+   if (NewObject(CLASSID::VECTORCLIP, &clip) != ERR::Okay) return;
+   clip->setOwner(Self->Scene->UID);
+   clip->setName(Mask ? "SVGMask" : "SVGClip");
+   auto flags = VCLF::VIEWPORT_RELATIVE;
+   if (Mask) flags |= VCLF::APPLY_FILLS|VCLF::APPLY_STROKES;
+   clip->setFlags(flags);
+   clip->setSID(id);
+   if (units) clip->setUnits(*units);
+
+   if (InitObject(clip) != ERR::Okay) {
+      FreeResource(clip);
+      return;
    }
 
-   // A clip-path with an ID can only be added once (important when a clip-path is repeatedly referenced)
-
-   if (Self->Scene->findDef(id, nullptr) != ERR::Okay) {
-      objVectorClip *clip;
-      if (!NewObject(CLASSID::VECTORCLIP, &clip)) {
-         clip->setOwner(Self->Scene->UID);
-         clip->setName("SVGClip");
-         clip->setFlags(VCLF::VIEWPORT_RELATIVE);
-         clip->setSID(id);
-
-         if (not transform.empty()) parse_transform((objVector *)clip, transform, MTAG_SVG_TRANSFORM);
-
-         if (not units.empty()) {
-            if (iequals("userSpaceOnUse", units)) clip->setUnits(VUNIT::USERSPACE);
-            else if (iequals("objectBoundingBox", units)) clip->setUnits(VUNIT::BOUNDING_BOX);
-         }
-
-         if (!InitObject(clip)) {
-            svgState state(Self);
-            state.m_processing_definition = true;
-
-            // Valid child elements for clip-path are:
-            // Shapes:   circle, ellipse, line, path, polygon, polyline, rect, text, ...
-            // Commands: use, animate
-
-            objVectorViewport *vp;
-            clip->getViewport(vp);
-            parse_transform(vp, transform, MTAG_SVG_TRANSFORM);
-            objVector *sibling = nullptr;
-            for (auto &child : Tag.Children) {
-               if (not child.isTag()) continue;
-               if (not is_value_animation(svg_tag_hash(child)) and not svg_tag_is(child, SVF_animateTransform)) {
-                  state.process_tag(child, Tag, vp, sibling);
-               }
-            }
-
-            scan_definition_animations(Tag, clip);
-            Self->Scene->addDef(id, clip);
-            track_object(Self, clip);
-         }
-         else FreeResource(clip);
+   svgState state(Self);
+   state.m_processing_definition = true;
+   objVectorViewport *viewport;
+   clip->getViewport(viewport);
+   parse_transform(viewport, transform, MTAG_SVG_TRANSFORM);
+   objVector *sibling = nullptr;
+   for (auto &child : Tag.Children) {
+      if (child.isTag() and not is_definition_animation(svg_tag_hash(child))) {
+         state.process_tag(child, Tag, viewport, sibling);
       }
    }
+
+   scan_definition_animations(Tag, clip);
+   Self->Scene->addDef(id, clip);
+   track_object(Self, clip);
 }
 
 //********************************************************************************************************************
-// NB: This implementation of mask support uses VectorClip.  An alternative would be to use VectorFilter.
-//
-// SVG masks are luminance masks by default (as opposed to masking on a per-channel RGBA basis).
-//
-// The formula used to get the luminance out of a given RGB value is: .2126R + .7152G + .0722B
 
-void svgState::proc_mask(XTag &Tag) noexcept
+using ViewBox = std::array<double, 4>;
+
+static ViewBox parse_view_box(std::string_view Value)
 {
-   svg_log log(__FUNCTION__);
+   ViewBox box = {};
+   read_numseq(Value, { &box[0], &box[1], &box[2], &box[3] });
+   return box;
+}
 
-   log.traceBranch("Tag: %d", Tag.ID);
+static ERR apply_view_box(objVectorViewport *Viewport, const ViewBox &Box)
+{
+   Viewport->setViewX(Box[0]);
+   Viewport->setViewY(Box[1]);
+   Viewport->setViewWidth(Box[2]);
+   return Viewport->setViewHeight(Box[3]);
+}
 
-   std::string id, transform;
-   auto units = VUNIT::USERSPACE;
-   for (int a=1; a < std::ssize(Tag.Attribs); a++) {
-      auto &value = Tag.Attribs[a].Value;
-      if (value.empty()) continue;
+// Viewport attributes also accept units.  A root or nested <svg> ignores extra coordinates.
 
-      if (is_conditional_attrib(Tag.Attribs[a].Name)) continue;
-
-      switch(strhash(Tag.Attribs[a].Name)) {
-         case SVF_id:        id = value; break;
-         case SVF_transform: transform = value; break;
-         case SVF_maskUnits:
-            if (iequals("userSpaceOnUse", value)) units = VUNIT::USERSPACE;
-            else if (iequals("objectBoundingBox", value)) units = VUNIT::BOUNDING_BOX;
-            break;
-         case SVF_maskContentUnits: // TODO
-            break;
-         case SVF_externalResourcesRequired: // Deprecated SVG attribute
-            break;
-         case SVF_color_interpolation:
-            break;
-         case SVF_filter:
-            break;
-         case SVF_x:
-         case SVF_y:
-         case SVF_width:
-         case SVF_height:
-            break;
-         default:
-            if (is_general_attrib(Self, Tag, Tag.Attribs[a].Name)) break;
-            log.warning("<mask> attribute '%s' unrecognised @ line %d", Tag.Attribs[a].Name.c_str(), Tag.LineNo);
-            break;
-      }
+static ERR parse_view_box(objVectorViewport *Viewport, std::string_view Value, bool Exact)
+{
+   ViewBox box;
+   for (auto &coordinate : box) {
+      Value = next_value(Value);
+      if (Value.empty()) return ERR::InvalidValue;
+      coordinate = read_unit(Value);
+      if (coordinate IS DBL_MIN) return ERR::InvalidValue;
    }
-
-   if (id.empty()) {
-      static int clip_id = 1;
-      id = "auto_mask_" + std::to_string(clip_id++);
+   if (Exact) {
+      Value = next_value(Value);
+      if (not Value.empty() and (read_unit(Value) != DBL_MIN)) return ERR::InvalidValue;
    }
-
-   // A clip-path with an ID can only be added once (important when a clip-path is repeatedly referenced)
-
-   if (!Self->Scene->findDef(id, nullptr)) return;
-
-   objVectorClip *clip;
-   if (!NewObject(CLASSID::VECTORCLIP, &clip)) {
-      clip->setOwner(Self->Scene->UID);
-      clip->setName("SVGMask");
-      clip->setFlags(VCLF::APPLY_FILLS|VCLF::APPLY_STROKES|VCLF::VIEWPORT_RELATIVE);
-      clip->setUnits(units);
-      clip->setSID(id);
-
-      if (!InitObject(clip)) {
-         svgState state(Self);
-         state.m_processing_definition = true;
-         objVectorViewport *vp;
-         clip->getViewport(vp);
-         parse_transform(vp, transform, MTAG_SVG_TRANSFORM);
-         objVector *sibling = nullptr;
-         for (auto &child : Tag.Children) {
-            if (child.isTag() and not is_value_animation(svg_tag_hash(child)) and
-                not svg_tag_is(child, SVF_animateTransform)) {
-               state.process_tag(child, Tag, vp, sibling);
-            }
-         }
-         scan_definition_animations(Tag, clip);
-
-         Self->Scene->addDef(id, clip);
-         track_object(Self, clip);
-      }
-      else FreeResource(clip);
-   }
+   return apply_view_box(Viewport, box);
 }
 
 //********************************************************************************************************************
@@ -1222,7 +1200,7 @@ void svgState::proc_pattern(XTag &Tag) noexcept
    std::optional<VUNIT> units, content_units;
    std::optional<VOF> overflow;
    std::optional<ARF> aspect_ratio;
-   std::optional<std::array<double, 4>> view_box;
+   std::optional<ViewBox> view_box;
    std::optional<double> opacity;
    std::optional<std::string> transform;
    Unit x, y, width, height;
@@ -1283,8 +1261,7 @@ void svgState::proc_pattern(XTag &Tag) noexcept
 
             case SVF_viewBox: {
                if (view_box) break;
-               std::array<double, 4> box = { 0, 0, 0, 0 };
-               read_numseq(val, { &box[0], &box[1], &box[2], &box[3] });
+               const auto box = parse_view_box(val);
                if ((box[2] > 0) and (box[3] > 0)) view_box = box;
                else invalid_value(name);
                break;
@@ -1311,8 +1288,7 @@ void svgState::proc_pattern(XTag &Tag) noexcept
       }
 
       if ((not content) and std::ranges::any_of(tag->Children, [](const XTag &Child) {
-         return Child.isTag() and not is_value_animation(svg_tag_hash(Child)) and
-            not svg_tag_is(Child, SVF_animateTransform);
+         return Child.isTag() and not is_definition_animation(svg_tag_hash(Child));
       })) content = tag;
       tag = next;
    }
@@ -1345,12 +1321,7 @@ void svgState::proc_pattern(XTag &Tag) noexcept
    if (overflow)         viewport->setOverflow(*overflow);
    if (aspect_ratio)     pattern->setAspectRatio(*aspect_ratio);
 
-   if (view_box) {
-      viewport->setViewX((*view_box)[0]);
-      viewport->setViewY((*view_box)[1]);
-      viewport->setViewWidth((*view_box)[2]);
-      viewport->setViewHeight((*view_box)[3]);
-   }
+   if (view_box) apply_view_box(viewport, *view_box);
 
    if (!InitObject(pattern)) {
       // Child vectors for the pattern need to be instantiated and belong to the pattern's Viewport.
@@ -1359,8 +1330,7 @@ void svgState::proc_pattern(XTag &Tag) noexcept
          state.m_processing_definition = true;
          objVector *sibling = nullptr;
          for (auto &child : content->Children) {
-            if (child.isTag() and not is_value_animation(svg_tag_hash(child)) and
-                not svg_tag_is(child, SVF_animateTransform)) {
+            if (child.isTag() and not is_definition_animation(svg_tag_hash(child))) {
                state.process_tag(child, *content, viewport, sibling);
             }
          }
@@ -1389,10 +1359,10 @@ static void track_svg_input(extSVG *SVG, const XTag &Tag, objVector *Vector, boo
 
 //********************************************************************************************************************
 
-static void register_vector_id(extSVG *SVG, objVector *Vector, XTag &Tag, const std::string &ID)
+static void register_vector_id(extSVG *SVG, objVector *Vector, XTag &Tag, std::string_view ID)
 {
    Vector->setSID(ID);
-   SVG->AnimationTargets.try_emplace(ID, AnimTarget {
+   SVG->AnimationTargets.try_emplace(std::string(ID), AnimTarget {
       .owner = Vector->UID, .tag_hash = svg_tag_hash(Tag), .key = {}, .tag = &Tag
    });
    SVG->Scene->addDef(ID, Vector);
@@ -1500,27 +1470,23 @@ ERR svgState::process_tag(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent, objVecto
       case SVF_kotuku_wave:      proc_shape(CLASSID::VECTORWAVE, Tag, Parent, Vector); break;
       case SVF_kotuku_shape:     proc_shape(CLASSID::VECTORSHAPE, Tag, Parent, Vector); break;
       case SVF_image:            proc_image(Tag, Parent, Vector); break;
+
       // Paint servers are deferred and will only be processed if they are referenced via url()
-      case SVF_contourGradient:  process_inherit_refs(Tag); break;
-      case SVF_distalGradient:   process_inherit_refs(Tag); break;
-      case SVF_radialGradient:   process_inherit_refs(Tag); break;
-      case SVF_diamondGradient:  process_inherit_refs(Tag); break;
-      case SVF_conicGradient:    process_inherit_refs(Tag); break;
-      case SVF_linearGradient:   process_inherit_refs(Tag); break;
-      case SVF_meshgradient:     process_inherit_refs(Tag); break;
-      case SVF_diffusionGradient: process_inherit_refs(Tag); break;
-      case SVF_symbol:           proc_symbol(Tag); break;
-      case SVF_animate:          proc_animate(Tag, ParentTag, Parent); break;
+      case SVF_contourGradient: case SVF_distalGradient: case SVF_radialGradient: case SVF_diamondGradient:
+      case SVF_conicGradient: case SVF_linearGradient: case SVF_meshgradient: case SVF_diffusionGradient:
+         process_inherit_refs(Tag);
+         break;
+
+      case SVF_set:
       case SVF_animateColour:
-      case SVF_animateColor:     proc_animate_colour(Tag, ParentTag, Parent); break;
+      case SVF_animateColor:
+      case SVF_animate:          proc_animate(Tag, ParentTag, Parent); break;
       case SVF_animateTransform: proc_animate_transform(Tag, Parent); break;
       case SVF_animateMotion:    proc_animate_motion(Tag, Parent); break;
-      case SVF_set:              proc_set(Tag, ParentTag, Parent); break;
       case SVF_filter:           proc_filter(Tag); break;
       case SVF_defs:             proc_defs(Tag, Parent); break;
-      case SVF_clipPath:         proc_clippath(Tag); break;
-      case SVF_mask:             proc_mask(Tag); break;
-      case SVF_style:            proc_style(Tag); break;
+      case SVF_clipPath:         create_clip_definition(Tag, false); break;
+      case SVF_mask:             create_clip_definition(Tag, true); break;
       case SVF_pattern:          proc_pattern(Tag); break;
       case SVF_kotuku_lighting:  proc_lighting(Tag); break;
 
@@ -1535,12 +1501,6 @@ ERR svgState::process_tag(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent, objVecto
          break;
 
       case SVF_line:
-         if (auto error = proc_shape(CLASSID::VECTORPOLYGON, Tag, Parent, Vector); !error) {
-            ((objVectorPolygon *)Vector)->setClosed(false);
-            break;
-         }
-         else return error;
-
       case SVF_polyline:
          if (auto error = proc_shape(CLASSID::VECTORPOLYGON, Tag, Parent, Vector); !error) {
             ((objVectorPolygon *)Vector)->setClosed(false);
@@ -1551,6 +1511,8 @@ ERR svgState::process_tag(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent, objVecto
       case SVF_text:
          return proc_shape(CLASSID::VECTORTEXT, Tag, Parent, Vector);
 
+      case SVF_symbol:           break; // Expanded by <use>.
+      case SVF_style:            break; // Stylesheets are collected before the scene is built.
       case SVF_desc: case strhash("metadata"): break; // Ignore descriptions
       case SVF_kotuku_let:       break; // Evaluated before parsing the scene.
       case SVF_kotuku_params:    break;
@@ -1562,17 +1524,6 @@ ERR svgState::process_tag(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent, objVecto
    }
 
    return ERR::Okay;
-}
-
-//********************************************************************************************************************
-// The Width/Height can be zero if the original image dimensions are desired.
-
-static const std::string * xml_base_attrib(const XTag &Tag)
-{
-   for (int a=1; a < std::ssize(Tag.Attribs); a++) {
-      if (iequals(Tag.Attribs[a].Name, "xml:base")) return &Tag.Attribs[a].Value;
-   }
-   return nullptr;
 }
 
 //********************************************************************************************************************
@@ -1631,7 +1582,7 @@ static std::string resolve_image_href(extSVG *Self, XTag &Tag, const std::string
 
    // xml:base values are themselves relative to the active base URI at the point where they are declared.
    for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
-      if (auto attrib = xml_base_attrib(**it)) {
+      if (auto attrib = (*it)->attrib("xml:base")) {
          if (base.empty()) base = *attrib;
          else base = xml::uri::resolve_relative_uri(*attrib, base);
          base = xml::uri::normalise_uri_separators(std::move(base));
@@ -1669,7 +1620,7 @@ static ERR check_image_param(extSVG *Self, std::string_view Name, const std::str
    proposed.Values.emplace(std::string(Name), Value);
    for (auto &[id, raw] : Self->ParamAttribs) {
       for (size_t i = 1; i < raw.size(); i++) {
-         if ((raw[i].Name != "href") and (raw[i].Name != "xlink:href")) continue;
+         if (not svg_href_attrib(raw[i].Name)) continue;
          XTag *tag;
          if ((Self->XML->getTag(id, &tag) != ERR::Okay) or (not svg_tag_is(*tag, SVF_image))) continue;
 
@@ -1784,8 +1735,8 @@ static ERR load_pic(extSVG *Self, std::string Path, objImage **Image, Unit Width
       // IdentifyFile() cannot resolve a path that carries an SVG parameter query string, so the RSVG class is
       // targeted directly in that case.  The query is then interpreted by the nested SVG object.
 
-      std::string_view file, query;
-      if (split_svg_query(Path, file, query)) {
+      std::string_view path, query;
+      if (split_svg_query(Path, path, query)) {
          if (!(*Image = kt::Create<objRSVGImage>::global(
             fl::Owner(Self->Scene->UID),
             fl::Path(Path),
@@ -1811,6 +1762,33 @@ static ERR load_pic(extSVG *Self, std::string Path, objImage **Image, Unit Width
       log.warning("Unable to load image '%.100s': %s", Path.c_str(), GetErrorMsg(error));
    }
    return error;
+}
+
+//********************************************************************************************************************
+// SVG 2 gives href precedence, including an explicitly empty href.  Motion paths prefer xlink:href.
+
+static std::string_view svg_href_value(const XTag &Tag, bool PreferXLink = false)
+{
+   if (auto href = Tag.attrib(PreferXLink ? "xlink:href" : "href")) return *href;
+   if (auto href = Tag.attrib(PreferXLink ? "href" : "xlink:href")) return *href;
+   return {};
+}
+
+// Legacy <use> and <a> handling selects the first or last non-empty reference in attribute order.
+
+static std::string_view ordered_href(const XTag &Tag, bool First)
+{
+   std::string_view result;
+   for (size_t a = 1; a < Tag.Attribs.size(); ++a) {
+      const auto &attr = Tag.Attribs[a];
+      if (attr.Value.empty()) continue;
+      const auto hash = strhash(attr.Name);
+      if ((hash IS SVF_href) or (hash IS SVF_xlink_href)) {
+         result = attr.Value;
+         if (First) break;
+      }
+   }
+   return result;
 }
 
 //********************************************************************************************************************
@@ -1904,7 +1882,7 @@ static bool is_href_animation(const XTag &Tag)
 {
    if (not (svg_tag_is(Tag, SVF_set) or svg_tag_is(Tag, SVF_animate))) return false;
    auto name = Tag.attrib("attributeName");
-   return name and ((*name IS "href") or (*name IS "xlink:href"));
+   return name and svg_href_attrib(*name);
 }
 
 static void append_href_choices(extSVG *Self, const XTag &Tag, std::set<std::string> &Choices)
@@ -1914,7 +1892,7 @@ static void append_href_choices(extSVG *Self, const XTag &Tag, std::set<std::str
    }
    if (auto values = Tag.attrib("values")) {
       anim_value anim(Self, 0, nullptr);
-      set_anim_property(anim, Tag, SVF_values, *values);
+      set_anim_property(anim, SVF_values, *values);
       Choices.insert(anim.values.begin(), anim.values.end());
    }
 }
@@ -1924,7 +1902,7 @@ static void collect_external_animations(extSVG *Self, XTag &Parent)
    for (auto &tag : Parent.Children) {
       if (not tag.isTag()) continue;
       const auto kind = svg_tag_hash(tag);
-      if (is_value_animation(kind) or (kind IS SVF_animateTransform) or (kind IS SVF_animateMotion)) {
+      if (is_animation_tag(kind)) {
          if (auto ref = animation_href(tag)) {
             if (auto target = find_href_tag(Self, *ref)) {
                if (svg_tag_is(*target, SVF_use)) Self->AnimatedUses.insert(target->ID);
@@ -1959,7 +1937,7 @@ ERR svgState::proc_image(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexc
 {
    svg_log log(__FUNCTION__);
 
-   std::string src, filter, transform, id;
+   std::string src, id;
    ARF ratio = ARF::X_MID|ARF::Y_MID|ARF::MEET; // SVG default if the client leaves preserveAspectRatio undefined
    Unit x, y, width, height;
 
@@ -1969,7 +1947,6 @@ ERR svgState::proc_image(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexc
          case SVF_xlink_href:
          case SVF_href: src = value; break;
          case SVF_id: id = value; break;
-         case SVF_transform: transform = value; break;
          case SVF_preserveAspectRatio: ratio = parse_aspect_ratio(value); break;
          case SVF_x: x = SVGUnit(value); break;
          case SVF_y: y = SVGUnit(value); break;
@@ -2115,15 +2092,13 @@ ERR svgState::proc_defs(XTag &Tag, OBJECTPTR Parent) noexcept
             break;
          case SVF_animate: case SVF_animateColor: case SVF_animateColour: case SVF_set: {
             if (animation_href(child)) {
-               if (svg_tag_is(child, SVF_set)) state.proc_set(child, Tag, Parent);
-               else state.proc_animate(child, Tag, Parent);
+               state.proc_animate(child, Tag, Parent);
                break;
             }
             auto name = child.attrib("attributeName");
             if ((not Self->TrackStyles) or (not name) or (state.m_style_parent IS m_style_parent)) break;
             if ((not paint_property(strhash(*name))) and (strhash(*name) != SVF_class)) break;
-            if (svg_tag_is(child, SVF_set)) state.proc_set(child, Tag, Parent);
-            else state.proc_animate(child, Tag, Parent);
+            state.proc_animate(child, Tag, Parent);
             break;
          }
          case SVF_contourGradient: case SVF_distalGradient: case SVF_radialGradient: case SVF_diamondGradient:
@@ -2137,25 +2112,14 @@ ERR svgState::proc_defs(XTag &Tag, OBJECTPTR Parent) noexcept
          case SVF_pattern:         state.proc_pattern(child); break;
          case SVF_image:           state.proc_def_image(child); break;
          case SVF_filter:          state.proc_filter(child); break;
-         case SVF_clipPath:        state.proc_clippath(child); break;
-         case SVF_mask:            state.proc_mask(child); break;
+         case SVF_clipPath:        state.create_clip_definition(child, false); break;
+         case SVF_mask:            state.create_clip_definition(child, true); break;
          case SVF_kotuku_pathTransition: case SVF_kotuku_transition: state.proc_pathtransition(child); break;
          case SVF_kotuku_lighting: state.proc_lighting(child); break;
       }
    }
 
    return ERR::Okay;
-}
-
-//********************************************************************************************************************
-// Declare a 'symbol' which is basically a template for inclusion elsewhere through the use of a 'use' element.
-//
-// When a use element is encountered, it looks for the associated symbol ID and then processes the XML child tags that
-// belong to it.
-
-void svgState::proc_symbol(XTag &Tag) noexcept
-{
-   // Symbols are ignored at these stage as they will already have been parsed for their 'id' reference.
 }
 
 //********************************************************************************************************************
@@ -2294,9 +2258,7 @@ void svgState::proc_animated_use(XTag &Tag, OBJECTPTR Parent, objVector * &Vecto
    auto state = *this;
    state.m_style_parent = register_style(Self, host->UID, m_style_parent, Tag, m_param_scope);
 
-   auto href = Tag.attrib("href");
-   if (not href) href = Tag.attrib("xlink:href");
-   const std::string original = href ? *href : "";
+   const std::string original(svg_href_value(Tag));
    Choices.insert(original);
 
    // Keep the selection flag on a separate group so display animations inside an instance remain independent.
@@ -2314,7 +2276,7 @@ void svgState::proc_animated_use(XTag &Tag, OBJECTPTR Parent, objVector * &Vecto
       });
       use.Children.erase(children.begin(), children.end());
       auto attrs = std::ranges::remove_if(use.Attribs, [](const XMLAttrib &Attr) {
-         return (Attr.Name IS "href") or (Attr.Name IS "xlink:href") or (Attr.Name IS "id") or
+         return svg_href_attrib(Attr.Name) or (Attr.Name IS "id") or
             (Attr.Name IS "_id") or (Attr.Name IS "pointer-events") or (Attr.Name IS "visibility");
       });
       use.Attribs.erase(attrs.begin(), attrs.end());
@@ -2357,7 +2319,7 @@ static bool place_on_clone(const svgState &State, const XTag &Use, const XTag &S
    }
    for (size_t i=1; i < Use.Attribs.size(); i++) {
       const auto &field = Use.Attribs[i].Name;
-      if ((field != "href") and (field != "xlink:href") and not svg_instance_attribute(field)) return false;
+      if (not svg_href_attrib(field) and not svg_instance_attribute(field)) return false;
    }
    return true;
 }
@@ -2373,14 +2335,7 @@ void svgState::proc_use(XTag &Tag, OBJECTPTR Parent, OBJECTID *ViewportID) noexc
 {
    svg_log log(__FUNCTION__);
 
-   std::string ref;
-   for (int a=1; (a < std::ssize(Tag.Attribs)) and ref.empty(); a++) {
-      switch(strhash(Tag.Attribs[a].Name)) {
-         case SVF_href: // SVG2
-         case SVF_xlink_href: ref = Tag.Attribs[a].Value; break;
-      }
-   }
-
+   const auto ref = ordered_href(Tag, true);
    if (ref.empty()) {
       log.warning("<use> element @ line %d is missing a valid href attribute.", Tag.LineNo);
       return;
@@ -2390,12 +2345,12 @@ void svgState::proc_use(XTag &Tag, OBJECTPTR Parent, OBJECTID *ViewportID) noexc
 
    auto tagref = find_href_tag(Self, ref);
    if (!tagref) {
-      log.warning("Unable to find element '%s'", ref.c_str());
+      log.warning("Unable to find element '%.*s'", int(ref.size()), ref.data());
       return;
    }
 
    if (std::ranges::find(Self->UseReferences, tagref) != Self->UseReferences.end()) {
-      log.warning("Ignoring a circular <use> reference to '%s' @ line %d.", ref.c_str(), Tag.LineNo);
+      log.warning("Ignoring a circular <use> reference to '%.*s' @ line %d.", int(ref.size()), ref.data(), Tag.LineNo);
       return;
    }
 
@@ -2458,199 +2413,199 @@ void svgState::proc_use(XTag &Tag, OBJECTPTR Parent, OBJECTID *ViewportID) noexc
       m_param_scope = saved_scope;
    });
 
-   if ((iequals("symbol", tagref->name())) or (iequals("svg", tagref->name()))) {
-      // SVG spec requires that we create a VectorGroup and then create a Viewport underneath that.  However if there
-      // are no attributes to apply to the group then there is no sense in creating an empty one.
-
-      // TODO: We should be using the same replace-and-expand tag method that is applied for group
-      // handling, as seen further below in this routine.
-
-      objVectorViewport *viewport = nullptr;
-
-      // Preserve nested <use> elements so render instances can apply their own conditions and parameters.
-
-      TagInstance symbol(Self, *tagref, m_param_scope, m_processing_definition);
-      tagref = symbol.tag;
-      if (not element_conditions_pass(*tagref, svg_tag_hash(*tagref))) return;
-
-      auto state = *this;
-      state.applyTag(Tag); // Apply all attribute values to the current state.
-
-      objVector *group = nullptr;
-      bool need_group = false;
-      for (int a=1; (a < std::ssize(Tag.Attribs)) and (!need_group); a++) {
-         switch(strhash(Tag.Attribs[a].Name)) {
-            case SVF_x: case SVF_y: case SVF_width: case SVF_height: break;
-            default: need_group = true; break;
-         }
-      }
-
-      if (need_group) {
-         if (!NewObject(CLASSID::VECTORGROUP, &group)) {
-            SetOwner(group, Parent);
-            group->setVisibility(VIS::INHERIT);
-            Parent = group;
-            group->init();
-         }
-      }
-
-      if (NewObject(CLASSID::VECTORVIEWPORT, &viewport) != ERR::Okay) return;
-      SetOwner(viewport, Parent);
-      viewport->setWidth(Unit(1.0, FD_SCALED));
-      viewport->setHeight(Unit(1.0, FD_SCALED)); // SVG default
-
-      viewport->setPointerEvents(VPE::INHERIT);
-      viewport->setVisibility(VIS::INHERIT);
-      auto style_target = group ? group : (objVector *)viewport;
-      style_target->setPointerEvents(VPE::INHERIT);
-      if (not m_processing_definition) {
-         track_svg_input(Self, Tag, style_target, Self->Cloning > 1);
-         if (group) track_svg_input(Self, *tagref, viewport, true);
-      }
-      if (Self->Cloning IS 1) {
-         if (auto id = Tag.attrib("id")) register_vector_id(Self, style_target, Tag, *id);
-      }
-      state.m_style_parent = register_style(Self, style_target->UID, m_style_parent, Tag, m_param_scope);
-
-      // Apply attributes from 'use' to the group and/or viewport
-      for (int a=1; a < std::ssize(Tag.Attribs); a++) {
-         auto &val = Tag.Attribs[a].Value;
-         if (val.empty()) continue;
-
-         auto hash = strhash(Tag.Attribs[a].Name);
-         switch(hash) {
-            // X,Y,Width,Height are applied to the viewport
-            case SVF_x:      viewport->setX(SVGUnit(val)); break;
-            case SVF_y:      viewport->setY(SVGUnit(val)); break;
-            case SVF_width:  viewport->setWidth(SVGUnit(val)); break;
-            case SVF_height: viewport->setHeight(SVGUnit(val)); break;
-
-            // All other attributes are applied to the 'g' element
-            default:
-               if (is_required_params_attrib(Tag.Attribs[a].Name)) break;
-               if (group) state.set_property(group, hash, Tag, val);
-               else state.set_property(viewport, hash, Tag, val);
-               break;
-         }
-      }
-
-      // Apply attributes from the symbol itself to the viewport
-
-      for (int a=1; a < std::ssize(tagref->Attribs); a++) {
-         auto &val = tagref->Attribs[a].Value;
-         if (val.empty()) continue;
-
-         switch(strhash(tagref->Attribs[a].Name)) {
-            case SVF_x:      viewport->setX(SVGUnit(val)); break;
-            case SVF_y:      viewport->setY(SVGUnit(val)); break;
-            case SVF_width:  viewport->setWidth(SVGUnit(val)); break;
-            case SVF_height: viewport->setHeight(SVGUnit(val)); break;
-            case SVF_viewBox:  {
-               double x=0, y=0, width=0, height=0;
-               read_numseq(val, { &x, &y, &width, &height });
-               viewport->setViewX(x);
-               viewport->setViewY(y);
-               viewport->setViewWidth(width);
-               viewport->setViewHeight(height);
-               break;
-            }
-            case SVF_pointer_events:
-               if (group) state.set_property(viewport, SVF_pointer_events, *tagref, val);
-               break;
-            case SVF_id: break; // Ignore (already processed).
-            default:
-               if (const auto &name = tagref->Attribs[a].Name; not (is_conditional_attrib(name) or
-                   is_general_attrib(Self, *tagref, name))) {
-                  log.warning("<%s> attribute '%s' unrecognised @ line %d", tagref->name(), name.c_str(),
-                     tagref->LineNo);
-               }
-               break;
-         }
-      }
-
-      if (viewport->init() != ERR::Okay) { FreeResource(viewport); return; }
-      if (ViewportID) *ViewportID = viewport->UID;
-
-      // Add all child elements in <symbol> to the viewport.
-
-      log.traceBranch("Processing all child elements within %s", ref.c_str());
-      state.process_children(*tagref, viewport);
-
-      // Animations declared inside the <use> target the instance.  x, y, width and height reach the viewport.
-      state.process_shape_children(Tag, style_target);
+   if (iequals("symbol", tagref->name()) or iequals("svg", tagref->name())) {
+      proc_use_symbol(Tag, *tagref, Parent, ViewportID);
    }
+   else proc_use_clone(Tag, *tagref, Parent, has_content, has_scope);
+}
+
+//********************************************************************************************************************
+
+void svgState::proc_use_symbol(XTag &Tag, XTag &Reference, OBJECTPTR Parent, OBJECTID *ViewportID) noexcept
+{
+   svg_log log(__FUNCTION__);
+
+   // SVG spec requires that we create a VectorGroup and then create a Viewport underneath that.  However if there
+   // are no attributes to apply to the group then there is no sense in creating an empty one.
+
+   objVectorViewport *viewport = nullptr;
+
+   // Preserve nested <use> elements so render instances can apply their own conditions and parameters.
+
+   TagInstance symbol(Self, Reference, m_param_scope, m_processing_definition);
+   auto tagref = symbol.tag;
+   if (not element_conditions_pass(*tagref, svg_tag_hash(*tagref))) return;
+
+   auto state = *this;
+   state.applyTag(Tag); // Apply all attribute values to the current state.
+
+   objVector *group = nullptr;
+   bool need_group = false;
+   for (int a=1; (a < std::ssize(Tag.Attribs)) and (!need_group); a++) {
+      switch(strhash(Tag.Attribs[a].Name)) {
+         case SVF_x: case SVF_y: case SVF_width: case SVF_height: break;
+         default: need_group = true; break;
+      }
+   }
+
+   if (need_group and (NewObject(CLASSID::VECTORGROUP, &group) IS ERR::Okay)) {
+      SetOwner(group, Parent);
+      group->setVisibility(VIS::INHERIT);
+      Parent = group;
+      group->init();
+   }
+
+   if (NewObject(CLASSID::VECTORVIEWPORT, &viewport) != ERR::Okay) return;
+   SetOwner(viewport, Parent);
+   viewport->setWidth(Unit(1.0, FD_SCALED));
+   viewport->setHeight(Unit(1.0, FD_SCALED)); // SVG default
+
+   viewport->setPointerEvents(VPE::INHERIT);
+   viewport->setVisibility(VIS::INHERIT);
+   auto style_target = group ? group : (objVector *)viewport;
+   style_target->setPointerEvents(VPE::INHERIT);
+   if (not m_processing_definition) {
+      track_svg_input(Self, Tag, style_target, Self->Cloning > 1);
+      if (group) track_svg_input(Self, *tagref, viewport, true);
+   }
+   if (Self->Cloning IS 1) {
+      if (auto id = Tag.attrib("id")) register_vector_id(Self, style_target, Tag, *id);
+   }
+   state.m_style_parent = register_style(Self, style_target->UID, m_style_parent, Tag, m_param_scope);
+
+   // Apply attributes from 'use' to the group and/or viewport
+   for (int a=1; a < std::ssize(Tag.Attribs); a++) {
+      auto &val = Tag.Attribs[a].Value;
+      if (val.empty()) continue;
+
+      auto hash = strhash(Tag.Attribs[a].Name);
+      switch(hash) {
+         // X,Y,Width,Height are applied to the viewport
+         case SVF_x:      viewport->setX(SVGUnit(val)); break;
+         case SVF_y:      viewport->setY(SVGUnit(val)); break;
+         case SVF_width:  viewport->setWidth(SVGUnit(val)); break;
+         case SVF_height: viewport->setHeight(SVGUnit(val)); break;
+
+         // All other attributes are applied to the 'g' element
+         default:
+            if (is_required_params_attrib(Tag.Attribs[a].Name)) break;
+            state.set_property(style_target, hash, Tag, val);
+            break;
+      }
+   }
+
+   // Apply attributes from the symbol itself to the viewport
+
+   for (int a=1; a < std::ssize(tagref->Attribs); a++) {
+      auto &val = tagref->Attribs[a].Value;
+      if (val.empty()) continue;
+
+      switch(strhash(tagref->Attribs[a].Name)) {
+         case SVF_x:      viewport->setX(SVGUnit(val)); break;
+         case SVF_y:      viewport->setY(SVGUnit(val)); break;
+         case SVF_width:  viewport->setWidth(SVGUnit(val)); break;
+         case SVF_height: viewport->setHeight(SVGUnit(val)); break;
+         case SVF_viewBox: apply_view_box(viewport, parse_view_box(val)); break;
+         case SVF_pointer_events:
+            if (group) state.set_property(viewport, SVF_pointer_events, *tagref, val);
+            break;
+         case SVF_id: break; // Ignore (already processed).
+         default:
+            if (const auto &name = tagref->Attribs[a].Name; not (is_conditional_attrib(name) or
+                is_general_attrib(Self, *tagref, name))) {
+               log.warning("<%s> attribute '%s' unrecognised @ line %d", tagref->name(), name.c_str(),
+                  tagref->LineNo);
+            }
+            break;
+      }
+   }
+
+   if (viewport->init() != ERR::Okay) { FreeResource(viewport); return; }
+   if (ViewportID) *ViewportID = viewport->UID;
+
+   // Add all child elements in <symbol> to the viewport.
+
+   log.traceBranch("Processing all child elements within %s", tagref->name());
+   state.process_children(*tagref, viewport);
+
+   // Animations declared inside the <use> target the instance.  x, y, width and height reach the viewport.
+   state.process_shape_children(Tag, style_target);
+}
+
+//********************************************************************************************************************
+
+void svgState::proc_use_clone(XTag &Tag, XTag &Reference, OBJECTPTR Parent, bool HasContent, bool HasScope) noexcept
+{
+   // W3C: In the generated content, the 'use' will be replaced by 'g', where all attributes from the 'use' element
+   // except for 'x', 'y', 'width', 'height' and 'xlink:href' are transferred to the generated 'g' element. An
+   // additional transformation translate(x,y) is appended to the end (i.e., right-side) of the 'transform'
+   // attribute on the generated 'g', where x and y represent the values of the 'x' and 'y' attributes on the
+   // 'use' element. The referenced object and its contents are deep-cloned into the generated tree.
+
+   TagInstance instance(Self, Tag, m_processing_definition or Self->HasXvgConditions or
+      (not Self->ConditionParamNames.empty()));
+   auto &expanded = *instance.tag;
+
+   // Keep the instance's matrix on the animation target so a replacement animation can override it.
+   const bool direct = not HasContent and not HasScope and not Self->TrackStyles and
+      not Self->AnimatedUses.contains(Tag.ID) and place_on_clone(*this, expanded, Reference);
+   const bool wrapper = not m_processing_definition and (direct or svg_tag_is(Reference, SVF_g));
+
+   auto use_attribs = expanded.Attribs;
+   expanded.Attribs[0].Name = "g";
+   expanded.Attribs.resize(1);
+
+   auto *group = &expanded;
+   if (not HasContent) group->Children = { Reference };
    else {
-      // W3C: In the generated content, the 'use' will be replaced by 'g', where all attributes from the 'use' element
-      // except for 'x', 'y', 'width', 'height' and 'xlink:href' are transferred to the generated 'g' element. An
-      // additional transformation translate(x,y) is appended to the end (i.e., right-side) of the 'transform'
-      // attribute on the generated 'g', where x and y represent the values of the 'x' and 'y' attributes on the
-      // 'use' element. The referenced object and its contents are deep-cloned into the generated tree.
+      // Inline animation children stay on the outer group, with the cloned content in a subgroup.
+      group = &expanded.Children.emplace_back(XTag(0));
+      group->Attribs.emplace_back("g");
+      group->Children.push_back(Reference);
+   }
+   if (Self->HasXvgConditions or (not Self->ParamAttribs.empty()) or (not Self->ConditionParamNames.empty())) {
+      rescope_params(Self, group->Children[0], m_param_scope);
+   }
 
-      TagInstance instance(Self, Tag, m_processing_definition or Self->HasXvgConditions or
-         (not Self->ConditionParamNames.empty()));
-      auto &expanded = *instance.tag;
-
-      // Keep the instance's matrix on the animation target so a replacement animation can override it.
-      const bool direct = not has_content and not has_scope and not Self->TrackStyles and
-         not Self->AnimatedUses.contains(Tag.ID) and place_on_clone(*this, expanded, *tagref);
-      const bool wrapper = not m_processing_definition and (direct or svg_tag_is(*tagref, SVF_g));
-
-      auto use_attribs = expanded.Attribs;
-      expanded.Attribs[0].Name = "g";
-      expanded.Attribs.resize(1);
-
-      auto *group = &expanded;
-      if (not has_content) group->Children = { *tagref };
-      else {
-         // Inline animation children stay on the outer group, with the cloned content in a subgroup.
-         group = &expanded.Children.emplace_back(XTag(0));
-         group->Attribs.emplace_back("g");
-         group->Children.push_back(*tagref);
-      }
-      if (Self->HasXvgConditions or (not Self->ParamAttribs.empty()) or (not Self->ConditionParamNames.empty())) {
-         rescope_params(Self, group->Children[0], m_param_scope);
+   // Apply the use attributes to the generated group. Conditions have already been evaluated in the enclosing scope.
+   Unit tx, ty;
+   for (int t=1; t < std::ssize(use_attribs); t++) {
+      auto &attrib = use_attribs[t];
+      if (is_conditional_attrib(attrib.Name)) continue;
+      if (direct and (attrib.Name != "id") and svg_instance_attribute(attrib.Name)) {
+         group->Children[0].Attribs.push_back(attrib);
+         continue;
       }
 
-      // Apply the use attributes to the generated group. Conditions have already been evaluated in the enclosing scope.
-      Unit tx, ty;
-      for (int t=1; t < std::ssize(use_attribs); t++) {
-         auto &attrib = use_attribs[t];
-         if (is_conditional_attrib(attrib.Name)) continue;
-         if (direct and (attrib.Name != "id") and svg_instance_attribute(attrib.Name)) {
-            group->Children[0].Attribs.push_back(attrib);
-            continue;
-         }
-
-         switch (strhash(attrib.Name)) {
-            case SVF_x: tx = SVGUnit(attrib.Value); break;
-            case SVF_y: ty = SVGUnit(attrib.Value); break;
-            case SVF_width:
-            case SVF_height:
-            case SVF_xlink_href:
-            case SVF_href: break;
-            case SVF_pointer_events:
-            case SVF_visibility:
-            case SVF_id: expanded.Attribs.push_back(attrib); break;
-            default: group->Attribs.push_back(attrib); break;
-         }
+      switch (strhash(attrib.Name)) {
+         case SVF_x: tx = SVGUnit(attrib.Value); break;
+         case SVF_y: ty = SVGUnit(attrib.Value); break;
+         case SVF_width:
+         case SVF_height:
+         case SVF_xlink_href:
+         case SVF_href: break;
+         case SVF_pointer_events:
+         case SVF_visibility:
+         case SVF_id: expanded.Attribs.push_back(attrib); break;
+         default: group->Attribs.push_back(attrib); break;
       }
+   }
 
-      const double tx_value = tx.defined() ? double(tx) : 0.0;
-      const double ty_value = ty.defined() ? double(ty) : 0.0;
-      if (tx_value or ty_value) {
-         auto transform = "translate(" + std::to_string(tx_value) + " " + std::to_string(ty_value) + ")";
-         group->Attribs.push_back({ "transform", transform });
-      }
+   const double tx_value = tx.defined() ? double(tx) : 0.0;
+   const double ty_value = ty.defined() ? double(ty) : 0.0;
+   if (tx_value or ty_value) {
+      auto transform = "translate(" + std::to_string(tx_value) + " " + std::to_string(ty_value) + ")";
+      group->Attribs.push_back({ "transform", transform });
+   }
 
-      objVector *new_group = nullptr;
-      proc_group(expanded, Parent, new_group);
-      if (new_group) {
-         if (wrapper) new_group->CreatorMeta = &glUseGroupMarker;
-         if (&expanded != &Tag) set_vector_id(Tag, new_group->UID);
-         if (not m_processing_definition) track_svg_input(Self, Tag, new_group, Self->Cloning > 1);
-         if (Self->Cloning IS 1) {
-            if (auto id = Tag.attrib("id")) register_vector_id(Self, new_group, Tag, *id);
-         }
+   objVector *new_group = nullptr;
+   proc_group(expanded, Parent, new_group);
+   if (new_group) {
+      if (wrapper) new_group->CreatorMeta = &glUseGroupMarker;
+      if (&expanded != &Tag) set_vector_id(Tag, new_group->UID);
+      if (not m_processing_definition) track_svg_input(Self, Tag, new_group, Self->Cloning > 1);
+      if (Self->Cloning IS 1) {
+         if (auto id = Tag.attrib("id")) register_vector_id(Self, new_group, Tag, *id);
       }
    }
 }
@@ -2658,23 +2613,8 @@ void svgState::proc_use(XTag &Tag, OBJECTPTR Parent, OBJECTID *ViewportID) noexc
 //********************************************************************************************************************
 void svgState::proc_link(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexcept
 {
-   std::string link;
-
    if (Tag.Children.empty()) return;
-
-   for (int a=1; a < std::ssize(Tag.Attribs); a++) {
-      auto &val = Tag.Attribs[a].Value;
-      if (val.empty()) continue;
-
-      switch(strhash(Tag.Attribs[a].Name)) {
-         case SVF_href:
-         case SVF_xlink_href:
-            link = val;
-            break;
-         // SVF_target: _self, _parent, _top, _blank
-         // SVF_download, SVF_ping, SVF_rel, SVF_hrefLang, SVF_type, SVF_referrerPolicy
-      }
-   }
+   std::string link(ordered_href(Tag, false));
 
    // Vectors within <a> will be assigned to a group purely because it's easier for us to manage them that way.
 
@@ -2710,11 +2650,9 @@ static bool supports_conditions(uint32_t Hash) noexcept
       case SVF_rect: case SVF_ellipse: case SVF_circle: case SVF_path: case SVF_polygon: case SVF_line:
       case SVF_polyline: case SVF_kotuku_spiral: case SVF_kotuku_wave: case SVF_kotuku_shape:
       case SVF_text: case SVF_tspan: case SVF_textPath:
-      case SVF_animate: case SVF_animateColour: case SVF_animateColor: case SVF_animateTransform:
-      case SVF_animateMotion: case SVF_set:
          return true;
       default:
-         return false;
+         return is_animation_tag(Hash);
    }
 }
 
@@ -2778,17 +2716,12 @@ bool svgState::conditions_pass(const XTag &Tag, bool CheckSVG) const noexcept
 void svgState::proc_switch(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexcept
 {
    XTag *selected = nullptr;
-   auto animation = [](const XTag &Child) {
-      const auto hash = svg_tag_hash(Child);
-      return (hash IS SVF_animate) or (hash IS SVF_animateTransform) or (hash IS SVF_animateMotion) or
-         (hash IS SVF_animateColor) or (hash IS SVF_animateColour) or (hash IS SVF_set);
-   };
-
    bool animated = false;
    for (auto &child : Tag.Children) {
       if (not child.isTag()) continue;
-      if (animation(child)) animated = true;
-      else if ((not selected) and supports_conditions(svg_tag_hash(child)) and conditions_pass(child)) selected = &child;
+      const auto hash = svg_tag_hash(child);
+      if (is_animation_tag(hash)) animated = true;
+      else if ((not selected) and supports_conditions(hash) and conditions_pass(child)) selected = &child;
    }
 
    if ((not selected) and (not animated)) return;
@@ -2813,7 +2746,7 @@ void svgState::proc_switch(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noe
    objVector *result = nullptr;
    for (auto &child : Tag.Children) {
       if (&child IS selected) state.process_tag(child, Tag, group, result, true);
-      else if (child.isTag() and animation(child)) state.process_tag(child, Tag, group, result);
+      else if (child.isTag() and is_animation_tag(svg_tag_hash(child))) state.process_tag(child, Tag, group, result);
    }
 }
 
@@ -2869,13 +2802,147 @@ static void check_paint_references(extSVG *Self, const std::string &Name, std::s
 }
 
 //********************************************************************************************************************
+
+void svgState::apply_svg_attributes(XTag &Tag, objVectorViewport *Viewport, const svgState &Parent,
+   bool DocumentRoot) noexcept
+{
+   svg_log log(__FUNCTION__);
+
+   std::optional<VOF> overflow;
+   for (int a=1; a < std::ssize(Tag.Attribs); a++) {
+      auto &val = Tag.Attribs[a].Value;
+      if (val.empty()) continue;
+      const auto &name = Tag.Attribs[a].Name;
+      const auto hash = strhash(name);
+      if (text_property_initial(hash) or is_conditional_attrib(name)) continue;
+
+      switch(hash) {
+         case SVF_viewBox: parse_view_box(Viewport, val, false); break;
+         case SVF_version: break;
+
+         case SVF_x: Viewport->setX(Parent.SVGUnit(val)); break;
+         case SVF_y: Viewport->setY(Parent.SVGUnit(val)); break;
+
+         case SVF_xOffset: Viewport->setXOffset(Parent.SVGUnit(val)); break;
+         case SVF_yOffset: Viewport->setYOffset(Parent.SVGUnit(val)); break;
+
+         case SVF_width:
+            Viewport->setWidth(Parent.SVGUnit(val));
+            if (DocumentRoot) Viewport->setOverflowX(VOF::HIDDEN);
+            break;
+
+         case SVF_height:
+            Viewport->setHeight(Parent.SVGUnit(val));
+            if (DocumentRoot) Viewport->setOverflowY(VOF::HIDDEN);
+            break;
+
+         case SVF_overflow:
+            if (auto mode = parse_overflow(val)) overflow = mode;
+            else log.warning("Invalid overflow value '%s' at line %d", val.c_str(), Tag.LineNo);
+            break;
+
+         case SVF_preserveAspectRatio: Viewport->setAspectRatio(parse_aspect_ratio(val)); break;
+
+         case SVF_opacity: Viewport->setOpacity(std::clamp(svtonum<double>(val), 0.0, 1.0)); break;
+
+         case SVF_id:
+         case SVF_enable_background:
+         case SVF_isolation_mode:
+         case SVF_colour_interpolation:
+         case SVF_color_interpolation:
+         case SVF_mask:
+         case SVF_clip_path:
+         case SVF_display:
+         case SVF_pointer_events:
+         case SVF_visibility:
+            set_property(Viewport, hash, Tag, val);
+            break;
+
+         case SVF_zoomAndPan:
+            if (iequals("magnify", val)) {
+               // This option indicates that the scene graph should be scaled to match the size of the client's
+               // viewing window.
+               log.warning("zoomAndPan not yet supported.");
+            }
+            break;
+
+         case SVF_xmlns: break; // Ignored
+         case SVF_baseProfile: break; // The minimum required SVG standard that is required for rendering the document.
+
+         case SVF_filter: break; // Applied after the child tags, as they can define the filter.
+
+         case SVF_paint_order:
+         case SVF_xml_space: break; // Element-scoped state is resolved by applyTag().
+
+         // Inherited properties have no effect on the viewport itself, and are resolved by applyTag().
+
+         case SVF_fill: case SVF_stroke: check_paint_references(Self, name, val); break;
+         case SVF_color: case SVF_colour:
+         case SVF_fill_opacity: case SVF_fill_rule:
+         case SVF_shape_rendering:
+         case SVF_stop_color: case SVF_stop_colour: case SVF_stop_opacity:
+         case SVF_stroke_dasharray: case SVF_stroke_dashoffset: case SVF_stroke_innerjoin:
+         case SVF_stroke_linecap: case SVF_stroke_linejoin: case SVF_stroke_miterlimit: case SVF_stroke_opacity:
+         case SVF_stroke_width: break;
+
+         default: {
+            // Print a warning unless this was a reference to some other namespace.
+            if ((val.find(':') IS std::string::npos) and (not is_general_attrib(Self, Tag, name)) and
+                (kotuku_attrib(Self, Tag, name) != "compliance")) {
+               log.warning("Failed to parse attrib '%s' in <svg/> tag @ line %d", name.c_str(), Tag.LineNo);
+            }
+         }
+      }
+   }
+
+   // Nested SVGs clip by default.  Explicit overflow overrides both axes regardless of attribute order.
+
+   if (overflow or not DocumentRoot) Viewport->setOverflow(overflow.value_or(VOF::HIDDEN));
+
+   // Percentages use the nearest viewport's user coordinate width, including a nested viewBox.
+
+   double view_width = 0;
+   Unit width;
+   Viewport->getViewWidth(view_width);
+   Viewport->getWidth(width);
+
+   const double parent_width = (Parent.m_viewport_width > 0) ? Parent.m_viewport_width : Scene->PageWidth;
+   m_viewport_width = (view_width > 0) ? view_width :
+      (width.scaled() ? double(width) * parent_width : double(width));
+
+   for (size_t a = 1; a < Tag.Attribs.size(); ++a) {
+      if (strhash(Tag.Attribs[a].Name) IS SVF_inline_size) {
+         resolve_text_property(SVF_inline_size, Tag.Attribs[a].Value, Parent);
+      }
+   }
+}
+
+//********************************************************************************************************************
+
+void svgState::flush_pending_filters(const std::map<OBJECTID, PendingFilter> &Filters)
+{
+   svg_log log(__FUNCTION__);
+
+   // A filter can follow its clients, including those inside a nested viewport.  Retry after all definitions
+   // have been registered.  A client that failed to initialise may have been freed during parsing.
+
+   for (const auto &[id, pending] : Filters) {
+      kt::ScopedObjectLock<objVector> client(id);
+      if (not client.granted()) continue;
+      if (auto error = client->setFilter(pending.Value); error != ERR::Okay) {
+         log.warning("Unable to apply filter '%s' at line %d: %s", pending.Value.c_str(), pending.Line,
+            GetErrorMsg(error));
+      }
+   }
+}
+
+//********************************************************************************************************************
 // <svg/> tags can be embedded inside <svg/> tags - this establishes a new viewport.
 // Refer to section 7.9 of the SVG Specification for more information.
 
 void svgState::proc_svg(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexcept
 {
    svg_log log(__FUNCTION__);
-   int a;
 
    if (!Parent) {
       log.warning("A Parent object is required.");
@@ -2922,145 +2989,7 @@ void svgState::proc_svg(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexce
    state.m_style_parent = viewport->UID;
    state.applyTag(Tag, viewport->UID); // Apply all attribute values to the current state.
 
-   std::optional<VOF> overflow;
-   for (a=1; a < std::ssize(Tag.Attribs); a++) {
-      auto &val = Tag.Attribs[a].Value;
-      if (val.empty()) continue;
-      const auto &name = Tag.Attribs[a].Name;
-      const auto hash = strhash(name);
-      if (text_property_initial(hash) or is_conditional_attrib(name)) continue;
-
-      switch(hash) {
-         // The viewbox determines what area of the vector definition is to be displayed (in a sense, zooming into the document).
-         // The individual x, y, width and height values determine the position and clipping of the displayed SVG content.
-
-         case SVF_viewBox:  {
-            auto dim = read_array(val);
-            if (dim.size() >= 4) {
-               viewport->setViewX(dim[0]);
-               viewport->setViewY(dim[1]);
-               viewport->setViewWidth(dim[2]);
-               viewport->setViewHeight(dim[3]);
-            }
-            break;
-         }
-
-         case SVF_version: {
-            auto version = svtonum<double>(val);
-            if (version > Self->SVGVersion) Self->SVGVersion = version;
-            break;
-         }
-
-         case SVF_x: viewport->setX(SVGUnit(val)); break;
-         case SVF_y: viewport->setY(SVGUnit(val)); break;
-
-         case SVF_xOffset: viewport->setXOffset(SVGUnit(val)); break;
-         case SVF_yOffset: viewport->setYOffset(SVGUnit(val)); break;
-
-         case SVF_width:
-            viewport->setWidth(SVGUnit(val));
-            if (document_root) viewport->setOverflowX(VOF::HIDDEN);
-            break;
-
-         case SVF_height:
-            viewport->setHeight(SVGUnit(val));
-            if (document_root) viewport->setOverflowY(VOF::HIDDEN);
-            break;
-
-         case SVF_overflow:
-            if (auto mode = parse_overflow(val)) overflow = mode;
-            else log.warning("Invalid overflow value '%s' at line %d", val.c_str(), Tag.LineNo);
-            break;
-
-         case SVF_preserveAspectRatio: viewport->setAspectRatio(parse_aspect_ratio(val)); break;
-
-         case SVF_opacity: viewport->setOpacity(std::clamp(svtonum<double>(val), 0.0, 1.0)); break;
-
-         case SVF_id:
-            state.set_property(viewport, hash, Tag, val);
-            break;
-
-         case SVF_enable_background: // Deprecated in favour of 'isolated'
-            log.warning("enable-background is deprecated in favour of the isolated attribute.");
-            if (iequals("new", val)) viewport->setFlags(viewport->Flags | VF::ISOLATED);
-            break;
-
-         case SVF_isolation_mode:
-            if (iequals("isolated", val)) viewport->setFlags(viewport->Flags | VF::ISOLATED);
-            break;
-
-         case SVF_colour_interpolation:
-         case SVF_color_interpolation:
-            if (iequals("auto", val)) viewport->setColourSpace(VCS::SRGB);
-            else if (iequals("sRGB", val)) viewport->setColourSpace(VCS::SRGB);
-            else if (iequals("linearRGB", val)) viewport->setColourSpace(VCS::LINEAR_RGB);
-            else if (iequals("inherit", val)) viewport->setColourSpace(VCS::INHERIT);
-            else log.warning("Invalid colour-interpolation value '%s' at line %d", val.c_str(), Tag.LineNo);
-            break;
-
-         case SVF_zoomAndPan:
-            if (iequals("magnify", val)) {
-               // This option indicates that the scene graph should be scaled to match the size of the client's
-               // viewing window.
-               log.warning("zoomAndPan not yet supported.");
-            }
-            break;
-
-         case SVF_xmlns: break; // Ignored
-         case SVF_baseProfile: break; // The minimum required SVG standard that is required for rendering the document.
-
-         case SVF_mask:
-         case SVF_clip_path: state.set_property(viewport, hash, Tag, val); break;
-
-         case SVF_filter: break; // Applied after the child tags, as they can define the filter.
-
-         case SVF_display: set_svg_display(*viewport, val); break;
-         case SVF_pointer_events:
-         case SVF_visibility: state.set_property(viewport, hash, Tag, val); break;
-         case SVF_paint_order:
-         case SVF_xml_space: break; // Element-scoped state is resolved by applyTag().
-
-         // Inherited properties have no effect on the viewport itself, and are resolved by applyTag().
-
-         case SVF_fill: case SVF_stroke: check_paint_references(Self, name, val); break;
-         case SVF_color: case SVF_colour:
-         case SVF_fill_opacity: case SVF_fill_rule:
-         case SVF_shape_rendering:
-         case SVF_stop_color: case SVF_stop_colour: case SVF_stop_opacity:
-         case SVF_stroke_dasharray: case SVF_stroke_dashoffset: case SVF_stroke_innerjoin:
-         case SVF_stroke_linecap: case SVF_stroke_linejoin: case SVF_stroke_miterlimit: case SVF_stroke_opacity:
-         case SVF_stroke_width: break;
-
-         default: {
-            // Print a warning unless this was a reference to some other namespace.
-            if ((val.find(':') IS std::string::npos) and (not is_general_attrib(Self, Tag, name)) and
-                (kotuku_attrib(Self, Tag, name) != "compliance")) {
-               log.warning("Failed to parse attrib '%s' in <svg/> tag @ line %d", name.c_str(), Tag.LineNo);
-            }
-         }
-      }
-   }
-
-   // Nested SVGs clip by default.  Explicit overflow overrides both axes regardless of attribute order.
-
-   if (overflow or not document_root) viewport->setOverflow(overflow.value_or(VOF::HIDDEN));
-
-   // Percentages use the nearest viewport's user coordinate width, including a nested viewBox.
-
-   double view_width = 0;
-   Unit width;
-   viewport->getViewWidth(view_width);
-   viewport->getWidth(width);
-
-   const double parent_width = (m_viewport_width > 0) ? m_viewport_width : Scene->PageWidth;
-   state.m_viewport_width = (view_width > 0) ? view_width :
-      (width.scaled() ? double(width) * parent_width : double(width));
-
-   for (size_t a = 1; a < Tag.Attribs.size(); ++a) {
-      if (strhash(Tag.Attribs[a].Name) IS SVF_inline_size) {
-         state.resolve_text_property(SVF_inline_size, Tag.Attribs[a].Value, *this);
-      }
-   }
+   state.apply_svg_attributes(Tag, viewport, *this, document_root);
 
    // Some tags append children without updating sibling.  Advance the tail before each potential artwork tag
    // so that a scene import skips both existing children and style groups created by preceding definitions.
@@ -3108,17 +3037,7 @@ void svgState::proc_svg(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexce
       }
    }
 
-   // A filter can follow its clients, including those inside a nested viewport.  Retry after all definitions
-   // have been registered.  A client that failed to initialise may have been freed during parsing.
-
-   for (const auto &[id, pending] : pending_filters) {
-      kt::ScopedObjectLock<objVector> client(id);
-      if (not client.granted()) continue;
-      if (auto error = client->setFilter(pending.Value); error != ERR::Okay) {
-         log.warning("Unable to apply filter '%s' at line %d: %s", pending.Value.c_str(), pending.Line,
-            GetErrorMsg(error));
-      }
-   }
+   flush_pending_filters(pending_filters);
 
    if (viewport->initialised()) Vector = viewport;
    else if (!viewport->init()) Vector = viewport;
@@ -3172,7 +3091,7 @@ ERR svgState::proc_animate_transform(XTag &Tag, OBJECTPTR Parent) noexcept
             break;
 
          default:
-            set_anim_property(anim, Tag, hash, value);
+            set_anim_property(anim, hash, value);
             break;
       }
    }
@@ -3187,13 +3106,10 @@ ERR svgState::proc_animate_transform(XTag &Tag, OBJECTPTR Parent) noexcept
 }
 
 //********************************************************************************************************************
-// The 'animate' element is used to animate a single attribute or property over time. For example, to make a
-// rectangle repeatedly fade away over 5 seconds:
+// The deprecated colour animation tags share <animate> behaviour.  A <set> applies without interpolation.
 
 ERR svgState::proc_animate(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent) noexcept
 {
-   svg_log log(__FUNCTION__);
-
    auto &new_anim = Self->Animations.emplace_back(anim_value { Self, Parent->UID, &ParentTag, Tag.ID });
    auto &anim = std::get<anim_value>(new_anim);
    anim.root_font_size = m_root_font_size;
@@ -3203,10 +3119,11 @@ ERR svgState::proc_animate(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent) noexcep
       auto &value = Tag.Attribs[a].Value;
       if (value.empty()) continue;
 
-      set_anim_property(anim, Tag, strhash(Tag.Attribs[a].Name), value);
+      set_anim_property(anim, strhash(Tag.Attribs[a].Name), value);
    }
 
-   if ((strhash(anim.target_attrib) IS SVF_font_size) and (anim.calc_mode != CMODE::DISCRETE)) {
+   const bool is_set = svg_tag_is(Tag, SVF_set);
+   if (not is_set and (strhash(anim.target_attrib) IS SVF_font_size) and (anim.calc_mode != CMODE::DISCRETE)) {
       // Interpolate absolute lengths in CSS pixels. Relative sizes still use the text setter at each keyframe.
       auto normalise = [](std::string &Value) {
          if (Value.empty()) return true;
@@ -3230,58 +3147,10 @@ ERR svgState::proc_animate(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent) noexcep
    }
 
    anim.set_orig_value(*this);
-
-   if (!anim.is_valid()) {
-      Self->Animations.pop_back();
+   if (is_set) {
+      anim.calc_mode = CMODE::DISCRETE;
+      anim.non_interpolating = true;
    }
-   return ERR::Okay;
-}
-
-//********************************************************************************************************************
-// <set> is largely equivalent to <animate> but does not interpolate values.
-
-ERR svgState::proc_set(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent) noexcept
-{
-   auto &new_anim = Self->Animations.emplace_back(anim_value { Self, Parent->UID, &ParentTag, Tag.ID });
-   auto &anim = std::get<anim_value>(new_anim);
-   anim.root_font_size = m_root_font_size;
-   set_animation_target(anim, Tag, &anim.tag);
-
-   for (int a=1; a < std::ssize(Tag.Attribs); a++) {
-      auto &value = Tag.Attribs[a].Value;
-      if (value.empty()) continue;
-
-      set_anim_property(anim, Tag, strhash(Tag.Attribs[a].Name), value);
-   }
-
-   anim.set_orig_value(*this);
-   anim.calc_mode = CMODE::DISCRETE; // Disables interpolation
-   anim.non_interpolating = true;
-
-   if (!anim.is_valid()) {
-      Self->Animations.pop_back();
-   }
-   return ERR::Okay;
-}
-
-//********************************************************************************************************************
-// The <animateColour> tag is considered deprecated because its functionality can be represented entirely by the
-// existing <animate> tag.
-
-ERR svgState::proc_animate_colour(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent) noexcept
-{
-   auto &new_anim = Self->Animations.emplace_back(anim_value { Self, Parent->UID, &ParentTag, Tag.ID });
-   auto &anim = std::get<anim_value>(new_anim);
-   set_animation_target(anim, Tag, &anim.tag);
-
-   for (int a=1; a < std::ssize(Tag.Attribs); a++) {
-      auto &value = Tag.Attribs[a].Value;
-      if (value.empty()) continue;
-
-      set_anim_property(anim, Tag, strhash(Tag.Attribs[a].Name), value);
-   }
-
-   anim.set_orig_value(*this);
 
    if (!anim.is_valid()) {
       Self->Animations.pop_back();
@@ -3341,11 +3210,11 @@ ERR svgState::proc_animate_motion(XTag &Tag, OBJECTPTR Parent) noexcept
 
          case SVF_keyPoints:
          case SVF_keyTimes:
-            if (set_anim_property(anim, Tag, hash, value) != ERR::Okay) invalid_keyframes = true;
+            if (set_anim_property(anim, hash, value) != ERR::Okay) invalid_keyframes = true;
             break;
 
          default:
-            set_anim_property(anim, Tag, hash, value);
+            set_anim_property(anim, hash, value);
             break;
       }
    }
@@ -3364,10 +3233,9 @@ ERR svgState::proc_animate_motion(XTag &Tag, OBJECTPTR Parent) noexcept
 
    for (const auto &child : Tag.Children) {
       if (not svg_tag_is(child, kt::strhash("mpath"))) continue;
-      auto href = child.attrib("xlink:href");
-      if (not href) href = child.attrib("href");
-      if (href and not trim_ws(*href).empty()) {
-         anim.mpath_ref = trim_ws(*href);
+      auto href = trim_ws(svg_href_value(child, true));
+      if (not href.empty()) {
+         anim.mpath_ref = href;
          break;
       }
    }
@@ -3406,7 +3274,7 @@ void svgState::process_attrib(XTag &Tag, objVector *Vector) noexcept
       auto &value = Tag.Attribs[t].Value;
 
       if (name.find(':') != std::string::npos) continue; // Do not interpret non-SVG attributes, e.g. 'inkscape:dx'
-      if (name == "_id") continue; // Ignore temporary private attribs like '_id'
+      if (name IS "_id") continue; // Ignore temporary private attribs like '_id'
       if ((name != "class") and is_general_attrib(Self, Tag, name)) continue; // Class is retained for styling
 
       // Resolved once by applyTag(), including on groups.
@@ -3538,13 +3406,10 @@ static ERR set_text_offsets(objVectorText &Text, uint32_t Axis, std::string_view
 
 //********************************************************************************************************************
 
-ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const std::string StrValue) noexcept
+// An unhandled property falls through to the common vector fields.  Preserve errors from recognised setters.
+
+std::optional<ERR> svgState::set_class_property(objVector *Vector, uint32_t Hash, std::string_view StrValue) noexcept
 {
-   svg_log log(__FUNCTION__);
-
-   // Ignore attributes handled during styling, text collection or conditional processing.
-   if ((Hash IS SVF_class) or (Hash IS SVF_content_value) or is_svg_condition_attrib(Hash)) return ERR::Okay;
-
    switch(Vector->classID()) {
       case CLASSID::VECTORVIEWPORT: {
          auto vp = (objVectorViewport *)Vector;
@@ -3554,14 +3419,7 @@ ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const st
                return ERR::InvalidValue;
 
             // The following 'view-*' fields are for defining the SVG view box
-            case SVF_viewBox: {
-               auto box = read_array(StrValue);
-               if (box.size() != 4) return ERR::InvalidValue;
-               vp->setViewX(box[0]);
-               vp->setViewY(box[1]);
-               vp->setViewWidth(box[2]);
-               return vp->setViewHeight(box[3]);
-            }
+            case SVF_viewBox:    return parse_view_box(vp, StrValue, true);
             case SVF_viewX:      vp->setViewX(svtonum<double>(StrValue)); return ERR::Okay;
             case SVF_viewY:      vp->setViewY(svtonum<double>(StrValue)); return ERR::Okay;
             case SVF_viewWidth:  vp->setViewWidth(svtonum<double>(StrValue)); return ERR::Okay;
@@ -3699,11 +3557,7 @@ ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const st
                return set_text_positions(*vt, Hash, origin, positions);
             }
 
-            case SVF_lengthAdjust: // Can be set to either 'spacing' or 'spacingAndGlyphs'
-               //if (iequals("spacingAndGlyphs", va_arg(list, STRING))) vt->VT.SpacingAndGlyphs = TRUE;
-               //else vt->VT.SpacingAndGlyphs = FALSE;
-               return ERR::NoSupport;
-
+            case SVF_lengthAdjust:
             case SVF_font_size_adjust: return ERR::NoSupport;
 
             case SVF_string: return vt->setString(StrValue);
@@ -3711,16 +3565,6 @@ ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const st
             case SVF_textLength:
                if (auto error = vt->setTextLength(SVGUnit(StrValue)); error != ERR::Okay) return error;
                return ERR::NoSupport; // Stored for compatibility; length adjustment is not implemented.
-            // TextPath only
-            //case SVF_startOffset: vt->set(FID_StartOffset, StrValue); return ERR::Okay;
-            //case SVF_method:      // The default is align.  For 'stretch' mode, set VMF::STRETCH in GuideFlags
-            //                      vt->set(FID_GuideFlags, StrValue); return ERR::Okay;
-            //case SVF_spacing:     vt->set(FID_Spacing, StrValue); return ERR::Okay;
-            //case SVF_xlink_href:  // Used for drawing text along a path.
-            //   return ERR::Okay;
-
-            //case SVF_pathLength:     vt->set(FID_PathLength, StrValue); return ERR::Okay;
-
          }
          break;
       }
@@ -3791,7 +3635,44 @@ ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const st
       default: break;
    }
 
-   // Fall-through to generic attributes.
+   return std::nullopt;
+}
+
+//********************************************************************************************************************
+
+void svgState::apply_vector_paint(objVector *Vector, uint32_t Hash, std::string_view Value) noexcept
+{
+   if (Value IS "inherit") return; // applyStateToVector already supplied the parent paint.
+   if (is_current_colour(Value)) {
+      FRGB rgb;
+      if (current_colour(Vector, rgb)) {
+         if (Hash IS SVF_fill) Vector->setFillColour(rgb);
+         else Vector->setStrokeColour(rgb);
+      }
+      return;
+   }
+
+   auto replacement = resolve_paint_server(Value);
+   const std::string_view paint = replacement ? std::string_view(*replacement) : Value;
+   if (Hash IS SVF_fill) Vector->setFill(paint);
+   else Vector->setStroke(paint);
+
+   if (replacement) {
+      auto it = Self->LiveStyles.find(Vector->UID);
+      if (it != Self->LiveStyles.end()) it->second.declarations[Hash] = std::move(*replacement);
+   }
+}
+
+//********************************************************************************************************************
+
+ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, std::string_view StrValue) noexcept
+{
+   svg_log log(__FUNCTION__);
+
+   // Ignore attributes handled during styling, text collection or conditional processing.
+   if ((Hash IS SVF_class) or (Hash IS SVF_content_value) or is_svg_condition_attrib(Hash)) return ERR::Okay;
+
+   if (auto result = set_class_property(Vector, Hash, StrValue)) return *result;
 
    switch (Hash) {
       case SVF_append_path: // Deprecated dash-style
@@ -3799,7 +3680,8 @@ ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const st
          // The appendPath option is a Kotuku attribute that requires a reference to an instantiated vector with a path.
          OBJECTPTR other = nullptr;
          if (!Self->Scene->findDef(StrValue, &other)) Vector->setAppendPath(other);
-         else log.warning("Unable to find element '%s' referenced at line %d", StrValue.c_str(), Tag.LineNo);
+         else log.warning("Unable to find element '%.*s' referenced at line %d",
+            int(StrValue.size()), StrValue.data(), Tag.LineNo);
          break;
       }
 
@@ -3811,74 +3693,59 @@ ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const st
             Vector->setAppendPath(other);
             Vector->setFlags(VF::JOIN_PATHS|Vector->Flags);
          }
-         else log.warning("Unable to find element '%s' referenced at line %d", StrValue.c_str(), Tag.LineNo);
+         else log.warning("Unable to find element '%.*s' referenced at line %d",
+            int(StrValue.size()), StrValue.data(), Tag.LineNo);
          break;
       }
 
       case SVF_transition: {
          OBJECTPTR trans = nullptr;
          if (!Self->Scene->findDef(StrValue, &trans)) Vector->setTransition(trans);
-         else log.warning("Unable to find element '%s' referenced at line %d", StrValue.c_str(), Tag.LineNo);
+         else log.warning("Unable to find element '%.*s' referenced at line %d",
+            int(StrValue.size()), StrValue.data(), Tag.LineNo);
          break;
       }
 
       case SVF_colour_interpolation:
       case SVF_color_interpolation:
-         if (iequals("auto", StrValue)) Vector->setColourSpace(VCS::SRGB);
-         else if (iequals("sRGB", StrValue)) Vector->setColourSpace(VCS::SRGB);
-         else if (iequals("linearRGB", StrValue)) Vector->setColourSpace(VCS::LINEAR_RGB);
-         else if (iequals("inherit", StrValue)) Vector->setColourSpace(VCS::INHERIT);
-         else log.warning("Invalid colour-interpolation value '%s' at line %d", StrValue.c_str(), Tag.LineNo);
+         if (auto space = parse_colour_space(StrValue)) Vector->setColourSpace(*space);
+         else log.warning("Invalid colour-interpolation value '%.*s' at line %d",
+            int(StrValue.size()), StrValue.data(), Tag.LineNo);
          break;
 
       // An inline 'inherit' can override a presentation attribute even when the parent has no declaration.
       // Restore the shape's own defaults in that case.  VectorWave uses round joins and caps.
 
       case SVF_stroke_linejoin:
-         switch(strhash(StrValue)) {
-            case SVF_miter:       Vector->setLineJoin(VLJ::MITER); break;
-            case SVF_round:       Vector->setLineJoin(VLJ::ROUND); break;
-            case SVF_bevel:       Vector->setLineJoin(VLJ::BEVEL); break;
-            case SVF_inherit:
-               Vector->setLineJoin(m_line_join.value_or(Vector->classID() IS CLASSID::VECTORWAVE ?
-                  VLJ::ROUND : VLJ::MITER));
-               break;
-            case SVF_miter_clip:  Vector->setLineJoin(VLJ::MITER_SMART); break; // Special AGG only join type
-            case SVF_miter_round: Vector->setLineJoin(VLJ::MITER_ROUND); break; // Special AGG only join type
+         if (auto hash = strhash(StrValue); hash IS SVF_inherit) {
+            Vector->setLineJoin(m_line_join.value_or(Vector->classID() IS CLASSID::VECTORWAVE ?
+               VLJ::ROUND : VLJ::MITER));
          }
+         else if (auto join = parse_line_join(hash)) Vector->setLineJoin(*join);
          break;
 
-      case SVF_stroke_innerjoin: // AGG ONLY
-         switch(strhash(StrValue)) {
-            case SVF_miter:   Vector->setInnerJoin(VIJ::MITER);  break;
-            case SVF_round:   Vector->setInnerJoin(VIJ::ROUND); break;
-            case SVF_bevel:   Vector->setInnerJoin(VIJ::BEVEL); break;
-            case SVF_inherit:
-               Vector->setInnerJoin(m_inner_join != VIJ::NIL ? m_inner_join :
-                  (Vector->classID() IS CLASSID::VECTORWAVE ? VIJ::ROUND : VIJ::MITER));
-               break;
-            case SVF_jag:     Vector->setInnerJoin(VIJ::JAG); break;
+      case SVF_stroke_innerjoin:
+         if (auto hash = strhash(StrValue); hash IS SVF_inherit) {
+            Vector->setInnerJoin(m_inner_join != VIJ::NIL ? m_inner_join :
+               (Vector->classID() IS CLASSID::VECTORWAVE ? VIJ::ROUND : VIJ::MITER));
          }
+         else if (auto join = parse_inner_join(hash)) Vector->setInnerJoin(*join);
          break;
 
       case SVF_stroke_linecap:
-         switch(strhash(StrValue)) {
-            case SVF_butt:    Vector->setLineCap(VLC::BUTT); break;
-            case SVF_square:  Vector->setLineCap(VLC::SQUARE); break;
-            case SVF_round:   Vector->setLineCap(VLC::ROUND); break;
-            case SVF_inherit:
-               Vector->setLineCap(m_line_cap != VLC::NIL ? m_line_cap :
-                  (Vector->classID() IS CLASSID::VECTORWAVE ? VLC::ROUND : VLC::BUTT));
-               break;
+         if (auto hash = strhash(StrValue); hash IS SVF_inherit) {
+            Vector->setLineCap(m_line_cap != VLC::NIL ? m_line_cap :
+               (Vector->classID() IS CLASSID::VECTORWAVE ? VLC::ROUND : VLC::BUTT));
          }
+         else if (auto cap = parse_line_cap(hash)) Vector->setLineCap(*cap);
          break;
 
       case SVF_visibility:
          if (iequals("visible", StrValue))       Vector->setVisibility(VIS::VISIBLE);
          else if (iequals("hidden", StrValue))   Vector->setVisibility(VIS::HIDDEN);
-         else if (iequals("collapse", StrValue)) Vector->setVisibility(VIS::COLLAPSE); // Same effect as hidden, kept for SVG compatibility
+         else if (iequals("collapse", StrValue)) Vector->setVisibility(VIS::COLLAPSE);
          else if (iequals("inherit", StrValue))  Vector->setVisibility(VIS::INHERIT);
-         else log.warning("Unsupported visibility value '%s'", StrValue.c_str());
+         else log.warning("Unsupported visibility value '%.*s'", int(StrValue.size()), StrValue.data());
          break;
 
       case SVF_fill_rule:
@@ -3888,7 +3755,7 @@ ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const st
          else if (iequals("inherit", StrValue)) {
             Vector->setFillRule(m_fill_rule != VFR::NIL ? m_fill_rule : VFR::NON_ZERO);
          }
-         else log.warning("Unsupported fill-rule value '%s'", StrValue.c_str());
+         else log.warning("Unsupported fill-rule value '%.*s'", int(StrValue.size()), StrValue.data());
          break;
 
       case SVF_paint_order:
@@ -3899,7 +3766,7 @@ ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const st
          if (iequals("nonzero", StrValue)) Vector->setClipRule(VFR::NON_ZERO);
          else if (iequals("evenodd", StrValue)) Vector->setClipRule(VFR::EVEN_ODD);
          else if (iequals("inherit", StrValue)) Vector->setClipRule(VFR::INHERIT);
-         else log.warning("Unsupported clip-rule value '%s'", StrValue.c_str());
+         else log.warning("Unsupported clip-rule value '%.*s'", int(StrValue.size()), StrValue.data());
          break;
 
       case SVF_enable_background: // Deprecated in favour of 'isolated'
@@ -3934,10 +3801,11 @@ ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const st
          if (m_pending_filters) m_pending_filters->erase(Vector->UID);
          const auto error = Vector->setFilter(StrValue);
          if ((error IS ERR::Search) and m_pending_filters) {
-            (*m_pending_filters)[Vector->UID] = { StrValue, Tag.LineNo };
+            (*m_pending_filters)[Vector->UID] = { std::string(StrValue), Tag.LineNo };
          }
          else if (error != ERR::Okay) {
-            log.warning("Unable to apply filter '%s' at line %d: %s", StrValue.c_str(), Tag.LineNo, GetErrorMsg(error));
+            log.warning("Unable to apply filter '%.*s' at line %d: %s",
+               int(StrValue.size()), StrValue.data(), Tag.LineNo, GetErrorMsg(error));
          }
          break;
       }
@@ -3948,35 +3816,8 @@ ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const st
          break;
 
       case SVF_stroke:
-         if (StrValue IS "inherit") break; // applyStateToVector already supplied the parent paint.
-         if ((iequals("currentColor", StrValue)) or (iequals("currentColour", StrValue))) {
-            FRGB rgb;
-            if (current_colour(Vector, rgb)) Vector->setStrokeColour(rgb);
-         }
-         else {
-            auto paint = resolve_paint_server(StrValue);
-            Vector->setStroke(paint);
-            if (paint != StrValue) {
-               auto it = Self->LiveStyles.find(Vector->UID);
-               if (it != Self->LiveStyles.end()) it->second.declarations[Hash] = paint;
-            }
-         }
-         break;
-
       case SVF_fill:
-         if (StrValue IS "inherit") break; // applyStateToVector already supplied the parent paint.
-         if ((iequals("currentColor", StrValue)) or (iequals("currentColour", StrValue))) {
-            FRGB rgb;
-            if (current_colour(Vector, rgb)) Vector->setFillColour(rgb);
-         }
-         else {
-            auto paint = resolve_paint_server(StrValue);
-            Vector->setFill(paint);
-            if (paint != StrValue) {
-               auto it = Self->LiveStyles.find(Vector->UID);
-               if (it != Self->LiveStyles.end()) it->second.declarations[Hash] = paint;
-            }
-         }
+         apply_vector_paint(Vector, Hash, StrValue);
          break;
 
       case SVF_transform: parse_transform(Vector, StrValue, MTAG_SVG_TRANSFORM); break;
@@ -4017,9 +3858,6 @@ ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const st
          else Vector->setMiterLimit(svtonum<double>(StrValue));
          break;
 
-      //case SVF_stroke_miterlimit_theta: Vector->setMiterLimitTheta(svtonum<double>(StrValue)); break;
-      //case SVF_stroke_inner_miterlimit: Vector->setInnerMiterLimit(svtonum<double>(StrValue)); break;
-
       case SVF_stroke_dashoffset:
          if (StrValue IS "inherit") Vector->setDashOffset(m_dash_offset.value_or(0.0));
          else Vector->setDashOffset(SVGUnit(StrValue));
@@ -4032,8 +3870,8 @@ ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const st
          OBJECTPTR clip;
          auto ref = uri_name(StrValue);
          if ((Self->Scene->findDef(ref, &clip) != ERR::Okay) or (Vector->setMask(clip) != ERR::Okay)) {
-            log.warning("Unable to apply %s '%s' at line %d", Hash IS SVF_mask ? "mask" : "clip-path",
-               StrValue.c_str(), Tag.LineNo);
+            log.warning("Unable to apply %s '%.*s' at line %d", Hash IS SVF_mask ? "mask" : "clip-path",
+               int(StrValue.size()), StrValue.data(), Tag.LineNo);
          }
          break;
       }

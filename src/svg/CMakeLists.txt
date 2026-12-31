@@ -95,6 +95,7 @@ flute_test (svg_compositing "tests/test_compositing.tiri" LABELS suite_graphics)
 flute_test (svg_errors "tests/test_svg_errors.tiri" LABELS suite_graphics)
 flute_test (svg_target_lifetime "tests/test_target_lifetime.tiri" LABELS suite_graphics)
 
-# Manually run tests
+# Manually run tests.  svg_anim_generator reads the XML documentation and animation.xml from the source tree, so its
+# results depend on the state of that tree rather than on the installed build.
 # flute_test (svg_anim_generator "tests/test_anim_generator.tiri")
 # flute_test (svg_roundtrip "tests/test_roundtrip.tiri")

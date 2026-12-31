@@ -4856,7 +4856,7 @@ end
    assert(gradientMapFX(clamp_alias).spreadMethod is VSPREAD_PAD, 'spreadMethod="clamp" must map to PAD')
 
    local shaped <close> = document('<xvg:feGradientMap spreadMethod="clip" interpolation="pigment" ' ..
-      'easing="cubicInOut" gamma="2.2" resolution="0.5"/>', nil, 64, KOTUKU_NS)
+      'easing=" CuBiCInOut " gamma="2.2" resolution="0.5"/>', nil, 64, KOTUKU_NS)
    local sfx = gradientMapFX(shaped)
    assert((sfx.spreadMethod is VSPREAD_CLIP) and (sfx.interpolation is GCI_PIGMENT) and
       (sfx.easing is GEZ_CUBIC_IN_OUT) and (sfx.gamma is 2.2) and (sfx.resolution is 0.5),

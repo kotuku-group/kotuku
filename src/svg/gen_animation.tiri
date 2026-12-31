@@ -1,5 +1,5 @@
 -- Generates the SVG animation lookup tables (anim_generated.h, anim_generated.cpp) from src/svg/animation.xml and
--- Kotuku's generated module and class XML documentation.  See docs/plans/graphics/svg_animation_generator_plan.md.
+-- Kotuku's generated module and class XML documentation.  See src/svg/animation_xml.md for the specification.
 --
 -- Usage: origo src/svg/gen_animation.tiri --log-warning sdk=.
 --
@@ -421,7 +421,6 @@ function parseAttr(Tag:table!, Source:str!):table
       propagate    = choice(Tag, 'group-propagate', PROPAGATIONS),
       hook         = animgen.tagAttrib(Tag, 'hook'),
       read_hook    = animgen.tagAttrib(Tag, 'read-hook'),
-      restore_hook = animgen.tagAttrib(Tag, 'restore-hook'),
       spec         = choice(Tag, 'spec', SPECS),
       status       = choice(Tag, 'status', STATUSES, 'supported'),
       binds        = array<table>,
@@ -821,17 +820,17 @@ CODEC_FIELD_TYPES <const> = {
    length        = array<str> { 'UNIT' },
    angle         = array<str> { 'DOUBLE', 'FLOAT' },
    ['number-list'] = array<str> { 'DOUBLE []' },
+   ['aspect-ratio'] = array<str> { 'ARF' },
    colour        = array<str> { 'FRGB', 'struct FRGB' },
    string        = array<str> { 'STRING' },
    ['url-ref']   = array<str> { 'STRING' },
-   href          = array<str> { 'STRING' },
    bool          = array<str> { 'INT' }
 }
 
 -- Codecs implemented generically by the runtime.  Any other codec needs a hook.
 
 GENERIC_CODECS <const> = array<str> { 'number', 'integer', 'int64', 'length', 'angle', 'number-list', 'string',
-      'url-ref', 'enum', 'flags', 'bool', 'colour', 'effect-ref', 'filter-input',
+   'url-ref', 'enum', 'flags', 'bool', 'colour', 'effect-ref', 'filter-input', 'aspect-ratio',
    'number-opt-pair', 'number-pair', 'int-opt-pair', 'length-pair', 'length-opt-pair', 'transform' }
 
 function animgen.validate(IR:table!, Meta:table!):array<str>
@@ -1056,7 +1055,6 @@ function collectHooks(IR:table!):<array<any>, array<any>>
    for element in values(IR.elements) do
       for attr in values(element.attrs) do
          if attr.hook then apply[attr.hook] = true end
-         if attr.restore_hook then apply[attr.restore_hook] = true end
          if attr.read_hook then read[attr.read_hook] = true end
       end
    end
@@ -1168,7 +1166,6 @@ function animgen.emitHeader(IR:table!):str
    lines.push('struct AnimEnumTable {')
    lines.push('   std::string_view name;')
    lines.push('   uint16_t first, count;')
-   lines.push('   bool flags;')
    lines.push('   bool case_sensitive;')
    lines.push('};')
    lines.push('')
@@ -1209,7 +1206,6 @@ function animgen.emitHeader(IR:table!):str
    lines.push('   std::string_view initial;')
    lines.push('   AnimApplyHook hook;')
    lines.push('   AnimReadHook read_hook;')
-   lines.push('   AnimApplyHook restore_hook;')
    lines.push('};')
    lines.push('')
    lines.push('struct AnimAttrKey {')
@@ -1226,7 +1222,6 @@ function animgen.emitHeader(IR:table!):str
    lines.push('   AnimTargetKind kind;')
    lines.push('   AnimSubStorage sub_storage;')
    lines.push('   uint32_t sub_field_hash;')
-   lines.push('   AnimEvalOrder eval_order;')
    lines.push('   AnimSpec spec;')
    lines.push('   AnimStatus status;')
    lines.push('   uint16_t first_attr, attr_count;')
@@ -1296,7 +1291,7 @@ function animgen.emitSource(IR:table!, Meta:table!):str
          entry_count++
       end
       table_lines.push(f'   {{ {cppString(name)}, {first}, {entry_count - first}, ' ..
-         f'{en.kind is "flags" and "true" or "false"}, {en.case_sensitive and "true" or "false"} }},')
+         f'{en.case_sensitive and "true" or "false"} }},')
    end
 
    lines.push(f'static constexpr std::array<AnimEnumEntry, {entry_count}> glAnimEnumEntries = {{{{')
@@ -1392,7 +1387,7 @@ function animgen.emitSource(IR:table!, Meta:table!):str
             attr.max is nil and 'ANIM_INF' or cppDouble(attr.max),
             tostring(attr.enum and enum_ids[attr.enum] or -1), tostring(first_slot), tostring(#attr.binds),
             tostring(first_input), tostring(#attr.inputs), cppString(attr.initial), attr.hook ?? 'nullptr',
-            attr.read_hook ?? 'nullptr', (attr.restore_hook ?? 'nullptr') .. ' },'
+            (attr.read_hook ?? 'nullptr') .. ' },'
          }
          local wrapped = array<str>
          wrapItems(wrapped, row, '     ')
@@ -1427,7 +1422,6 @@ function animgen.emitSource(IR:table!, Meta:table!):str
       element_lines.push(f'     CLASSID::{base and base.idstring or "NIL"}, ' ..
          f'AnimTargetKind::{animgen.enumerator(element.target_kind)}, ' ..
          f'AnimSubStorage::{animgen.enumerator(element.sub_storage)}, {sub_field},')
-      element_lines.push(f'     AnimEvalOrder::{animgen.enumerator(element.eval_order)},')
       element_lines.push(f'     AnimSpec::{animgen.enumerator(element.spec)}, ' ..
          f'AnimStatus::{animgen.enumerator(element.status)}, ' ..
          f'{first_attr}, {attr_count - first_attr}, {first_key}, {key_count - first_key} }},')
@@ -1546,12 +1540,11 @@ static std::string_view format_anim_enum(int EnumID, int Value) noexcept
 }
 
 //********************************************************************************************************************
-// A restore sample has no animation.  Restore hooks take precedence over the apply hook when restoring.
+// A restore sample has no animation.  Apply hooks and the generic appliers restore the base value from its text.
 
 static bool apply_generated_attr(extSVG *SVG, Object *Target, const AnimTarget &Loc, const AnimAttrDesc &Attr,
    const AnimSample &Sample) noexcept
 {
-   if (Sample.restoring() and Attr.restore_hook) return Attr.restore_hook(SVG, Target, Loc, Attr, Sample);
    if (Attr.hook) return Attr.hook(SVG, Target, Loc, Attr, Sample);
    if (Loc.kind IS AnimTargetKind::SUBELEMENT) return apply_anim_subfield(SVG, Target, Loc, Attr, Sample);
    return apply_anim_field(SVG, Target, Loc, Attr, Sample);

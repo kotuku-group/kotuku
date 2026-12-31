@@ -217,7 +217,9 @@ static double anim_reference_length(Object &Target, AnimUnitCtx Context, uint32_
 // Sample a length animation.  If every keyframe in use is a percentage the result is a scaled Unit, preserving the
 // percentage on the target.  Otherwise percentages are resolved to fixed lengths in the target's unit context.
 
-static bool sample_anim_length(anim_value &Anim, Object &Target, const AnimAttrDesc &Attr, Unit &Result)
+template <class TOKEN = std::identity>
+static bool sample_anim_length(anim_value &Anim, Object &Target, const AnimAttrDesc &Attr, Unit &Result,
+   TOKEN Token = {})
 {
    const double font_size = (Attr.unit_ctx IS AnimUnitCtx::FONT_SIZE) ? anim_font_size(Target) : 16.0;
    const bool keywords = Attr.unit_ctx IS AnimUnitCtx::FONT_SIZE;
@@ -225,7 +227,7 @@ static bool sample_anim_length(anim_value &Anim, Object &Target, const AnimAttrD
    bool percent = false, absolute = false;
    auto inspect = [&](std::string_view Value) {
       if (Value.empty()) return;
-      if (auto length = parse_anim_length(Value, font_size, Anim.root_font_size, keywords)) {
+      if (auto length = parse_anim_length(Token(Value), font_size, Anim.root_font_size, keywords)) {
          if (length->percent) percent = true;
          else absolute = true;
       }
@@ -244,13 +246,13 @@ static bool sample_anim_length(anim_value &Anim, Object &Target, const AnimAttrD
    if ((not Anim.non_interpolating) and (Anim.additive IS ADD::SUM)) inspect(Anim.target_attrib_orig);
 
    const bool scaled = percent and not absolute;
-   double reference = -1;
+   std::optional<double> reference;
    auto parse = [&](std::string_view Value) -> std::optional<double> {
-      auto length = parse_anim_length(Value, font_size, Anim.root_font_size, keywords);
+      auto length = parse_anim_length(Token(Value), font_size, Anim.root_font_size, keywords);
       if (not length) return std::nullopt;
       if (scaled or not length->percent) return length->value;
-      if (reference < 0) reference = anim_reference_length(Target, Attr.unit_ctx, Attr.field_hash);
-      return length->value * reference;
+      if (not reference) reference = anim_reference_length(Target, Attr.unit_ctx, Attr.field_hash);
+      return length->value * *reference;
    };
 
    double value = Anim.sample_scalar(parse);
@@ -276,6 +278,20 @@ static std::string format_anim_length(const Unit &Value)
 {
    if (not Value.defined()) return {};
    return animation_number(Value.scaled() ? Value.Value * 100 : Value.Value) + (Value.scaled() ? "%" : "");
+}
+
+//********************************************************************************************************************
+
+static VectorMatrix * find_svg_transform_matrix(objVector &Vector, bool Create) noexcept
+{
+   VectorMatrix *matrix = nullptr;
+   Vector.getMatrices(matrix);
+   for (; matrix; matrix=matrix->Next) {
+      if (uint32_t(matrix->Tag) IS MTAG_SVG_TRANSFORM) return matrix;
+   }
+   if (not Create or (Vector.newMatrix(&matrix, false) != ERR::Okay)) return nullptr;
+   matrix->Tag = MTAG_SVG_TRANSFORM;
+   return matrix;
 }
 
 //********************************************************************************************************************
@@ -357,7 +373,6 @@ static bool apply_anim_field(extSVG *SVG, Object *Target, const AnimTarget &Loc,
    if (not owner) owner = Target;
 
    auto anim = Sample.anim;
-   auto text = [&]() -> std::string { return anim ? anim->get_string() : std::string(Sample.value); };
    auto number = [&](double &Value) -> bool {
       if (anim) Value = anim->sample_scalar(anim_leading_number);
       else if (auto parsed = anim_leading_number(Sample.value)) Value = *parsed;
@@ -370,12 +385,10 @@ static bool apply_anim_field(extSVG *SVG, Object *Target, const AnimTarget &Loc,
    switch (Attr.codec) {
       case AnimCodec::LENGTH: {
          Unit value;
-         if (anim) {
-            if (not sample_anim_length(*anim, *Target, Attr, value)) return false;
+         if (Sample.restoring() and Sample.value.empty() and (Target->baseClassID() IS CLASSID::FILTEREFFECT)) {
+            value = Unit();
          }
-         else if (Sample.value.empty() and (Target->baseClassID() IS CLASSID::FILTEREFFECT)) value = Unit();
-         else if (auto fixed = parse_fixed_length(*Target, Attr, Sample.value, 16.0)) value = *fixed;
-         else return false;
+         else if (not anim_sample_length(*Target, Attr, Sample, value)) return false;
          Unit previous;
          if ((Target->get(Attr.field_hash, previous) IS ERR::Okay) and
              (previous.Value IS value.Value) and (previous.scaled() IS value.scaled())) return true;
@@ -421,16 +434,16 @@ static bool apply_anim_field(extSVG *SVG, Object *Target, const AnimTarget &Loc,
       }
 
       case AnimCodec::BOOL: {
-         const auto sample = text();
-         const auto value = kt::font_traits::trim(sample);
-         if ((value IS "true") or (value IS "1")) return owner->set(field, 1) IS ERR::Okay;
-         if ((value IS "false") or (value IS "0")) return owner->set(field, 0) IS ERR::Okay;
-         return false;
+         auto value = parse_anim_bool(kt::font_traits::trim(anim_sample_text(Sample)));
+         return value and (owner->set(field, int(*value)) IS ERR::Okay);
       }
+
+      case AnimCodec::ASPECT_RATIO:
+         return owner->set(field, int(parse_aspect_ratio(anim_sample_text(Sample)))) IS ERR::Okay;
 
       case AnimCodec::ENUM: {
          const auto ns = (Attr.ns IS AnimNsRule::XVG) ? AnimNsRule::XVG : AnimNsRule::SVG;
-         auto value = lookup_anim_enum(Attr.enum_id, kt::font_traits::trim(text()), ns);
+         auto value = lookup_anim_enum(Attr.enum_id, kt::font_traits::trim(anim_sample_text(Sample)), ns);
          if (not value) return false;
          int previous;
          if ((Target->get(Attr.field_hash, previous) IS ERR::Okay) and (previous IS *value)) return true;
@@ -439,7 +452,7 @@ static bool apply_anim_field(extSVG *SVG, Object *Target, const AnimTarget &Loc,
 
       case AnimCodec::FLAGS: {
          const auto ns = (Attr.ns IS AnimNsRule::XVG) ? AnimNsRule::XVG : AnimNsRule::SVG;
-         const auto value = text();
+         const auto value = anim_sample_text(Sample);
          int flags = 0;
          for (auto token : value | std::views::split(' ')) {
             const auto word = std::string_view(token.begin(), token.end());
@@ -452,17 +465,16 @@ static bool apply_anim_field(extSVG *SVG, Object *Target, const AnimTarget &Loc,
       }
 
       case AnimCodec::STRING:
-      case AnimCodec::HREF:
-         return owner->set(field, text()) IS ERR::Okay;
+         return owner->set(field, anim_sample_text(Sample)) IS ERR::Okay;
 
       case AnimCodec::URL_REF: {
-         auto value = text();
+         auto value = anim_sample_text(Sample);
          if (iequals(kt::font_traits::trim(value), "none")) value.clear();
          return owner->set(field, value) IS ERR::Okay;
       }
 
       case AnimCodec::NUMBER_LIST: {
-         std::vector<double> values;
+         auto &values = Sample.list;
          const auto hash = strhash(Attr.name);
          auto text_target = (Target->classID() IS CLASSID::VECTORTEXT) ? (objVectorText *)Target : nullptr;
          if (anim) {
@@ -476,7 +488,7 @@ static bool apply_anim_field(extSVG *SVG, Object *Target, const AnimTarget &Loc,
             if (read_transform_numbers(Sample.value, values) != std::ssize(values)) return false;
          }
          else {
-            auto parsed = read_array(std::string(Sample.value));
+            auto parsed = read_array(Sample.value);
             values.assign(parsed.begin(), parsed.end());
          }
          return owner->set(field, values) IS ERR::Okay;
@@ -531,6 +543,13 @@ static bool read_anim_field(extSVG *SVG, Object *Target, const AnimTarget &Loc, 
          return true;
       }
 
+      case AnimCodec::ASPECT_RATIO: {
+         int value;
+         if (Target->get(Attr.field_hash, value) != ERR::Okay) return false;
+         Out = save_aspect_ratio(ARF(value));
+         return true;
+      }
+
       case AnimCodec::ENUM: {
          int value;
          if (Target->get(Attr.field_hash, value) != ERR::Okay) return false;
@@ -556,7 +575,6 @@ static bool read_anim_field(extSVG *SVG, Object *Target, const AnimTarget &Loc, 
       }
 
       case AnimCodec::STRING:
-      case AnimCodec::HREF:
       case AnimCodec::URL_REF: {
          std::string value;
          if (Target->get(Attr.field_hash, value) != ERR::Okay) return false;
@@ -605,10 +623,7 @@ static bool apply_live_paint(extSVG *SVG, Object *Target, const AnimTarget &, co
       value = animation_number(anim.sample_scalar(anim_leading_number));
    }
    else if (anim.non_interpolating or (anim.calc_mode IS CMODE::DISCRETE)) value = anim.get_string();
-   else {
-      const auto rgb = anim.get_colour_value((objVector &)*Target);
-      value = std::format("rgba({},{},{},{})", rgb.Red * 255, rgb.Green * 255, rgb.Blue * 255, rgb.Alpha);
-   }
+   else value = format_anim_colour(anim.get_colour_value(*Target));
    it->second.animated[property] = std::move(value);
    return true;
 }
@@ -665,7 +680,7 @@ static bool read_animated_class(extSVG *SVG, Object *Target, const AnimTarget &,
 static bool apply_svg_display(extSVG *, Object *Target, const AnimTarget &, const AnimAttrDesc &,
    const AnimSample &Sample) noexcept
 {
-   set_svg_display((objVector &)*Target, Sample.restoring() ? std::string(Sample.value) : Sample.anim->get_string());
+   set_svg_display((objVector &)*Target, anim_sample_text(Sample));
    return true;
 }
 
@@ -682,7 +697,7 @@ static bool read_svg_display(extSVG *, Object *Target, const AnimTarget &, const
 static bool apply_vector_clip_or_mask(extSVG *SVG, Object *Target, const AnimTarget &, const AnimAttrDesc &,
    const AnimSample &Sample) noexcept
 {
-   const auto value = Sample.restoring() ? std::string(Sample.value) : Sample.anim->get_string();
+   const auto value = anim_sample_text(Sample);
    const auto trimmed = kt::font_traits::trim(value);
    auto &vector = (objVector &)*Target;
    if (trimmed.empty() or iequals(trimmed, "none")) return vector.setMask(nullptr) IS ERR::Okay;
@@ -770,7 +785,7 @@ static bool apply_dash_array(extSVG *, Object *Target, const AnimTarget &, const
    const AnimSample &Sample) noexcept
 {
    if (Sample.restoring()) return false;
-   std::vector<double> sample;
+   auto &sample = Sample.list;
    if (not Sample.anim->sample_list(strhash(Attr.name), sample)) return false;
    if (std::ranges::any_of(sample, [](double V) { return V < 0; })) return false;
    if (std::ranges::all_of(sample, [](double V) { return V IS 0; })) sample.clear();
@@ -781,9 +796,10 @@ static bool apply_points(extSVG *, Object *Target, const AnimTarget &, const Ani
    const AnimSample &Sample) noexcept
 {
    if (Sample.restoring() or (Target->classID() != CLASSID::VECTORPOLYGON)) return false;
-   std::vector<double> sample;
+   auto &sample = Sample.list;
    if (not Sample.anim->sample_list(strhash(Attr.name), sample)) return false;
    std::vector<VectorPoint> points;
+   points.reserve(sample.size() / 2);
    for (size_t i=0; i+1 < sample.size(); i+=2) points.push_back({ sample[i], sample[i+1] });
    return ((objVectorPolygon *)Target)->setPointsArray(points) IS ERR::Okay;
 }
@@ -819,45 +835,16 @@ static bool read_path_data(extSVG *, Object *Target, const AnimTarget &, const A
 static bool apply_view_box(extSVG *, Object *Target, const AnimTarget &, const AnimAttrDesc &Attr,
    const AnimSample &Sample) noexcept
 {
+   // A viewport restores its implicit mapping through the static attribute parser.
    if (Sample.restoring() or (Target->classID() != CLASSID::VECTORVIEWPORT)) return false;
-   std::vector<double> sample;
-   if (not Sample.anim->sample_list(strhash(Attr.name), sample) or (sample[2] <= 0) or (sample[3] <= 0)) return false;
-   auto &vp = (objVectorViewport &)*Target;
-   vp.setViewX(sample[0]);
-   vp.setViewY(sample[1]);
-   vp.setViewWidth(sample[2]);
-   vp.setViewHeight(sample[3]);
-   return true;
+   return apply_viewport_viewbox((objVectorViewport &)*Target, Attr, Sample);
 }
 
 static bool read_view_box(extSVG *, Object *Target, const AnimTarget &, const AnimAttrDesc &,
    std::string &Out) noexcept
 {
    if (Target->classID() != CLASSID::VECTORVIEWPORT) return false;
-   auto &vp = (objVectorViewport &)*Target;
-   double x, y, width, height;
-   vp.getViewX(x);
-   vp.getViewY(y);
-   vp.getViewWidth(width);
-   vp.getViewHeight(height);
-   Out = std::format("{} {} {} {}", x, y, width, height);
-   return true;
-}
-
-static bool apply_aspect_ratio(extSVG *, Object *Target, const AnimTarget &, const AnimAttrDesc &,
-   const AnimSample &Sample) noexcept
-{
-   if (Target->classID() != CLASSID::VECTORVIEWPORT) return false;
-   const auto value = Sample.restoring() ? std::string(Sample.value) : Sample.anim->get_string();
-   return ((objVectorViewport *)Target)->setAspectRatio(parse_aspect_ratio(value)) IS ERR::Okay;
-}
-
-static bool read_aspect_ratio(extSVG *, Object *Target, const AnimTarget &, const AnimAttrDesc &Attr,
-   std::string &Out) noexcept
-{
-   if (Target->classID() != CLASSID::VECTORVIEWPORT) return false;
-   Out = save_aspect_ratio(Target->get<ARF>(Attr.field_hash));
-   return true;
+   return read_viewport_viewbox((objVectorViewport &)*Target, Out);
 }
 
 //********************************************************************************************************************
@@ -868,7 +855,7 @@ static bool apply_live_href(extSVG *SVG, Object *Target, const AnimTarget &, con
 {
    auto it = SVG->LiveHrefs.find(Target->UID);
    if (it IS SVG->LiveHrefs.end()) return false;
-   it->second.select((objVector &)*Target, Sample.restoring() ? std::string(Sample.value) : Sample.anim->get_string());
+   it->second.select((objVector &)*Target, anim_sample_text(Sample));
    return true;
 }
 
@@ -890,7 +877,7 @@ static bool apply_text_position(extSVG *, Object *Target, const AnimTarget &, co
    if (Sample.restoring() or (Target->classID() != CLASSID::VECTORTEXT)) return false;
    auto &text = (objVectorText &)*Target;
    const auto hash = strhash(Attr.name);
-   std::vector<double> sample;
+   auto &sample = Sample.list;
    if (not Sample.anim->sample_list(hash, sample, &text)) return false;
    return set_text_positions(text, hash, Unit(sample.front()), sample) IS ERR::Okay;
 }
@@ -954,7 +941,7 @@ static bool apply_font_size(extSVG *, Object *Target, const AnimTarget &, const 
       });
       return text.setFontSize(animation_number(size)) IS ERR::Okay;
    }
-   return text.setFontSize(animation_number(anim.get_dimension(text, 0))) IS ERR::Okay;
+   return text.setFontSize(animation_number(anim.sample_scalar(anim_leading_number))) IS ERR::Okay;
 }
 
 static bool read_font_size(extSVG *, Object *Target, const AnimTarget &, const AnimAttrDesc &,
@@ -971,8 +958,7 @@ static bool apply_font_style(extSVG *, Object *Target, const AnimTarget &, const
    const AnimSample &Sample) noexcept
 {
    if (Target->classID() != CLASSID::VECTORTEXT) return true;
-   set_animated_font_style((objVectorText &)*Target,
-      Sample.restoring() ? std::string(Sample.value) : Sample.anim->get_string());
+   set_animated_font_style((objVectorText &)*Target, anim_sample_text(Sample));
    return true;
 }
 
@@ -1053,7 +1039,7 @@ static bool apply_text_decoration(extSVG *, Object *Target, const AnimTarget &, 
 {
    if (Target->classID() != CLASSID::VECTORTEXT) return true;
    auto &text = (objVectorText &)*Target;
-   const auto value = Sample.restoring() ? std::string(Sample.value) : Sample.anim->get_string();
+   const auto value = anim_sample_text(Sample);
    VTXF lines;
    if (not decoration_flags(value, lines)) return false;
    VTXF flags;
@@ -1114,12 +1100,7 @@ static bool apply_use_geometry(extSVG *, Object *Target, const AnimTarget &, con
    if ((not viewport) or (not field_hash)) return false;
 
    Unit value;
-   if (Sample.restoring()) {
-      auto fixed = parse_fixed_length(*viewport, Attr, Sample.value, 16.0);
-      if (not fixed) return false;
-      value = *fixed;
-   }
-   else if (not sample_anim_length(*Sample.anim, *viewport, Attr, value)) return false;
+   if (not anim_sample_length(*viewport, Attr, Sample, value)) return false;
 
    auto field = FindField(viewport, field_hash, nullptr);
    return field and (viewport->set(field, value) IS ERR::Okay);
@@ -1141,17 +1122,6 @@ static bool read_use_geometry(extSVG *, Object *Target, const AnimTarget &, cons
 // Groups have no position.  The group generated for the content of a <use> is offset with its SVG transform
 // matrix, as for the use's static x and y.
 
-static VectorMatrix * group_offset_matrix(objVector &Vector, bool Create) noexcept
-{
-   VectorMatrix *m = nullptr;
-   Vector.getMatrices(m);
-   for (; (m) and ((uint32_t)m->Tag != MTAG_SVG_TRANSFORM); m=m->Next);
-   if ((not m) and Create) {
-      if (Vector.newMatrix(&m, false) IS ERR::Okay) m->Tag = MTAG_SVG_TRANSFORM;
-   }
-   return m;
-}
-
 static bool apply_group_offset(extSVG *, Object *Target, const AnimTarget &, const AnimAttrDesc &Attr,
    const AnimSample &Sample) noexcept
 {
@@ -1164,9 +1134,9 @@ static bool apply_group_offset(extSVG *, Object *Target, const AnimTarget &, con
       if (not parsed) return false;
       offset = *parsed;
    }
-   else offset = Sample.anim->get_dimension(vector, 0);
+   else offset = Sample.anim->sample_scalar(anim_leading_number);
 
-   auto m = group_offset_matrix(vector, true);
+   auto m = find_svg_transform_matrix(vector, true);
    if (not m) return false;
    if (strhash(Attr.name) IS SVF_x) m->TranslateX = offset;
    else m->TranslateY = offset;
@@ -1178,7 +1148,7 @@ static bool read_group_offset(extSVG *, Object *Target, const AnimTarget &, cons
    std::string &Out) noexcept
 {
    if (Target->classID() != CLASSID::VECTORGROUP) return false;
-   auto m = group_offset_matrix((objVector &)*Target, false);
+   auto m = find_svg_transform_matrix((objVector &)*Target, false);
    if (not m) return false;
    Out = animation_number(strhash(Attr.name) IS SVF_x ? m->TranslateX : m->TranslateY);
    return true;

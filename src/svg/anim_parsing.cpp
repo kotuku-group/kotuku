@@ -1,11 +1,13 @@
 
 static ERR parse_spline(APTR Path, int Index, int Command, double X, double Y, anim_base::SPLINE_POINTS &Meta)
 {
-   Meta.emplace_back(kt::POINT<float> { float(X), float(Y) }, 0);
+   Meta.emplace_back(kt::POINT<float> { float(X), float(Y) });
 
    if (Meta.size() > 1) {
-      Meta[Meta.size()-2].angle = std::atan2(Meta.back().point.y - Meta[Meta.size()-2].point.y, Meta.back().point.x - Meta[Meta.size()-2].point.x);
-      Meta[Meta.size()-2].cos_angle = std::cos(Meta[Meta.size()-2].angle);
+      auto &previous = Meta[Meta.size()-2];
+      const auto &current = Meta.back().point;
+      const float angle = std::atan2(current.y - previous.point.y, current.x - previous.point.x);
+      previous.cos_angle = std::cos(angle);
    }
 
    return ERR::Okay;
@@ -130,7 +132,7 @@ static const std::string * animation_href(const XTag &Tag)
 {
    const auto attribs = Tag.Attribs | std::views::drop(1) | std::views::reverse;
    const auto href = std::ranges::find_if(attribs, [](const XMLAttrib &Attrib) {
-      return (Attrib.Name IS "href") or (Attrib.Name IS "xlink:href");
+      return svg_href_attrib(Attrib.Name);
    });
    return href IS attribs.end() ? nullptr : &href->Value;
 }
@@ -154,7 +156,7 @@ static void set_animation_target(anim_base &Anim, const XTag &Tag, XTag **Target
 //********************************************************************************************************************
 // Set common animation properties.
 
-static ERR set_anim_property(anim_base &Anim, const XTag &Tag, uint32_t Hash, const std::string_view Value)
+static ERR set_anim_property(anim_base &Anim, uint32_t Hash, const std::string_view Value)
 {
    switch (Hash) {
       case SVF_id:
@@ -165,11 +167,7 @@ static ERR set_anim_property(anim_base &Anim, const XTag &Tag, uint32_t Hash, co
          Anim.target_attrib = Value;
          break;
 
-      case SVF_attributeType: // Namespace of the target attribute: XML, CSS, auto
-         if ("XML" IS Value) Anim.attrib_type = ATT::XML;
-         else if ("CSS" IS Value) Anim.attrib_type = ATT::CSS;
-         else if ("auto" IS Value) Anim.attrib_type = ATT::AUTO;
-         break;
+      case SVF_attributeType: break;
 
       case SVF_fill: // freeze, remove
          if ("freeze" IS Value) Anim.freeze = true; // Keep the last frame after the duration ends.
@@ -325,7 +323,7 @@ static ERR set_anim_property(anim_base &Anim, const XTag &Tag, uint32_t Hash, co
       // Parsing errors must be propagated.
 
       case SVF_keySplines: {
-         Anim.splines.clear();
+         std::vector<std::pair<POINT<double>, POINT<double>>> splines;
          Anim.spline_paths.clear();
          int s, v = 0;
          while (v < std::ssize(Value)) {
@@ -341,7 +339,7 @@ static ERR set_anim_property(anim_base &Anim, const XTag &Tag, uint32_t Hash, co
                 (not valid(a.x)) or (not valid(a.y)) or (not valid(b.x)) or (not valid(b.y))) {
                return ERR::InvalidValue;
             }
-            Anim.splines.push_back(std::make_pair(a, b));
+            splines.emplace_back(a, b);
 
             v = s;
             if ((v < std::ssize(Value)) and (Value[v] IS ';')) v++;
@@ -349,12 +347,12 @@ static ERR set_anim_property(anim_base &Anim, const XTag &Tag, uint32_t Hash, co
 
          // Convert the splines into bezier paths and generate a point-based path in advance.
 
-         for (auto &sp : Anim.splines) {
+         for (const auto &[a, b] : splines) {
             APTR path;
             if (vec::GeneratePath("", &path) IS ERR::Okay) {
                anim_base::SPLINE_POINTS lookup;
                vec::MoveTo(path, 0, 0);
-               vec::Curve4(path, sp.first.x, sp.first.y, sp.second.x, sp.second.y, 1.0, 1.0);
+               vec::Curve4(path, a.x, a.y, b.x, b.y, 1.0, 1.0);
                auto func = C_FUNCTION(parse_spline, &lookup);
                auto error = vec::TracePath(path, &func, 512.0);
                FreeResource(path);

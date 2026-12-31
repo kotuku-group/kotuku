@@ -411,8 +411,7 @@
       <attr name="xOffset" ns="any" codec="length" field="XOffset" unit-context="viewport-x" spec="xvg"/>
       <attr name="yOffset" ns="any" codec="length" field="YOffset" unit-context="viewport-y" spec="xvg"/>
       <attr name="viewBox" codec="viewbox" eval-order="viewport" hook="apply_view_box" read-hook="read_view_box"/>
-      <attr name="preserveAspectRatio" codec="aspect-ratio" field="AspectRatio"
-            hook="apply_aspect_ratio" read-hook="read_aspect_ratio"/>
+      <attr name="preserveAspectRatio" codec="aspect-ratio" field="AspectRatio"/>
     </element>
 
     <element name="text" class="VectorText" base-class="Vector"
@@ -650,7 +649,7 @@
     <element name="feImage" class="ImageFX" base-class="FilterEffect" target-kind="object" eval-order="definition" status="partial" aliases="feSource">
       <include group="filter-primitive"/>
       <attr name="href" codec="url-ref" hook="apply_filter_image" read-hook="read_filter_image" aliases="xlink:href"/>
-      <attr name="preserveAspectRatio" field="AspectRatio" codec="aspect-ratio" hook="apply_filter_aspect" read-hook="read_filter_aspect"/>
+      <attr name="preserveAspectRatio" field="AspectRatio" codec="aspect-ratio"/>
     </element>
 
     <element name="feComponentTransfer" class="RemapFX" base-class="FilterEffect" target-kind="object" eval-order="definition">
@@ -1055,7 +1054,7 @@
       <attr name="patternContentUnits" field="ContentUnits" codec="enum" enum="VUNIT"/>
       <attr name="patternTransform" field="Transform" codec="transform" hook="apply_definition_transform" read-hook="read_definition_transform"/>
       <attr name="viewBox" codec="viewbox" hook="apply_pattern_viewbox" read-hook="read_pattern_viewbox"/>
-      <attr name="preserveAspectRatio" field="AspectRatio" codec="aspect-ratio" hook="apply_filter_aspect" read-hook="read_filter_aspect"/>
+      <attr name="preserveAspectRatio" field="AspectRatio" codec="aspect-ratio"/>
       <attr name="opacity" field="Opacity" codec="number" ns="any" min="0" max="1" clamp="true"/>
     </element>
 

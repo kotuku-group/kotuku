@@ -494,6 +494,62 @@ static void warn_xvg_expression(int Line, std::string_view Expr, std::string_vie
       Expr.empty() ? "" : Expr.data(), int(std::min<size_t>(160, Message.size())), Message.data());
 }
 
+static void warn_xquery_error(objXQuery *Query, ERR Error, int Line, std::string_view Expr)
+{
+   std::string_view message;
+   Query->getErrorMsg(message);
+   warn_xvg_expression(Line, Expr, message.empty() ? std::string_view(GetErrorMsg(Error)) : message);
+}
+
+static objXQuery * init_xvg_query(extSVG *Self, std::string_view Expr, int Line, objXQuery *Prolog)
+{
+   objXQuery *query;
+   if (NewLocalObject(CLASSID::XQUERY, &query) != ERR::Okay) {
+      Self->XQuery->ModuleUnavailable = true;
+      warn_xvg_expression(Line, Expr, "Cannot load XQuery");
+      return nullptr;
+   }
+
+   auto error = query->setOwner(Self);
+   if (error IS ERR::Okay) error = query->setStatement(Expr);
+   if ((error IS ERR::Okay) and Prolog) error = query->setProlog(Prolog);
+   if (error IS ERR::Okay) error = InitObject(query);
+   if (error IS ERR::Okay) return query;
+
+   warn_xquery_error(query, error, Line, Expr);
+   FreeResource(query);
+   return nullptr;
+}
+
+static ERR register_xvg_functions(objXQuery *Query, svgXQueryContext &Context)
+{
+   auto error = Query->setResolveVariable(C_FUNCTION(xvg_resolve_variable, &Context));
+   for (auto name : glXvgParamFunctions) {
+      if (error IS ERR::Okay) error = Query->registerFunction(name, C_FUNCTION(xvg_param_function, &Context));
+   }
+   for (auto name : glXvgMathFunctions) {
+      if (error IS ERR::Okay) error = Query->registerFunction(name, C_FUNCTION(xvg_math_function));
+   }
+
+   for (auto name : { "xvg:px", "xvg:em" }) {
+      if (error IS ERR::Okay) error = Query->registerFunction(name, C_FUNCTION(xvg_length_function));
+   }
+   for (auto name : { "xvg:mix-colour", "xvg:lighten", "xvg:darken", "xvg:alpha" }) {
+      if (error IS ERR::Okay) error = Query->registerFunction(name, C_FUNCTION(xvg_colour_function));
+   }
+
+   if (error IS ERR::Okay) error = Query->registerFunction("xvg:data", C_FUNCTION(xvg_data_function, &Context));
+   if (error IS ERR::Okay) {
+      error = Query->registerFunction("xvg:bumpDepth", C_FUNCTION(xvg_bump_depth_function, &Context));
+   }
+   for (auto document : Context.DatasetDocuments) {
+      if (error IS ERR::Okay) error = Query->registerDocument(document);
+   }
+   return error;
+}
+
+//********************************************************************************************************************
+
 static objXQuery * compile_xvg_query(extSVG *Self, std::string_view Expr, int Line)
 {
    Expr = trim_ws(Expr);
@@ -508,44 +564,14 @@ static objXQuery * compile_xvg_query(extSVG *Self, std::string_view Expr, int Li
       return nullptr;
    }
 
-   objXQuery *query;
-   if (NewLocalObject(CLASSID::XQUERY, &query) != ERR::Okay) {
-      context.ModuleUnavailable = true;
-      warn_xvg_expression(Line, Expr, "Cannot load XQuery");
-      return nullptr;
-   }
-
-   auto error = query->setOwner(Self);
-   if (error IS ERR::Okay) error = query->setStatement(Expr);
-   if ((error IS ERR::Okay) and context.Prolog) error = query->setProlog(context.Prolog);
-   if (error IS ERR::Okay) error = InitObject(query);
-   if (error IS ERR::Okay) error = query->setResolveVariable(C_FUNCTION(xvg_resolve_variable, &context));
-   for (auto name : glXvgParamFunctions) {
-      if (error IS ERR::Okay) error = query->registerFunction(name, C_FUNCTION(xvg_param_function, &context));
-   }
-   for (auto name : glXvgMathFunctions) {
-      if (error IS ERR::Okay) error = query->registerFunction(name, C_FUNCTION(xvg_math_function));
-   }
-
-   for (auto name : { "xvg:px", "xvg:em" }) {
-      if (error IS ERR::Okay) error = query->registerFunction(name, C_FUNCTION(xvg_length_function));
-   }
-   for (auto name : { "xvg:mix-colour", "xvg:lighten", "xvg:darken", "xvg:alpha" }) {
-      if (error IS ERR::Okay) error = query->registerFunction(name, C_FUNCTION(xvg_colour_function));
-   }
-
-   if (error IS ERR::Okay) error = query->registerFunction("xvg:data", C_FUNCTION(xvg_data_function, &context));
-   if (error IS ERR::Okay) error = query->registerFunction("xvg:bumpDepth", C_FUNCTION(xvg_bump_depth_function, &context));
-   for (auto document : context.DatasetDocuments) {
-      if (error IS ERR::Okay) error = query->registerDocument(document);
-   }
-
-   if (error != ERR::Okay) {
-      std::string_view message;
-      query->getErrorMsg(message);
-      warn_xvg_expression(Line, Expr, message.empty() ? std::string_view(GetErrorMsg(error)) : message);
-      FreeResource(query);
-      query = nullptr;
+   auto query = init_xvg_query(Self, Expr, Line, context.Prolog);
+   if (context.ModuleUnavailable) return nullptr;
+   if (query) {
+      if (auto error = register_xvg_functions(query, context); error != ERR::Okay) {
+         warn_xquery_error(query, error, Line, Expr);
+         FreeResource(query);
+         query = nullptr;
+      }
    }
 
    if (context.Cache.size() < 1024) context.Cache.emplace(std::string(Expr), query);
@@ -571,9 +597,7 @@ static objXQuery * eval_xvg_query(extSVG *Self, const ParamScope *Scope, std::st
 
    if (error IS ERR::Okay) return query;
 
-   std::string_view message;
-   query->getErrorMsg(message);
-   warn_xvg_expression(Line, Expr, message.empty() ? std::string_view(GetErrorMsg(error)) : message);
+   warn_xquery_error(query, error, Line, Expr);
    return nullptr;
 }
 
@@ -584,6 +608,30 @@ static bool xvg_empty_sequence(const XPathValue &Value)
    return (Value.Type IS XPVT::NodeSet) and Value.node_set.empty() and Value.node_set_string_values.empty() and
       Value.node_set_attributes.empty() and Value.node_set_composite_values.empty() and
       (not Value.node_set_string_override);
+}
+
+static std::optional<std::string> format_xvg_atomic(const XPathValue &Value, int Line, std::string_view Expr,
+   XvgValueKind *Kind = nullptr)
+{
+   switch (Value.Type) {
+      case XPVT::Boolean:
+         if (Kind) *Kind = XvgValueKind::BOOLEAN;
+         return Value.NumberValue ? "true" : "false";
+
+      case XPVT::String:
+         if (Kind) *Kind = XvgValueKind::STRING;
+         return Value.StringValue;
+
+      case XPVT::Number: {
+         auto text = format_xquery_number(Value.NumberValue);
+         if (not text) warn_xvg_expression(Line, Expr, "Expected a finite number");
+         return text;
+      }
+
+      default:
+         warn_xvg_expression(Line, Expr, "Expected elements or atomic values");
+         return std::nullopt;
+   }
 }
 
 // An absent result indicates an error. IsEmpty distinguishes () from a defined empty string.
@@ -602,11 +650,6 @@ static std::optional<std::string> eval_xquery_to_string(extSVG *Self, std::strin
    }
 
    if (Kind and value->is_integer) *Kind = XvgValueKind::INTEGER;
-   if (value->Type IS XPVT::Number) {
-      auto text = format_xquery_number(value->NumberValue);
-      if (not text) warn_xvg_expression(Line, Expr, "Expected a finite number");
-      return text;
-   }
    // A singleton atomic item can also be returned in the general sequence representation.
    if (Kind and (value->Type IS XPVT::NodeSet) and (value->node_set_composite_values.size() IS 1) and
        (value->node_set.size() <= 1) and (value->node_set_attributes.size() <= 1) and
@@ -614,13 +657,8 @@ static std::optional<std::string> eval_xquery_to_string(extSVG *Self, std::strin
       auto &item = value->node_set_composite_values.front();
       if (item and ((item->Type IS XPVT::Boolean) or (item->Type IS XPVT::String))) value = item.get();
    }
-   if (value->Type IS XPVT::Boolean) {
-      if (Kind) *Kind = XvgValueKind::BOOLEAN;
-      return value->NumberValue ? "true" : "false";
-   }
-   if (value->Type IS XPVT::String) {
-      if (Kind) *Kind = XvgValueKind::STRING;
-      return value->StringValue;
+   if ((value->Type IS XPVT::Boolean) or (value->Type IS XPVT::String) or (value->Type IS XPVT::Number)) {
+      return format_xvg_atomic(*value, Line, Expr, Kind);
    }
    std::string_view text;
    if (query->getResultString(text) != ERR::Okay) return std::nullopt;
@@ -1053,23 +1091,12 @@ static void xvg_compile_prolog(extSVG *Self, std::string_view Source, int Line)
 {
    auto &context = *Self->XQuery;
    auto compile = [&](std::string_view Statement, objXQuery *Base) -> objXQuery * {
-      objXQuery *query;
-      if (NewLocalObject(CLASSID::XQUERY, &query) != ERR::Okay) {
-         context.ModuleUnavailable = true;
-         warn_xvg_expression(Line, Statement, "Cannot load XQuery");
-         return nullptr;
-      }
-
-      auto error = query->setOwner(Self);
-      if (error IS ERR::Okay) error = query->setStatement(Statement);
-      if ((error IS ERR::Okay) and Base) error = query->setProlog(Base);
-      if (error IS ERR::Okay) error = InitObject(query);
+      auto query = init_xvg_query(Self, Statement, Line, Base);
+      if (not query) return nullptr;
       int flags = 0;
-      if (error IS ERR::Okay) error = query->getFeatureFlags(flags);
+      auto error = query->getFeatureFlags(flags);
       if (error != ERR::Okay) {
-         std::string_view message;
-         query->getErrorMsg(message);
-         warn_xvg_expression(Line, Statement, message.empty() ? std::string_view(GetErrorMsg(error)) : message);
+         warn_xquery_error(query, error, Line, Statement);
       }
       else if ((XQF(flags) & XQF::MODULE_IMPORTS) != XQF::NIL) {
          warn_xvg_expression(Line, Statement, "Module imports are disabled in <xvg:prolog>");
@@ -1543,24 +1570,28 @@ static std::string xvg_query_source(const XTag &Tag)
    return source;
 }
 
-static void expand_xvg_queries(extSVG *Self, objXML::TAGS &Tags)
-{
-   constexpr size_t max_spliced_nodes = 4096;
-   auto max_id = [&](auto &Visit, const objXML::TAGS &Nodes, int &Maximum) -> void {
-      for (const auto &tag : Nodes) {
-         Maximum = std::max(Maximum, tag.ID);
-         Visit(Visit, tag.Children, Maximum);
-      }
-   };
+//********************************************************************************************************************
+// Each document expansion shares one ID sequence and one limit across all queries, including nested elements.
+
+struct XvgQueryExpander {
+   extSVG *SVG;
+   objXML::TAGS &Tags;
    int next_id = 0;
    size_t spliced = 0;
    bool warned = false;
 
-   auto take_id = [&](int Line) -> int {
-      if (not next_id) max_id(max_id, Tags, next_id);
+   void find_max_id(const objXML::TAGS &Nodes) {
+      for (const auto &tag : Nodes) {
+         next_id = std::max(next_id, tag.ID);
+         find_max_id(tag.Children);
+      }
+   }
+
+   int take_id(int Line) {
+      constexpr size_t max_spliced_nodes = 4096;
       if ((spliced < max_spliced_nodes) and (next_id < std::numeric_limits<int>::max())) {
          ++spliced;
-         Self->GeneratedTags.insert(++next_id);
+         SVG->GeneratedTags.insert(++next_id);
          return next_id;
       }
       if (not warned) {
@@ -1568,32 +1599,27 @@ static void expand_xvg_queries(extSVG *Self, objXML::TAGS &Tags)
          warned = true;
       }
       return 0;
-   };
+   }
 
-   auto register_uri = [&](std::string_view URI) {
+   void register_uri(std::string_view URI) {
       uint32_t id;
-      if (not URI.empty()) Self->XML->registerNamespace(URI, &id);
-   };
-
-   if (Self->XQuery) {
-      for (const auto &[prefix, uri] : Self->XQuery->ConstructorNamespaces) register_uri(uri);
+      if (not URI.empty()) SVG->XML->registerNamespace(URI, &id);
    }
 
    // A prefix selects the element's own namespace.  Only xmlns changes the default for unprefixed names.
-   auto default_namespace = [](const XTag &Tag, uint32_t Inherited) -> uint32_t {
+   static uint32_t default_namespace(const XTag &Tag, uint32_t Inherited) {
       for (size_t i=1; i < Tag.Attribs.size(); ++i) {
          const auto &attribute = Tag.Attribs[i];
          if (attribute.Name IS "xmlns") return attribute.Value.empty() ? 0 : strhash(attribute.Value);
       }
       return Inherited;
-   };
+   }
 
-   auto imported = [&](auto &Visit, const XTag &Source, int Parent, uint32_t DefaultNamespace, int Line,
-                       objXML::TAGS &Output) -> void {
+   void import_node(const XTag &Source, int Parent, uint32_t DefaultNamespace, int Line, objXML::TAGS &Output) {
       if (Source.Attribs.empty() or ((Source.Flags & (XTF::COMMENT|XTF::INSTRUCTION)) != XTF::NIL)) return;
 
       if (Source.Attribs.front().Name IS "#document") {
-         for (const auto &child : Source.Children) Visit(Visit, child, Parent, DefaultNamespace, Line, Output);
+         for (const auto &child : Source.Children) import_node(child, Parent, DefaultNamespace, Line, Output);
          return;
       }
 
@@ -1624,8 +1650,8 @@ static void expand_xvg_queries(extSVG *Self, objXML::TAGS &Tags)
          }
          if (tag.NamespaceID) {
             std::string uri;
-            if (Self->XML->getNamespaceURI(tag.NamespaceID, uri) != ERR::Okay) {
-               for (auto document : Self->XQuery->DatasetDocuments) {
+            if (SVG->XML->getNamespaceURI(tag.NamespaceID, uri) != ERR::Okay) {
+               for (auto document : SVG->XQuery->DatasetDocuments) {
                   if (document->getNamespaceURI(tag.NamespaceID, uri) IS ERR::Okay) {
                      register_uri(uri);
                      break;
@@ -1634,16 +1660,16 @@ static void expand_xvg_queries(extSVG *Self, objXML::TAGS &Tags)
             }
          }
       }
-      for (const auto &child : Source.Children) Visit(Visit, child, id, DefaultNamespace, Line, tag.Children);
-   };
+      for (const auto &child : Source.Children) import_node(child, id, DefaultNamespace, Line, tag.Children);
+   }
 
-   auto evaluate = [&](const XTag &Tag, int Parent, uint32_t DefaultNamespace, objXML::TAGS &Output) {
+   void evaluate(const XTag &Tag, int Parent, uint32_t DefaultNamespace, objXML::TAGS &Output) {
       auto source = xvg_query_source(Tag);
       for_each_xquery_param_name(source, [&](std::string_view Name) {
-         Self->ParamNames.emplace_back(Name);
-      }, nullptr, Self);
+         SVG->ParamNames.emplace_back(Name);
+      }, nullptr, SVG);
       if (warned) return;
-      auto query = eval_xvg_query(Self, nullptr, source, Tag.LineNo);
+      auto query = eval_xvg_query(SVG, nullptr, source, Tag.LineNo);
       XPathValue *value = nullptr;
       if (not query or (query->getResult(value) != ERR::Okay) or not value) return;
       auto text = [&](std::string_view Text) {
@@ -1660,27 +1686,22 @@ static void expand_xvg_queries(extSVG *Self, objXML::TAGS &Tags)
             const auto attribute = i < value->node_set_attributes.size() ? value->node_set_attributes[i] : nullptr;
             if (attribute) text(attribute->Value);
             else if ((i < value->node_set.size()) and value->node_set[i]) {
-               imported(imported, *value->node_set[i], Parent, DefaultNamespace, Tag.LineNo, Output);
+               import_node(*value->node_set[i], Parent, DefaultNamespace, Tag.LineNo, Output);
             }
             else if (i < value->node_set_string_values.size()) text(value->node_set_string_values[i]);
          }
          if ((length IS 0) and value->node_set_string_override) text(*value->node_set_string_override);
       }
       else if (value->Type IS XPVT::String) text(value->StringValue);
-      else if (value->Type IS XPVT::Boolean) text(value->NumberValue ? "true" : "false");
-      else if (value->Type IS XPVT::Number) {
-         if (auto number = format_xquery_number(value->NumberValue)) text(*number);
-         else warn_xvg_expression(Tag.LineNo, source, "Expected a finite number");
-      }
-      else warn_xvg_expression(Tag.LineNo, source, "Expected elements or atomic values");
-   };
+      else if (auto atomic = format_xvg_atomic(*value, Tag.LineNo, source)) text(*atomic);
+   }
 
-   auto expand = [&](auto &Visit, objXML::TAGS &Nodes, int Parent, uint32_t DefaultNamespace) -> void {
+   void expand(objXML::TAGS &Nodes, int Parent, uint32_t DefaultNamespace) {
       auto first = std::ranges::find_if(Nodes, [](const XTag &Tag) { return svg_tag_is(Tag, SVF_kotuku_query); });
-      if ((first != Nodes.end()) and not next_id) max_id(max_id, Tags, next_id);
-      auto visit_children = [&](XTag &tag) {
-         if (not tag.Children.empty() and tag.isTag() and not svg_tag_is(tag, SVF_style)) {
-            Visit(Visit, tag.Children, tag.ID, default_namespace(tag, DefaultNamespace));
+      if ((first != Nodes.end()) and not next_id) find_max_id(Tags);
+      auto visit_children = [&](XTag &Tag) {
+         if (not Tag.Children.empty() and Tag.isTag() and not svg_tag_is(Tag, SVF_style)) {
+            expand(Tag.Children, Tag.ID, default_namespace(Tag, DefaultNamespace));
          }
       };
       if (first IS Nodes.end()) {
@@ -1700,6 +1721,14 @@ static void expand_xvg_queries(extSVG *Self, objXML::TAGS &Tags)
          }
          Nodes = std::move(rebuilt);
       }
-   };
-   expand(expand, Tags, 0, 0);
+   }
+};
+
+static void expand_xvg_queries(extSVG *Self, objXML::TAGS &Tags)
+{
+   XvgQueryExpander expander { Self, Tags };
+   if (Self->XQuery) {
+      for (const auto &[prefix, uri] : Self->XQuery->ConstructorNamespaces) expander.register_uri(uri);
+   }
+   expander.expand(Tags, 0, 0);
 }

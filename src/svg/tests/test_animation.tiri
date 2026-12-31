@@ -23,6 +23,29 @@ function nearValue(Actual:num, Expected:num, Description:str)
    assert(math.abs(Actual - Expected) < 0.00001, f'{Description}: expected {Expected}, got {Actual}')
 end
 
+@Test global function ColourAnimationAliasesMatchAnimate()
+   local svg <close> = seekDocument([[
+      <rect id="colour_reference" width="1" height="1" fill="green">
+         <animate attributeName="fill" from="red" to="blue" dur="2s"/>
+      </rect>
+      <rect id="colour_child" width="1" height="1" fill="green">
+         <animateColor attributeName="fill" from="red" to="blue" dur="2s"/>
+      </rect>
+      <rect id="colour_external" width="1" height="1" fill="green"/>
+      <animateColour href="#colour_external" attributeName="fill" from="red" to="blue" dur="2s"/>
+   ]])
+   for time in values(array<double> { 0, 1, 2, 0.5 }) do
+      check svg.acSeek(time, SEEK_START)
+      local expected = obj.find('colour_reference').fillColour
+      for id in values(array<str> { 'colour_child', 'colour_external' }) do
+         local actual = obj.find(id).fillColour
+         for channel in values(array<str> { 'red', 'green', 'blue', 'alpha' }) do
+            nearValue(actual[channel], expected[channel], f'{id} {channel} at {time}')
+         end
+      end
+   end
+end
+
 @Test global function ToOnlyAnimationsComposeUnderlyingEffects()
    local svg <close> = seekDocument([[
       <rect id="composed_to" width="1" height="1" opacity="0.1" fill="green">
@@ -3633,6 +3656,21 @@ end
    end
 end
 
+@Test global function MixedLengthsResolvePercentagesWhenSampled()
+   local svg <close> = seekDocument([[
+      <rect id="mixed_length" width="1" height="1">
+         <animate attributeName="x" values="0;10;50%" dur="2s" repeatCount="2" accumulate="sum"/>
+      </rect>
+   ]])
+   local rect = obj.find('mixed_length')
+   check svg.acSeek(0.5, SEEK_START)
+   nearValue(rect.x, 5, 'Absolute interval')
+   check svg.acSeek(1.5, SEEK_START)
+   nearValue(rect.x, 55, 'Mixed interval')
+   check svg.acSeek(2.5, SEEK_START)
+   nearValue(rect.x, 105, 'Absolute interval with a percentage repeat offset')
+end
+
 @Test global function AdditiveLengthsAccumulateTheirOwnValue()
    local timing = 'dur="2s" repeatCount="3" accumulate="sum" fill="freeze"'
    local svg <close> = seekDocument(f'<rect id="repeat_sum" x="5" width="1" height="1">' ..
@@ -4346,6 +4384,19 @@ end
       local shape = time is 4 ? original : '<polygon points="5,8 25,5 4,28">'
       local static <close> = layoutDocument(shape .. '</polygon>')
       nearValue(renderDifference(svg, static), 0, f'Linear polygon at {time}')
+   end
+end
+
+@Test global function PacedViewBoxReachesFinalFrame()
+   -- Adding the last five units to 1e17 leaves the cumulative distance unchanged in double precision.
+   local svg <close> = obj.new('svg', { statement=[[<svg id="paced_view" xmlns="http://www.w3.org/2000/svg"
+      width="48" height="48"><rect width="10" height="10"/>
+      <animate href="#paced_view" attributeName="viewBox" values="1e17 0 10 10;0 0 10 10;5 0 10 10"
+         calcMode="paced" dur="2s" fill="freeze"/>
+      </svg>]] })
+   for time in values(array<double> { 2, 3, 1, 2 }) do
+      check svg.acSeek(time, SEEK_START)
+      nearValue(svg.viewport.viewX, time is 1 ? 5e16 : 5, f'Paced viewBox X at {time}')
    end
 end
 
@@ -5238,6 +5289,63 @@ end
       local _, binding = check effect.acGetKey('jitter')
       assert(binding.find(time is 1 and 'max=0.8' or 'max=0.6') != nil, f'Parameter binding at {time}: {binding}')
    end
+end
+
+@Test global function AnimatedDefinitionAspectRatios()
+   local svg <close> = seekDocument([[<defs>
+      <pattern id="ratio_pattern" width="10" height="10" patternUnits="userSpaceOnUse"
+            viewBox="0 0 10 10" preserveAspectRatio="xMinYMin meet">
+         <rect width="5" height="10"/>
+         <animate attributeName="viewBox" from="0 0 10 10" to="2 4 6 8" dur="2s"/>
+         <set attributeName="preserveAspectRatio" to="none" dur="2s"/>
+      </pattern>
+      <rect id="ratio_source" width="20" height="10"/>
+      <filter id="ratio_filter"><feImage href="#ratio_source" preserveAspectRatio="xMinYMin meet">
+         <set attributeName="preserveAspectRatio" to="none" dur="2s"/>
+      </feImage></filter>
+   </defs><rect width="100" height="100" fill="url(#ratio_pattern)" filter="url(#ratio_filter)"/>]])
+   local _, pattern = check svg.scene.mtFindDef('ratio_pattern')
+   local _, filter = check svg.scene.mtFindDef('ratio_filter')
+   local source = obj.find(filter.children('SourceFX')[0])
+   for time in values(array<double> { 1, 3, 1 }) do
+      check svg.acSeek(time, SEEK_START)
+      local expected = time is 1 ? ARF_NONE : (ARF_X_MIN|ARF_Y_MIN|ARF_MEET)
+      nearValue(pattern.aspectRatio, expected, f'Pattern aspect ratio at {time}')
+      nearValue(source.aspectRatio, expected, f'Filter source aspect ratio at {time}')
+      nearValue(pattern.viewport.viewX, time is 1 ? 1 : 0, f'Pattern viewBox X at {time}')
+      nearValue(pattern.viewport.viewWidth, time is 1 ? 8 : 10, f'Pattern viewBox width at {time}')
+   end
+end
+
+@Test global function AnimatedCellularLengthPairs()
+   local svg <close> = obj.new('svg', { statement=[[
+      <svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+            width="200" height="100" font-size="20">
+         <defs><filter id="length_pairs">
+            <xvg:feCellular origin="1 2" cellSize="8">
+               <animate attributeName="origin" from="1rem 2rem" to="3rem 4rem" dur="2s"/>
+               <animate attributeName="cellSize" from="10" to="30 50" dur="2s"/>
+               <animate attributeName="cellSize" from="10%" to="30% 50" begin="4s" dur="2s"/>
+               <set attributeName="origin" to="2rem 1rem" begin="4s" dur="2s"/>
+            </xvg:feCellular>
+         </filter></defs>
+         <rect width="100" height="100" filter="url(#length_pairs)"/>
+      </svg>]] })
+   svg.scene.{ pageWidth=200, pageHeight=100 }
+   local _, filter = check svg.scene.mtFindDef('length_pairs')
+   local effect = obj.find(filter.children('CellularFX')[0])
+   for time in values(array<double> { 1, 3, 1 }) do
+      check svg.acSeek(time, SEEK_START)
+      nearValue(effect.originX, time is 1 ? 40 : 1, f'Root-relative origin X at {time}')
+      nearValue(effect.originY, time is 1 ? 60 : 2, f'Root-relative origin Y at {time}')
+      nearValue(effect.cellWidth, time is 1 ? 20 : 8, f'Cell width at {time}')
+      nearValue(effect.cellHeight, time is 1 ? 30 : 8, f'Cell height at {time}')
+   end
+
+   check svg.acSeek(5, SEEK_START)
+   nearValue(effect.originX, 40, 'Set uses the root font size for X')
+   nearValue(effect.originY, 20, 'Set uses the root font size for Y')
+   assert(filter.effectXML.find('cellSize="20% 30"'), f'Only the mixed axis resolves to pixels in {filter.effectXML}')
 end
 
 @Test global function PatternTransformAndWidthAnimate()
