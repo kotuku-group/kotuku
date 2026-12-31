@@ -71,13 +71,10 @@ static extVectorViewport * get_drop_target_at_xy(extVectorScene *Scene, double X
 {
    auto vp = find_viewport_at_xy(Scene, X, Y);
 
-   for (extVector *node = vp; node; ) {
+   for (extVector *node = vp; node; node = get_parent(node)) {
       if ((node->classID() IS CLASSID::VECTORVIEWPORT) and (((extVectorViewport *)node)->vpDropTarget)) {
          return (extVectorViewport *)node;
       }
-
-      if ((node->Parent) and (node->Parent->Class->BaseClassID IS CLASSID::VECTOR)) node = (extVector *)node->Parent;
-      else break;
    }
 
    return nullptr;
@@ -172,9 +169,7 @@ static void send_input_events(extVector *Vector, InputEvent *Event)
 
    if ((Event->Type != JET::WHEEL) and (Event->Type != JET::WHEEL_X)) return;
 
-   for (auto node = Vector->Parent; node and (node->Class->BaseClassID IS CLASSID::VECTOR);
-        node = ((extVector *)node)->Parent) {
-      auto ancestor = (extVector *)node;
+   for (auto ancestor = get_parent(Vector); ancestor; ancestor = get_parent(ancestor)) {
       if (ancestor->collecting()) break;
       if ((not ancestor->InputSubscriptions) or ((ancestor->InputMask & Event->Mask) IS JTYPE::NIL)) continue;
 
@@ -230,6 +225,17 @@ static void send_left_event(extVector *Vector, extVector *NewVector, const Input
 
 //********************************************************************************************************************
 
+static void clear_active_vector(extVectorScene *Self, const InputEvent *Input)
+{
+   if (not Self->ActiveVector) return;
+
+   kt::ScopedObjectLock<extVector> lock(Self->ActiveVector);
+   Self->ActiveVector = 0;
+   if (lock.granted()) send_left_event(lock.obj, nullptr, Input, Self->ActiveVectorX, Self->ActiveVectorY);
+}
+
+//********************************************************************************************************************
+
 static void send_wheel_event(extVectorScene *Scene, extVector *Vector, const InputEvent *Event)
 {
    InputEvent event = {
@@ -259,9 +265,7 @@ static bool pointer_hit(extVector *Vector, double X, double Y)
 
    auto mode = Vector->pointer_events();
    auto visibility = Vector->Visibility;
-   for (auto node = Vector->Parent; node and (node->Class->BaseClassID IS CLASSID::VECTOR);
-        node = ((extVector *)node)->Parent) {
-      auto parent = (extVector *)node;
+   for (auto parent = get_parent(Vector); parent; parent = get_parent(parent)) {
       if ((mode IS VPE::INHERIT) and (parent->pointer_events() != VPE::AUTO)) mode = parent->pointer_events();
       if (visibility IS VIS::INHERIT) visibility = parent->Visibility;
    }
@@ -294,9 +298,8 @@ static bool pointer_hit(extVector *Vector, double X, double Y)
    if (not Vector->ValidState or Vector->BasePath.empty()) return false;
    if (fill) {
       auto rule = Vector->FillRule;
-      for (auto node = Vector->Parent; (rule IS VFR::INHERIT) and node and
-           (node->Class->BaseClassID IS CLASSID::VECTOR); node = ((extVector *)node)->Parent) {
-         rule = ((extVector *)node)->FillRule;
+      for (auto parent = get_parent(Vector); (rule IS VFR::INHERIT) and parent; parent = get_parent(parent)) {
+         rule = parent->FillRule;
       }
       agg::conv_transform<agg::path_storage, agg::trans_affine> path(Vector->BasePath, Vector->Transform);
       agg::rasterizer_scanline_aa<> raster;
@@ -484,11 +487,7 @@ static void update_pointer_hover(extVectorScene *Self, const InputEvent *Input, 
       if (cursor_set) break;
    }
 
-   if (Self->ActiveVector and not processed and (Self->InputGeneration IS Generation)) {
-      kt::ScopedObjectLock<extVector> lock(Self->ActiveVector);
-      Self->ActiveVector = 0;
-      if (lock.granted()) send_left_event(lock.obj, nullptr, Input, Self->ActiveVectorX, Self->ActiveVectorY);
-   }
+   if (not processed and (Self->InputGeneration IS Generation)) clear_active_vector(Self, Input);
 }
 
 //********************************************************************************************************************
@@ -641,11 +640,7 @@ ERR scene_input_events(const InputEvent *Events, int Handle)
          // The active vector is cleared so that the cursor's return to the surface is treated as a new entry, even
          // if it returns to the same position.
 
-         if (Self->ActiveVector) {
-            kt::ScopedObjectLock<extVector> lock(Self->ActiveVector);
-            Self->ActiveVector = 0;
-            if (lock.granted()) send_left_event(lock.obj, nullptr, input, Self->ActiveVectorX, Self->ActiveVectorY);
-         }
+         clear_active_vector(Self, input);
       }
       else if (input->Type IS JET::CROSSED_IN);
       else if ((input->Flags & JTYPE::BUTTON) != JTYPE::NIL) {

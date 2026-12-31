@@ -76,10 +76,12 @@ void SceneRenderer::ClipBuffer::store_cached_mask(const agg::trans_affine &Trans
 
 //********************************************************************************************************************
 
-static void apply_clip_rule(agg::rasterizer_scanline_aa<> &Raster, VFR Rule)
+static agg::gray8 luminance_gray8(const FRGB &Colour, double Opacity, bool ClampChannels = false)
 {
-   if (Rule IS VFR::NON_ZERO) Raster.filling_rule(agg::fill_non_zero);
-   else if (Rule IS VFR::EVEN_ODD) Raster.filling_rule(agg::fill_even_odd);
+   auto channel = [ClampChannels](float Value) { return ClampChannels ? std::clamp(Value, 0.0f, 1.0f) : Value; };
+   const double value = (channel(Colour.Red) * 0.2126) + (channel(Colour.Green) * 0.7152) +
+      (channel(Colour.Blue) * 0.0722);
+   return agg::gray8((value * Opacity) * 0xff, 0xff);
 }
 
 //********************************************************************************************************************
@@ -105,7 +107,7 @@ void SceneRenderer::ClipBuffer::draw_clips(SceneRenderer &Render, extVector *Sha
 
             node->BasePath.approximation_scale(t.scale());
 
-            apply_clip_rule(Raster, node->ClipRule);
+            apply_fill_rule(Raster, node->ClipRule);
 
             agg::renderer_scanline_aa_solid<agg::renderer_base<agg::pixfmt_gray8>> solid(Base);
 
@@ -118,10 +120,7 @@ void SceneRenderer::ClipBuffer::draw_clips(SceneRenderer &Render, extVector *Sha
 
                      auto render_fill = [&](extPainter &Fill) {
                         if ((Fill.Colour.Alpha > 0) and (!node->DisableFillColour)) {
-                           double value = (Fill.Colour.Red * 0.2126) + (Fill.Colour.Green * 0.7152) +
-                              (Fill.Colour.Blue * 0.0722);
-                           value *= opacity * node->FillOpacity;
-                           solid.color(agg::gray8(value * 0xff, 0xff));
+                           solid.color(luminance_gray8(Fill.Colour, opacity * node->FillOpacity));
 
                            agg::conv_transform<agg::path_storage, agg::trans_affine> final_path(node->BasePath, t);
                            Raster.reset();
@@ -174,11 +173,7 @@ void SceneRenderer::ClipBuffer::draw_clips(SceneRenderer &Render, extVector *Sha
                   }
                   else if ((stage IS PAINT_STAGE::STROKE) and ((m_clip->Flags & VCLF::APPLY_STROKES) != VCLF::NIL)) {
                      if (node->Stroked) {
-                        double value = (std::clamp<float>(node->Stroke.Colour.Red, 0, 1) * 0.2126) +
-                           (std::clamp<float>(node->Stroke.Colour.Green, 0, 1) * 0.7152) +
-                           (std::clamp<float>(node->Stroke.Colour.Blue, 0, 1) * 0.0722);
-                        value *= opacity * node->StrokeOpacity;
-                        solid.color(agg::gray8(value * 0xff, 0xff));
+                        solid.color(luminance_gray8(node->Stroke.Colour, opacity * node->StrokeOpacity, true));
 
                         // The clip rule applies to the shape's interior.  Stroke outlines can overlap themselves,
                         // e.g. where a dash crosses the start of a closed path, and even-odd would punch holes in
@@ -188,7 +183,7 @@ void SceneRenderer::ClipBuffer::draw_clips(SceneRenderer &Render, extVector *Sha
                         Raster.filling_rule(agg::fill_non_zero);
                         with_stroke_outline(*node, t, [&](auto &Outline) { Raster.add_path(Outline); });
                         agg::render_scanlines(Raster, sl, solid);
-                        apply_clip_rule(Raster, node->ClipRule);
+                        apply_fill_rule(Raster, node->ClipRule);
                      }
                   }
                }
@@ -237,8 +232,7 @@ static TClipRectangle<double> get_clip_mask_bounds(extVectorClip &Clip, const ag
    calc_full_boundary((extVector *)Clip.Viewport, bounds, false, true, true);
    if (bounds.left > bounds.right) return bounds;
 
-   auto bounds_path = bounds.as_path(Transform);
-   bounds = get_bounds(bounds_path);
+   bounds = transform_bounds(bounds, Transform);
 
    if ((Clip.Flags & VCLF::APPLY_STROKES) != VCLF::NIL) {
       expand_clip_stroke_bounds((extVector *)Clip.Viewport->Child, Transform, bounds);
@@ -428,7 +422,7 @@ static bool clip_geometry_hit(extVector *Shape, const agg::trans_affine &Transfo
          auto transform = node->Transform * Transform;
          node->BasePath.approximation_scale(transform.scale());
          agg::conv_transform<agg::path_storage, agg::trans_affine> path(node->BasePath, transform);
-         apply_clip_rule(Raster, node->ClipRule);
+         apply_fill_rule(Raster, node->ClipRule);
          Raster.reset();
          Raster.add_path(path);
          if (Raster.hit_test(X, Y)) return true;

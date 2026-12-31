@@ -108,7 +108,7 @@ static std::mutex glDropRoutersLock;
 
 static bool input_disabled(extVector *Vector)
 {
-   for (auto node=Vector; node; node=(extVector *)node->Parent) {
+   for (auto node=Vector; node; node=get_parent(node)) {
       if (node->Class->BaseClassID != CLASSID::VECTOR) break;
       if ((node->Flags & (VF::DISABLED|VF::DISPLAY_NONE)) != VF::NIL) return true;
    }
@@ -120,7 +120,7 @@ static bool input_disabled(extVector *Vector)
 
 static bool tab_focusable(extVector *Vector)
 {
-   for (auto node=Vector; node; node=(extVector *)node->Parent) {
+   for (auto node=Vector; node; node=get_parent(node)) {
       if (node->Class->BaseClassID != CLASSID::VECTOR) break;
       if (((node->Flags & (VF::DISABLED|VF::DISPLAY_NONE)) != VF::NIL) or (node->Visibility IS VIS::HIDDEN) or
           (node->Visibility IS VIS::COLLAPSE)) return false;
@@ -172,7 +172,7 @@ static void cycle_focus(extVectorScene *Self, bool Reverse)
    if ((glVectorFocusList.empty()) or (glVectorFocusList.front()->UID != target_id)) return;
 
    std::vector<OBJECTID> nodes;
-   for (auto node=target; node; node=(extVector *)node->Parent) {
+   for (auto node=target; node; node=get_parent(node)) {
       if (node->Class->BaseClassID IS CLASSID::VECTOR) nodes.push_back(node->UID);
       else break;
    }
@@ -927,11 +927,8 @@ extVectorScene::~extVectorScene()
    }
 
    if (SurfaceID) {
-      OBJECTPTR surface;
-      if (!AccessObject(SurfaceID, 5000, &surface)) {
-         UnsubscribeAction(surface, AC::NIL);
-         ReleaseObject(surface);
-      }
+      kt::ScopedObjectLock surface(SurfaceID, 5000);
+      if (surface.granted()) UnsubscribeAction(surface.obj, AC::NIL);
    }
 }
 
@@ -1434,7 +1431,7 @@ void apply_focus(extVectorScene *Scene, extVector *Vector)
 
    std::vector<extVector *> focus_gained; // The first reference is the most foreground object
 
-   for (auto node=Vector; node; node=(extVector *)node->Parent) {
+   for (auto node=Vector; node; node=get_parent(node)) {
       if (node->Class->BaseClassID IS CLASSID::VECTOR) {
          focus_gained.emplace_back(node);
       }

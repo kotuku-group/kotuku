@@ -281,6 +281,21 @@ Transform: Applies a transform to the pattern during the render process.
 
 A transform can be applied to the pattern by setting this field with an SVG compliant transform string.
 
+*********************************************************************************************************************/
+
+static ERR VECTORPATTERN_SET_Transform(extVectorPattern *Self, const std::string_view &Value)
+{
+   if (Value.empty()) return kt::Log().warning(ERR::InvalidValue);
+
+   VectorMatrix matrix {};
+   if (auto error = vec::ParseTransform(&matrix, Value); error != ERR::Okay) return error;
+
+   const std::span<const VectorMatrix> matrices(&matrix, 1);
+   return set_painter_matrices(Self, &matrices);
+}
+
+/*********************************************************************************************************************
+
 -FIELD-
 Units:  Defines the coordinate system for fields X, Y, Width and Height.
 
@@ -346,7 +361,7 @@ static const FieldArray clVectorPatternFields[] = {
    { "ContentUnits", FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, nullptr, &clVectorPatternContentUnits },
    // Virtual fields
    { "AspectRatio",  FDF_VIRTUAL|FDF_INTFLAGS|FDF_RW, VECTORPATTERN_GET_AspectRatio, VECTORPATTERN_SET_AspectRatio, &clAspectRatio },
-   { "Transform",    FDF_VIRTUAL|FDF_CPPSTRING|FDF_W, nullptr, set_painter_transform<extVectorPattern> },
+   { "Transform",    FDF_VIRTUAL|FDF_CPPSTRING|FDF_W, nullptr, VECTORPATTERN_SET_Transform },
    END_FIELD
 };
 
