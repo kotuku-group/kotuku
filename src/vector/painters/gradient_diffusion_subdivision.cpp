@@ -137,53 +137,71 @@ MeshControl split(MeshControl &Remainder, double T)
 }
 
 //********************************************************************************************************************
-// A linear cubic needs only its chord length.  For other cubics, keep cumulative lengths at the ends of
-// adaptive quadrature intervals so that each inversion only reintegrates part of one interval.
+// A linear cubic needs only its chord length.  For other cubics, measure the total length without allocating sample
+// storage, and lazily populate cumulative interval samples only for segments that actually require inversion.
 
 struct ArcLength {
    struct Sample { double t, length; };
    const MeshControl &curve;
+   double ax, bx, cx, ay, by, cy;
    double length = 1.0;
-   std::vector<Sample> samples;
+   bool linear = true;
+   mutable std::vector<Sample> samples;
 
-   explicit ArcLength(const MeshControl &Curve) : curve(Curve) { }
+   explicit ArcLength(const MeshControl &Curve)
+      : curve(Curve),
+        ax(Curve.X1 - Curve.StartX), bx(Curve.X2 - Curve.X1), cx(Curve.EndX - Curve.X2),
+        ay(Curve.Y1 - Curve.StartY), by(Curve.Y2 - Curve.Y1), cy(Curve.EndY - Curve.Y2) { }
 
    double speed(double T) const {
       const double u = 1.0 - T;
-      auto derivative = [u, T](double P0, double P1, double P2, double P3) {
-         return u * u * (P1 - P0) + 2.0 * u * T * (P2 - P1) + T * T * (P3 - P2);
-      };
-      return 3.0 * std::hypot(derivative(curve.StartX, curve.X1, curve.X2, curve.EndX),
-         derivative(curve.StartY, curve.Y1, curve.Y2, curve.EndY));
+      const double uu = u * u, ut = 2.0 * u * T, tt = T * T;
+      const double dx = uu * ax + ut * bx + tt * cx;
+      const double dy = uu * ay + ut * by + tt * cy;
+      const double sq = dx * dx + dy * dy;
+      if ((sq > 1e-290) and (sq < 1e290)) return 3.0 * std::sqrt(sq);
+      if ((dx IS 0.0) and (dy IS 0.0)) return 0.0;
+      return 3.0 * std::hypot(dx, dy);
    }
 
-   // Five-point Gauss-Legendre quadrature of the speed over [A, B].
+   // Five-point Gauss-Legendre quadrature of the speed over [A, B], optionally returning speed(mid) for reuse.
 
-   double integrate(double A, double B) const {
+   double integrate(double A, double B, double &MidSpeed) const {
       const double mid = std::midpoint(A, B);
       const double half = (B - A) * 0.5;
       const double inner = half * 0.5384693101056831;
       const double outer = half * 0.9061798459386640;
-      return half * (0.5688888888888889 * speed(mid) +
+      MidSpeed = speed(mid);
+      return half * (0.5688888888888889 * MidSpeed +
          0.4786286704993665 * (speed(mid - inner) + speed(mid + inner)) +
          0.2369268850561891 * (speed(mid - outer) + speed(mid + outer)));
    }
 
-   void subdivide(double A, double B, double Whole, double Tolerance, int Depth) {
+   double integrate(double A, double B) const {
+      double mid_speed;
+      return integrate(A, B, mid_speed);
+   }
+
+   void subdivide(double A, double B, double SpeedA, double SpeedMid, double SpeedB, double Whole,
+      double Tolerance, int Depth, double &Accum, std::vector<Sample> *Out) const
+   {
       // A reversal near an endpoint can escape all five interior nodes.  Compare with a Gauss-Lobatto
       // estimate which includes both endpoints, retaining the Gauss-Legendre length for inversion.
       const double mid = std::midpoint(A, B);
       const double half = (B - A) * 0.5;
       const double delta = half * 0.6546536707079771;
-      const double estimate = half * (0.1 * (speed(A) + speed(B)) + (32.0 / 45.0) * speed(mid) +
+      const double estimate = half * (0.1 * (SpeedA + SpeedB) + (32.0 / 45.0) * SpeedMid +
          (49.0 / 90.0) * (speed(mid - delta) + speed(mid + delta)));
       if ((Depth < 24) and (std::abs(estimate - Whole) > Tolerance)) {
-         subdivide(A, mid, integrate(A, mid), Tolerance, Depth + 1);
-         subdivide(mid, B, integrate(mid, B), Tolerance, Depth + 1);
+         double left_mid, right_mid;
+         const double left_whole = integrate(A, mid, left_mid);
+         const double right_whole = integrate(mid, B, right_mid);
+         subdivide(A, mid, SpeedA, left_mid, SpeedMid, left_whole, Tolerance, Depth + 1, Accum, Out);
+         subdivide(mid, B, SpeedMid, right_mid, SpeedB, right_whole, Tolerance, Depth + 1, Accum, Out);
       }
       else {
-         length += Whole;
-         samples.push_back({ B, length });
+         Accum += Whole;
+         if (Out) Out->push_back({ B, Accum });
       }
    }
 
@@ -192,18 +210,31 @@ struct ArcLength {
       const double dy = curve.EndY - curve.StartY;
       if ((curve.X1 IS curve.StartX + dx / 3.0) and (curve.Y1 IS curve.StartY + dy / 3.0) and
           (curve.X2 IS curve.StartX + dx * 2.0 / 3.0) and (curve.Y2 IS curve.StartY + dy * 2.0 / 3.0)) {
+         linear = true;
          length = std::hypot(dx, dy);
          return;
       }
 
-      const double whole = integrate(0.0, 1.0);
+      linear = false;
+      double mid_speed;
+      const double whole = integrate(0.0, 1.0, mid_speed);
       length = 0.0;
+      subdivide(0.0, 1.0, speed(0.0), mid_speed, speed(1.0), whole, 1e-12 * whole, 0, length, nullptr);
+   }
+
+   void ensure_samples() const {
+      if (linear or (not samples.empty())) return;
+      double mid_speed;
+      const double whole = integrate(0.0, 1.0, mid_speed);
+      double accum = 0.0;
+      samples.reserve(16);
       samples.push_back({ 0.0, 0.0 });
-      subdivide(0.0, 1.0, whole, 1e-13 * whole, 0);
+      subdivide(0.0, 1.0, speed(0.0), mid_speed, speed(1.0), whole, 1e-12 * whole, 0, accum, &samples);
    }
 
    double parameter(double Fraction) const {
-      if (samples.empty()) return Fraction;
+      if (linear) return Fraction;
+      ensure_samples();
 
       const double target = Fraction * length;
       const auto upper = std::lower_bound(samples.begin() + 1, samples.end(), target,
@@ -227,36 +258,56 @@ struct ArcLength {
    }
 };
 
+bool is_zero_curve(const MeshControl &Curve)
+{
+   return (Curve.StartX IS Curve.X1) and (Curve.StartY IS Curve.Y1) and
+      (Curve.StartX IS Curve.X2) and (Curve.StartY IS Curve.Y2) and
+      (Curve.StartX IS Curve.EndX) and (Curve.StartY IS Curve.EndY);
+}
+
+bool same_colour(const FRGB &A, const FRGB &B)
+{
+   return (A.Red IS B.Red) and (A.Green IS B.Green) and (A.Blue IS B.Blue) and (A.Alpha IS B.Alpha);
+}
+
+bool is_constant_colours(std::span<const ColourStop> Stops)
+{
+   const auto &first = Stops.front().colour;
+   for (size_t i = 1; i < Stops.size(); i++) {
+      if (not same_colour(Stops[i].colour, first)) return false;
+   }
+   return true;
+}
+
+bool is_constant_blur(std::span<const BlurStop> Stops)
+{
+   if (Stops.size() <= 1) return true;
+   const double first = Stops.front().value;
+   for (size_t i = 1; i < Stops.size(); i++) {
+      if (Stops[i].value != first) return false;
+   }
+   return true;
+}
+
 //********************************************************************************************************************
 // Evaluate all ramps at the union of authored offsets and cubic boundaries.  Only the geometry needs local t.
 // Carrying the previous end into the next start preserves exact joins even between different cubics.
 
-ERR expand_cubics(std::span<const ArcLength> Segments, double Total, std::span<const ColourStop> Left,
-   std::span<const ColourStop> Right, std::span<const BlurStop> Blur, VCS Space, GCI Interpolation,
-   std::vector<DiffusionCurveRecord> &Records)
+ERR expand_normalised(std::span<const ArcLength> Segments, double Total, const std::vector<ColourStop> &Left,
+   const std::vector<ColourStop> &Right, const std::vector<BlurStop> &Blur, const std::vector<double> &Offsets,
+   VCS Space, GCI Interpolation, std::vector<DiffusionCurveRecord> &Records)
 {
-   std::vector<ColourStop> left(Left.begin(), Left.end()), right(Right.begin(), Right.end());
-   std::vector<BlurStop> blur(Blur.begin(), Blur.end());
-   std::vector<double> offsets;
-   offsets.reserve(Left.size() + Right.size() + Blur.size());
-   if ((not normalise(left, offsets)) or (not normalise(right, offsets)) or (not normalise(blur, offsets))) {
-      return ERR::InvalidValue;
-   }
-
-   std::sort(offsets.begin(), offsets.end());
-   offsets.erase(std::unique(offsets.begin(), offsets.end()), offsets.end());
-
-   ColourCursor left_cursor { left, Space, Interpolation };
-   ColourCursor right_cursor { right, Space, Interpolation };
-   BlurCursor blur_cursor { blur };
+   ColourCursor left_cursor { Left, Space, Interpolation };
+   ColourCursor right_cursor { Right, Space, Interpolation };
+   BlurCursor blur_cursor { Blur };
 
    // A caller may be splitting a curve from Records itself.
    std::vector<DiffusionCurveRecord> result;
-   result.reserve(offsets.size() + Segments.size());
+   result.reserve(Offsets.size() + Segments.size());
    DiffusionCurveRecord segment = {};
-   segment.LeftStart  = left.front().colour;
-   segment.RightStart = right.front().colour;
-   segment.BlurStart  = blur.empty() ? 0.0 : blur.front().value;
+   segment.LeftStart  = Left.front().colour;
+   segment.RightStart = Right.front().colour;
+   segment.BlurStart  = Blur.empty() ? 0.0 : Blur.front().value;
 
    auto append = [&](const MeshControl &Curve, double Offset) {
       segment.Curve    = Curve;
@@ -283,8 +334,8 @@ ERR expand_cubics(std::span<const ArcLength> Segments, double Total, std::span<c
       // An interpolated stop and an independently measured join can round to adjacent doubles.
       // Keep the original geometry and sample the exact stop value at that join.
       double join = end;
-      while (index < offsets.size()) {
-         const double offset = offsets[index];
+      while (index < Offsets.size()) {
+         const double offset = Offsets[index];
          if ((end < 1.0) and (std::nextafter(offset, end) IS end)) {
             join = offset;
             index++;
@@ -302,6 +353,24 @@ ERR expand_cubics(std::span<const ArcLength> Segments, double Total, std::span<c
 
    Records.swap(result);
    return ERR::Okay;
+}
+
+bool normalise_ramps(std::span<const ColourStop> Left, std::span<const ColourStop> Right,
+   std::span<const BlurStop> Blur, std::vector<ColourStop> &OutLeft, std::vector<ColourStop> &OutRight,
+   std::vector<BlurStop> &OutBlur, std::vector<double> &Offsets)
+{
+   OutLeft.assign(Left.begin(), Left.end());
+   OutRight.assign(Right.begin(), Right.end());
+   OutBlur.assign(Blur.begin(), Blur.end());
+   Offsets.reserve(Left.size() + Right.size() + Blur.size());
+   if ((not normalise(OutLeft, Offsets)) or (not normalise(OutRight, Offsets)) or (not normalise(OutBlur, Offsets))) {
+      return false;
+   }
+   if (Offsets.size() > 1) {
+      std::sort(Offsets.begin(), Offsets.end());
+      Offsets.erase(std::unique(Offsets.begin(), Offsets.end()), Offsets.end());
+   }
+   return true;
 }
 
 bool valid_mode(VCS Space, GCI Interpolation)
@@ -344,8 +413,13 @@ ERR expand_cubic(const MeshControl &Curve, std::span<const ColourStop> Left, std
       return ERR::Okay;
    }
 
+   std::vector<ColourStop> left, right;
+   std::vector<BlurStop> blur;
+   std::vector<double> offsets;
+   if (not normalise_ramps(Left, Right, Blur, left, right, blur, offsets)) return ERR::InvalidValue;
+
    const ArcLength local(Curve);
-   return expand_cubics({ &local, 1 }, 1.0, Left, Right, Blur, Space, Interpolation, Records);
+   return expand_normalised({ &local, 1 }, 1.0, left, right, blur, offsets, Space, Interpolation, Records);
 }
 
 //********************************************************************************************************************
@@ -367,11 +441,40 @@ ERR expand_path(std::span<const MeshControl> Segments, std::span<const ColourSto
       }
    }
 
+   for (const auto &curve : Segments) {
+      if (not valid_curve(curve)) return ERR::InvalidValue;
+   }
+
+   std::vector<ColourStop> left, right;
+   std::vector<BlurStop> blur;
+   std::vector<double> offsets;
+   if (not normalise_ramps(Left, Right, Blur, left, right, blur, offsets)) return ERR::InvalidValue;
+
+   // When there are no interior splits and all ramps are constant (or there is a single segment), arc-length
+   // quadrature is unnecessary.  Skip zero-length segments unless the entire path collapses to a point.
+   if (offsets.empty() and ((Segments.size() IS 1) or
+       (is_constant_colours(left) and is_constant_colours(right) and is_constant_blur(blur)))) {
+      const FRGB l0 = left.front().colour, l1 = left.back().colour;
+      const FRGB r0 = right.front().colour, r1 = right.back().colour;
+      const double b0 = blur.empty() ? 0.0 : blur.front().value;
+      const double b1 = blur.empty() ? 0.0 : blur.back().value;
+
+      std::vector<DiffusionCurveRecord> result;
+      result.reserve(Segments.size());
+      for (const auto &curve : Segments) {
+         if (not is_zero_curve(curve)) {
+            result.push_back(DiffusionCurveRecord { curve, l0, l1, r0, r1, b0, b1 });
+         }
+      }
+      if (result.empty()) result.push_back(DiffusionCurveRecord { Segments.front(), l0, l1, r0, r1, b0, b1 });
+      Records.swap(result);
+      return ERR::Okay;
+   }
+
    std::vector<ArcLength> arcs;
    arcs.reserve(Segments.size());
    double total = 0.0;
    for (const auto &curve : Segments) {
-      if (not valid_curve(curve)) return ERR::InvalidValue;
       auto &arc = arcs.emplace_back(curve);
       arc.measure();
       total += arc.length;
@@ -379,8 +482,11 @@ ERR expand_path(std::span<const MeshControl> Segments, std::span<const ColourSto
    }
 
    // With no distance to parameterise, retain the single-cubic convention for degenerate cuts.
-   if (total IS 0.0) return expand_cubic(Segments.front(), Left, Right, Blur, Space, Records, Interpolation);
-   return expand_cubics(arcs, total, Left, Right, Blur, Space, Interpolation, Records);
+   if (total IS 0.0) {
+      const ArcLength local(Segments.front());
+      return expand_normalised({ &local, 1 }, 1.0, left, right, blur, offsets, Space, Interpolation, Records);
+   }
+   return expand_normalised(arcs, total, left, right, blur, offsets, Space, Interpolation, Records);
 }
 
 } // namespace diffusion

@@ -873,11 +873,12 @@ ERR svgState::proc_meshgradient(XTag &Tag) noexcept
 }
 
 //********************************************************************************************************************
-// Diffusion curves accept a single open subpath.  Check the original commands and complete operand tuples before
-// ParsePath normalises H/V to lines, fills missing operands with zeros or stops at an unrecognised character.
+// Diffusion curves accept a single open subpath using M/m, L/l, C/c and S/s with complete operand tuples.
+// Parse directly into cubic MeshControl segments in one pass without invoking vec::ParsePath().
 
 static const char * parse_diffusion_curve_path(std::string_view Path, std::vector<MeshControl> &Segments) noexcept
 {
+   Segments.clear();
    auto scan = Path;
    auto skip_space = [&scan]() {
       scan.remove_prefix(std::min(scan.find_first_not_of(" \t\r\n"), scan.size()));
@@ -885,10 +886,88 @@ static const char * parse_diffusion_curve_path(std::string_view Path, std::vecto
 
    skip_space();
    if ((not scan.starts_with('M')) and (not scan.starts_with('m'))) return "curve path must start with M or m";
+   char cmd = scan.front();
    scan.remove_prefix(1);
 
    size_t arity = 2;
    size_t count = 0;
+   double vals[6];
+   double cur_x = 0.0, cur_y = 0.0;
+   double ctrl_x = 0.0, ctrl_y = 0.0;
+   bool prev_curve = false;
+
+   constexpr size_t MAX_DIFFUSION_PATH_COMMANDS = 1000000;
+
+   auto emit_tuple = [&]() -> const char * {
+      if ((cmd != 'M') and (cmd != 'm') and (Segments.size() + 1 >= MAX_DIFFUSION_PATH_COMMANDS)) {
+         Segments.clear();
+         return "curve path exceeds maximum command limit";
+      }
+
+      switch (cmd) {
+         case 'M': case 'm': {
+            cur_x = vals[0];
+            cur_y = vals[1];
+            prev_curve = false;
+            cmd = (cmd IS 'M') ? 'L' : 'l';
+            return nullptr;
+         }
+         case 'L': case 'l': {
+            const double nx = (cmd IS 'l') ? cur_x + vals[0] : vals[0];
+            const double ny = (cmd IS 'l') ? cur_y + vals[1] : vals[1];
+            if ((not std::isfinite(nx)) or (not std::isfinite(ny))) return "expected a finite curve coordinate";
+            const double dx = nx - cur_x;
+            const double dy = ny - cur_y;
+            Segments.push_back({ cur_x, cur_y, nx, ny, cur_x + dx / 3.0, cur_y + dy / 3.0,
+               cur_x + dx * 2.0 / 3.0, cur_y + dy * 2.0 / 3.0 });
+            cur_x = nx;
+            cur_y = ny;
+            prev_curve = false;
+            return nullptr;
+         }
+         case 'C': case 'c': {
+            const bool rel = (cmd IS 'c');
+            const double x1 = rel ? cur_x + vals[0] : vals[0];
+            const double y1 = rel ? cur_y + vals[1] : vals[1];
+            const double x2 = rel ? cur_x + vals[2] : vals[2];
+            const double y2 = rel ? cur_y + vals[3] : vals[3];
+            const double nx = rel ? cur_x + vals[4] : vals[4];
+            const double ny = rel ? cur_y + vals[5] : vals[5];
+            if ((not std::isfinite(x1)) or (not std::isfinite(y1)) or
+                (not std::isfinite(x2)) or (not std::isfinite(y2)) or
+                (not std::isfinite(nx)) or (not std::isfinite(ny))) return "expected a finite curve coordinate";
+            Segments.push_back({ cur_x, cur_y, nx, ny, x1, y1, x2, y2 });
+            ctrl_x = x2;
+            ctrl_y = y2;
+            cur_x = nx;
+            cur_y = ny;
+            prev_curve = true;
+            return nullptr;
+         }
+         case 'S': case 's': {
+            const bool rel = (cmd IS 's');
+            const double x1 = prev_curve ? (2.0 * cur_x - ctrl_x) : cur_x;
+            const double y1 = prev_curve ? (2.0 * cur_y - ctrl_y) : cur_y;
+            const double x2 = rel ? cur_x + vals[0] : vals[0];
+            const double y2 = rel ? cur_y + vals[1] : vals[1];
+            const double nx = rel ? cur_x + vals[2] : vals[2];
+            const double ny = rel ? cur_y + vals[3] : vals[3];
+            if ((not std::isfinite(x1)) or (not std::isfinite(y1)) or
+                (not std::isfinite(x2)) or (not std::isfinite(y2)) or
+                (not std::isfinite(nx)) or (not std::isfinite(ny))) return "expected a finite curve coordinate";
+            Segments.push_back({ cur_x, cur_y, nx, ny, x1, y1, x2, y2 });
+            ctrl_x = x2;
+            ctrl_y = y2;
+            cur_x = nx;
+            cur_y = ny;
+            prev_curve = true;
+            return nullptr;
+         }
+         default:
+            return "unsupported curve path command";
+      }
+   };
+
    for (;;) {
       skip_space();
       if (scan.starts_with('+')) {
@@ -900,7 +979,11 @@ static const char * parse_diffusion_curve_path(std::string_view Path, std::vecto
       const auto [next, error] = std::from_chars(scan.data(), scan.data() + scan.size(), value);
       if ((error != std::errc()) or (not std::isfinite(value))) return "expected a finite curve coordinate";
       scan.remove_prefix(next - scan.data());
-      count++;
+      vals[count++] = value;
+      if (count IS arity) {
+         if (auto fault = emit_tuple()) return fault;
+         count = 0;
+      }
 
       skip_space();
       if (scan.starts_with(',')) {
@@ -908,10 +991,11 @@ static const char * parse_diffusion_curve_path(std::string_view Path, std::vecto
          continue; // A comma always requires another number, even at a tuple boundary.
       }
       if ((not scan.empty()) and (not std::isalpha(uint8_t(scan.front())))) continue;
-      if (count % arity) return "incomplete curve path command";
+      if (count != 0) return "incomplete curve path command";
       if (scan.empty()) break;
 
-      switch (scan.front()) {
+      cmd = scan.front();
+      switch (cmd) {
          case 'L': case 'l': arity = 2; break;
          case 'C': case 'c': arity = 6; break;
          case 'S': case 's': arity = 4; break;
@@ -919,29 +1003,9 @@ static const char * parse_diffusion_curve_path(std::string_view Path, std::vecto
          default: return "unsupported curve path command";
       }
       scan.remove_prefix(1);
-      count = 0;
    }
 
-   kt::vector<PathCommand> commands;
-   if ((vec::ParsePath(Path, &commands) != ERR::Okay) or (commands.size() < 2) or
-       (commands.front().Type != PE::Move)) return "curve path requires a move and at least one segment";
-
-   Segments.clear();
-   Segments.reserve(commands.size() - 1);
-   for (size_t i=1; i < commands.size(); i++) {
-      const auto &prev = commands[i - 1];
-      const auto &cmd = commands[i];
-      if (cmd.Type IS PE::Line) {
-         const double dx = cmd.X - prev.X;
-         const double dy = cmd.Y - prev.Y;
-         Segments.push_back({ prev.X, prev.Y, cmd.X, cmd.Y, prev.X + dx / 3.0, prev.Y + dy / 3.0,
-            prev.X + dx * 2.0 / 3.0, prev.Y + dy * 2.0 / 3.0 });
-      }
-      else if (cmd.Type IS PE::Curve) {
-         Segments.push_back({ prev.X, prev.Y, cmd.X, cmd.Y, cmd.X2, cmd.Y2, cmd.X3, cmd.Y3 });
-      }
-      else return "unsupported curve path segment";
-   }
+   if (Segments.empty()) return "curve path requires a move and at least one segment";
    return nullptr;
 }
 
@@ -976,6 +1040,17 @@ static bool read_diffusion_colour(std::string_view Value, std::string_view Curre
 struct SVGDiffusionStops {
    std::vector<diffusion::ColourStop> left, right;
    std::vector<diffusion::BlurStop> blur;
+
+   void clear() noexcept {
+      left.clear();
+      right.clear();
+      blur.clear();
+   }
+};
+
+struct SVGDiffusionScratch {
+   std::vector<MeshControl> segments;
+   SVGDiffusionStops stops;
 };
 
 static std::optional<double> read_stop_offset(std::string_view Value) noexcept
@@ -1096,7 +1171,7 @@ static const char * parse_diffusion_stop_list(std::string_view List, uint32_t Ki
 // Evaluate conditions before deciding whether a curve uses compact defaults or requires explicit colours on both sides.
 
 bool svgState::parse_diffusion_curve(const XTag &Curve, objGradientDiffusion *Gradient,
-   std::vector<DiffusionCurveRecord> &Records) noexcept
+   std::vector<DiffusionCurveRecord> &Records, SVGDiffusionScratch &Scratch) noexcept
 {
    svg_log log(__FUNCTION__);
    auto invalid = [&](const XTag &Tag, CSTRING Fault) {
@@ -1106,10 +1181,11 @@ bool svgState::parse_diffusion_curve(const XTag &Curve, objGradientDiffusion *Gr
 
    const auto path = Curve.attrib("d");
    if ((not path) or path->empty()) return invalid(Curve, "missing or empty 'd' attribute");
-   std::vector<MeshControl> segments;
+   auto &segments = Scratch.segments;
    if (auto fault = parse_diffusion_curve_path(*path, segments)) return invalid(Curve, fault);
 
-   SVGDiffusionStops stops;
+   auto &stops = Scratch.stops;
+   stops.clear();
    for (const auto &child : Curve.Children) {
       if (not child.isTag()) continue;
       const auto kind = svg_tag_hash(child);
@@ -1230,21 +1306,25 @@ ERR svgState::parse_diffusiongradient(const XTag &Tag, objGradientDiffusion *Gra
    }
 
    std::vector<DiffusionCurveRecord> records;
-   for (const auto &child : Tag.Children) {
-      if (not child.isTag()) continue;
-      const auto kind = svg_tag_hash(child);
-      if (is_value_animation(kind) or (kind IS SVF_animateTransform)) continue;
-      if (not passes_xvg_condition(Self, child, m_param_scope)) continue;
-      if (kind != SVF_curve) {
-         log.warning("Unknown element <%s> in <diffusionGradient> @ line %d", child.name(), child.LineNo);
-         continue;
-      }
+   records.reserve(Tag.Children.size());
+   {
+      SVGDiffusionScratch scratch;
+      for (const auto &child : Tag.Children) {
+         if (not child.isTag()) continue;
+         const auto kind = svg_tag_hash(child);
+         if (is_value_animation(kind) or (kind IS SVF_animateTransform)) continue;
+         if (not passes_xvg_condition(Self, child, m_param_scope)) continue;
+         if (kind != SVF_curve) {
+            log.warning("Unknown element <%s> in <diffusionGradient> @ line %d", child.name(), child.LineNo);
+            continue;
+         }
 
-      svg_error_tag error_tag(Self, child);
-      if (not parse_diffusion_curve(child, Gradient, records)) {
-         // A malformed curve invalidates the entire paint server, including any curves inherited via href.
-         Gradient->setCurves(std::span<const DiffusionCurveRecord>());
-         return ERR::Okay;
+         svg_error_tag error_tag(Self, child);
+         if (not parse_diffusion_curve(child, Gradient, records, scratch)) {
+            // A malformed curve invalidates the entire paint server, including any curves inherited via href.
+            Gradient->setCurves(std::span<const DiffusionCurveRecord>());
+            return ERR::Okay;
+         }
       }
    }
 

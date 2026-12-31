@@ -192,7 +192,9 @@ static auto blur_scratch_scope(extBlurFX *Effect)
 template<class T>
 static ERR get_blur_scratch(extBlurFX *Effect, size_t PerWorker, int &Workers, T *&Data)
 {
-   const size_t available = MAX_FILTER_SURFACE_BYTES - Effect->Filter->Render->LiveBytes;
+   const size_t live = Effect->Filter->Render->LiveBytes;
+   if (live >= MAX_FILTER_SURFACE_BYTES) return ERR::AllocMemory;
+   const size_t available = MAX_FILTER_SURFACE_BYTES - live;
    const size_t capacity = available / sizeof(T) / PerWorker;
    if (not capacity) return ERR::AllocMemory;
    Workers = int(std::min(size_t(Workers), capacity));
@@ -201,12 +203,175 @@ static ERR get_blur_scratch(extBlurFX *Effect, size_t PerWorker, int &Workers, T
 
 //********************************************************************************************************************
 // One pass of the symmetric fractional box blur over a contiguous RGBA double buffer (4 channels per pixel).
-// Src holds OutCount + 2 * Params.pass_reach() pixels; Dest receives OutCount pixels.  SSE2 and scalar paths use
-// identical IEEE-754 double arithmetic and operation order.
+// Src holds OutCount + 2 * Params.pass_reach() pixels; Dest receives OutCount pixels.  AVX2, SSE2 and scalar paths
+// use identical IEEE-754 double arithmetic and operation order.
+
+#ifdef KOTUKU_AVX2
+
+KOTUKU_TARGET_AVX2 static inline uint32_t pack_rgba_avx2(__m256d Val, __m256d Zero, __m256d Max255, __m256d Half)
+{
+   Val = _mm256_add_pd(_mm256_min_pd(_mm256_max_pd(Val, Zero), Max255), Half);
+   const auto iv = _mm256_cvttpd_epi32(Val);
+   const auto p16 = _mm_packs_epi32(iv, iv);
+   const auto p8 = _mm_packus_epi16(p16, p16);
+   return uint32_t(_mm_cvtsi128_si32(p8));
+}
+
+KOTUKU_TARGET_AVX2 static void unpack_rgba_to_double_avx2(const uint8_t *Src, double *Dest, int Count)
+{
+   for (int i = 0; i < Count; ++i) {
+      uint32_t px;
+      memcpy(&px, Src + std::ptrdiff_t(i) * 4, 4);
+      const auto v = _mm256_cvtepi32_pd(_mm_cvtepu8_epi32(_mm_cvtsi32_si128(int(px))));
+      _mm256_storeu_pd(Dest + std::ptrdiff_t(i) * 4, v);
+   }
+}
+
+KOTUKU_TARGET_AVX2 static void box_pass_rgba_avx2(const double *Src, double *Dest, int OutCount,
+   const box_params &Params)
+{
+   if (OutCount <= 0) return;
+   const int r = Params.Radius;
+   const double f = Params.Edge;
+   const auto scale = _mm256_set1_pd(Params.Scale);
+   const auto edge = _mm256_set1_pd(f);
+
+   if (r IS 0) {
+      for (int i = 0; i < OutCount; ++i) {
+         const auto p0 = Src + std::ptrdiff_t(i) * 4;
+         const auto out = _mm256_mul_pd(_mm256_add_pd(_mm256_loadu_pd(p0 + 4),
+            _mm256_mul_pd(edge, _mm256_add_pd(_mm256_loadu_pd(p0), _mm256_loadu_pd(p0 + 8)))), scale);
+         _mm256_storeu_pd(Dest + std::ptrdiff_t(i) * 4, out);
+      }
+      return;
+   }
+
+   const int has_edge = int(f > 0.0);
+   const int width = 2 * r + 1;
+   const int span = 2 * (r + has_edge);
+   auto sum = _mm256_setzero_pd();
+   for (int k = 0; k < width; ++k) {
+      sum = _mm256_add_pd(sum, _mm256_loadu_pd(Src + std::ptrdiff_t(has_edge + k) * 4));
+   }
+
+   if (has_edge) {
+      for (int i = 0; i < OutCount; ++i) {
+         const auto left = Src + std::ptrdiff_t(i) * 4;
+         const auto right = Src + std::ptrdiff_t(i + span) * 4;
+         const auto val = _mm256_add_pd(sum,
+            _mm256_mul_pd(edge, _mm256_add_pd(_mm256_loadu_pd(left), _mm256_loadu_pd(right))));
+         _mm256_storeu_pd(Dest + std::ptrdiff_t(i) * 4, _mm256_mul_pd(val, scale));
+
+         if (i + 1 < OutCount) {
+            const auto out_p = Src + std::ptrdiff_t(i + 1) * 4;
+            const auto in_p  = Src + std::ptrdiff_t(i + 1 + width) * 4;
+            sum = _mm256_add_pd(_mm256_sub_pd(sum, _mm256_loadu_pd(out_p)), _mm256_loadu_pd(in_p));
+         }
+      }
+   }
+   else {
+      for (int i = 0; i < OutCount; ++i) {
+         const auto out = _mm256_mul_pd(sum, scale);
+         if (i + 1 < OutCount) {
+            const auto out_p = Src + std::ptrdiff_t(i) * 4;
+            const auto in_p  = Src + std::ptrdiff_t(i + width) * 4;
+            sum = _mm256_add_pd(_mm256_sub_pd(sum, _mm256_loadu_pd(out_p)), _mm256_loadu_pd(in_p));
+         }
+         _mm256_storeu_pd(Dest + std::ptrdiff_t(i) * 4, out);
+      }
+   }
+}
+
+KOTUKU_TARGET_AVX2 static void box_pass_rgba_to_u8_avx2(const double *Src, uint8_t *Dest, int OutCount,
+   const box_params &Params)
+{
+   if (OutCount <= 0) return;
+   const int r = Params.Radius;
+   const double f = Params.Edge;
+   const auto scale = _mm256_set1_pd(Params.Scale);
+   const auto edge = _mm256_set1_pd(f);
+   const auto zero = _mm256_setzero_pd();
+   const auto max255 = _mm256_set1_pd(255.0);
+   const auto half = _mm256_set1_pd(0.5);
+
+   if (r IS 0) {
+      for (int i = 0; i < OutCount; ++i) {
+         const auto p0 = Src + std::ptrdiff_t(i) * 4;
+         const auto out = _mm256_mul_pd(_mm256_add_pd(_mm256_loadu_pd(p0 + 4),
+            _mm256_mul_pd(edge, _mm256_add_pd(_mm256_loadu_pd(p0), _mm256_loadu_pd(p0 + 8)))), scale);
+         const uint32_t packed = pack_rgba_avx2(out, zero, max255, half);
+         memcpy(Dest + std::ptrdiff_t(i) * 4, &packed, 4);
+      }
+      return;
+   }
+
+   const int has_edge = int(f > 0.0);
+   const int width = 2 * r + 1;
+   const int span = 2 * (r + has_edge);
+   auto sum = _mm256_setzero_pd();
+   for (int k = 0; k < width; ++k) {
+      sum = _mm256_add_pd(sum, _mm256_loadu_pd(Src + std::ptrdiff_t(has_edge + k) * 4));
+   }
+
+   if (has_edge) {
+      for (int i = 0; i < OutCount; ++i) {
+         const auto left = Src + std::ptrdiff_t(i) * 4;
+         const auto right = Src + std::ptrdiff_t(i + span) * 4;
+         const auto val = _mm256_add_pd(sum,
+            _mm256_mul_pd(edge, _mm256_add_pd(_mm256_loadu_pd(left), _mm256_loadu_pd(right))));
+         const uint32_t packed = pack_rgba_avx2(_mm256_mul_pd(val, scale), zero, max255, half);
+         memcpy(Dest + std::ptrdiff_t(i) * 4, &packed, 4);
+
+         if (i + 1 < OutCount) {
+            const auto out_p = Src + std::ptrdiff_t(i + 1) * 4;
+            const auto in_p  = Src + std::ptrdiff_t(i + 1 + width) * 4;
+            sum = _mm256_add_pd(_mm256_sub_pd(sum, _mm256_loadu_pd(out_p)), _mm256_loadu_pd(in_p));
+         }
+      }
+   }
+   else {
+      for (int i = 0; i < OutCount; ++i) {
+         const uint32_t packed = pack_rgba_avx2(_mm256_mul_pd(sum, scale), zero, max255, half);
+         memcpy(Dest + std::ptrdiff_t(i) * 4, &packed, 4);
+
+         if (i + 1 < OutCount) {
+            const auto out_p = Src + std::ptrdiff_t(i) * 4;
+            const auto in_p  = Src + std::ptrdiff_t(i + width) * 4;
+            sum = _mm256_add_pd(_mm256_sub_pd(sum, _mm256_loadu_pd(out_p)), _mm256_loadu_pd(in_p));
+         }
+      }
+   }
+}
+
+#endif // KOTUKU_AVX2
 
 #ifdef FILTER_SSE2
 
-static void box_pass_rgba(const double *Src, double *Dest, int OutCount, const box_params &Params)
+static inline uint32_t pack_rgba_sse2(__m128d Lo, __m128d Hi, __m128d Zero, __m128d Max255, __m128d Half)
+{
+   Lo = _mm_add_pd(_mm_min_pd(_mm_max_pd(Lo, Zero), Max255), Half);
+   Hi = _mm_add_pd(_mm_min_pd(_mm_max_pd(Hi, Zero), Max255), Half);
+   const auto i32 = _mm_unpacklo_epi64(_mm_cvttpd_epi32(Lo), _mm_cvttpd_epi32(Hi));
+   const auto p16 = _mm_packs_epi32(i32, i32);
+   const auto p8 = _mm_packus_epi16(p16, p16);
+   return uint32_t(_mm_cvtsi128_si32(p8));
+}
+
+static void unpack_rgba_to_double_fallback(const uint8_t *Src, double *Dest, int Count)
+{
+   const auto zero = _mm_setzero_si128();
+   for (int i = 0; i < Count; ++i) {
+      uint32_t px;
+      memcpy(&px, Src + std::ptrdiff_t(i) * 4, 4);
+      auto v = _mm_cvtsi32_si128(int(px));
+      v = _mm_unpacklo_epi8(v, zero);
+      v = _mm_unpacklo_epi16(v, zero);
+      _mm_storeu_pd(Dest + std::ptrdiff_t(i) * 4, _mm_cvtepi32_pd(v));
+      _mm_storeu_pd(Dest + std::ptrdiff_t(i) * 4 + 2, _mm_cvtepi32_pd(_mm_srli_si128(v, 8)));
+   }
+}
+
+static void box_pass_rgba_fallback(const double *Src, double *Dest, int OutCount, const box_params &Params)
 {
    if (OutCount <= 0) return;
    const int r = Params.Radius;
@@ -248,8 +413,67 @@ static void box_pass_rgba(const double *Src, double *Dest, int OutCount, const b
          val_lo = _mm_add_pd(val_lo, _mm_mul_pd(edge, _mm_add_pd(_mm_loadu_pd(left), _mm_loadu_pd(right))));
          val_hi = _mm_add_pd(val_hi, _mm_mul_pd(edge, _mm_add_pd(_mm_loadu_pd(left + 2), _mm_loadu_pd(right + 2))));
       }
-      _mm_storeu_pd(Dest + std::ptrdiff_t(i) * 4, _mm_mul_pd(val_lo, scale));
-      _mm_storeu_pd(Dest + std::ptrdiff_t(i) * 4 + 2, _mm_mul_pd(val_hi, scale));
+      const auto out_lo = _mm_mul_pd(val_lo, scale);
+      const auto out_hi = _mm_mul_pd(val_hi, scale);
+
+      if (i + 1 < OutCount) {
+         const auto out_p = Src + std::ptrdiff_t(i + has_edge) * 4;
+         const auto in_p  = Src + std::ptrdiff_t(i + has_edge + width) * 4;
+         sum_lo = _mm_add_pd(_mm_sub_pd(sum_lo, _mm_loadu_pd(out_p)), _mm_loadu_pd(in_p));
+         sum_hi = _mm_add_pd(_mm_sub_pd(sum_hi, _mm_loadu_pd(out_p + 2)), _mm_loadu_pd(in_p + 2));
+      }
+      _mm_storeu_pd(Dest + std::ptrdiff_t(i) * 4, out_lo);
+      _mm_storeu_pd(Dest + std::ptrdiff_t(i) * 4 + 2, out_hi);
+   }
+}
+
+static void box_pass_rgba_to_u8_fallback(const double *Src, uint8_t *Dest, int OutCount, const box_params &Params)
+{
+   if (OutCount <= 0) return;
+   const int r = Params.Radius;
+   const double f = Params.Edge;
+   const auto scale = _mm_set1_pd(Params.Scale);
+   const auto edge = _mm_set1_pd(f);
+   const auto zero = _mm_setzero_pd();
+   const auto max255 = _mm_set1_pd(255.0);
+   const auto half = _mm_set1_pd(0.5);
+
+   if (r IS 0) {
+      for (int i = 0; i < OutCount; ++i) {
+         const auto p0 = Src + std::ptrdiff_t(i) * 4;
+         const auto p1 = p0 + 4;
+         const auto p2 = p0 + 8;
+         const auto lo = _mm_mul_pd(_mm_add_pd(_mm_loadu_pd(p1),
+            _mm_mul_pd(edge, _mm_add_pd(_mm_loadu_pd(p0), _mm_loadu_pd(p2)))), scale);
+         const auto hi = _mm_mul_pd(_mm_add_pd(_mm_loadu_pd(p1 + 2),
+            _mm_mul_pd(edge, _mm_add_pd(_mm_loadu_pd(p0 + 2), _mm_loadu_pd(p2 + 2)))), scale);
+         const uint32_t packed = pack_rgba_sse2(lo, hi, zero, max255, half);
+         memcpy(Dest + std::ptrdiff_t(i) * 4, &packed, 4);
+      }
+      return;
+   }
+
+   const int has_edge = int(f > 0.0);
+   const int width = 2 * r + 1;
+   const int span = 2 * (r + has_edge);
+   auto sum_lo = _mm_setzero_pd();
+   auto sum_hi = _mm_setzero_pd();
+   for (int k = 0; k < width; ++k) {
+      const auto p = Src + std::ptrdiff_t(has_edge + k) * 4;
+      sum_lo = _mm_add_pd(sum_lo, _mm_loadu_pd(p));
+      sum_hi = _mm_add_pd(sum_hi, _mm_loadu_pd(p + 2));
+   }
+
+   for (int i = 0; i < OutCount; ++i) {
+      auto val_lo = sum_lo, val_hi = sum_hi;
+      if (has_edge) {
+         const auto left = Src + std::ptrdiff_t(i) * 4;
+         const auto right = Src + std::ptrdiff_t(i + span) * 4;
+         val_lo = _mm_add_pd(val_lo, _mm_mul_pd(edge, _mm_add_pd(_mm_loadu_pd(left), _mm_loadu_pd(right))));
+         val_hi = _mm_add_pd(val_hi, _mm_mul_pd(edge, _mm_add_pd(_mm_loadu_pd(left + 2), _mm_loadu_pd(right + 2))));
+      }
+      const uint32_t packed = pack_rgba_sse2(_mm_mul_pd(val_lo, scale), _mm_mul_pd(val_hi, scale), zero, max255, half);
+      memcpy(Dest + std::ptrdiff_t(i) * 4, &packed, 4);
 
       if (i + 1 < OutCount) {
          const auto out_p = Src + std::ptrdiff_t(i + has_edge) * 4;
@@ -262,7 +486,16 @@ static void box_pass_rgba(const double *Src, double *Dest, int OutCount, const b
 
 #else
 
-static void box_pass_rgba(const double *Src, double *Dest, int OutCount, const box_params &Params)
+static void unpack_rgba_to_double_fallback(const uint8_t *Src, double *Dest, int Count)
+{
+   for (int i = 0; i < Count; ++i) {
+      const auto p = Src + std::ptrdiff_t(i) * 4;
+      auto dst = Dest + std::ptrdiff_t(i) * 4;
+      dst[0] = p[0]; dst[1] = p[1]; dst[2] = p[2]; dst[3] = p[3];
+   }
+}
+
+static void box_pass_rgba_fallback(const double *Src, double *Dest, int OutCount, const box_params &Params)
 {
    if (OutCount <= 0) return;
    const int r = Params.Radius;
@@ -290,14 +523,62 @@ static void box_pass_rgba(const double *Src, double *Dest, int OutCount, const b
    }
 
    for (int i = 0; i < OutCount; ++i) {
+      double out[4];
+      if (has_edge) {
+         const auto left = Src + std::ptrdiff_t(i) * 4;
+         const auto right = Src + std::ptrdiff_t(i + span) * 4;
+         for (int c = 0; c < 4; ++c) out[c] = (sum[c] + f * (left[c] + right[c])) * scale;
+      }
+      else {
+         for (int c = 0; c < 4; ++c) out[c] = sum[c] * scale;
+      }
+
+      if (i + 1 < OutCount) {
+         const auto out_p = Src + std::ptrdiff_t(i + has_edge) * 4;
+         const auto in_p  = Src + std::ptrdiff_t(i + has_edge + width) * 4;
+         for (int c = 0; c < 4; ++c) sum[c] = (sum[c] - out_p[c]) + in_p[c];
+      }
+      auto dst = Dest + std::ptrdiff_t(i) * 4;
+      for (int c = 0; c < 4; ++c) dst[c] = out[c];
+   }
+}
+
+static void box_pass_rgba_to_u8_fallback(const double *Src, uint8_t *Dest, int OutCount, const box_params &Params)
+{
+   if (OutCount <= 0) return;
+   const int r = Params.Radius;
+   const double f = Params.Edge;
+   const double scale = Params.Scale;
+
+   if (r IS 0) {
+      for (int i = 0; i < OutCount; ++i) {
+         const auto p0 = Src + std::ptrdiff_t(i) * 4;
+         const auto p1 = p0 + 4;
+         const auto p2 = p0 + 8;
+         auto dst = Dest + std::ptrdiff_t(i) * 4;
+         for (int c = 0; c < 4; ++c) dst[c] = blur_round_byte((p1[c] + f * (p0[c] + p2[c])) * scale);
+      }
+      return;
+   }
+
+   const int has_edge = int(f > 0.0);
+   const int width = 2 * r + 1;
+   const int span = 2 * (r + has_edge);
+   double sum[4] = {};
+   for (int k = 0; k < width; ++k) {
+      const auto p = Src + std::ptrdiff_t(has_edge + k) * 4;
+      for (int c = 0; c < 4; ++c) sum[c] += p[c];
+   }
+
+   for (int i = 0; i < OutCount; ++i) {
       auto dst = Dest + std::ptrdiff_t(i) * 4;
       if (has_edge) {
          const auto left = Src + std::ptrdiff_t(i) * 4;
          const auto right = Src + std::ptrdiff_t(i + span) * 4;
-         for (int c = 0; c < 4; ++c) dst[c] = (sum[c] + f * (left[c] + right[c])) * scale;
+         for (int c = 0; c < 4; ++c) dst[c] = blur_round_byte((sum[c] + f * (left[c] + right[c])) * scale);
       }
       else {
-         for (int c = 0; c < 4; ++c) dst[c] = sum[c] * scale;
+         for (int c = 0; c < 4; ++c) dst[c] = blur_round_byte(sum[c] * scale);
       }
 
       if (i + 1 < OutCount) {
@@ -310,18 +591,309 @@ static void box_pass_rgba(const double *Src, double *Dest, int OutCount, const b
 
 #endif
 
-// Runs three passes on BufA (pre-loaded with Count + 6*h pixels) using BufB (Count + 4*h pixels), leaving the
-// Count final RGBA doubles in BufB.
+// Runs three passes on BufA (pre-loaded with Count + 6*h pixels) using BufB (Count + 4*h pixels), writing the
+// rounded Count RGBA8 pixels directly into OutBytes without a third double write-back.
 
-static void box3_line_rgba(double *BufA, double *BufB, int Count, const box_params &Params)
+static void box3_line_rgba_to_u8(double *BufA, double *BufB, uint8_t *OutBytes, int Count,
+   const box_params &Params, bool UseAVX2)
 {
    const int h = Params.pass_reach();
-   box_pass_rgba(BufA, BufB, Count + 4 * h, Params);
-   box_pass_rgba(BufB, BufA, Count + 2 * h, Params);
-   box_pass_rgba(BufA, BufB, Count, Params);
+#ifdef KOTUKU_AVX2
+   if (UseAVX2) {
+      box_pass_rgba_avx2(BufA, BufB, Count + 4 * h, Params);
+      box_pass_rgba_avx2(BufB, BufA, Count + 2 * h, Params);
+      box_pass_rgba_to_u8_avx2(BufA, OutBytes, Count, Params);
+      return;
+   }
+#endif
+   (void)UseAVX2;
+   box_pass_rgba_fallback(BufA, BufB, Count + 4 * h, Params);
+   box_pass_rgba_fallback(BufB, BufA, Count + 2 * h, Params);
+   box_pass_rgba_to_u8_fallback(BufA, OutBytes, Count, Params);
 }
 
 constexpr int BLUR_RGBA_STRIP_WIDTH = 4;
+
+#ifdef KOTUKU_AVX2
+
+KOTUKU_TARGET_AVX2 static inline __m256d blend_rgba_avx2(__m256d Sum, const double *Left, const double *Right,
+   __m256d Edge, __m256d Scale)
+{
+   const auto ends = _mm256_add_pd(_mm256_loadu_pd(Left), _mm256_loadu_pd(Right));
+   return _mm256_mul_pd(_mm256_add_pd(Sum, _mm256_mul_pd(Edge, ends)), Scale);
+}
+
+KOTUKU_TARGET_AVX2 static inline void store_rgba_strip_avx2(uint8_t *OutBase, int OutStride, int Y, int Count,
+   __m256d V0, __m256d V1, __m256d V2, __m256d V3, __m256d Zero, __m256d Max255, __m256d Half)
+{
+   auto dst = OutBase + std::ptrdiff_t(Y) * OutStride;
+   uint32_t px[4] = {
+      pack_rgba_avx2(V0, Zero, Max255, Half),
+      pack_rgba_avx2(V1, Zero, Max255, Half),
+      pack_rgba_avx2(V2, Zero, Max255, Half),
+      pack_rgba_avx2(V3, Zero, Max255, Half)
+   };
+   if (Count IS 4) memcpy(dst, px, 16);
+   else memcpy(dst, px, size_t(Count) * 4);
+}
+
+KOTUKU_TARGET_AVX2 static void box_pass_rgba_strip_avx2(const double *Src, double *Dest, int OutCount,
+   const box_params &Params)
+{
+   if (OutCount <= 0) return;
+   const int r = Params.Radius;
+   const double f = Params.Edge;
+   const auto scale = _mm256_set1_pd(Params.Scale);
+   const auto edge = _mm256_set1_pd(f);
+   constexpr std::ptrdiff_t row_step = BLUR_RGBA_STRIP_WIDTH * 4;
+
+   if (r IS 0) {
+      for (int i = 0; i < OutCount; ++i) {
+         const auto p0 = Src + std::ptrdiff_t(i) * row_step;
+         const auto p1 = p0 + row_step;
+         const auto p2 = p1 + row_step;
+         auto dst = Dest + std::ptrdiff_t(i) * row_step;
+         for (int s = 0; s < BLUR_RGBA_STRIP_WIDTH; ++s) {
+            const auto off = std::ptrdiff_t(s) * 4;
+            const auto out = _mm256_mul_pd(_mm256_add_pd(_mm256_loadu_pd(p1 + off),
+               _mm256_mul_pd(edge, _mm256_add_pd(_mm256_loadu_pd(p0 + off), _mm256_loadu_pd(p2 + off)))), scale);
+            _mm256_storeu_pd(dst + off, out);
+         }
+      }
+      return;
+   }
+
+   const int has_edge = int(f > 0.0);
+   const int width = 2 * r + 1;
+   const int span = 2 * (r + has_edge);
+   auto s0 = _mm256_setzero_pd(), s1 = _mm256_setzero_pd();
+   auto s2 = _mm256_setzero_pd(), s3 = _mm256_setzero_pd();
+   for (int k = 0; k < width; ++k) {
+      const auto p = Src + std::ptrdiff_t(has_edge + k) * row_step;
+      s0 = _mm256_add_pd(s0, _mm256_loadu_pd(p));
+      s1 = _mm256_add_pd(s1, _mm256_loadu_pd(p + 4));
+      s2 = _mm256_add_pd(s2, _mm256_loadu_pd(p + 8));
+      s3 = _mm256_add_pd(s3, _mm256_loadu_pd(p + 12));
+   }
+
+   if (has_edge) {
+      for (int i = 0; i < OutCount; ++i) {
+         const auto left = Src + std::ptrdiff_t(i) * row_step;
+         const auto right = Src + std::ptrdiff_t(i + span) * row_step;
+         auto dst = Dest + std::ptrdiff_t(i) * row_step;
+         _mm256_storeu_pd(dst,      blend_rgba_avx2(s0, left,      right,      edge, scale));
+         _mm256_storeu_pd(dst + 4,  blend_rgba_avx2(s1, left + 4,  right + 4,  edge, scale));
+         _mm256_storeu_pd(dst + 8,  blend_rgba_avx2(s2, left + 8,  right + 8,  edge, scale));
+         _mm256_storeu_pd(dst + 12, blend_rgba_avx2(s3, left + 12, right + 12, edge, scale));
+
+         if (i + 1 < OutCount) {
+            const auto out_p = Src + std::ptrdiff_t(i + 1) * row_step;
+            const auto in_p  = Src + std::ptrdiff_t(i + 1 + width) * row_step;
+            s0 = _mm256_add_pd(_mm256_sub_pd(s0, _mm256_loadu_pd(out_p)),      _mm256_loadu_pd(in_p));
+            s1 = _mm256_add_pd(_mm256_sub_pd(s1, _mm256_loadu_pd(out_p + 4)),  _mm256_loadu_pd(in_p + 4));
+            s2 = _mm256_add_pd(_mm256_sub_pd(s2, _mm256_loadu_pd(out_p + 8)),  _mm256_loadu_pd(in_p + 8));
+            s3 = _mm256_add_pd(_mm256_sub_pd(s3, _mm256_loadu_pd(out_p + 12)), _mm256_loadu_pd(in_p + 12));
+         }
+      }
+   }
+   else {
+      for (int i = 0; i < OutCount; ++i) {
+         auto dst = Dest + std::ptrdiff_t(i) * row_step;
+         _mm256_storeu_pd(dst,      _mm256_mul_pd(s0, scale));
+         _mm256_storeu_pd(dst + 4,  _mm256_mul_pd(s1, scale));
+         _mm256_storeu_pd(dst + 8,  _mm256_mul_pd(s2, scale));
+         _mm256_storeu_pd(dst + 12, _mm256_mul_pd(s3, scale));
+
+         if (i + 1 < OutCount) {
+            const auto out_p = Src + std::ptrdiff_t(i) * row_step;
+            const auto in_p  = Src + std::ptrdiff_t(i + width) * row_step;
+            s0 = _mm256_add_pd(_mm256_sub_pd(s0, _mm256_loadu_pd(out_p)),      _mm256_loadu_pd(in_p));
+            s1 = _mm256_add_pd(_mm256_sub_pd(s1, _mm256_loadu_pd(out_p + 4)),  _mm256_loadu_pd(in_p + 4));
+            s2 = _mm256_add_pd(_mm256_sub_pd(s2, _mm256_loadu_pd(out_p + 8)),  _mm256_loadu_pd(in_p + 8));
+            s3 = _mm256_add_pd(_mm256_sub_pd(s3, _mm256_loadu_pd(out_p + 12)), _mm256_loadu_pd(in_p + 12));
+         }
+      }
+   }
+}
+
+KOTUKU_TARGET_AVX2 static void box_pass_rgba_strip_to_u8_avx2(const double *Src, uint8_t *OutBase, int OutStride,
+   int Count, int OutCount, const box_params &Params)
+{
+   if (OutCount <= 0) return;
+   const int r = Params.Radius;
+   const double f = Params.Edge;
+   const auto scale = _mm256_set1_pd(Params.Scale);
+   const auto edge = _mm256_set1_pd(f);
+   const auto zero = _mm256_setzero_pd();
+   const auto max255 = _mm256_set1_pd(255.0);
+   const auto half = _mm256_set1_pd(0.5);
+   constexpr std::ptrdiff_t row_step = BLUR_RGBA_STRIP_WIDTH * 4;
+
+   if (r IS 0) {
+      for (int i = 0; i < OutCount; ++i) {
+         const auto p0 = Src + std::ptrdiff_t(i) * row_step;
+         const auto p1 = p0 + row_step;
+         const auto p2 = p1 + row_step;
+         store_rgba_strip_avx2(OutBase, OutStride, i, Count,
+            blend_rgba_avx2(_mm256_loadu_pd(p1),      p0,      p2,      edge, scale),
+            blend_rgba_avx2(_mm256_loadu_pd(p1 + 4),  p0 + 4,  p2 + 4,  edge, scale),
+            blend_rgba_avx2(_mm256_loadu_pd(p1 + 8),  p0 + 8,  p2 + 8,  edge, scale),
+            blend_rgba_avx2(_mm256_loadu_pd(p1 + 12), p0 + 12, p2 + 12, edge, scale),
+            zero, max255, half);
+      }
+      return;
+   }
+
+   const int has_edge = int(f > 0.0);
+   const int width = 2 * r + 1;
+   const int span = 2 * (r + has_edge);
+   auto s0 = _mm256_setzero_pd(), s1 = _mm256_setzero_pd();
+   auto s2 = _mm256_setzero_pd(), s3 = _mm256_setzero_pd();
+   for (int k = 0; k < width; ++k) {
+      const auto p = Src + std::ptrdiff_t(has_edge + k) * row_step;
+      s0 = _mm256_add_pd(s0, _mm256_loadu_pd(p));
+      s1 = _mm256_add_pd(s1, _mm256_loadu_pd(p + 4));
+      s2 = _mm256_add_pd(s2, _mm256_loadu_pd(p + 8));
+      s3 = _mm256_add_pd(s3, _mm256_loadu_pd(p + 12));
+   }
+
+   if (has_edge) {
+      for (int i = 0; i < OutCount; ++i) {
+         const auto left = Src + std::ptrdiff_t(i) * row_step;
+         const auto right = Src + std::ptrdiff_t(i + span) * row_step;
+         store_rgba_strip_avx2(OutBase, OutStride, i, Count,
+            blend_rgba_avx2(s0, left,      right,      edge, scale),
+            blend_rgba_avx2(s1, left + 4,  right + 4,  edge, scale),
+            blend_rgba_avx2(s2, left + 8,  right + 8,  edge, scale),
+            blend_rgba_avx2(s3, left + 12, right + 12, edge, scale),
+            zero, max255, half);
+
+         if (i + 1 < OutCount) {
+            const auto out_p = Src + std::ptrdiff_t(i + 1) * row_step;
+            const auto in_p  = Src + std::ptrdiff_t(i + 1 + width) * row_step;
+            s0 = _mm256_add_pd(_mm256_sub_pd(s0, _mm256_loadu_pd(out_p)),      _mm256_loadu_pd(in_p));
+            s1 = _mm256_add_pd(_mm256_sub_pd(s1, _mm256_loadu_pd(out_p + 4)),  _mm256_loadu_pd(in_p + 4));
+            s2 = _mm256_add_pd(_mm256_sub_pd(s2, _mm256_loadu_pd(out_p + 8)),  _mm256_loadu_pd(in_p + 8));
+            s3 = _mm256_add_pd(_mm256_sub_pd(s3, _mm256_loadu_pd(out_p + 12)), _mm256_loadu_pd(in_p + 12));
+         }
+      }
+   }
+   else {
+      for (int i = 0; i < OutCount; ++i) {
+         store_rgba_strip_avx2(OutBase, OutStride, i, Count,
+            _mm256_mul_pd(s0, scale), _mm256_mul_pd(s1, scale),
+            _mm256_mul_pd(s2, scale), _mm256_mul_pd(s3, scale),
+            zero, max255, half);
+
+         if (i + 1 < OutCount) {
+            const auto out_p = Src + std::ptrdiff_t(i) * row_step;
+            const auto in_p  = Src + std::ptrdiff_t(i + width) * row_step;
+            s0 = _mm256_add_pd(_mm256_sub_pd(s0, _mm256_loadu_pd(out_p)),      _mm256_loadu_pd(in_p));
+            s1 = _mm256_add_pd(_mm256_sub_pd(s1, _mm256_loadu_pd(out_p + 4)),  _mm256_loadu_pd(in_p + 4));
+            s2 = _mm256_add_pd(_mm256_sub_pd(s2, _mm256_loadu_pd(out_p + 8)),  _mm256_loadu_pd(in_p + 8));
+            s3 = _mm256_add_pd(_mm256_sub_pd(s3, _mm256_loadu_pd(out_p + 12)), _mm256_loadu_pd(in_p + 12));
+         }
+      }
+   }
+}
+
+#endif // KOTUKU_AVX2
+
+static void box_pass_rgba_strip_fallback(const double *Src, double *Dest, int OutCount, const box_params &Params)
+{
+   if (OutCount <= 0) return;
+   const int r = Params.Radius;
+   const double f = Params.Edge;
+   const double scale = Params.Scale;
+   constexpr int row_step = BLUR_RGBA_STRIP_WIDTH * 4;
+
+   if (r IS 0) {
+      for (int i = 0; i < OutCount; ++i) {
+         const auto p0 = Src + std::ptrdiff_t(i) * row_step;
+         const auto p1 = p0 + row_step;
+         const auto p2 = p1 + row_step;
+         auto dst = Dest + std::ptrdiff_t(i) * row_step;
+         for (int c = 0; c < row_step; ++c) dst[c] = (p1[c] + f * (p0[c] + p2[c])) * scale;
+      }
+      return;
+   }
+
+   const int has_edge = int(f > 0.0);
+   const int width = 2 * r + 1;
+   const int span = 2 * (r + has_edge);
+   double sum[row_step] = {};
+   for (int k = 0; k < width; ++k) {
+      const auto p = Src + std::ptrdiff_t(has_edge + k) * row_step;
+      for (int c = 0; c < row_step; ++c) sum[c] += p[c];
+   }
+
+   for (int i = 0; i < OutCount; ++i) {
+      auto dst = Dest + std::ptrdiff_t(i) * row_step;
+      if (has_edge) {
+         const auto left = Src + std::ptrdiff_t(i) * row_step;
+         const auto right = Src + std::ptrdiff_t(i + span) * row_step;
+         for (int c = 0; c < row_step; ++c) dst[c] = (sum[c] + f * (left[c] + right[c])) * scale;
+      }
+      else {
+         for (int c = 0; c < row_step; ++c) dst[c] = sum[c] * scale;
+      }
+
+      if (i + 1 < OutCount) {
+         const auto out_p = Src + std::ptrdiff_t(i + has_edge) * row_step;
+         const auto in_p  = Src + std::ptrdiff_t(i + has_edge + width) * row_step;
+         for (int c = 0; c < row_step; ++c) sum[c] = (sum[c] - out_p[c]) + in_p[c];
+      }
+   }
+}
+
+static void box_pass_rgba_strip_to_u8_fallback(const double *Src, uint8_t *OutBase, int OutStride, int Count,
+   int OutCount, const box_params &Params)
+{
+   if (OutCount <= 0) return;
+   const int r = Params.Radius;
+   const double f = Params.Edge;
+   const double scale = Params.Scale;
+   constexpr int row_step = BLUR_RGBA_STRIP_WIDTH * 4;
+   const int channels = Count * 4;
+
+   if (r IS 0) {
+      for (int i = 0; i < OutCount; ++i) {
+         const auto p0 = Src + std::ptrdiff_t(i) * row_step;
+         const auto p1 = p0 + row_step;
+         const auto p2 = p1 + row_step;
+         auto dst = OutBase + std::ptrdiff_t(i) * OutStride;
+         for (int c = 0; c < channels; ++c) dst[c] = blur_round_byte((p1[c] + f * (p0[c] + p2[c])) * scale);
+      }
+      return;
+   }
+
+   const int has_edge = int(f > 0.0);
+   const int width = 2 * r + 1;
+   const int span = 2 * (r + has_edge);
+   double sum[row_step] = {};
+   for (int k = 0; k < width; ++k) {
+      const auto p = Src + std::ptrdiff_t(has_edge + k) * row_step;
+      for (int c = 0; c < channels; ++c) sum[c] += p[c];
+   }
+
+   for (int i = 0; i < OutCount; ++i) {
+      auto dst = OutBase + std::ptrdiff_t(i) * OutStride;
+      if (has_edge) {
+         const auto left = Src + std::ptrdiff_t(i) * row_step;
+         const auto right = Src + std::ptrdiff_t(i + span) * row_step;
+         for (int c = 0; c < channels; ++c) dst[c] = blur_round_byte((sum[c] + f * (left[c] + right[c])) * scale);
+      }
+      else {
+         for (int c = 0; c < channels; ++c) dst[c] = blur_round_byte(sum[c] * scale);
+      }
+
+      if (i + 1 < OutCount) {
+         const auto out_p = Src + std::ptrdiff_t(i + has_edge) * row_step;
+         const auto in_p  = Src + std::ptrdiff_t(i + has_edge + width) * row_step;
+         for (int c = 0; c < channels; ++c) sum[c] = (sum[c] - out_p[c]) + in_p[c];
+      }
+   }
+}
 
 //********************************************************************************************************************
 // Blurs one axis of a Width x Height RGBA8 region using three symmetric fractional box passes.  Each line is
@@ -343,6 +915,23 @@ static ERR blur_axis_rgba(extBlurFX *Effect, const uint8_t *InData, uint8_t *Out
       return ERR::Okay;
    }
 
+   const bool use_avx2 =
+#ifdef KOTUKU_AVX2
+      simd_has_avx2();
+#else
+      false;
+#endif
+
+   auto unpack_run = [use_avx2](const uint8_t *Src, double *Dest, int Count) {
+#ifdef KOTUKU_AVX2
+      if (use_avx2) {
+         unpack_rgba_to_double_avx2(Src, Dest, Count);
+         return;
+      }
+#endif
+      unpack_rgba_to_double_fallback(Src, Dest, Count);
+   };
+
    if (not Vertical) {
       int workers = filter_row_workers(Width, Height, 6);
       const size_t len_a = size_t(Width + 6 * h) * 4;
@@ -353,35 +942,137 @@ static ERR blur_axis_rgba(extBlurFX *Effect, const uint8_t *InData, uint8_t *Out
          return error;
       }
 
+      const int total = Width + 6 * h;
+      const int k_start = (Edge.Start < Edge.End) ? std::clamp(3 * h + Edge.Start, 0, total) : total;
+      const int k_end = (Edge.Start < Edge.End) ? std::clamp(3 * h + Edge.End, k_start, total) : total;
+
       filter_rows_limited(Width, 0, workers, [&](int Start, int End) {
          for (int w = Start; w < End; ++w) {
             const int y_start = w * Height / workers;
             const int y_end = (w + 1) * Height / workers;
             auto buf_a = scratch + size_t(w) * per_worker;
             auto buf_b = buf_a + len_a;
-            const int total = Width + 6 * h;
 
-            for (int y = y_start; y < y_end; ++y) {
-               const auto line_in = InData + std::ptrdiff_t(y) * InStride;
-               auto line_out = OutData + std::ptrdiff_t(y) * OutStride;
-
-               for (int k = 0; k < total; ++k) {
+            auto gather_edge = [&](const uint8_t *LineIn, int First, int Last) {
+               for (int k = First; k < Last; ++k) {
                   auto dst = buf_a + std::ptrdiff_t(k) * 4;
                   int idx;
                   if (Edge.resolve(int64_t(k) - 3 * h, idx)) {
-                     const auto p = line_in + std::ptrdiff_t(idx) * 4;
+                     const auto p = LineIn + std::ptrdiff_t(idx) * 4;
                      dst[0] = p[0]; dst[1] = p[1]; dst[2] = p[2]; dst[3] = p[3];
                   }
                   else {
                      dst[0] = 0; dst[1] = 0; dst[2] = 0; dst[3] = 0;
                   }
                }
+            };
 
-               box3_line_rgba(buf_a, buf_b, Width, Params);
+            for (int y = y_start; y < y_end; ++y) {
+               const auto line_in = InData + std::ptrdiff_t(y) * InStride;
+               auto line_out = OutData + std::ptrdiff_t(y) * OutStride;
 
-               for (int x = 0; x < Width; ++x) {
-                  const auto src = buf_b + std::ptrdiff_t(x) * 4;
-                  auto dst = line_out + std::ptrdiff_t(x) * 4;
+               gather_edge(line_in, 0, k_start);
+               if (k_start < k_end) {
+                  unpack_run(line_in + std::ptrdiff_t(k_start - 3 * h) * 4,
+                     buf_a + std::ptrdiff_t(k_start) * 4, k_end - k_start);
+               }
+               gather_edge(line_in, k_end, total);
+
+               box3_line_rgba_to_u8(buf_a, buf_b, line_out, Width, Params, use_avx2);
+            }
+         }
+      }, workers);
+      return ERR::Okay;
+   }
+
+   const int total = Height + 6 * h;
+   const int k_start = (Edge.Start < Edge.End) ? std::clamp(3 * h + Edge.Start, 0, total) : total;
+   const int k_end = (Edge.Start < Edge.End) ? std::clamp(3 * h + Edge.End, k_start, total) : total;
+
+   // Pre-resolve top and bottom apron row indices once so strips do not repeat Edge.resolve() per column strip.
+   std::array<int, 3 * MAX_BOX_RADIUS> top_rows;
+   std::array<int, 3 * MAX_BOX_RADIUS> bottom_rows;
+   const int top_count = std::min(k_start, int(top_rows.size()));
+   for (int k = 0; k < top_count; ++k) {
+      int idx;
+      top_rows[k] = Edge.resolve(int64_t(k) - 3 * h, idx) ? idx : -1;
+   }
+   const int bottom_count = std::min(total - k_end, int(bottom_rows.size()));
+   for (int k = 0; k < bottom_count; ++k) {
+      int idx;
+      bottom_rows[k] = Edge.resolve(int64_t(k_end + k) - 3 * h, idx) ? idx : -1;
+   }
+
+   const int strips = (Width + BLUR_RGBA_STRIP_WIDTH - 1) / BLUR_RGBA_STRIP_WIDTH;
+   int workers = filter_row_workers(Height, strips, BLUR_RGBA_STRIP_WIDTH * 6);
+   constexpr size_t strip_row = size_t(BLUR_RGBA_STRIP_WIDTH) * 4;
+   const size_t len_a = size_t(Height + 6 * h) * strip_row;
+   const size_t len_b = size_t(Height + 4 * h) * strip_row;
+   const size_t per_worker = len_a + len_b;
+   double *scratch = nullptr;
+   auto scratch_err = get_blur_scratch(Effect, per_worker, workers, scratch);
+
+   if (scratch_err IS ERR::AllocMemory) {
+      // Fall back to single-column scratch buffers when one full strip exceeds the remaining surface budget.
+      workers = filter_row_workers(Height, Width, 6);
+      const size_t col_a = size_t(Height + 6 * h) * 4;
+      const size_t col_b = size_t(Height + 4 * h) * 4;
+      const size_t col_per_worker = col_a + col_b;
+      if (auto error = get_blur_scratch(Effect, col_per_worker, workers, scratch); error != ERR::Okay) {
+         return error;
+      }
+
+      filter_rows_limited(Height, 0, workers, [&](int Start, int End) {
+         for (int w = Start; w < End; ++w) {
+            const int x_start = w * Width / workers;
+            const int x_end = (w + 1) * Width / workers;
+            auto buf_a = scratch + size_t(w) * col_per_worker;
+            auto buf_b = buf_a + col_a;
+
+            for (int x = x_start; x < x_end; ++x) {
+               auto gather_pixel = [&](int K, int RowIdx) {
+                  auto dst = buf_a + std::ptrdiff_t(K) * 4;
+                  if (RowIdx >= 0) {
+                     const auto p = InData + std::ptrdiff_t(RowIdx) * InStride + std::ptrdiff_t(x) * 4;
+                     dst[0] = p[0]; dst[1] = p[1]; dst[2] = p[2]; dst[3] = p[3];
+                  }
+                  else {
+                     dst[0] = 0; dst[1] = 0; dst[2] = 0; dst[3] = 0;
+                  }
+               };
+
+               for (int k = 0; k < k_start; ++k) {
+                  int idx;
+                  const int row_idx = (k < top_count) ? top_rows[k]
+                     : (Edge.resolve(int64_t(k) - 3 * h, idx) ? idx : -1);
+                  gather_pixel(k, row_idx);
+               }
+               for (int k = k_start; k < k_end; ++k) gather_pixel(k, k - 3 * h);
+               for (int k = k_end; k < total; ++k) {
+                  const int off = k - k_end;
+                  int idx;
+                  const int row_idx = (off < bottom_count) ? bottom_rows[off]
+                     : (Edge.resolve(int64_t(k) - 3 * h, idx) ? idx : -1);
+                  gather_pixel(k, row_idx);
+               }
+
+#ifdef KOTUKU_AVX2
+               if (use_avx2) {
+                  box_pass_rgba_avx2(buf_a, buf_b, Height + 4 * h, Params);
+                  box_pass_rgba_avx2(buf_b, buf_a, Height + 2 * h, Params);
+                  box_pass_rgba_avx2(buf_a, buf_b, Height, Params);
+               }
+               else
+#endif
+               {
+                  box_pass_rgba_fallback(buf_a, buf_b, Height + 4 * h, Params);
+                  box_pass_rgba_fallback(buf_b, buf_a, Height + 2 * h, Params);
+                  box_pass_rgba_fallback(buf_a, buf_b, Height, Params);
+               }
+
+               for (int y = 0; y < Height; ++y) {
+                  const auto src = buf_b + std::ptrdiff_t(y) * 4;
+                  auto dst = OutData + std::ptrdiff_t(y) * OutStride + std::ptrdiff_t(x) * 4;
                   dst[0] = blur_round_byte(src[0]);
                   dst[1] = blur_round_byte(src[1]);
                   dst[2] = blur_round_byte(src[2]);
@@ -392,64 +1083,58 @@ static ERR blur_axis_rgba(extBlurFX *Effect, const uint8_t *InData, uint8_t *Out
       }, workers);
       return ERR::Okay;
    }
-
-   const int strips = (Width + BLUR_RGBA_STRIP_WIDTH - 1) / BLUR_RGBA_STRIP_WIDTH;
-   int workers = filter_row_workers(Height, strips, BLUR_RGBA_STRIP_WIDTH * 6);
-   const size_t col_a = size_t(Height + 6 * h) * 4;
-   const size_t col_b = size_t(Height + 4 * h) * 4;
-   const size_t per_worker = size_t(BLUR_RGBA_STRIP_WIDTH) * col_a + col_b;
-   double *scratch = nullptr;
-   if (auto error = get_blur_scratch(Effect, per_worker, workers, scratch); error != ERR::Okay) {
-      return error;
-   }
+   else if (scratch_err != ERR::Okay) return scratch_err;
 
    filter_rows_limited(Height, 0, workers, [&](int Start, int End) {
       for (int w = Start; w < End; ++w) {
          const int strip_start = w * strips / workers;
          const int strip_end = (w + 1) * strips / workers;
-         auto cols = scratch + size_t(w) * per_worker;
-         auto buf_b = cols + size_t(BLUR_RGBA_STRIP_WIDTH) * col_a;
-         const int total = Height + 6 * h;
+         auto buf_a = scratch + size_t(w) * per_worker;
+         auto buf_b = buf_a + len_a;
 
          for (int strip = strip_start; strip < strip_end; ++strip) {
             const int x0 = strip * BLUR_RGBA_STRIP_WIDTH;
             const int count = std::min(BLUR_RGBA_STRIP_WIDTH, Width - x0);
 
-            for (int k = 0; k < total; ++k) {
+            auto gather_row = [&](int K, int RowIdx) {
+               auto dst = buf_a + std::ptrdiff_t(K) * strip_row;
+               if (RowIdx >= 0) {
+                  const auto row = InData + std::ptrdiff_t(RowIdx) * InStride + std::ptrdiff_t(x0) * 4;
+                  unpack_run(row, dst, count);
+                  if (count < BLUR_RGBA_STRIP_WIDTH) {
+                     std::fill_n(dst + std::ptrdiff_t(count) * 4, size_t(BLUR_RGBA_STRIP_WIDTH - count) * 4, 0.0);
+                  }
+               }
+               else std::fill_n(dst, strip_row, 0.0);
+            };
+
+            for (int k = 0; k < k_start; ++k) {
                int idx;
-               if (Edge.resolve(int64_t(k) - 3 * h, idx)) {
-                  const auto row = InData + std::ptrdiff_t(idx) * InStride + std::ptrdiff_t(x0) * 4;
-                  for (int s = 0; s < count; ++s) {
-                     auto dst = cols + size_t(s) * col_a + std::ptrdiff_t(k) * 4;
-                     const auto p = row + std::ptrdiff_t(s) * 4;
-                     dst[0] = p[0]; dst[1] = p[1]; dst[2] = p[2]; dst[3] = p[3];
-                  }
-               }
-               else {
-                  for (int s = 0; s < count; ++s) {
-                     auto dst = cols + size_t(s) * col_a + std::ptrdiff_t(k) * 4;
-                     dst[0] = 0; dst[1] = 0; dst[2] = 0; dst[3] = 0;
-                  }
-               }
+               const int row_idx = (k < top_count) ? top_rows[k] : (Edge.resolve(int64_t(k) - 3 * h, idx) ? idx : -1);
+               gather_row(k, row_idx);
+            }
+            for (int k = k_start; k < k_end; ++k) gather_row(k, k - 3 * h);
+            for (int k = k_end; k < total; ++k) {
+               const int off = k - k_end;
+               int idx;
+               const int row_idx = (off < bottom_count) ? bottom_rows[off]
+                  : (Edge.resolve(int64_t(k) - 3 * h, idx) ? idx : -1);
+               gather_row(k, row_idx);
             }
 
-            for (int s = 0; s < count; ++s) {
-               auto col = cols + size_t(s) * col_a;
-               box3_line_rgba(col, buf_b, Height, Params);
-               // Copy final Height pixels back into col so all columns in the strip can be scattered contiguously.
-               std::copy_n(buf_b, size_t(Height) * 4, col);
+            auto out_base = OutData + std::ptrdiff_t(x0) * 4;
+#ifdef KOTUKU_AVX2
+            if (use_avx2) {
+               box_pass_rgba_strip_avx2(buf_a, buf_b, Height + 4 * h, Params);
+               box_pass_rgba_strip_avx2(buf_b, buf_a, Height + 2 * h, Params);
+               box_pass_rgba_strip_to_u8_avx2(buf_a, out_base, OutStride, count, Height, Params);
             }
-
-            for (int y = 0; y < Height; ++y) {
-               auto row = OutData + std::ptrdiff_t(y) * OutStride + std::ptrdiff_t(x0) * 4;
-               for (int s = 0; s < count; ++s) {
-                  const auto src = cols + size_t(s) * col_a + std::ptrdiff_t(y) * 4;
-                  auto dst = row + std::ptrdiff_t(s) * 4;
-                  dst[0] = blur_round_byte(src[0]);
-                  dst[1] = blur_round_byte(src[1]);
-                  dst[2] = blur_round_byte(src[2]);
-                  dst[3] = blur_round_byte(src[3]);
-               }
+            else
+#endif
+            {
+               box_pass_rgba_strip_fallback(buf_a, buf_b, Height + 4 * h, Params);
+               box_pass_rgba_strip_fallback(buf_b, buf_a, Height + 2 * h, Params);
+               box_pass_rgba_strip_to_u8_fallback(buf_a, out_base, OutStride, count, Height, Params);
             }
          }
       }
@@ -458,42 +1143,8 @@ static ERR blur_axis_rgba(extBlurFX *Effect, const uint8_t *InData, uint8_t *Out
 }
 
 //********************************************************************************************************************
-// Two-stack sliding box sum for NATIVE float inputs.  Expiring a sample pops a precomputed suffix sum rather than
-// subtracting from a running total, so extreme values cannot leave cancellation drift after they exit the window.
-
-class blur_box_queue {
-   struct entry {
-      double Sample, Sum;
-   };
-
-   std::array<entry, MAX_BOX_RADIUS * 2 + 1> Front;
-   std::array<double, MAX_BOX_RADIUS * 2 + 1> Back;
-   int FrontCount = 0, BackCount = 0;
-   double BackSum = 0.0;
-
-   public:
-   void push(double Sample) {
-      BackSum += Sample;
-      Back[BackCount++] = Sample;
-   }
-
-   void pop() {
-      if (not FrontCount) {
-         double sum = 0.0;
-         while (BackCount) {
-            const double sample = Back[--BackCount];
-            sum += sample;
-            Front[FrontCount++] = { sample, sum };
-         }
-         BackSum = 0.0;
-      }
-      --FrontCount;
-   }
-
-   double sum() const {
-      return (FrontCount ? Front[FrontCount - 1].Sum : 0.0) + BackSum;
-   }
-};
+// Scalar box passes for numeric row blurs.  NATIVE mode uses a subtraction-free prefix/suffix block sum over Src so
+// extreme spikes cannot leave cancellation drift after they exit the window.
 
 static void box_pass_double(const double *Src, double *Dest, int OutCount, const box_params &Params)
 {
@@ -534,15 +1185,23 @@ static void box_pass_native(const double *Src, double *Dest, int OutCount, const
    const int has_edge = int(f > 0.0);
    const int width = 2 * r + 1;
    const int span = 2 * (r + has_edge);
-   blur_box_queue queue;
-   for (int k = 0; k < width; ++k) queue.push(Src[has_edge + k]);
+   const double *in = Src + has_edge;
+   double suffix[MAX_BOX_RADIUS * 2 + 1];
 
-   for (int i = 0; i < OutCount; ++i) {
-      const double total = queue.sum();
-      Dest[i] = (has_edge ? (total + f * (Src[i] + Src[i + span])) : total) * scale;
-      if (i + 1 < OutCount) {
-         queue.pop();
-         queue.push(Src[i + has_edge + width]);
+   for (int block = 0; block < OutCount; block += width) {
+      const int count = std::min(width, OutCount - block);
+      double s = 0.0;
+      for (int k = width - 1; k >= 0; --k) {
+         s += in[block + k];
+         suffix[k] = s;
+      }
+
+      double prefix = 0.0;
+      for (int j = 0; j < count; ++j) {
+         const int i = block + j;
+         const double total = suffix[j] + prefix;
+         Dest[i] = (has_edge ? (total + f * (Src[i] + Src[i + span])) : total) * scale;
+         if (j + 1 < count) prefix += in[i + width];
       }
    }
 }
@@ -618,6 +1277,68 @@ KOTUKU_TARGET_AVX2 static void box_pass_height_strip_avx2(const std::array<doubl
       }
    }
 }
+
+KOTUKU_TARGET_AVX2 static void box_pass_native_strip_avx2(const std::array<double, BLUR_STRIP_WIDTH> *Src,
+   std::array<double, BLUR_STRIP_WIDTH> *Dest, int OutCount, const box_params &Params)
+{
+   if (OutCount <= 0) return;
+   const int r = Params.Radius;
+   const double f = Params.Edge;
+   const auto scale = _mm256_set1_pd(Params.Scale);
+   const auto edge = _mm256_set1_pd(f);
+
+   if (r IS 0) {
+      for (int i = 0; i < OutCount; ++i) {
+         for (int k = 0; k < BLUR_STRIP_WIDTH; k += 4) {
+            const auto p0 = _mm256_loadu_pd(Src[i].data() + k);
+            const auto p1 = _mm256_loadu_pd(Src[i + 1].data() + k);
+            const auto p2 = _mm256_loadu_pd(Src[i + 2].data() + k);
+            const auto out = _mm256_mul_pd(_mm256_add_pd(p1, _mm256_mul_pd(edge, _mm256_add_pd(p0, p2))), scale);
+            _mm256_storeu_pd(Dest[i].data() + k, out);
+         }
+      }
+      return;
+   }
+
+   const int has_edge = int(f > 0.0);
+   const int width = 2 * r + 1;
+   const int span = 2 * (r + has_edge);
+   const auto in = Src + has_edge;
+   std::array<double, BLUR_STRIP_WIDTH> suffix[MAX_BOX_RADIUS * 2 + 1];
+
+   for (int block = 0; block < OutCount; block += width) {
+      const int count = std::min(width, OutCount - block);
+      auto s0 = _mm256_setzero_pd();
+      auto s1 = _mm256_setzero_pd();
+      for (int k = width - 1; k >= 0; --k) {
+         s0 = _mm256_add_pd(s0, _mm256_loadu_pd(in[block + k].data()));
+         s1 = _mm256_add_pd(s1, _mm256_loadu_pd(in[block + k].data() + 4));
+         _mm256_storeu_pd(suffix[k].data(), s0);
+         _mm256_storeu_pd(suffix[k].data() + 4, s1);
+      }
+
+      auto p0 = _mm256_setzero_pd();
+      auto p1 = _mm256_setzero_pd();
+      for (int j = 0; j < count; ++j) {
+         const int i = block + j;
+         auto v0 = _mm256_add_pd(_mm256_loadu_pd(suffix[j].data()), p0);
+         auto v1 = _mm256_add_pd(_mm256_loadu_pd(suffix[j].data() + 4), p1);
+         if (has_edge) {
+            v0 = _mm256_add_pd(v0, _mm256_mul_pd(edge,
+               _mm256_add_pd(_mm256_loadu_pd(Src[i].data()), _mm256_loadu_pd(Src[i + span].data()))));
+            v1 = _mm256_add_pd(v1, _mm256_mul_pd(edge,
+               _mm256_add_pd(_mm256_loadu_pd(Src[i].data() + 4), _mm256_loadu_pd(Src[i + span].data() + 4))));
+         }
+         _mm256_storeu_pd(Dest[i].data(), _mm256_mul_pd(v0, scale));
+         _mm256_storeu_pd(Dest[i].data() + 4, _mm256_mul_pd(v1, scale));
+
+         if (j + 1 < count) {
+            p0 = _mm256_add_pd(p0, _mm256_loadu_pd(in[i + width].data()));
+            p1 = _mm256_add_pd(p1, _mm256_loadu_pd(in[i + width].data() + 4));
+         }
+      }
+   }
+}
 #endif
 
 static void box_pass_height_strip_scalar(const std::array<double, BLUR_STRIP_WIDTH> *Src,
@@ -658,6 +1379,58 @@ static void box_pass_height_strip_scalar(const std::array<double, BLUR_STRIP_WID
       if (i + 1 < OutCount) {
          for (int k = 0; k < BLUR_STRIP_WIDTH; ++k) {
             sum[k] = (sum[k] - Src[i + has_edge][k]) + Src[i + has_edge + width][k];
+         }
+      }
+   }
+}
+
+static void box_pass_native_strip_scalar(const std::array<double, BLUR_STRIP_WIDTH> *Src,
+   std::array<double, BLUR_STRIP_WIDTH> *Dest, int OutCount, const box_params &Params)
+{
+   if (OutCount <= 0) return;
+   const int r = Params.Radius;
+   const double f = Params.Edge;
+   const double scale = Params.Scale;
+
+   if (r IS 0) {
+      for (int i = 0; i < OutCount; ++i) {
+         for (int k = 0; k < BLUR_STRIP_WIDTH; ++k) {
+            Dest[i][k] = (Src[i + 1][k] + f * (Src[i][k] + Src[i + 2][k])) * scale;
+         }
+      }
+      return;
+   }
+
+   const int has_edge = int(f > 0.0);
+   const int width = 2 * r + 1;
+   const int span = 2 * (r + has_edge);
+   const auto in = Src + has_edge;
+   std::array<double, BLUR_STRIP_WIDTH> suffix[MAX_BOX_RADIUS * 2 + 1];
+
+   for (int block = 0; block < OutCount; block += width) {
+      const int count = std::min(width, OutCount - block);
+      double s[BLUR_STRIP_WIDTH] = {};
+      for (int k = width - 1; k >= 0; --k) {
+         for (int c = 0; c < BLUR_STRIP_WIDTH; ++c) {
+            s[c] += in[block + k][c];
+            suffix[k][c] = s[c];
+         }
+      }
+
+      double p[BLUR_STRIP_WIDTH] = {};
+      for (int j = 0; j < count; ++j) {
+         const int i = block + j;
+         if (has_edge) {
+            for (int c = 0; c < BLUR_STRIP_WIDTH; ++c) {
+               Dest[i][c] = ((suffix[j][c] + p[c]) + f * (Src[i][c] + Src[i + span][c])) * scale;
+            }
+         }
+         else {
+            for (int c = 0; c < BLUR_STRIP_WIDTH; ++c) Dest[i][c] = (suffix[j][c] + p[c]) * scale;
+         }
+
+         if (j + 1 < count) {
+            for (int c = 0; c < BLUR_STRIP_WIDTH; ++c) p[c] += in[i + width][c];
          }
       }
    }
@@ -735,44 +1508,132 @@ static ERR blur_numeric_columns(extBlurFX *Effect, const READ &Read, float *Dest
    const int strips = Width / lanes + (Width % lanes != 0);
    int workers = filter_row_workers(Height, strips, lanes * 6);
 
-   if (HeightMode) {
-      using strip_block = std::array<double, lanes>;
-      const size_t len_a = size_t(Height + 6 * h);
-      const size_t len_b = size_t(Height + 4 * h);
-      const size_t per_worker = len_a + len_b;
-      strip_block *scratch = nullptr;
-      if (auto error = get_blur_scratch(Effect, per_worker, workers, scratch); error != ERR::Okay) {
+   const int total = Height + 6 * h;
+   const int k_start = (Edge.Start < Edge.End) ? std::clamp(3 * h + Edge.Start, 0, total) : total;
+   const int k_end = (Edge.Start < Edge.End) ? std::clamp(3 * h + Edge.End, k_start, total) : total;
+
+   std::array<int, 3 * MAX_BOX_RADIUS> top_rows;
+   std::array<int, 3 * MAX_BOX_RADIUS> bottom_rows;
+   const int top_count = std::min(k_start, int(top_rows.size()));
+   for (int k = 0; k < top_count; ++k) {
+      int y;
+      top_rows[k] = Edge.resolve(int64_t(k) - 3 * h, y) ? y : -1;
+   }
+   const int bottom_count = std::min(total - k_end, int(bottom_rows.size()));
+   for (int k = 0; k < bottom_count; ++k) {
+      int y;
+      bottom_rows[k] = Edge.resolve(int64_t(k_end + k) - 3 * h, y) ? y : -1;
+   }
+
+   using strip_block = std::array<double, lanes>;
+   const size_t len_a = size_t(Height + 6 * h);
+   const size_t len_b = size_t(Height + 4 * h);
+   const size_t per_worker = len_a + len_b;
+   strip_block *scratch = nullptr;
+   auto scratch_err = get_blur_scratch(Effect, per_worker, workers, scratch);
+
+   if (scratch_err IS ERR::AllocMemory) {
+      // Fall back to single-column scratch buffers when one full strip exceeds the remaining surface budget.
+      workers = filter_row_workers(Height, Width, 6);
+      double *col_scratch = nullptr;
+      if (auto error = get_blur_scratch(Effect, per_worker, workers, col_scratch); error != ERR::Okay) {
          return error;
       }
 
-      const bool use_avx2 =
-#ifdef KOTUKU_AVX2
-         simd_has_avx2();
-#else
-         false;
-#endif
-
       filter_rows_limited(Height, 0, workers, [&](int Start, int End) {
          for (int w = Start; w < End; ++w) {
-            const int strip_start = w * strips / workers;
-            const int strip_end = (w + 1) * strips / workers;
-            auto buf_a = scratch + size_t(w) * per_worker;
+            const int x_start = w * Width / workers;
+            const int x_end = (w + 1) * Width / workers;
+            auto buf_a = col_scratch + size_t(w) * per_worker;
             auto buf_b = buf_a + len_a;
-            const int total = Height + 6 * h;
+            std::array<float, lanes> row_in;
 
-            for (int strip = strip_start; strip < strip_end; ++strip) {
-               const int x = strip * lanes;
-               const int count = std::min(lanes, Width - x);
-               std::array<float, lanes> row_in;
-               for (int k = 0; k < total; ++k) {
-                  int y;
-                  if (Edge.resolve(int64_t(k) - 3 * h, y)) {
-                     Read(x, y, count, row_in);
-                     for (int s = 0; s < lanes; ++s) buf_a[k][s] = row_in[s];
+            for (int x = x_start; x < x_end; ++x) {
+               auto gather_sample = [&](int K, int RowIdx) {
+                  if (RowIdx >= 0) {
+                     Read(x, RowIdx, 1, row_in);
+                     buf_a[K] = row_in[0];
                   }
-                  else buf_a[k].fill(0.0);
+                  else buf_a[K] = 0.0;
+               };
+
+               for (int k = 0; k < k_start; ++k) {
+                  int y;
+                  const int row_idx = (k < top_count) ? top_rows[k]
+                     : (Edge.resolve(int64_t(k) - 3 * h, y) ? y : -1);
+                  gather_sample(k, row_idx);
+               }
+               for (int k = k_start; k < k_end; ++k) gather_sample(k, k - 3 * h);
+               for (int k = k_end; k < total; ++k) {
+                  const int off = k - k_end;
+                  int y;
+                  const int row_idx = (off < bottom_count) ? bottom_rows[off]
+                     : (Edge.resolve(int64_t(k) - 3 * h, y) ? y : -1);
+                  gather_sample(k, row_idx);
                }
 
+               box3_line_scalar(buf_a, buf_b, Height, Params, HeightMode);
+
+               if (HeightMode) {
+                  for (int y = 0; y < Height; ++y) {
+                     Dest[std::ptrdiff_t(y) * Stride + std::ptrdiff_t(x) * Components] =
+                        float(std::clamp(buf_b[y], 0.0, 1.0));
+                  }
+               }
+               else {
+                  for (int y = 0; y < Height; ++y) {
+                     Dest[std::ptrdiff_t(y) * Stride + std::ptrdiff_t(x) * Components] = float(buf_b[y]);
+                  }
+               }
+            }
+         }
+      }, workers);
+      return ERR::Okay;
+   }
+   else if (scratch_err != ERR::Okay) return scratch_err;
+
+   const bool use_avx2 =
+#ifdef KOTUKU_AVX2
+      simd_has_avx2();
+#else
+      false;
+#endif
+
+   filter_rows_limited(Height, 0, workers, [&](int Start, int End) {
+      for (int w = Start; w < End; ++w) {
+         const int strip_start = w * strips / workers;
+         const int strip_end = (w + 1) * strips / workers;
+         auto buf_a = scratch + size_t(w) * per_worker;
+         auto buf_b = buf_a + len_a;
+
+         for (int strip = strip_start; strip < strip_end; ++strip) {
+            const int x = strip * lanes;
+            const int count = std::min(lanes, Width - x);
+            std::array<float, lanes> row_in;
+
+            auto gather_row = [&](int K, int RowIdx) {
+               if (RowIdx >= 0) {
+                  Read(x, RowIdx, count, row_in);
+                  for (int s = 0; s < lanes; ++s) buf_a[K][s] = row_in[s];
+               }
+               else buf_a[K].fill(0.0);
+            };
+
+            for (int k = 0; k < k_start; ++k) {
+               int y;
+               const int row_idx = (k < top_count) ? top_rows[k] : (Edge.resolve(int64_t(k) - 3 * h, y) ? y : -1);
+               gather_row(k, row_idx);
+            }
+            for (int k = k_start; k < k_end; ++k) gather_row(k, k - 3 * h);
+            for (int k = k_end; k < total; ++k) {
+               const int off = k - k_end;
+               int y;
+               const int row_idx = (off < bottom_count) ? bottom_rows[off]
+                  : (Edge.resolve(int64_t(k) - 3 * h, y) ? y : -1);
+               gather_row(k, row_idx);
+            }
+
+            if (HeightMode) {
 #ifdef KOTUKU_AVX2
                if (use_avx2) {
                   box_pass_height_strip_avx2(buf_a, buf_b, Height + 4 * h, Params);
@@ -794,53 +1655,24 @@ static ERR blur_numeric_columns(extBlurFX *Effect, const READ &Read, float *Dest
                   }
                }
             }
-         }
-      }, workers);
-      return ERR::Okay;
-   }
-
-   // NATIVE columns gather a strip into contiguous per-column buffers and run the subtraction-free two-stack pass.
-   const size_t col_a = size_t(Height + 6 * h);
-   const size_t col_b = size_t(Height + 4 * h);
-   const size_t per_worker = size_t(lanes) * col_a + col_b;
-   double *scratch = nullptr;
-   if (auto error = get_blur_scratch(Effect, per_worker, workers, scratch); error != ERR::Okay) {
-      return error;
-   }
-
-   filter_rows_limited(Height, 0, workers, [&](int Start, int End) {
-      for (int w = Start; w < End; ++w) {
-         const int strip_start = w * strips / workers;
-         const int strip_end = (w + 1) * strips / workers;
-         auto cols = scratch + size_t(w) * per_worker;
-         auto buf_b = cols + size_t(lanes) * col_a;
-         const int total = Height + 6 * h;
-
-         for (int strip = strip_start; strip < strip_end; ++strip) {
-            const int x = strip * lanes;
-            const int count = std::min(lanes, Width - x);
-            std::array<float, lanes> row_in;
-            for (int k = 0; k < total; ++k) {
-               int y;
-               if (Edge.resolve(int64_t(k) - 3 * h, y)) {
-                  Read(x, y, count, row_in);
-                  for (int s = 0; s < count; ++s) cols[size_t(s) * col_a + k] = row_in[s];
+            else {
+#ifdef KOTUKU_AVX2
+               if (use_avx2) {
+                  box_pass_native_strip_avx2(buf_a, buf_b, Height + 4 * h, Params);
+                  box_pass_native_strip_avx2(buf_b, buf_a, Height + 2 * h, Params);
+                  box_pass_native_strip_avx2(buf_a, buf_b, Height, Params);
                }
-               else {
-                  for (int s = 0; s < count; ++s) cols[size_t(s) * col_a + k] = 0.0;
+               else
+#endif
+               {
+                  box_pass_native_strip_scalar(buf_a, buf_b, Height + 4 * h, Params);
+                  box_pass_native_strip_scalar(buf_b, buf_a, Height + 2 * h, Params);
+                  box_pass_native_strip_scalar(buf_a, buf_b, Height, Params);
                }
-            }
 
-            for (int s = 0; s < count; ++s) {
-               auto col = cols + size_t(s) * col_a;
-               box3_line_scalar(col, buf_b, Height, Params, false);
-               std::copy_n(buf_b, Height, col);
-            }
-
-            for (int y = 0; y < Height; ++y) {
-               auto row = Dest + std::ptrdiff_t(y) * Stride + std::ptrdiff_t(x) * Components;
-               for (int s = 0; s < count; ++s) {
-                  row[std::ptrdiff_t(s) * Components] = float(cols[size_t(s) * col_a + y]);
+               for (int y = 0; y < Height; ++y) {
+                  auto row = Dest + std::ptrdiff_t(y) * Stride + std::ptrdiff_t(x) * Components;
+                  for (int s = 0; s < count; ++s) row[std::ptrdiff_t(s) * Components] = float(buf_b[y][s]);
                }
             }
          }
@@ -969,16 +1801,19 @@ struct box3_kernel {
       const double scale = Params.Scale;
       const int centre = 3 * h;
 
-      std::array<double, 6 * MAX_BOX_RADIUS + 1> buf_a {};
-      std::array<double, 7 * MAX_BOX_RADIUS + 1> buf_b {};
+      double buf_a[6 * MAX_BOX_RADIUS + 1];
+      double buf_b[7 * MAX_BOX_RADIUS + 1];
+      std::fill_n(buf_a, 6 * h + 1, 0.0);
       for (int i = -r; i <= r; ++i) buf_a[centre + i] = scale;
       if (f > 0.0) {
          buf_a[centre - h] = f * scale;
          buf_a[centre + h] = f * scale;
       }
 
-      box_pass_double(buf_a.data(), buf_b.data() + h, 4 * h + 1, Params);
-      box_pass_double(buf_b.data() + 2 * h, Weight, 3 * h + 1, Params);
+      // Pass 2 writes buf_b[h .. 5*h]; pass 3 reads buf_b[2*h .. 7*h], so only the trailing 2*h entries need zeroing.
+      std::fill_n(buf_b + 5 * h + 1, 2 * h, 0.0);
+      box_pass_double(buf_a, buf_b + h, 4 * h + 1, Params);
+      box_pass_double(buf_b + 2 * h, Weight, 3 * h + 1, Params);
    }
 };
 
@@ -1043,20 +1878,24 @@ static ERR draw_mapped_blur_rows(const extBlurFX &Effect, const filter_surface_v
                kx.build(make_box_params(sigma_x));
                cached_sx = sigma_x;
             }
-            if (sigma_y != cached_sy) {
-               ky.build(make_box_params(sigma_y));
-               cached_sy = sigma_y;
+            const box3_kernel *ky_ptr = &kx;
+            if (sigma_y != sigma_x) {
+               if (sigma_y != cached_sy) {
+                  ky.build(make_box_params(sigma_y));
+                  cached_sy = sigma_y;
+               }
+               ky_ptr = &ky;
             }
 
             const int ix = int(sx - Source.OriginX), iy = int(sy - Source.OriginY);
-            if ((not kx.Reach) and (not ky.Reach)) {
+            if ((not kx.Reach) and (not ky_ptr->Reach)) {
                Store(x, y, ix, iy, std::array<Channel, N>{}, true);
                continue;
             }
 
-            const auto value = mapped_blur_axis<Channel, N>(ky, height_mode, [&](int DY) {
+            const auto value = mapped_blur_axis<Channel, N>(*ky_ptr, height_mode, [&](int DY) {
                const int ty = filter_edge_index(int64_t(iy) + DY, Region.top, Region.bottom,
-                  ky.Reach ? edge : FEM::TRANSPARENT);
+                  ky_ptr->Reach ? edge : FEM::TRANSPARENT);
                if (ty < 0) return std::array<Channel, N>{};
                return mapped_blur_axis<Channel, N>(kx, height_mode, [&](int DX) {
                   const int tx = filter_edge_index(int64_t(ix) + DX, Region.left, Region.right,
@@ -1332,27 +2171,15 @@ static ERR BLURFX_Draw(extBlurFX *Self, struct acDraw *Args)
    };
    auto in_data = input.row(clip.Top) + std::ptrdiff_t(clip.Left) * 4;
    auto out_data = bitmap_data(outBmp);
-   auto horizontal = out_data;
-   int horiz_stride = outBmp->LineWidth;
-   if (blur_x and blur_y and (Self->EdgeMode != FEM::TRANSPARENT)) {
-      auto filter = Self->Filter;
-      objBitmap *scratch;
-      if (auto error = get_filter_bitmap(filter, filter->Render->WorkingSurfaces, scratch); error != ERR::Okay) {
-         return error;
-      }
-      if (not active_filter_step(Self)) return ERR::InvalidState;
-      horizontal = bitmap_data(scratch);
-      horiz_stride = scratch->LineWidth;
-   }
 
    if (blur_x) {
-      auto error = blur_axis_rgba(Self, in_data, horizontal, w, h, input.Stride, horiz_stride,
+      auto error = blur_axis_rgba(Self, in_data, out_data, w, h, input.Stride, outBmp->LineWidth,
          false, params_x, edge_x);
       if (error != ERR::Okay) return error;
    }
    if (blur_y) {
-      auto error = blur_axis_rgba(Self, blur_x ? horizontal : in_data, out_data, w, h,
-         blur_x ? horiz_stride : input.Stride, outBmp->LineWidth, true, params_y, edge_y);
+      auto error = blur_axis_rgba(Self, blur_x ? out_data : in_data, out_data, w, h,
+         blur_x ? outBmp->LineWidth : input.Stride, outBmp->LineWidth, true, params_y, edge_y);
       if (error != ERR::Okay) return error;
    }
 

@@ -508,7 +508,8 @@ private:
    void parse_conicgradient(const XTag &, objGradientConic *, std::string &) noexcept;
    void parse_diamondgradient(const XTag &, objGradientDiamond *, std::string &) noexcept;
    ERR  parse_diffusiongradient(const XTag &, objGradientDiffusion *, std::string &) noexcept;
-   bool parse_diffusion_curve(const XTag &, objGradientDiffusion *, std::vector<DiffusionCurveRecord> &) noexcept;
+   bool parse_diffusion_curve(const XTag &, objGradientDiffusion *, std::vector<DiffusionCurveRecord> &,
+      struct SVGDiffusionScratch &) noexcept;
    void parse_distalgradient(const XTag &, objGradientDistal *, std::string &) noexcept;
    void parse_lineargradient(const XTag &, objGradientLinear *, std::string &) noexcept;
    void parse_meshgradient(const XTag &, objGradientMesh *, std::string &) noexcept;

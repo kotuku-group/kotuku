@@ -965,6 +965,17 @@ bool test_blur_scratch_budget(kt::Log &Log)
    const auto out = (const float *)step.Result.Data;
    CHECK((out[0] > 0) and (out[0] < 1) and (out[width * 128 + 32] IS 1) and
       (out[width * height - 1] IS out[0]), "Process the full image with one strip worker");
+
+   // Below one 8-lane strip (33.4 KB), HEIGHT and NATIVE vertical passes must fall back to single-column buffers.
+   for (auto mode : { FOM::HEIGHT, FOM::NATIVE }) {
+      release_filter_surfaces(filter, render.WorkingSurfaces);
+      CHECK(blur->setOutputMode(mode) IS ERR::Okay, "Switch blur output mode");
+      render.Revision = filter->GraphRevision;
+      render.LiveBytes = MAX_FILTER_SURFACE_BYTES - samples.size() * sizeof(float) - 6 * 1024;
+      CHECK(blur->draw() IS ERR::Okay, "Fall back to single-column scratch for mode %d", int(mode));
+      CHECK((out[0] > 0) and (out[0] < 1) and (out[width * 128 + 32] IS 1) and
+         (out[width * height - 1] IS out[0]), "Single-column fallback output for mode %d", int(mode));
+   }
    return true;
 }
 
