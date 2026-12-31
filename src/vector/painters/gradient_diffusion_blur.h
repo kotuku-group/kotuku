@@ -7,7 +7,7 @@
 
 namespace diffusion {
 
-// Geometry and blur keys fold the high bits after each FNV-1a step so paired sign changes cannot cancel.
+// Field keys fold the high bits after each FNV-1a step so paired sign changes cannot cancel.
 
 struct FieldFingerprint {
    uint64_t value = 0xcbf29ce484222325ULL;
@@ -22,8 +22,7 @@ struct FieldFingerprint {
    }
 };
 
-template <typename Records>
-uint64_t blur_fingerprint(uint64_t Geometry, const Grid &Domain, const Records &Curves)
+inline uint64_t blur_fingerprint(uint64_t Geometry, const Grid &Domain, std::span<const DiffusionCurveRecord> Curves)
 {
    constexpr uint64_t version = 1;
    FieldFingerprint hash { Geometry };
@@ -34,8 +33,8 @@ uint64_t blur_fingerprint(uint64_t Geometry, const Grid &Domain, const Records &
    hash.number(Domain.scale_y);
    hash.number(Domain.cap);
    for (const auto &curve : Curves) {
-      hash.number(curve.blur_start);
-      hash.number(curve.blur_end);
+      hash.number(curve.BlurStart);
+      hash.number(curve.BlurEnd);
    }
    return hash.value;
 }
@@ -123,7 +122,8 @@ struct GaussianLevel {
 
 // Each worker keeps just enough horizontally filtered rows for one vertical footprint.
 
-inline bool filter_level(const GaussianLevel &Source, GaussianLevel &Dest, const AxisPass &X, const AxisPass &Y)
+inline bool filter_level(const GaussianLevel &Source, GaussianLevel &Dest, const AxisPass &X, const AxisPass &Y,
+   BS::thread_pool<> *Pool)
 {
    const int width = (Source.width + X.factor - 1) / X.factor;
    const int height = (Source.height + Y.factor - 1) / Y.factor;
@@ -162,7 +162,7 @@ inline bool filter_level(const GaussianLevel &Source, GaussianLevel &Dest, const
             for (int j = 0; j < pitch; j++) out[j] += row[j] * weight;
          }
       }
-   });
+   }, Pool);
    return true;
 }
 
@@ -170,7 +170,8 @@ inline bool filter_level(const GaussianLevel &Source, GaussianLevel &Dest, const
 // its lower bracketing level.  Neither the solver nor the filters read the composited destination.
 
 template <typename Output>
-int reblur(GaussianLevel Lower, std::span<const float> Normalised, const Grid &Domain, const Output &Write)
+int reblur(GaussianLevel Lower, std::span<const float> Normalised, const Grid &Domain, const Output &Write,
+   BS::thread_pool<> *Pool = nullptr)
 {
    const int width = Lower.width, height = Lower.height;
    const double scale = Domain.scale();
@@ -185,7 +186,7 @@ int reblur(GaussianLevel Lower, std::span<const float> Normalised, const Grid &D
       const AxisPass y(b - a, Domain.scale_y / scale, Lower.stride_y);
       GaussianLevel upper;
       if (b > a) {
-         if (not filter_level(Lower, upper, x, y)) return -1;
+         if (not filter_level(Lower, upper, x, y, Pool)) return -1;
          passes++;
       }
       diffusion_parallel_rows(height, width, [&](int StartY, int EndY) {
@@ -209,7 +210,7 @@ int reblur(GaussianLevel Lower, std::span<const float> Normalised, const Grid &D
                Write(i, sample);
             }
          }
-      });
+      }, Pool);
       Lower = std::move(upper);
       a = b;
    } while (a < limit);

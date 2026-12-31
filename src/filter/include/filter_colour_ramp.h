@@ -60,7 +60,7 @@ template <class T> ERR set_colour_ramp_stops(T &Effect, const std::span<const Gr
    kt::vector<GradientStop> stops;
    stops.assign(Value.begin(), Value.end());
    auto colours = std::unique_ptr<GradientColours>(new (std::nothrow)
-      GradientColours(stops, VCS::SRGB, GCI::DEFAULT, GHM::SHORTER, 1.0, 1));
+      GradientColours(stops, VCS::SRGB, GCI::DEFAULT, GHM::SHORTER, 1));
    if (not colours) return ERR::AllocMemory;
 
    Effect.Stops = std::move(stops);

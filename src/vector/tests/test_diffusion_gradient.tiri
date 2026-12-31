@@ -311,6 +311,12 @@ end
    assert(math.abs(curves[0].leftStart.red - 1.0) < 0.001, 'Curve colours should round-trip')
    assert(math.abs(curves[0].rightStart.blue - 1.0) < 0.001, 'Curve colours should round-trip')
    assert(curves[0].blurStart is 0 and curves[0].blurEnd is 0, 'Default curves should remain sharp')
+   local edit = curves[0]
+   edit.blurStart = 3
+   curves[0] = edit
+   assert(gradient.curves[0].blurStart is 0, 'Editing a Tiri record must leave the gradient unchanged')
+   gradient.curves = curves
+   assert(gradient.curves[0].blurStart is 3, 'Assigning the edited array should update the gradient')
 end
 
 @Test function BlurEndpointsRoundTrip()

@@ -108,7 +108,7 @@ static ERR rebuild_gradient_colours(extGradient *Self)
 
    if (not Self->Stops.empty()) {
       colours.reset(new (std::nothrow) GradientColours(Self->Stops, Self->ColourSpace, Self->Interpolation,
-         Self->HueMethod, 1.0, Self->Resolution, Self->Gamma, Self->Easing));
+         Self->HueMethod, Self->Resolution, Self->Gamma, Self->Easing));
    }
    else if (not Self->ColourMap.empty()) {
       if (auto it = glColourMaps.find(Self->ColourMap); it != glColourMaps.end()) {
@@ -144,17 +144,64 @@ static ERR update_gradient_ramp_field(extGradient *Self, T &Field, T Value, bool
 
 //********************************************************************************************************************
 
-static ERR set_gradient_unit(extGradient *Self, Unit &Field, const Unit &Value)
+template <class T>
+static void assign_gradient_records(std::vector<T> &Records, std::span<const T> Values)
 {
-   Field = Value;
-   if (Self->initialised()) Self->modified();
+   // The caller may pass the getter's span or any subspan back to the setter.  Copy towards the start
+   // before shrinking, since vector::assign cannot take iterators into its own storage.
+   if (Values.size() > Records.size()) Records.assign(Values.begin(), Values.end());
+   else {
+      if (Values.data() != Records.data()) std::copy(Values.begin(), Values.end(), Records.begin());
+      Records.resize(Values.size());
+   }
+}
+
+template <class T>
+static ERR register_gradient_class(OBJECTPTR &Class, const ActionArray *Actions, std::span<const FieldArray> Fields)
+{
+   Class = objMetaClass::create::global(
+      fl::BaseClassID(CLASSID::GRADIENT),
+      fl::ClassID(T::CLASS_ID),
+      fl::Name(T::CLASS_NAME),
+      fl::Category(CCF::GRAPHICS),
+      fl::Actions(Actions),
+      fl::Fields(Fields),
+      fl::Size(sizeof(T)),
+      fl::Path(MOD_PATH));
+
+   return Class ? ERR::Okay : ERR::AddClass;
+}
+
+template <class T>
+static ERR init_distance_gradient(T *Self)
+{
+   kt::Log log;
+
+   if (Self->Units IS VUNIT::USERSPACE) {
+      log.warning("%s is not compatible with Units.USERSPACE.", T::CLASS_NAME);
+      Self->Units = VUNIT::BOUNDING_BOX;
+   }
+
+   if (Self->Floor >= Self->Multiplier) return log.warning(ERR::OutOfRange);
    return ERR::Okay;
 }
 
-static ERR set_gradient_radius(extGradient *Self, Unit &Field, const Unit &Value)
+template <class T, void (*Invalidate)(T *)>
+static ERR set_gradient_floor(T *Self, double Value)
 {
-   if (Value >= 0) return set_gradient_unit(Self, Field, Value);
-   return ERR::OutOfRange;
+   if (Value < 0) return ERR::OutOfRange;
+   Self->Floor = Value;
+   Invalidate(Self);
+   return ERR::Okay;
+}
+
+template <class T, void (*Invalidate)(T *)>
+static ERR set_gradient_multiplier(T *Self, double Value)
+{
+   if ((Value < 0.01) or (Value > 10)) return ERR::OutOfRange;
+   Self->Multiplier = Value;
+   Invalidate(Self);
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
@@ -184,19 +231,7 @@ static ERR GRADIENT_UNSUPPORTED_Stops(extGradient *, const std::span<const Gradi
 
 static ERR GRADIENT_Init(extGradient *Self)
 {
-   kt::Log log;
-
-   if ((int(Self->SpreadMethod) <= 0) or (int(Self->SpreadMethod) >= int(VSPREAD::END))) {
-      log.traceWarning("Invalid SpreadMethod value of %d", Self->SpreadMethod);
-      return ERR::OutOfRange;
-   }
-
-   if ((int(Self->Units) <= 0) or (int(Self->Units) >= int(VUNIT::END))) {
-      log.traceWarning("Invalid Units value of %d", Self->Units);
-      return ERR::OutOfRange;
-   }
-
-   return ERR::Okay;
+   return validate_spread_and_units(Self->SpreadMethod, Self->Units);
 }
 
 /*********************************************************************************************************************
@@ -384,30 +419,6 @@ A transform can be applied to a gradient via one or more matrices.  These will i
 rendered within their vector space.  Each matrix is represented by a !VectorMatrix structure, and the matrices are
 linked in the order in which they should be applied.
 
-*********************************************************************************************************************/
-
-static ERR GRADIENT_SET_Matrices(extGradient *Self, const std::span<const VectorMatrix> *Value)
-{
-   if (Value) {
-      Self->Matrices.assign(Value->begin(), Value->end());
-
-      // Chain the next and prev pointers
-      VectorMatrix *prev = nullptr;
-      for (auto &matrix : Self->Matrices) {
-         matrix.Vector = nullptr;
-         matrix.Next = nullptr;
-         if (prev) prev->Next = &matrix;
-         prev = &matrix;
-      }
-   }
-   else Self->Matrices.clear();
-
-   if (Self->initialised()) Self->modified();
-   return ERR::Okay;
-}
-
-/*********************************************************************************************************************
-
 -FIELD-
 NumericID: Numeric identifier for a vector.
 
@@ -478,7 +489,7 @@ static ERR GRADIENT_SET_Stops(extGradient *Self, std::span<const GradientStop> *
    if ((Value) and (Value->size() >= 2)) {
       auto stops = kt::vector<GradientStop>(Value->begin(), Value->end());
       auto colours = std::unique_ptr<GradientColours>(new (std::nothrow) GradientColours(
-         stops, Self->ColourSpace, Self->Interpolation, Self->HueMethod, 1.0, Self->Resolution, Self->Gamma,
+         stops, Self->ColourSpace, Self->Interpolation, Self->HueMethod, Self->Resolution, Self->Gamma,
          Self->Easing));
       if (not colours) return ERR::AllocMemory;
 
@@ -503,26 +514,6 @@ space of the target's bounding box, as for SVG's `gradientTransform` with `objec
 the gradient by a quarter of the target's width, and `rotate(45 0.5 0.5)` rotates it about the centre of the target.
 For `USERSPACE`, distances are measured in the target's user coordinates and scale with the viewport.
 
-*********************************************************************************************************************/
-
-static ERR GRADIENT_SET_Transform(extGradient *Self, const std::string_view &Commands)
-{
-   if (Commands.empty()) return kt::Log().warning(ERR::InvalidValue);
-
-   if (Self->initialised()) Self->modified();
-
-   if (Self->Matrices.empty()) {
-      Self->Matrices.resize(1);
-      return vec::ParseTransform(Self->Matrices.data(), Commands);
-   }
-   else {
-      vec::ResetMatrix(Self->Matrices.data());
-      return vec::ParseTransform(Self->Matrices.data(), Commands);
-   }
-}
-
-/*********************************************************************************************************************
-
 -FIELD-
 XMLDef: Returns an SVG compliant XML element string that describes the gradient type.
 
@@ -538,23 +529,16 @@ static ERR GRADIENT_GET_XMLDef(extGradient *, std::string &)
    return ERR::NoSupport;
 }
 
-static std::string gradient_xml_num(double Value)
-{
-   std::stringstream stream;
-   stream << Value;
-   return stream.str();
-}
-
 static void gradient_xml_attr(std::stringstream &Stream, const std::string_view Name, double Value)
 {
-   Stream << " " << Name << "=\"" << gradient_xml_num(Value) << "\"";
+   Stream << " " << Name << "=\"" << Value << "\"";
 }
 
 static void gradient_xml_attr(std::stringstream &Stream, const std::string_view Name, const Unit &Value)
 {
    if (Value.defined()) {
-      if (Value.scaled()) Stream << " " << Name << "=\"" << gradient_xml_num(double(Value) * 100.0) << "%\"";
-      else Stream << " " << Name << "=\"" << gradient_xml_num(double(Value)) << "\"";
+      if (Value.scaled()) Stream << " " << Name << "=\"" << double(Value) * 100.0 << "%\"";
+      else gradient_xml_attr(Stream, Name, double(Value));
    }
 }
 
@@ -608,7 +592,7 @@ static const FieldArray glUnsupportedStops {
 };
 
 static const FieldArray clGradientFields[] = {
-   { "Matrices",      FDF_VECTOR|FDF_STRUCT|FDF_RW, nullptr, GRADIENT_SET_Matrices, "VectorMatrix" },
+   { "Matrices",      FDF_VECTOR|FDF_STRUCT|FDF_RW, nullptr, set_painter_matrices<extGradient>, "VectorMatrix" },
    { "Stops",         FDF_VECTOR|FDF_STRUCT|FDF_RW, nullptr, GRADIENT_SET_Stops, "GradientStop" },
    { "SID",           FDF_CPPSTRING|FDF_RW,      nullptr, GRADIENT_SET_SID },
    { "ColourMap",     FDF_CPPSTRING|FDF_RW,      nullptr, GRADIENT_SET_ColourMap },
@@ -623,7 +607,7 @@ static const FieldArray clGradientFields[] = {
    { "HueMethod",     FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, GRADIENT_SET_HueMethod, &clGradientHueMethod },
    { "NumericID",     FDF_INT|FDF_RW,            nullptr, GRADIENT_SET_NumericID },
    // Virtual fields
-   { "Transform",    FDF_VIRTUAL|FDF_CPPSTRING|FDF_W, nullptr, GRADIENT_SET_Transform },
+   { "Transform",    FDF_VIRTUAL|FDF_CPPSTRING|FDF_W, nullptr, set_painter_transform<extGradient> },
    { "XMLDef",       FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, GRADIENT_GET_XMLDef },
    END_FIELD
 };

@@ -11,10 +11,6 @@ Per-vertex colour values are supplied directly through #Vertices.
 
 -END-
 
-*********************************************************************************************************************/
-
-/*********************************************************************************************************************
-
 -FIELD-
 Indices: Defines triangle connectivity for a Gouraud gradient.
 
@@ -132,15 +128,6 @@ static const FieldArray clGradientGouraudFields[] = {
 
 static ERR init_gradient_gouraud(void)
 {
-   clGradientGouraud = objMetaClass::create::global(
-      fl::BaseClassID(CLASSID::GRADIENT),
-      fl::ClassID(CLASSID::GRADIENTGOURAUD),
-      fl::Name("GradientGouraud"),
-      fl::Category(CCF::GRAPHICS),
-      fl::Actions(clGradientGouraudActions),
-      fl::Fields(clGradientGouraudFields),
-      fl::Size(sizeof(extGradientGouraud)),
-      fl::Path(MOD_PATH));
-
-   return clGradientGouraud ? ERR::Okay : ERR::AddClass;
+   return register_gradient_class<extGradientGouraud>(clGradientGouraud, clGradientGouraudActions,
+      clGradientGouraudFields);
 }

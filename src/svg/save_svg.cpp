@@ -598,7 +598,7 @@ static void save_diffusion_curve_colour(XTag *Tag, CSTRING Name, const FRGB &Col
 
 static void save_diffusion_gradient(objXML *XML, XTag *Tag, objGradientDiffusion *Gradient)
 {
-   std::span<DiffusionCurveRecord> curves;
+   std::span<const DiffusionCurveRecord> curves;
    if ((Gradient->getCurves(curves) != ERR::Okay) or curves.empty()) return;
 
    for (auto &record : curves) {
@@ -623,7 +623,7 @@ static void save_diffusion_gradient(objXML *XML, XTag *Tag, objGradientDiffusion
 
 static void save_mesh_gradient(objXML *XML, XTag *Tag, objGradientMesh *Mesh)
 {
-   std::span<MeshPatchRecord> patches;
+   std::span<const MeshPatchRecord> patches;
    if ((Mesh->getPatches(patches) != ERR::Okay) or patches.empty()) return;
 
    int rows = 0;
@@ -714,6 +714,8 @@ static ERR save_svg_defs(extSVG *Self, objXML *XML, objVectorScene *Scene, int P
 
          if (def->baseClassID() IS CLASSID::GRADIENT) {
             auto gradient = (objGradient *)def;
+            kt::ScopedObjectLock lock(gradient);
+            if (not lock.granted()) return lock.error;
             std::string gradient_def;
             if (gradient->get(kt::fieldhash("XMLDef"), gradient_def) != ERR::Okay) {
                log.warning("%s not supported.", def->Class->ClassName.c_str());

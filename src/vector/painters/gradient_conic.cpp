@@ -16,28 +16,12 @@ CX: The horizontal centre point of the gradient.
 The `(CX, CY)` coordinates define the centre point around which the conic gradient rotates.  By default,
 the centre point is set to `50%`.
 
-*********************************************************************************************************************/
-
-static ERR GRADIENTCONIC_SET_CX(extGradientConic *Self, Unit &Value)
-{
-   return set_gradient_unit(Self, Self->CX, Value);
-}
-
-/*********************************************************************************************************************
 -FIELD-
 CY: The vertical centre point of the gradient.
 
 The `(CX, CY)` coordinates define the centre point around which the conic gradient rotates.  By default,
 the centre point is set to `50%`.
 
-*********************************************************************************************************************/
-
-static ERR GRADIENTCONIC_SET_CY(extGradientConic *Self, Unit &Value)
-{
-   return set_gradient_unit(Self, Self->CY, Value);
-}
-
-/*********************************************************************************************************************
 -FIELD-
 Radius: The radius of the gradient.
 Range: [0,)
@@ -45,15 +29,6 @@ Range: [0,)
 The radius of the conic gradient can be defined as a fixed unit or scaled relative to its container.  A default
 radius of 50% applies if this field is not set.
 
--END-
-*********************************************************************************************************************/
-
-static ERR GRADIENTCONIC_SET_Radius(extGradientConic *Self, Unit &Value)
-{
-   return set_gradient_radius(Self, Self->Radius, Value);
-}
-
-/*********************************************************************************************************************
 -FIELD-
 Span: Defines the angular size of one conic gradient cycle.
 Range: (0,1]
@@ -63,7 +38,6 @@ for @Gradient.SpreadMethod modes that can repeat, reflect or clip the gradient. 
 
 When @Gradient.SpreadMethod is `PAD`, Span is ignored and the conic gradient renders as a full-turn gradient.
 
--END-
 *********************************************************************************************************************/
 
 static ERR GRADIENTCONIC_SET_Span(extGradientConic *Self, double Value)
@@ -98,9 +72,10 @@ static ERR GRADIENTCONIC_GET_XMLDef(extGradientConic *Self, std::string &Value)
 #include "gradient_conic_def.cpp"
 
 static const FieldArray clGradientConicFields[] = {
-   { "CX",      FDF_UNIT|FDF_RW, nullptr, GRADIENTCONIC_SET_CX },
-   { "CY",      FDF_UNIT|FDF_RW, nullptr, GRADIENTCONIC_SET_CY },
-   { "Radius",  FDF_UNIT|FDF_RW, nullptr, GRADIENTCONIC_SET_Radius },
+   { "CX",      FDF_UNIT|FDF_RW, nullptr, set_unit_field<extGradientConic, &extGradientConic::CX> },
+   { "CY",      FDF_UNIT|FDF_RW, nullptr, set_unit_field<extGradientConic, &extGradientConic::CY> },
+   { "Radius",  FDF_UNIT|FDF_RW, nullptr,
+      set_non_negative_unit_field<extGradientConic, &extGradientConic::Radius> },
    { "Span",    FDF_DOUBLE|FDF_RW, nullptr, GRADIENTCONIC_SET_Span },
    { "XMLDef",  FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, GRADIENTCONIC_GET_XMLDef },
    END_FIELD
@@ -110,15 +85,6 @@ static const FieldArray clGradientConicFields[] = {
 
 static ERR init_gradient_conic(void)
 {
-   clGradientConic = objMetaClass::create::global(
-      fl::BaseClassID(CLASSID::GRADIENT),
-      fl::ClassID(CLASSID::GRADIENTCONIC),
-      fl::Name("GradientConic"),
-      fl::Category(CCF::GRAPHICS),
-      fl::Actions(clGradientConicActions),
-      fl::Fields(clGradientConicFields),
-      fl::Size(sizeof(extGradientConic)),
-      fl::Path(MOD_PATH));
-
-   return clGradientConic ? ERR::Okay : ERR::AddClass;
+   return register_gradient_class<extGradientConic>(clGradientConic, clGradientConicActions,
+      clGradientConicFields);
 }

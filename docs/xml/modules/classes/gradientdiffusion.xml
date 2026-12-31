@@ -35,6 +35,7 @@
 <p>Colour components are clamped to the range <code>0 - 1.0</code> at assignment.  Alpha participates in the diffusion, so transparent constraints are legal.  Degenerate (zero-length) curve segments are skipped during rendering.</p>
 <p><code>BlurStart</code> and <code>BlurEnd</code> specify non-negative Gaussian standard deviations at the curve endpoints.  Under <code>USERSPACE</code> they use user-space units.  Under <code>BOUNDING_BOX</code> they are fractions of the longest axis of the target bounds.  Both default to zero for a sharp transition.  A negative or non-finite value rejects the entire assignment and leaves the previous curves unchanged.</p>
 <p>The standard deviation varies linearly with arc length between endpoints.  The renderer diffuses these values from the curve centres, including explicit zeros, and applies a spatially varying Gaussian blur to the sharp premultiplied colour field.  At crossings the centre samples are averaged by coverage.  The renderer reduces grid density to accommodate the filter support within 2048 texels per axis.  At minimum density it limits the rendered standard deviation to the largest value supported by both axes.  The stored endpoints are unchanged.</p>
+<p>The C++ getter returns a read-only view of the curve records.  Keep the gradient locked while using the view. Assigning <fl>Curves</fl> invalidates the view.</p>
       </description>
     </field>
 

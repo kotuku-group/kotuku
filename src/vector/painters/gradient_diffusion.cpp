@@ -53,44 +53,6 @@ static bool diffusion_record_is_valid(const DiffusionCurveRecord &Record) noexce
       diffusion::valid_blur(Record.BlurStart) and diffusion::valid_blur(Record.BlurEnd);
 }
 
-static DiffusionCurveRecord diffusion_curve_to_record(const DiffusionCurve &Curve)
-{
-   DiffusionCurveRecord record = {};
-
-   record.Curve.StartX = Curve.p0.x;  record.Curve.StartY = Curve.p0.y;
-   record.Curve.X1     = Curve.c0.x;  record.Curve.Y1     = Curve.c0.y;
-   record.Curve.X2     = Curve.c1.x;  record.Curve.Y2     = Curve.c1.y;
-   record.Curve.EndX   = Curve.p1.x;  record.Curve.EndY   = Curve.p1.y;
-
-   record.LeftStart  = Curve.left_start;
-   record.LeftEnd    = Curve.left_end;
-   record.RightStart = Curve.right_start;
-   record.RightEnd   = Curve.right_end;
-   record.BlurStart  = Curve.blur_start;
-   record.BlurEnd    = Curve.blur_end;
-
-   return record;
-}
-
-static DiffusionCurve record_to_diffusion_curve(const DiffusionCurveRecord &Record)
-{
-   DiffusionCurve curve;
-
-   curve.p0 = { Record.Curve.StartX, Record.Curve.StartY };
-   curve.c0 = { Record.Curve.X1, Record.Curve.Y1 };
-   curve.c1 = { Record.Curve.X2, Record.Curve.Y2 };
-   curve.p1 = { Record.Curve.EndX, Record.Curve.EndY };
-
-   curve.left_start  = diffusion::clamp_colour(Record.LeftStart);
-   curve.left_end    = diffusion::clamp_colour(Record.LeftEnd);
-   curve.right_start = diffusion::clamp_colour(Record.RightStart);
-   curve.right_end   = diffusion::clamp_colour(Record.RightEnd);
-   curve.blur_start  = Record.BlurStart;
-   curve.blur_end    = Record.BlurEnd;
-
-   return curve;
-}
-
 /*********************************************************************************************************************
 
 -FIELD-
@@ -120,18 +82,15 @@ premultiplied colour field.  At crossings the centre samples are averaged by cov
 grid density to accommodate the filter support within 2048 texels per axis.  At minimum density it limits the
 rendered standard deviation to the largest value supported by both axes.  The stored endpoints are unchanged.
 
+The C++ getter returns a read-only view of the curve records.  Keep the gradient locked while using the view.
+Assigning #Curves invalidates the view.
+
 -END-
 *********************************************************************************************************************/
 
-static ERR GRADIENTDIFFUSION_GET_Curves(extGradientDiffusion *Self, std::span<DiffusionCurveRecord> &Array)
+static ERR GRADIENTDIFFUSION_GET_Curves(extGradientDiffusion *Self, std::span<const DiffusionCurveRecord> &Array)
 {
-   thread_local std::vector<DiffusionCurveRecord> records;
-   records.clear();
-
-   records.reserve(Self->Curves.size());
-   for (auto &curve : Self->Curves) records.push_back(diffusion_curve_to_record(curve));
-
-   Array = std::span<DiffusionCurveRecord>(records.data(), records.size());
+   Array = Self->Curves;
    return ERR::Okay;
 }
 
@@ -144,18 +103,19 @@ static ERR GRADIENTDIFFUSION_SET_Curves(extGradientDiffusion *Self, std::span<co
    for (auto &record : Array) {
       if (not diffusion_record_is_valid(record)) return kt::Log().warning(ERR::InvalidValue);
 
-      // A point cannot constrain the field. A closed cubic can still have non-zero length.
-      const auto &c = record.Curve;
-      if ((c.StartX IS c.X1) and (c.StartX IS c.X2) and (c.StartX IS c.EndX) and
-          (c.StartY IS c.Y1) and (c.StartY IS c.Y2) and (c.StartY IS c.EndY)) continue;
+      if (diffusion::is_zero_curve(record.Curve)) continue;
       maximum = std::max({ maximum, record.BlurStart, record.BlurEnd });
    }
 
-   Self->MaximumBlur = maximum;
-   Self->Curves.clear();
-   Self->Curves.reserve(Array.size());
-   for (auto &record : Array) Self->Curves.push_back(record_to_diffusion_curve(record));
+   assign_gradient_records(Self->Curves, Array);
+   for (auto &record : Self->Curves) {
+      record.LeftStart  = diffusion::clamp_colour(record.LeftStart);
+      record.LeftEnd    = diffusion::clamp_colour(record.LeftEnd);
+      record.RightStart = diffusion::clamp_colour(record.RightStart);
+      record.RightEnd   = diffusion::clamp_colour(record.RightEnd);
+   }
 
+   Self->MaximumBlur = maximum;
    invalidate_diffusion(Self);
    return ERR::Okay;
 }
@@ -255,11 +215,6 @@ inline double diffusion_dist(const agg::point_d &A, const agg::point_d &B)
    return std::hypot(B.x - A.x, B.y - A.y);
 }
 
-inline uint32_t diffusion_normalise_float_bits(float Value)
-{
-   return std::bit_cast<uint32_t>((Value IS 0.0f) ? 0.0f : Value);
-}
-
 // Adaptive De Casteljau flattening in solve-grid space.  Controls chord error, tangent rotation and segment length.
 
 void diffusion_flatten_cubic(const agg::point_d &P0, const agg::point_d &C0, const agg::point_d &C1,
@@ -323,7 +278,7 @@ void diffusion_flatten_cubic(const agg::point_d &P0, const agg::point_d &C0, con
 // Flatten all non-degenerate curves once into solve-grid space.  Grid coordinates span [0, GridWidth] x
 // [0, GridHeight], where texel (ix, iy) covers [ix, ix + 1) x [iy, iy + 1) with centre (ix + 0.5, iy + 0.5).
 
-void diffusion_flatten_curves(const std::vector<DiffusionCurve> &Curves, const TClipRectangle<double> &Rect,
+void diffusion_flatten_curves(std::span<const DiffusionCurveRecord> Curves, const TClipRectangle<double> &Rect,
    int GridWidth, int GridHeight, std::vector<DiffusionFlattenedCurve> &Out)
 {
    Out.clear();
@@ -335,11 +290,11 @@ void diffusion_flatten_curves(const std::vector<DiffusionCurve> &Curves, const T
    std::vector<agg::point_d> raw_points;
 
    for (size_t ci = 0; ci < Curves.size(); ci++) {
-      const auto &curve = Curves[ci];
-      const agg::point_d p0((curve.p0.x - Rect.left) * scale_x, (curve.p0.y - Rect.top) * scale_y);
-      const agg::point_d c0((curve.c0.x - Rect.left) * scale_x, (curve.c0.y - Rect.top) * scale_y);
-      const agg::point_d c1((curve.c1.x - Rect.left) * scale_x, (curve.c1.y - Rect.top) * scale_y);
-      const agg::point_d p1((curve.p1.x - Rect.left) * scale_x, (curve.p1.y - Rect.top) * scale_y);
+      const auto &curve = Curves[ci].Curve;
+      const agg::point_d p0((curve.StartX - Rect.left) * scale_x, (curve.StartY - Rect.top) * scale_y);
+      const agg::point_d c0((curve.X1 - Rect.left) * scale_x, (curve.Y1 - Rect.top) * scale_y);
+      const agg::point_d c1((curve.X2 - Rect.left) * scale_x, (curve.Y2 - Rect.top) * scale_y);
+      const agg::point_d p1((curve.EndX - Rect.left) * scale_x, (curve.EndY - Rect.top) * scale_y);
 
       const double poly_len = diffusion_dist(p0, c0) + diffusion_dist(c0, c1) + diffusion_dist(c1, p1);
       if ((not std::isfinite(poly_len)) or (poly_len < 1e-6)) continue;
@@ -413,14 +368,14 @@ inline bool diffusion_colours_match(const FRGB &A, const FRGB &B) noexcept
 }
 
 inline bool diffusion_can_join(const DiffusionFlattenedCurve &A, const DiffusionFlattenedCurve &B,
-   const std::vector<DiffusionCurve> &Curves) noexcept
+   std::span<const DiffusionCurveRecord> Curves) noexcept
 {
    if (diffusion_dist(A.vertices.back().pos, B.vertices.front().pos) > DIFFUSION_JOIN_POS_EPS) return false;
 
    const auto &ca = Curves[A.source_index];
    const auto &cb = Curves[B.source_index];
-   if ((not diffusion_colours_match(ca.left_end, cb.left_start)) or
-       (not diffusion_colours_match(ca.right_end, cb.right_start))) return false;
+   if ((not diffusion_colours_match(ca.LeftEnd, cb.LeftStart)) or
+       (not diffusion_colours_match(ca.RightEnd, cb.RightStart))) return false;
 
    const auto &ta = A.vertices.back().tangent;
    const auto &tb = B.vertices.front().tangent;
@@ -508,7 +463,7 @@ void diffusion_rasterise_colour_segment(const agg::point_d &S0, const agg::point
          if (cov <= 0.0f) continue;
 
          float col[4];
-         for (int c = 0; c < 4; c++) col[c] = float(Col0[c] + ((Col1[c] - Col0[c]) * alpha));
+         diffusion::interpolate(Col0, Col1, alpha, col);
 
          const size_t idx = (size_t(iy) * size_t(Width)) + size_t(ix);
          if (Weight[idx] <= 0.0f) {
@@ -622,7 +577,7 @@ struct DiffusionJoin {
 };
 
 std::vector<DiffusionJoin> diffusion_joins(const std::vector<DiffusionFlattenedCurve> &FlattenedCurves,
-   const std::vector<DiffusionCurve> &Curves)
+   std::span<const DiffusionCurveRecord> Curves)
 {
    const size_t num_curves = FlattenedCurves.size();
    std::vector<DiffusionJoin> joins(num_curves);
@@ -693,7 +648,7 @@ void diffusion_visit_segments(const DiffusionFlattenedCurve &Flat, const Diffusi
 // Rasterise the three colour and normal-gradient lanes.
 
 void diffusion_rasterise_constraints(const std::vector<DiffusionFlattenedCurve> &FlattenedCurves,
-   const std::vector<DiffusionCurve> &Curves, VCS Space, GCI Interpolation, const diffusion::Grid &Grid,
+   std::span<const DiffusionCurveRecord> Curves, VCS Space, GCI Interpolation, const diffusion::Grid &Grid,
    const std::vector<DiffusionJoin> &Joins, diffusion::DiffusionSolverLevel<4> &Level, DiffusionGradientField &Grad)
 {
    const size_t num_curves = FlattenedCurves.size();
@@ -720,10 +675,10 @@ void diffusion_rasterise_constraints(const std::vector<DiffusionFlattenedCurve> 
       const auto &curve = Curves[flat.source_index];
 
       float left_start[4], left_end[4], right_start[4], right_end[4];
-      diffusion::prepare_colour(curve.left_start, Space, Interpolation, left_start);
-      diffusion::prepare_colour(curve.left_end, Space, Interpolation, left_end);
-      diffusion::prepare_colour(curve.right_start, Space, Interpolation, right_start);
-      diffusion::prepare_colour(curve.right_end, Space, Interpolation, right_end);
+      diffusion::prepare_colour(curve.LeftStart, Space, Interpolation, left_start);
+      diffusion::prepare_colour(curve.LeftEnd, Space, Interpolation, left_end);
+      diffusion::prepare_colour(curve.RightStart, Space, Interpolation, right_start);
+      diffusion::prepare_colour(curve.RightEnd, Space, Interpolation, right_end);
 
       diffusion_visit_segments(flat, Joins[i], Grid, [&](const auto &V0, const auto &V1,
          const auto &N0, const auto &N1, bool StartOpen, bool EndOpen) {
@@ -754,11 +709,13 @@ void diffusion_rasterise_constraints(const std::vector<DiffusionFlattenedCurve> 
                   Grad.centre_mask[Index] = 1;
                }
                #endif
+               float left[4], right[4];
+               diffusion::interpolate(l0, l1, Alpha, left);
+               diffusion::interpolate(r0, r1, Alpha, right);
                for (int c = 0; c < 4; c++) {
-                  const float left  = float(l0[c] + ((l1[c] - l0[c]) * Alpha));
-                  const float right = float(r0[c] + ((r1[c] - r0[c]) * Alpha));
-                  Grad.grad_x[Index * 4 + c] += (left - right) * float(NX) * Coverage;
-                  Grad.grad_y[Index * 4 + c] += (left - right) * float(NY) * Coverage;
+                  const float delta = left[c] - right[c];
+                  Grad.grad_x[Index * 4 + c] += delta * float(NX) * Coverage;
+                  Grad.grad_y[Index * 4 + c] += delta * float(NY) * Coverage;
                }
             });
       });
@@ -776,7 +733,8 @@ void diffusion_rasterise_constraints(const std::vector<DiffusionFlattenedCurve> 
 // Compute the discrete Poisson right-hand side div(grad) on unconstrained texels using central differences.
 // Matches the Laplacian sign convention (u_l + u_r + u_t + u_b - 4*u = div(grad)).
 
-void diffusion_compute_divergence(const DiffusionGradientField &Grad, diffusion::DiffusionSolverLevel<4> &Level)
+void diffusion_compute_divergence(const DiffusionGradientField &Grad, diffusion::DiffusionSolverLevel<4> &Level,
+   BS::thread_pool<> *Pool)
 {
    const int width  = Level.width;
    const int height = Level.height;
@@ -809,7 +767,7 @@ void diffusion_compute_divergence(const DiffusionGradientField &Grad, diffusion:
             }
          }
       }
-   });
+   }, Pool);
 }
 
 #ifndef NDEBUG
@@ -892,25 +850,83 @@ void diffusion_dump_scalar(const char *Name, const std::vector<float> &Values, c
 }
 #endif
 
+struct DiffusionProfile {
+   #ifndef NDEBUG
+   using Clock = std::chrono::steady_clock;
+   bool enabled = std::getenv("KOTUKU_DIFFUSION_PROFILE") != nullptr;
+   Clock::time_point start = enabled ? Clock::now() : Clock::time_point{};
+   size_t peak = 0;
+   double raster_ms = 0;
+
+   double elapsed() {
+      if (not enabled) return 0.0;
+      const auto now = Clock::now();
+      const auto ms = std::chrono::duration<double, std::milli>(now - start).count();
+      start = now;
+      return ms;
+   }
+   #endif
+};
+
+// Retain only the finest solution so the scalar hierarchy never overlaps the colour scratch buffers.
+
+int diffusion_solve_colour(const extGradientDiffusion &Gradient, const std::vector<DiffusionJoin> &Joins,
+   const diffusion::Grid &Grid, std::vector<float> &Solution, DiffusionProfile &Profile, BS::thread_pool<> *Pool)
+{
+   const int width = Grid.padded_width(), height = Grid.padded_height();
+   std::vector<diffusion::DiffusionSolverLevel<4>> pyramid(1);
+   DiffusionGradientField grad;
+   if ((not pyramid[0].resize(width, height)) or (not grad.resize(width, height))) return -1;
+   #ifndef NDEBUG
+   const bool dump = diffusion_debug_dump_enabled();
+   if (dump) grad.centre_mask.resize(pyramid[0].mask.size());
+   #endif
+   diffusion_rasterise_constraints(Gradient.FlattenedCurves, Gradient.Curves, Gradient.ColourSpace,
+      Gradient.Interpolation, Grid, Joins, pyramid[0], grad);
+
+   #ifndef NDEBUG
+   std::vector<float> constraints;
+   if (dump) constraints = pyramid[0].solution;
+   #endif
+   const auto &mask = pyramid[0].mask;
+   const bool constrained = std::find(mask.begin(), mask.end(), 255) != mask.end();
+   if (constrained) diffusion_compute_divergence(grad, pyramid[0], Pool);
+
+   #ifndef NDEBUG
+   Profile.peak = grad.raster_bytes;
+   Profile.raster_ms = Profile.elapsed();
+   if (not dump) grad.clear();
+   #else
+   grad.clear();
+   #endif
+   const int cycles = constrained ? diffusion::diffusion_solve_multigrid(pyramid, Pool) : 0;
+   if (cycles < 0) return -1;
+
+   #ifndef NDEBUG
+   if (dump) diffusion_maybe_dump_debug(pyramid[0], grad, constraints);
+   #endif
+   Solution = std::move(pyramid[0].solution);
+   return cycles;
+}
+
 // Constrain the scalar at the centre line only, independently of colour coverage and divergence.
 
-int diffusion_solve_blur(const std::vector<DiffusionFlattenedCurve> &FlattenedCurves,
-   const std::vector<DiffusionCurve> &Curves, const std::vector<DiffusionJoin> &Joins,
-   const diffusion::Grid &Grid, std::vector<float> &Solution)
+int diffusion_solve_blur(const extGradientDiffusion &Gradient, const std::vector<DiffusionJoin> &Joins,
+   const diffusion::Grid &Grid, std::vector<float> &Solution, BS::thread_pool<> *Pool)
 {
    std::vector<diffusion::DiffusionSolverLevel<1>> pyramid(1);
    auto &level = pyramid.front();
    if (not level.resize(Grid.padded_width(), Grid.padded_height())) return -1;
 
-   for (size_t i = 0; i < FlattenedCurves.size(); i++) {
-      const auto &flat = FlattenedCurves[i];
-      const auto &curve = Curves[flat.source_index];
+   for (size_t i = 0; i < Gradient.FlattenedCurves.size(); i++) {
+      const auto &flat = Gradient.FlattenedCurves[i];
+      const auto &curve = Gradient.Curves[flat.source_index];
       diffusion_visit_segments(flat, Joins[i], Grid, [&](const auto &V0, const auto &V1,
          const auto &, const auto &, bool StartOpen, bool EndOpen) {
          diffusion_rasterise_centre_segment<true>(V0.pos, V1.pos, StartOpen, EndOpen, level.width, level.height,
             [&](size_t Index, double Alpha, float Coverage, double, double) {
                const double fraction = std::lerp(V0.arc_fraction, V1.arc_fraction, Alpha);
-               diffusion::add_constraint(level, Index, Coverage, curve.blur_start, curve.blur_end, fraction, Grid.cap);
+               diffusion::add_constraint(level, Index, Coverage, curve.BlurStart, curve.BlurEnd, fraction, Grid.cap);
             });
       });
    }
@@ -936,7 +952,7 @@ int diffusion_solve_blur(const std::vector<DiffusionFlattenedCurve> &FlattenedCu
       std::fill(level.solution.begin(), level.solution.end(), uniform);
    }
    else {
-      cycles = diffusion::diffusion_solve_multigrid(pyramid);
+      cycles = diffusion::diffusion_solve_multigrid(pyramid, Pool);
       if (cycles < 0) return -1;
       for (auto &value : pyramid.front().solution) {
          if (not std::isfinite(value)) return -1;
@@ -967,10 +983,36 @@ inline void diffusion_prepare_output(float *Sample, bool OKLab)
    Sample[3] = alpha;
 }
 
+// Quantise sharp fields in a single pass. For blurred fields, prepare the same floats in place
+// and quantise only after variance interpolation.
+
+int diffusion_finalise_field(DiffusionField &Field, std::vector<float> Sharp, std::span<const float> Blur,
+   const diffusion::Grid &Grid, GCI Interpolation, BS::thread_pool<> *Pool)
+{
+   const int width = Field.width, height = Field.height;
+   Field.pixels.resize(size_t(width) * height);
+   auto write = [&](size_t Index, const float *Sample) {
+      Field.pixels[Index] = agg::rgba16(agg::uround(Sample[0] * 65535.0), agg::uround(Sample[1] * 65535.0),
+         agg::uround(Sample[2] * 65535.0), agg::uround(Sample[3] * 65535.0));
+   };
+
+   const bool oklab = Interpolation IS GCI::OKLAB;
+   diffusion::diffusion_parallel_rows(height, width, [&](int StartY, int EndY) {
+      for (size_t i = size_t(StartY) * width; i < size_t(EndY) * width; i++) {
+         float *sample = Sharp.data() + 4 * i;
+         diffusion_prepare_output(sample, oklab);
+         if (Blur.empty()) write(i, sample);
+      }
+   }, Pool);
+
+   if (Blur.empty()) return 0;
+   return diffusion::reblur({ width, height, 1, 1, std::move(Sharp) }, Blur, Grid, write, Pool);
+}
+
 // Stage fingerprints: geometry key is independent of endpoint colours and colour space, so palette-only edits
 // reuse the cached flattened curve geometry.
 
-uint64_t diffusion_geometry_fingerprint(const std::vector<DiffusionCurve> &Curves, VUNIT Units,
+uint64_t diffusion_geometry_fingerprint(std::span<const DiffusionCurveRecord> Curves, VUNIT Units,
    int GridWidth, int GridHeight, const TClipRectangle<double> &Rect)
 {
    diffusion::FieldFingerprint hash;
@@ -984,53 +1026,46 @@ uint64_t diffusion_geometry_fingerprint(const std::vector<DiffusionCurve> &Curve
    hash.number(Rect.height());
 
    hash.mix(Curves.size());
-   for (auto &curve : Curves) {
-      hash.number(curve.p0.x); hash.number(curve.p0.y);
-      hash.number(curve.c0.x); hash.number(curve.c0.y);
-      hash.number(curve.c1.x); hash.number(curve.c1.y);
-      hash.number(curve.p1.x); hash.number(curve.p1.y);
+   for (const auto &record : Curves) {
+      const auto &curve = record.Curve;
+      hash.number(curve.StartX); hash.number(curve.StartY);
+      hash.number(curve.X1); hash.number(curve.Y1);
+      hash.number(curve.X2); hash.number(curve.Y2);
+      hash.number(curve.EndX); hash.number(curve.EndY);
    }
 
    return hash.value;
 }
 
-uint64_t diffusion_colour_fingerprint(uint64_t GeometryHash, const std::vector<DiffusionCurve> &Curves,
+uint64_t diffusion_colour_fingerprint(uint64_t GeometryHash, std::span<const DiffusionCurveRecord> Curves,
    VCS ColourSpace, GCI Interpolation)
 {
-   uint64_t hash = 0xcbf29ce484222325ULL;
-   auto mix = [&hash](uint64_t Value) {
-      hash ^= Value;
-      hash *= 0x100000001b3ULL;
-   };
+   diffusion::FieldFingerprint hash;
+   hash.mix(DIFFUSION_RASTER_POLICY_VERSION);
+   hash.mix(GeometryHash);
+   hash.mix(uint64_t(int(ColourSpace)));
+   hash.mix(uint64_t(int(Interpolation)));
+   hash.mix(Curves.size());
 
-   mix(DIFFUSION_RASTER_POLICY_VERSION);
-   mix(GeometryHash);
-   mix(uint64_t(int(ColourSpace)));
-   mix(uint64_t(int(Interpolation)));
-   mix(Curves.size());
-
-   for (auto &curve : Curves) {
-      for (auto colour : { &curve.left_start, &curve.left_end, &curve.right_start, &curve.right_end }) {
-         mix(diffusion_normalise_float_bits(colour->Red));
-         mix(diffusion_normalise_float_bits(colour->Green));
-         mix(diffusion_normalise_float_bits(colour->Blue));
-         mix(diffusion_normalise_float_bits(colour->Alpha));
+   for (const auto &curve : Curves) {
+      for (auto colour : { &curve.LeftStart, &curve.LeftEnd, &curve.RightStart, &curve.RightEnd }) {
+         hash.number(colour->Red);
+         hash.number(colour->Green);
+         hash.number(colour->Blue);
+         hash.number(colour->Alpha);
       }
    }
 
-   return hash;
+   return hash.value;
 }
 
 uint64_t diffusion_output_fingerprint(uint64_t ColourHash, uint64_t BlurHash)
 {
-   uint64_t hash = 0xcbf29ce484222325ULL;
-   hash ^= DIFFUSION_OUTPUT_FORMAT_VERSION;
-   hash *= 0x100000001b3ULL;
-   hash ^= BlurHash;
-   hash *= 0x100000001b3ULL;
-   hash ^= ColourHash;
-   hash *= 0x100000001b3ULL;
-   return hash;
+   diffusion::FieldFingerprint hash;
+   hash.mix(DIFFUSION_OUTPUT_FORMAT_VERSION);
+   hash.mix(BlurHash);
+   hash.mix(ColourHash);
+   return hash.value;
 }
 
 } // namespace
@@ -1040,7 +1075,7 @@ uint64_t diffusion_output_fingerprint(uint64_t ColourHash, uint64_t BlurHash)
 // solve needs flattened geometry, as cache hits go straight to bilinear sampling of the premultiplied rgba16 field.
 
 std::span<agg::rgba16> extGradientDiffusion::get_field(const diffusion::Grid &Grid,
-   const TClipRectangle<double> &SolveRect)
+   const TClipRectangle<double> &SolveRect, BS::thread_pool<> *(*GetPool)())
 {
    const int width = Grid.padded_width(), height = Grid.padded_height();
    size_t texels = 0;
@@ -1057,25 +1092,13 @@ std::span<agg::rgba16> extGradientDiffusion::get_field(const diffusion::Grid &Gr
    const uint64_t blur_hash   = Grid.cap > 0 ? diffusion::blur_fingerprint(geom_hash, Grid, Curves) : 0;
    const uint64_t output_hash = diffusion_output_fingerprint(colour_hash, blur_hash);
 
-   #ifndef NDEBUG
-   const bool profile = std::getenv("KOTUKU_DIFFUSION_PROFILE") != nullptr;
-   using Clock = std::chrono::steady_clock;
-   auto start = profile ? Clock::now() : Clock::time_point{};
-   auto elapsed = [&]() {
-      if (not profile) return 0.0;
-      const auto now = Clock::now();
-      const auto ms = std::chrono::duration<double, std::milli>(now - start).count();
-      start = now;
-      return ms;
-   };
-   #endif
-
+   DiffusionProfile profile;
    size_t total_texels = texels;
    for (auto it = Fields.begin(); it != Fields.end(); ++it) {
       if ((it->hash IS output_hash) and (it->width IS width) and (it->height IS height)) {
          Fields.splice(Fields.begin(), Fields, it);
          #ifndef NDEBUG
-         if (profile) std::fprintf(stderr, "diffusion %dx%d hit fields=%zu\n", width, height, Fields.size());
+         if (profile.enabled) std::fprintf(stderr, "diffusion %dx%d hit fields=%zu\n", width, height, Fields.size());
          #endif
          return it->pixels;
       }
@@ -1095,93 +1118,36 @@ std::span<agg::rgba16> extGradientDiffusion::get_field(const diffusion::Grid &Gr
    }
    const auto joins = diffusion_joins(FlattenedCurves, Curves);
 
-   // Move only the finest solution out of this scope.  The scalar hierarchy never overlaps colour scratch.
-   std::vector<float> sharp;
-   int colour_cycles = 0;
    #ifndef NDEBUG
-   const double geometry_ms = elapsed();
-   double raster_ms;
-   size_t peak;
+   const double geometry_ms = profile.elapsed();
    #endif
-   {
-      std::vector<diffusion::DiffusionSolverLevel<4>> pyramid(1);
-      DiffusionGradientField grad;
-      if ((not pyramid[0].resize(width, height)) or (not grad.resize(width, height))) return {};
-      #ifndef NDEBUG
-      const bool dump = diffusion_debug_dump_enabled();
-      if (dump) grad.centre_mask.resize(texels);
-      #endif
-      diffusion_rasterise_constraints(FlattenedCurves, Curves, ColourSpace, Interpolation, Grid, joins,
-         pyramid[0], grad);
-
-      #ifndef NDEBUG
-      std::vector<float> constraints;
-      if (dump) constraints = pyramid[0].solution;
-      #endif
-      const auto &mask = pyramid[0].mask;
-      const bool constrained = std::find(mask.begin(), mask.end(), 255) != mask.end();
-      if (constrained) diffusion_compute_divergence(grad, pyramid[0]);
-
-      #ifndef NDEBUG
-      peak = grad.raster_bytes;
-      raster_ms = elapsed();
-      if (not dump) grad.clear();
-      #else
-      grad.clear();
-      #endif
-      if (constrained) {
-         colour_cycles = diffusion::diffusion_solve_multigrid(pyramid);
-         if (colour_cycles < 0) return {};
-      }
-      #ifndef NDEBUG
-      if (dump) diffusion_maybe_dump_debug(pyramid[0], grad, constraints);
-      #endif
-      sharp = std::move(pyramid[0].solution);
-   }
+   auto pool = (GetPool and diffusion::parallel_grid(width, height)) ? GetPool() : nullptr;
+   std::vector<float> sharp;
+   const int colour_cycles = diffusion_solve_colour(*this, joins, Grid, sharp, profile, pool);
+   if (colour_cycles < 0) return {};
 
    #ifndef NDEBUG
-   const double colour_ms = elapsed();
+   const double colour_ms = profile.elapsed();
    #endif
    std::vector<float> blur;
-   int scalar_cycles = 0;
-   if (Grid.cap > 0) {
-      scalar_cycles = diffusion_solve_blur(FlattenedCurves, Curves, joins, Grid, blur);
-      if (scalar_cycles < 0) return {};
-   }
+   const int scalar_cycles = Grid.cap > 0 ? diffusion_solve_blur(*this, joins, Grid, blur, pool) : 0;
+   if (scalar_cycles < 0) return {};
 
-   // Preserve the single conversion and quantisation pass for sharp fields.  For a blurred field,
-   // prepare the same floats in place and quantise only after variance interpolation.
    #ifndef NDEBUG
-   const double scalar_ms = elapsed();
+   const double scalar_ms = profile.elapsed();
    #endif
    DiffusionField field { output_hash, width, height, {} };
-   field.pixels.resize(texels);
-   auto write = [&](size_t Index, const float *Sample) {
-      field.pixels[Index] = agg::rgba16(agg::uround(Sample[0] * 65535.0), agg::uround(Sample[1] * 65535.0),
-         agg::uround(Sample[2] * 65535.0), agg::uround(Sample[3] * 65535.0));
-   };
-   const bool oklab = Interpolation IS GCI::OKLAB;
-   diffusion::diffusion_parallel_rows(height, width, [&](int StartY, int EndY) {
-      for (size_t i = size_t(StartY) * width; i < size_t(EndY) * width; i++) {
-         float *sample = sharp.data() + 4 * i;
-         diffusion_prepare_output(sample, oklab);
-         if (blur.empty()) write(i, sample);
-      }
-   });
-
-   int passes = 0;
-   if (not blur.empty()) {
-      passes = diffusion::reblur({ width, height, 1, 1, std::move(sharp) }, blur, Grid, write);
-      if (passes < 0) return {};
-   }
+   const int passes = diffusion_finalise_field(field, std::move(sharp), blur, Grid, Interpolation, pool);
+   if (passes < 0) return {};
 
    Fields.push_front(std::move(field));
    #ifndef NDEBUG
-   if (profile) {
+   if (profile.enabled) {
       std::fprintf(stderr, "diffusion %dx%d flatten=%d stages(ms)=%.2f/%.2f/%.2f/%.2f/%.2f "
          "cycles=%d/%d scalar=%d passes=%d peak_grid=%zu retained=%zu cap=%.12g\n",
-         width, height, int(flatten), geometry_ms, raster_ms, colour_ms, scalar_ms, elapsed(),
-         colour_cycles, scalar_cycles, int(Grid.cap > 0), passes, peak, total_texels * sizeof(agg::rgba16), Grid.cap);
+         width, height, int(flatten), geometry_ms, profile.raster_ms, colour_ms, scalar_ms, profile.elapsed(),
+         colour_cycles, scalar_cycles, int(Grid.cap > 0), passes, profile.peak,
+         total_texels * sizeof(agg::rgba16), Grid.cap);
    }
    #endif
    return Fields.front().pixels;
@@ -1199,8 +1165,8 @@ static const FieldArray clGradientDiffusionFields[] = {
    { "Interpolation", FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, GRADIENTDIFFUSION_SET_Interpolation,
       &clGradientInterpolation },
    // Diffusion fields
-   { "Curves",        FDF_VIRTUAL|FDF_VECTOR|FDF_STRUCT|FDF_RW|FDF_PURE, GRADIENTDIFFUSION_GET_Curves,
-      GRADIENTDIFFUSION_SET_Curves, "DiffusionCurveRecord" },
+   { "Curves",        FDF_VIRTUAL|FDF_VECTOR|FDF_STRUCT|FDF_RW|FDF_PURE|FDF_CONST_SPAN,
+      GRADIENTDIFFUSION_GET_Curves, GRADIENTDIFFUSION_SET_Curves, "DiffusionCurveRecord" },
    { "XMLDef",        FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, GRADIENTDIFFUSION_GET_XMLDef },
    END_FIELD
 };
@@ -1209,15 +1175,6 @@ static const FieldArray clGradientDiffusionFields[] = {
 
 static ERR init_gradient_diffusion(void)
 {
-   clGradientDiffusion = objMetaClass::create::global(
-      fl::BaseClassID(CLASSID::GRADIENT),
-      fl::ClassID(CLASSID::GRADIENTDIFFUSION),
-      fl::Name("GradientDiffusion"),
-      fl::Category(CCF::GRAPHICS),
-      fl::Actions(clGradientDiffusionActions),
-      fl::Fields(clGradientDiffusionFields),
-      fl::Size(sizeof(extGradientDiffusion)),
-      fl::Path(MOD_PATH));
-
-   return clGradientDiffusion ? ERR::Okay : ERR::AddClass;
+   return register_gradient_class<extGradientDiffusion>(clGradientDiffusion, clGradientDiffusionActions,
+      clGradientDiffusionFields);
 }

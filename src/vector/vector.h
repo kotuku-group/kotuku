@@ -24,6 +24,7 @@
 #include <stack>
 #include <algorithm>
 #include <bit>
+#include <bs_thread_pool.h>
 
 #include <kotuku/main.h>
 #include <kotuku/modules/xml.h>
@@ -402,30 +403,10 @@ struct GouraudMesh {
    std::vector<int> Indices; // 3 indices per triangle (CCW); empty => flat triangle list
 };
 
-struct MeshPatchEdge {
-   agg::point_d p0, c0, c1, p1; // Cubic Bezier edge.
-};
-
-struct MeshPatch {
-   MeshPatchEdge edge[4]; // Top, right, bottom, left.
-   FRGB corner[4]; // Top-left, top-right, bottom-right, bottom-left.
-};
-
 struct MeshGradient {
    int rows = 0;
    int cols = 0;
-   std::vector<MeshPatch> patches;
-};
-
-// One diffusion curve: a cubic Bezier carrying independent start/end colours on each side of the curve.  "Left" is
-// the side pointed to by the normal (-dy, dx) when travelling from p0 to p1.  Internal mirror of the public
-// DiffusionCurveRecord structure.
-
-struct DiffusionCurve {
-   agg::point_d p0, c0, c1, p1;
-   FRGB left_start, left_end, right_start, right_end;
-   double blur_start = 0.0;
-   double blur_end = 0.0;
+   std::vector<MeshPatchRecord> patches;
 };
 
 struct DiffusionVertex {
@@ -652,7 +633,7 @@ class extGradientDiffusion : public extGradient {
    static constexpr CSTRING CLASS_NAME = "GradientDiffusion";
    using create = kt::Create<extGradientDiffusion>;
 
-   std::vector<DiffusionCurve> Curves;
+   std::vector<DiffusionCurveRecord> Curves;
    double MaximumBlur = 0;
 
    // Cached flattened geometry in solve-grid space.  Invalidated only when control points, units, solve rectangle
@@ -665,7 +646,8 @@ class extGradientDiffusion : public extGradient {
    extGradientDiffusion(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extGradient(ClassPtr, ObjectID) { }
 
    // Borrow the solved field for the duration of a fill.
-   std::span<agg::rgba16> get_field(const diffusion::Grid &Grid, const TClipRectangle<double> &SolveRect);
+   std::span<agg::rgba16> get_field(const diffusion::Grid &Grid, const TClipRectangle<double> &SolveRect,
+      BS::thread_pool<> *(*GetPool)() = nullptr);
 };
 
 class extGradientDistal : public extGradient {
@@ -1465,7 +1447,7 @@ class extVectorRectangle : public extVector {
 
 class GradientColours {
    public:
-      GradientColours(const kt::vector<GradientStop> &, VCS, GCI, GHM, double, double, double = 1.0, GEZ = GEZ::LINEAR);
+      GradientColours(const kt::vector<GradientStop> &, VCS, GCI, GHM, double, double = 1.0, GEZ = GEZ::LINEAR);
       GradientColours(const std::array<FRGB, 256> &, double, double = 1.0, GEZ = GEZ::LINEAR);
       GRADIENT_TABLE table;
 };

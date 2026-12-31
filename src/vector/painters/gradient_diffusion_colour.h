@@ -16,6 +16,15 @@ inline bool valid_curve(const MeshControl &Curve) noexcept
       std::isfinite(Curve.EndX) and std::isfinite(Curve.EndY);
 }
 
+// A point cannot constrain the field. A closed cubic can still have non-zero length.
+
+inline bool is_zero_curve(const MeshControl &Curve) noexcept
+{
+   return (Curve.StartX IS Curve.X1) and (Curve.StartY IS Curve.Y1) and
+      (Curve.StartX IS Curve.X2) and (Curve.StartY IS Curve.Y2) and
+      (Curve.StartX IS Curve.EndX) and (Curve.StartY IS Curve.EndY);
+}
+
 inline bool valid_colour(const FRGB &Colour) noexcept
 {
    return std::isfinite(Colour.Red) and std::isfinite(Colour.Green) and

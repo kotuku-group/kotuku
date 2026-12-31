@@ -6,11 +6,8 @@
 #include <bs_thread_pool.h>
 #include "gradient_diffusion_grid.h"
 
-BS::thread_pool<> * vector_worker_pool();
-
 namespace diffusion {
 
-inline constexpr size_t DIFFUSION_PARALLEL_MIN_TEXELS = 65536; // Dispatch row-parallel sweeps at >= 256x256 texels
 inline constexpr int    DIFFUSION_PRE_SMOOTH          = 2;     // Red-black Gauss-Seidel pre-sweeps per W-cycle
 inline constexpr int    DIFFUSION_POST_SMOOTH         = 2;     // Red-black Gauss-Seidel post-sweeps per W-cycle
 inline constexpr int    DIFFUSION_COARSE_SMOOTH       = 32;    // Coarsest level (up to 4x4) smoothing sweeps
@@ -37,18 +34,12 @@ inline bool diffusion_checked_texels(int Width, int Height, size_t &OutTexels) n
 }
 
 template <typename Func>
-inline void diffusion_parallel_rows(int Height, int Width, const Func &Body)
+inline void diffusion_parallel_rows(int Height, int Width, const Func &Body, BS::thread_pool<> *Pool = nullptr)
 {
-   const size_t texels = size_t(Width) * size_t(Height);
-   if ((texels >= DIFFUSION_PARALLEL_MIN_TEXELS) and (Height >= 64)) {
-      if (auto pool = vector_worker_pool(); pool and (BS::this_thread::get_pool() != pool)) {
-         pool->submit_blocks(0, Height, [&](int StartY, int EndY) {
-            Body(StartY, EndY);
-         }).wait();
-         return;
-      }
+   if (Pool and parallel_grid(Width, Height) and (BS::this_thread::get_pool() != Pool)) {
+      Pool->submit_blocks(0, Height, Body).wait();
    }
-   Body(0, Height);
+   else Body(0, Height);
 }
 
 // Generalised multigrid level parameterised by channel count (4 for premultiplied RGBA colour, 1 for scalar blur).
@@ -209,7 +200,7 @@ inline bool diffusion_coarsen_galerkin(const DiffusionSolverLevel<Channels> &Fin
 // bit-for-bit deterministic.
 
 template <int Channels>
-inline void diffusion_smooth_rbgs(DiffusionSolverLevel<Channels> &Level, int Iterations)
+inline void diffusion_smooth_rbgs(DiffusionSolverLevel<Channels> &Level, int Iterations, BS::thread_pool<> *Pool)
 {
    const int width  = Level.width;
    const int height = Level.height;
@@ -265,7 +256,7 @@ inline void diffusion_smooth_rbgs(DiffusionSolverLevel<Channels> &Level, int Ite
                      }
                   }
                }
-            });
+            }, Pool);
          }
       }
       return;
@@ -307,7 +298,7 @@ inline void diffusion_smooth_rbgs(DiffusionSolverLevel<Channels> &Level, int Ite
                   }
                }
             }
-         });
+         }, Pool);
       }
    }
 }
@@ -317,7 +308,7 @@ inline void diffusion_smooth_rbgs(DiffusionSolverLevel<Channels> &Level, int Ite
 
 template <int Channels>
 inline void diffusion_restrict_residual(const DiffusionSolverLevel<Channels> &Fine,
-   DiffusionSolverLevel<Channels> &Coarse)
+   DiffusionSolverLevel<Channels> &Coarse, BS::thread_pool<> *Pool)
 {
    const int fw = Fine.width;
    const int fh = Fine.height;
@@ -412,7 +403,7 @@ inline void diffusion_restrict_residual(const DiffusionSolverLevel<Channels> &Fi
             for (int c = 0; c < Channels; c++) crhs[cout + c] = sum[c];
          }
       }
-   });
+   }, Pool);
 }
 
 // Restrict a level's RHS directly to the next coarser level via R = P^T (used during FMG initialisation where
@@ -456,7 +447,7 @@ enum class DiffusionProlongation { ASSIGN, ADD, ADD_AND_MEASURE };
 
 template <DiffusionProlongation Mode, int Channels>
 inline float diffusion_prolongate(const DiffusionSolverLevel<Channels> &Coarse, DiffusionSolverLevel<Channels> &Fine,
-   float Scale = 1.0f)
+   BS::thread_pool<> *Pool, float Scale = 1.0f)
 {
    constexpr bool measure = Mode IS DiffusionProlongation::ADD_AND_MEASURE;
    const int cw = Coarse.width;
@@ -496,7 +487,7 @@ inline float diffusion_prolongate(const DiffusionSolverLevel<Channels> &Coarse, 
          }
          if constexpr (measure) Fine.row_max[size_t(y)] = local_max;
       }
-   });
+   }, Pool);
 
    if constexpr (measure) return *std::max_element(Fine.row_max.begin(), Fine.row_max.end());
    return 0.0f;
@@ -506,7 +497,7 @@ inline float diffusion_prolongate(const DiffusionSolverLevel<Channels> &Coarse, 
 // counts because std::max is associative and commutative.
 
 template <int Channels>
-inline float diffusion_max_residual(DiffusionSolverLevel<Channels> &Level)
+inline float diffusion_max_residual(DiffusionSolverLevel<Channels> &Level, BS::thread_pool<> *Pool)
 {
    const int width  = Level.width;
    const int height = Level.height;
@@ -548,7 +539,7 @@ inline float diffusion_max_residual(DiffusionSolverLevel<Channels> &Level)
          }
          Level.row_max[size_t(y)] = local_max;
       }
-   });
+   }, Pool);
 
    return *std::max_element(Level.row_max.begin(), Level.row_max.end());
 }
@@ -557,27 +548,28 @@ inline float diffusion_max_residual(DiffusionSolverLevel<Channels> &Level)
 // convergence in 5-10 cycles even on 2048x2048 grids with thin barriers aligned to coarse block boundaries.
 
 template <int Channels>
-inline float diffusion_wcycle(size_t LevelIdx, std::vector<DiffusionSolverLevel<Channels>> &Pyramid)
+inline float diffusion_wcycle(size_t LevelIdx, std::vector<DiffusionSolverLevel<Channels>> &Pyramid,
+   BS::thread_pool<> *Pool)
 {
    auto &lvl = Pyramid[LevelIdx];
    if (LevelIdx + 1 >= Pyramid.size()) {
-      diffusion_smooth_rbgs(lvl, DIFFUSION_COARSE_SMOOTH);
+      diffusion_smooth_rbgs(lvl, DIFFUSION_COARSE_SMOOTH, Pool);
       return 0.0f;
    }
 
-   diffusion_smooth_rbgs(lvl, DIFFUSION_PRE_SMOOTH);
+   diffusion_smooth_rbgs(lvl, DIFFUSION_PRE_SMOOTH, Pool);
 
    auto &coarse = Pyramid[LevelIdx + 1];
-   diffusion_restrict_residual(lvl, coarse);
+   diffusion_restrict_residual(lvl, coarse, Pool);
    std::fill(coarse.solution.begin(), coarse.solution.end(), 0.0f);
 
-   diffusion_wcycle(LevelIdx + 1, Pyramid);
-   diffusion_wcycle(LevelIdx + 1, Pyramid);
+   diffusion_wcycle(LevelIdx + 1, Pyramid, Pool);
+   diffusion_wcycle(LevelIdx + 1, Pyramid, Pool);
 
    const float max_update = (LevelIdx IS 0) ?
-      diffusion_prolongate<DiffusionProlongation::ADD_AND_MEASURE>(coarse, lvl, DIFFUSION_PROLONG_OVERRELAX) :
-      diffusion_prolongate<DiffusionProlongation::ADD>(coarse, lvl, DIFFUSION_PROLONG_OVERRELAX);
-   diffusion_smooth_rbgs(lvl, DIFFUSION_POST_SMOOTH);
+      diffusion_prolongate<DiffusionProlongation::ADD_AND_MEASURE>(coarse, lvl, Pool, DIFFUSION_PROLONG_OVERRELAX) :
+      diffusion_prolongate<DiffusionProlongation::ADD>(coarse, lvl, Pool, DIFFUSION_PROLONG_OVERRELAX);
+   diffusion_smooth_rbgs(lvl, DIFFUSION_POST_SMOOTH, Pool);
    return max_update;
 }
 
@@ -585,7 +577,8 @@ inline float diffusion_wcycle(size_t LevelIdx, std::vector<DiffusionSolverLevel<
 // for the homogeneous-Dirichlet error equation so fine-level constraints are never overwritten or averaged.
 
 template <int Channels>
-inline int diffusion_solve_multigrid(std::vector<DiffusionSolverLevel<Channels>> &Pyramid)
+inline int diffusion_solve_multigrid(std::vector<DiffusionSolverLevel<Channels>> &Pyramid,
+   BS::thread_pool<> *Pool = nullptr)
 {
    if (Pyramid.empty()) return -1;
 
@@ -596,34 +589,34 @@ inline int diffusion_solve_multigrid(std::vector<DiffusionSolverLevel<Channels>>
    }
 
    if (Pyramid.size() IS 1) {
-      diffusion_smooth_rbgs(Pyramid[0], DIFFUSION_COARSE_SMOOTH * 2);
+      diffusion_smooth_rbgs(Pyramid[0], DIFFUSION_COARSE_SMOOTH * 2, Pool);
       return 0;
    }
 
    // Stage A: FMG initialisation of the global error field from the coarsest level up to level 0.
-   diffusion_restrict_residual(Pyramid[0], Pyramid[1]);
+   diffusion_restrict_residual(Pyramid[0], Pyramid[1], Pool);
    for (size_t l = 1; l + 1 < Pyramid.size(); l++) {
       diffusion_restrict_rhs(Pyramid[l], Pyramid[l + 1]);
    }
 
    auto &coarsest = Pyramid.back();
    std::fill(coarsest.solution.begin(), coarsest.solution.end(), 0.0f);
-   diffusion_smooth_rbgs(coarsest, DIFFUSION_COARSE_SMOOTH);
+   diffusion_smooth_rbgs(coarsest, DIFFUSION_COARSE_SMOOTH, Pool);
 
    for (size_t l = Pyramid.size() - 1; l > 1; l--) {
-      diffusion_prolongate<DiffusionProlongation::ASSIGN>(Pyramid[l], Pyramid[l - 1]);
-      diffusion_wcycle(l - 1, Pyramid);
+      diffusion_prolongate<DiffusionProlongation::ASSIGN>(Pyramid[l], Pyramid[l - 1], Pool);
+      diffusion_wcycle(l - 1, Pyramid, Pool);
    }
 
-   diffusion_prolongate<DiffusionProlongation::ADD>(Pyramid[1], Pyramid[0]);
-   diffusion_smooth_rbgs(Pyramid[0], DIFFUSION_POST_SMOOTH);
+   diffusion_prolongate<DiffusionProlongation::ADD>(Pyramid[1], Pyramid[0], Pool);
+   diffusion_smooth_rbgs(Pyramid[0], DIFFUSION_POST_SMOOTH, Pool);
 
    // Stage B: Galerkin W-cycles on level 0 until both the coarse error correction and fine residual meet
    // tolerance, bounded by a deterministic cycle cap.
    for (int cycle = 0; cycle < DIFFUSION_MAX_CYCLES; cycle++) {
-      const float max_update = diffusion_wcycle(0, Pyramid);
+      const float max_update = diffusion_wcycle(0, Pyramid, Pool);
       if (max_update <= DIFFUSION_CONVERGE_UPDATE) {
-         const float max_res = diffusion_max_residual(Pyramid[0]);
+         const float max_res = diffusion_max_residual(Pyramid[0], Pool);
          if (max_res <= DIFFUSION_CONVERGE_RESIDUAL) return cycle + 1;
       }
    }
