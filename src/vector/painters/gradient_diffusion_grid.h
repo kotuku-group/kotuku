@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 
 constexpr int DIFFUSION_GUARD_TEXELS = 3;
@@ -12,6 +13,13 @@ constexpr int DIFFUSION_MIN_MINOR    = 16;
 constexpr int DIFFUSION_MAX_AXIS     = 2048;
 
 namespace diffusion {
+
+inline constexpr size_t DIFFUSION_PARALLEL_MIN_TEXELS = 65536;
+
+inline bool parallel_grid(int Width, int Height) noexcept
+{
+   return (Height >= 64) and (size_t(Width) * size_t(Height) >= DIFFUSION_PARALLEL_MIN_TEXELS);
+}
 
 struct Grid {
    int width, height; // Inner dimensions, excluding padding

@@ -233,11 +233,12 @@ function outputFieldGetSignature(Field:table, Name:str, FieldType:str, Reader:st
    -- Reader is 'Get' or 'Read'
 
    if fieldIsSequence(Field) then
-      if Field.innerType then
-         FieldType = f'std::span<{Field.innerType}>'
-      else
-         FieldType = f'std::span<{FieldType}>'
+      local element = Field.innerType ?? FieldType
+      if Field.flags has FD_CONST_SPAN then
+         if element.endsWith('*') then element ..= ' const'
+         elseif not element.startsWith('const ') then element = 'const ' .. element end
       end
+      FieldType = f'std::span<{element}>'
    elseif Field.flags has FD_FUNCTION then
       FieldType ..= ' *'
    elseif Field.flags has FD_STRUCT then

@@ -22,19 +22,18 @@ static agg::rgba interpolate_ramp_colour(const agg::rgba &Start, const agg::rgba
       std::lerp(Start.b, End.b, Blend), std::lerp(Start.a, End.a, Blend) };
 }
 
-static agg::rgba encode_ramp_colour(const agg::rgba &Colour, bool Linear, double Alpha)
+static agg::rgba encode_ramp_colour(const agg::rgba &Colour, bool Linear)
 {
    using srgb_transfer::to_srgb;
    auto unit = [](double Value) { return (Value > 0.0) ? std::min(Value, 1.0) : 0.0; };
 
    return { unit(Linear ? to_srgb(Colour.r) : Colour.r), unit(Linear ? to_srgb(Colour.g) : Colour.g),
-      unit(Linear ? to_srgb(Colour.b) : Colour.b), unit(Colour.a * Alpha) };
+      unit(Linear ? to_srgb(Colour.b) : Colour.b), unit(Colour.a) };
 }
 
-static void store_colour_ramp(GRADIENT_TABLE &Table, std::array<agg::rgba, 256> &Ramp, bool Linear, double Alpha,
-   double Resolution)
+static void store_colour_ramp(GRADIENT_TABLE &Table, std::array<agg::rgba, 256> &Ramp, bool Linear, double Resolution)
 {
-   for (auto &colour : Ramp) colour = encode_ramp_colour(colour, Linear, Alpha);
+   for (auto &colour : Ramp) colour = encode_ramp_colour(colour, Linear);
 
    // Preserve the existing RMS banding in sRGB and straight alpha, but average before rounding to bytes.
    const int block_size = std::max(1, int((1.0 - Resolution) * Ramp.size()));
@@ -63,7 +62,7 @@ static void store_colour_ramp(GRADIENT_TABLE &Table, std::array<agg::rgba, 256> 
 //********************************************************************************************************************
 
 GradientColours::GradientColours(const kt::vector<GradientStop> &Stops, VCS ColourSpace, GCI Interpolation,
-   GHM HueMethod, double Alpha, double Resolution, double Gamma, GEZ Easing)
+   GHM HueMethod, double Resolution, double Gamma, GEZ Easing)
 {
    const bool use_oklab = (Interpolation IS GCI::OKLAB) or (Interpolation IS GCI::OKLCH);
    const bool use_pigment = Interpolation IS GCI::PIGMENT;
@@ -82,6 +81,7 @@ GradientColours::GradientColours(const kt::vector<GradientStop> &Stops, VCS Colo
 
    // Evaluate the original segments at the gamma-remapped positions. Resampling adjacent table entries
    // would blend across a hard stop and apply the sRGB transfer function before interpolation.
+
    auto first = positions.begin();
    auto begin = gradient_stop_colour(Stops.front().RGB, linear);
    oklab::Lab begin_lab {};
@@ -131,10 +131,10 @@ GradientColours::GradientColours(const kt::vector<GradientStop> &Stops, VCS Colo
       if (use_pigment) begin_pigment = end_pigment;
    }
 
-   store_colour_ramp(table, ramp, linear, Alpha, Resolution);
+   store_colour_ramp(table, ramp, linear, Resolution);
    table.before_start = table[0];
    if ((Stops.size() > 1) and (Stops.front().Offset IS 0.0) and (Stops[1].Offset IS 0.0)) {
-      table.before_start = agg::rgba8(encode_ramp_colour(first_colour, linear, Alpha));
+      table.before_start = agg::rgba8(encode_ramp_colour(first_colour, linear));
    }
 }
 
@@ -151,6 +151,6 @@ GradientColours::GradientColours(const std::array<FRGB, 256> &Map, double Resolu
       ramp[i] = interpolate_ramp_colour(begin, end, source - index);
    }
 
-   store_colour_ramp(table, ramp, false, 1.0, Resolution);
+   store_colour_ramp(table, ramp, false, Resolution);
    table.before_start = table[0];
 }

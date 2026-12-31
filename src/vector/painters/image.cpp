@@ -153,37 +153,17 @@ This field declares the coordinate system that is used for values in the #X and 
 -FIELD-
 X: Apply a horizontal offset to the image, the origin of which is determined by the #Units value.
 
-*********************************************************************************************************************/
-
-static ERR VECTORIMAGE_SET_X(extVectorImage *Self, Unit &Value)
-{
-   Self->X = Value;
-   Self->modified();
-   return ERR::Okay;
-}
-
-/*********************************************************************************************************************
-
 -FIELD-
 Y: Apply a vertical offset to the image, the origin of which is determined by the #Units value.
 -END-
 
 *********************************************************************************************************************/
 
-static ERR VECTORIMAGE_SET_Y(extVectorImage *Self, Unit &Value)
-{
-   Self->Y = Value;
-   Self->modified();
-   return ERR::Okay;
-}
-
-//********************************************************************************************************************
-
 #include "image_def.cpp"
 
 static const FieldArray clImageFields[] = {
-   { "X",            FDF_UNIT|FDF_RW, nullptr, VECTORIMAGE_SET_X },
-   { "Y",            FDF_UNIT|FDF_RW, nullptr, VECTORIMAGE_SET_Y },
+   { "X",            FDF_UNIT|FDF_RW, nullptr, set_unit_field<extVectorImage, &extVectorImage::X> },
+   { "Y",            FDF_UNIT|FDF_RW, nullptr, set_unit_field<extVectorImage, &extVectorImage::Y> },
    { "Image",        FDF_OBJECT|FDF_RW, nullptr, VECTORIMAGE_SET_Image, CLASSID::IMAGE },
    { "Bitmap",       FDF_OBJECT|FDF_RW, nullptr, VECTORIMAGE_SET_Bitmap, CLASSID::BITMAP },
    { "Units",        FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, nullptr, &clVectorImageUnits },

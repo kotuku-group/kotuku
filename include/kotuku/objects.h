@@ -42,6 +42,7 @@
 #define FDF_SYSTEM      FD_SYSTEM
 #define FDF_ERROR       (FD_INT|FD_ERROR)
 #define FDF_VECTOR      FD_VECTOR
+#define FDF_CONST_SPAN  FD_CONST_SPAN          // The getter lends read-only elements.  Writes use the setter.
 #define FDF_SPAN        (FD_CPP|FD_ARRAY)
 #define FDF_R           FD_READ
 #define FDF_W           FD_WRITE
@@ -680,6 +681,7 @@ struct alignas(8) Object { // Must be 64-bit aligned
       Value = nullptr;
       if (auto field = FindField(this, FieldID, &target)) {
          if (not field->readable()) return ERR::NoFieldAccess;
+         if (field->Flags & FD_CONST_SPAN) return ERR::FieldTypeMismatch;
 
          if ((field->Flags & FD_POINTER) or ((field->Flags & FD_STRUCT) and field->GetValue)) {
             APTR ptr = nullptr;
@@ -784,6 +786,7 @@ struct alignas(8) Object { // Must be 64-bit aligned
       if (auto field = FindField(this, FieldID, &target)) {
          if ((not field->readable()) or (not (field->Flags & (FD_ARRAY|FD_VECTOR)))) return ERR::NoFieldAccess;
 
+         if ((field->Flags & FD_CONST_SPAN) and (not std::is_const_v<T>)) return ERR::FieldTypeMismatch;
          if ((TypeCheck) and (not (field->Flags & FIELD_TYPECHECK<T>()))) return ERR::FieldTypeMismatch;
 
          if (field->GetValue) {
@@ -793,7 +796,7 @@ struct alignas(8) Object { // Must be 64-bit aligned
             return error;
          }
          else if (field->Flags & FD_VECTOR) { // Embedded kt::vector<T>
-            auto vec = (kt::vector<T> *)(((int8_t *)target) + field->Offset);
+            auto vec = (kt::vector<std::remove_const_t<T>> *)(((int8_t *)target) + field->Offset);
             Value = std::span<T>(vec->data(), vec->size());
             return ERR::Okay;
          }

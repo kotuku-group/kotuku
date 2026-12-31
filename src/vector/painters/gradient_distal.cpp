@@ -35,18 +35,15 @@ extGradientDistal::~extGradientDistal() = default;
 
 //********************************************************************************************************************
 
+static void invalidate_distal(extGradientDistal *Self)
+{
+   Self->SDFHash = 0; // The fall-off curves are baked into the cached alpha buffer.
+   if (Self->initialised()) Self->modified();
+}
+
 static ERR GRADIENTDISTAL_Init(extGradientDistal *Self)
 {
-   kt::Log log;
-
-   if (Self->Units IS VUNIT::USERSPACE) {
-      log.warning("Distal gradients are not compatible with Units.USERSPACE.");
-      Self->Units = VUNIT::BOUNDING_BOX;
-   }
-
-   if (Self->Floor >= Self->Multiplier) return log.warning(ERR::OutOfRange);
-
-   return ERR::Okay;
+   return init_distance_gradient(Self);
 }
 
 /*********************************************************************************************************************
@@ -62,9 +59,8 @@ target shape is fully rendered.
 static ERR GRADIENTDISTAL_SET_InnerRadius(extGradientDistal *Self, Unit &Value)
 {
    if (Value >= 0) {
-      Self->SDFHash = 0;
       Self->InnerRadius = Value;
-      if (Self->initialised()) Self->modified();
+      invalidate_distal(Self);
       return ERR::Okay;
    }
    else return ERR::OutOfRange;
@@ -83,9 +79,8 @@ signed distance colour ramp remains visible.
 static ERR GRADIENTDISTAL_SET_Radius(extGradientDistal *Self, Unit &Value)
 {
    if (Value >= 0) {
-      Self->SDFHash = 0;
       Self->Radius = Value;
-      if (Self->initialised()) Self->modified();
+      invalidate_distal(Self);
       return ERR::Okay;
    }
    else return ERR::OutOfRange;
@@ -100,18 +95,6 @@ Range: [0,)
 The Floor value is used as the floor for distal gradient colour values.  It has a valid range of `0 &lt;= Floor &lt;
 Multiplier`; the constraint against #Multiplier is enforced at initialisation.
 
-*********************************************************************************************************************/
-
-static ERR GRADIENTDISTAL_SET_Floor(extGradientDistal *Self, double Value)
-{
-   if (Value < 0) return ERR::OutOfRange;
-   Self->Floor = Value;
-   Self->SDFHash = 0;
-   if (Self->initialised()) Self->modified();
-   return ERR::Okay;
-}
-
-/*********************************************************************************************************************
 -FIELD-
 Multiplier: Colour ramp multiplier for distal gradients.
 Range: [0.01,10]
@@ -119,19 +102,6 @@ Range: [0.01,10]
 The Multiplier value acts as a multiplier for distal gradient colour values.  At initialisation, #Floor must be less
 than Multiplier.
 
--END-
-*********************************************************************************************************************/
-
-static ERR GRADIENTDISTAL_SET_Multiplier(extGradientDistal *Self, double Value)
-{
-   if ((Value < 0.01) or (Value > 10)) return ERR::OutOfRange;
-   Self->Multiplier = Value;
-   Self->SDFHash = 0;
-   if (Self->initialised()) Self->modified();
-   return ERR::Okay;
-}
-
-/*********************************************************************************************************************
 -FIELD-
 InnerFall: Selects the alpha fall-off curve for the interior fade.
 
@@ -152,22 +122,19 @@ defined by `Radius`.  The default is `GFALL::SMOOTHSTEP`.  Faster curves such as
 Setting OuterFall to `GFALL::CLEAR` disables the exterior entirely, rendering it fully transparent so that only the
 interior half of the gradient is drawn.
 
--END-
 *********************************************************************************************************************/
 
 static ERR GRADIENTDISTAL_SET_InnerFall(extGradientDistal *Self, GFALL Value)
 {
    Self->InnerFall = Value;
-   Self->SDFHash = 0; // The curve is baked into the cached SDF alpha buffer, so force a rebuild
-   if (Self->initialised()) Self->modified();
+   invalidate_distal(Self);
    return ERR::Okay;
 }
 
 static ERR GRADIENTDISTAL_SET_OuterFall(extGradientDistal *Self, GFALL Value)
 {
    Self->OuterFall = Value;
-   Self->SDFHash = 0; // The curve is baked into the cached SDF alpha buffer, so force a rebuild
-   if (Self->initialised()) Self->modified();
+   invalidate_distal(Self);
    return ERR::Okay;
 }
 
@@ -193,8 +160,8 @@ static ERR GRADIENTDISTAL_GET_XMLDef(extGradientDistal *Self, std::string &Value
 #include "gradient_distal_def.cpp"
 
 static const FieldArray clGradientDistalFields[] = {
-   { "Floor",       FDF_DOUBLE|FDF_RW, nullptr, GRADIENTDISTAL_SET_Floor },
-   { "Multiplier",  FDF_DOUBLE|FDF_RW, nullptr, GRADIENTDISTAL_SET_Multiplier },
+   { "Floor",       FDF_DOUBLE|FDF_RW, nullptr, set_gradient_floor<extGradientDistal, invalidate_distal> },
+   { "Multiplier",  FDF_DOUBLE|FDF_RW, nullptr, set_gradient_multiplier<extGradientDistal, invalidate_distal> },
    { "Radius",      FDF_UNIT|FDF_RW, nullptr, GRADIENTDISTAL_SET_Radius },
    { "InnerRadius", FDF_UNIT|FDF_RW, nullptr, GRADIENTDISTAL_SET_InnerRadius },
    { "InnerFall",   FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, GRADIENTDISTAL_SET_InnerFall, &clGradientDistalGFALL },
@@ -207,15 +174,6 @@ static const FieldArray clGradientDistalFields[] = {
 
 static ERR init_gradient_distal(void)
 {
-   clGradientDistal = objMetaClass::create::global(
-      fl::BaseClassID(CLASSID::GRADIENT),
-      fl::ClassID(CLASSID::GRADIENTDISTAL),
-      fl::Name("GradientDistal"),
-      fl::Category(CCF::GRAPHICS),
-      fl::Actions(clGradientDistalActions),
-      fl::Fields(clGradientDistalFields),
-      fl::Size(sizeof(extGradientDistal)),
-      fl::Path(MOD_PATH));
-
-   return clGradientDistal ? ERR::Okay : ERR::AddClass;
+   return register_gradient_class<extGradientDistal>(clGradientDistal, clGradientDistalActions,
+      clGradientDistalFields);
 }

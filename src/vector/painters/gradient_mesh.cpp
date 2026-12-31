@@ -49,66 +49,6 @@ static ERR set_mesh_dimension(extGradientMesh *Self, int Value, int MeshGradient
    return ERR::Okay;
 }
 
-//********************************************************************************************************************
-
-static MeshPatchRecord mesh_patch_to_record(const MeshPatch &Patch)
-{
-   MeshPatchRecord record = {};
-
-   record.Top.StartX = Patch.edge[0].p0.x;    record.Top.StartY = Patch.edge[0].p0.y;
-   record.Top.X1 = Patch.edge[0].c0.x;        record.Top.Y1 = Patch.edge[0].c0.y;
-   record.Top.X2 = Patch.edge[0].c1.x;        record.Top.Y2 = Patch.edge[0].c1.y;
-   record.Top.EndX = Patch.edge[0].p1.x;      record.Top.EndY = Patch.edge[0].p1.y;
-   record.Right.StartX = Patch.edge[1].p0.x;  record.Right.StartY = Patch.edge[1].p0.y;
-   record.Right.X1 = Patch.edge[1].c0.x;      record.Right.Y1 = Patch.edge[1].c0.y;
-   record.Right.X2 = Patch.edge[1].c1.x;      record.Right.Y2 = Patch.edge[1].c1.y;
-   record.Right.EndX = Patch.edge[1].p1.x;    record.Right.EndY = Patch.edge[1].p1.y;
-   record.Bottom.StartX = Patch.edge[2].p0.x; record.Bottom.StartY = Patch.edge[2].p0.y;
-   record.Bottom.X1 = Patch.edge[2].c0.x;     record.Bottom.Y1 = Patch.edge[2].c0.y;
-   record.Bottom.X2 = Patch.edge[2].c1.x;     record.Bottom.Y2 = Patch.edge[2].c1.y;
-   record.Bottom.EndX = Patch.edge[2].p1.x;   record.Bottom.EndY = Patch.edge[2].p1.y;
-   record.Left.StartX = Patch.edge[3].p0.x;   record.Left.StartY = Patch.edge[3].p0.y;
-   record.Left.X1 = Patch.edge[3].c0.x;       record.Left.Y1 = Patch.edge[3].c0.y;
-   record.Left.X2 = Patch.edge[3].c1.x;       record.Left.Y2 = Patch.edge[3].c1.y;
-   record.Left.EndX = Patch.edge[3].p1.x;     record.Left.EndY = Patch.edge[3].p1.y;
-
-   record.TopLeft     = Patch.corner[0];
-   record.TopRight    = Patch.corner[1];
-   record.BottomRight = Patch.corner[2];
-   record.BottomLeft  = Patch.corner[3];
-
-   return record;
-}
-
-static MeshPatch record_to_mesh_patch(const MeshPatchRecord &Record)
-{
-   MeshPatch patch = {};
-
-   patch.edge[0] = {
-      { Record.Top.StartX, Record.Top.StartY }, { Record.Top.X1, Record.Top.Y1 },
-      { Record.Top.X2, Record.Top.Y2 }, { Record.Top.EndX, Record.Top.EndY }
-   };
-   patch.edge[1] = {
-      { Record.Right.StartX, Record.Right.StartY }, { Record.Right.X1, Record.Right.Y1 },
-      { Record.Right.X2, Record.Right.Y2 }, { Record.Right.EndX, Record.Right.EndY }
-   };
-   patch.edge[2] = {
-      { Record.Bottom.StartX, Record.Bottom.StartY }, { Record.Bottom.X1, Record.Bottom.Y1 },
-      { Record.Bottom.X2, Record.Bottom.Y2 }, { Record.Bottom.EndX, Record.Bottom.EndY }
-   };
-   patch.edge[3] = {
-      { Record.Left.StartX, Record.Left.StartY }, { Record.Left.X1, Record.Left.Y1 },
-      { Record.Left.X2, Record.Left.Y2 }, { Record.Left.EndX, Record.Left.EndY }
-   };
-
-   patch.corner[0] = Record.TopLeft;
-   patch.corner[1] = Record.TopRight;
-   patch.corner[2] = Record.BottomRight;
-   patch.corner[3] = Record.BottomLeft;
-
-   return patch;
-}
-
 /*********************************************************************************************************************
 
 -FIELD-
@@ -148,20 +88,16 @@ directly in the viewport's coordinate system.
 
 Assigning an empty array clears the mesh entirely, including the #Rows and #Columns metadata.
 
+The C++ getter returns a read-only view of the patch records.  Keep the gradient locked while using the view.
+Assigning #Patches invalidates the view.
+
 -END-
 *********************************************************************************************************************/
 
-static ERR GRADIENTMESH_GET_Patches(extGradientMesh *Self, std::span<MeshPatchRecord> &Array)
+static ERR GRADIENTMESH_GET_Patches(extGradientMesh *Self, std::span<const MeshPatchRecord> &Array)
 {
-   thread_local std::vector<MeshPatchRecord> records;
-   records.clear();
-
-   if (Self->Mesh) {
-      records.reserve(Self->Mesh->patches.size());
-      for (auto &patch : Self->Mesh->patches) records.push_back(mesh_patch_to_record(patch));
-   }
-
-   Array = std::span<MeshPatchRecord>(records.data(), records.size());
+   if (Self->Mesh) Array = Self->Mesh->patches;
+   else Array = {};
    return ERR::Okay;
 }
 
@@ -199,9 +135,7 @@ static ERR GRADIENTMESH_SET_Patches(extGradientMesh *Self, std::span<const MeshP
 
    Self->Mesh->rows = rows;
    Self->Mesh->cols = columns;
-   Self->Mesh->patches.clear();
-   Self->Mesh->patches.reserve(Array.size());
-   for (auto &record : Array) Self->Mesh->patches.push_back(record_to_mesh_patch(record));
+   assign_gradient_records(Self->Mesh->patches, Array);
 
    invalidate_mesh(Self);
    return ERR::Okay;
@@ -282,8 +216,8 @@ static const FieldArray clGradientMeshFields[] = {
    { "Mode",         FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, GRADIENTMESH_SET_Mode, &clGradientMeshGMT },
    { "Rows",         FDF_VIRTUAL|FDF_INT|FDF_RW|FDF_PURE, GRADIENTMESH_GET_Rows, GRADIENTMESH_SET_Rows },
    { "Columns",      FDF_VIRTUAL|FDF_INT|FDF_RW|FDF_PURE, GRADIENTMESH_GET_Columns, GRADIENTMESH_SET_Columns },
-   { "Patches",      FDF_VIRTUAL|FDF_VECTOR|FDF_STRUCT|FDF_RW|FDF_PURE, GRADIENTMESH_GET_Patches,
-      GRADIENTMESH_SET_Patches, "MeshPatchRecord" },
+   { "Patches",      FDF_VIRTUAL|FDF_VECTOR|FDF_STRUCT|FDF_RW|FDF_PURE|FDF_CONST_SPAN,
+      GRADIENTMESH_GET_Patches, GRADIENTMESH_SET_Patches, "MeshPatchRecord" },
    { "XMLDef",       FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, GRADIENTMESH_GET_XMLDef },
    END_FIELD
 };
@@ -292,15 +226,6 @@ static const FieldArray clGradientMeshFields[] = {
 
 static ERR init_gradient_mesh(void)
 {
-   clGradientMesh = objMetaClass::create::global(
-      fl::BaseClassID(CLASSID::GRADIENT),
-      fl::ClassID(CLASSID::GRADIENTMESH),
-      fl::Name("GradientMesh"),
-      fl::Category(CCF::GRAPHICS),
-      fl::Actions(clGradientMeshActions),
-      fl::Fields(clGradientMeshFields),
-      fl::Size(sizeof(extGradientMesh)),
-      fl::Path(MOD_PATH));
-
-   return clGradientMesh ? ERR::Okay : ERR::AddClass;
+   return register_gradient_class<extGradientMesh>(clGradientMesh, clGradientMeshActions,
+      clGradientMeshFields);
 }

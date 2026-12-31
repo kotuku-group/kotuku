@@ -258,13 +258,6 @@ struct ArcLength {
    }
 };
 
-bool is_zero_curve(const MeshControl &Curve)
-{
-   return (Curve.StartX IS Curve.X1) and (Curve.StartY IS Curve.Y1) and
-      (Curve.StartX IS Curve.X2) and (Curve.StartY IS Curve.Y2) and
-      (Curve.StartX IS Curve.EndX) and (Curve.StartY IS Curve.EndY);
-}
-
 bool same_colour(const FRGB &A, const FRGB &B)
 {
    return (A.Red IS B.Red) and (A.Green IS B.Green) and (A.Blue IS B.Blue) and (A.Alpha IS B.Alpha);

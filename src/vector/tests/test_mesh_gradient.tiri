@@ -181,6 +181,11 @@ end
    scene, gradient = newMeshScene()
    assert(gradient != nil, 'GradientMesh should be created')
    assert(#gradient.patches is 1, 'Expected one mesh patch')
+   local edits = gradient.patches
+   edits[0] = narrowPatch()
+   assert(gradient.patches[0].top.endX is 100, 'Editing a Tiri patch must leave the mesh unchanged')
+   gradient.patches = edits
+   assert(gradient.patches[0].top.endX is 70, 'Assigning the edited array should update the mesh')
 end
 
 @Test function RowMetadataSurvivesFlatPatchAssignment()

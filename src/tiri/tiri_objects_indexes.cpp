@@ -814,7 +814,7 @@ static int object_get_array(lua_State *Lua, const obj_read &Handle, GCobject *De
          }
          else {
             // For kt::vector primitives we can just convert to a raw data array.
-            std::span<int> values; // The type doesn't matter.
+            std::span<const int> values; // The field descriptor supplies the element type.
             if (!(error = Object->get(Field->FieldID, values, false))) {
                error = make_object_field_array(Lua, Field, values.size(), values.data(), view);
             }

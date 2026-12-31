@@ -247,6 +247,18 @@ static uint64_t gouraud_mesh_fingerprint(const GouraudMesh &Mesh)
 }
 
 //********************************************************************************************************************
+// Traverse edges and corners clockwise from the top left, as in the patch records.
+
+static std::array<const MeshControl *, 4> mesh_edges(const MeshPatchRecord &Patch)
+{
+   return { &Patch.Top, &Patch.Right, &Patch.Bottom, &Patch.Left };
+}
+
+static std::array<FRGB, 4> mesh_corners(const MeshPatchRecord &Patch)
+{
+   return { Patch.TopLeft, Patch.TopRight, Patch.BottomRight, Patch.BottomLeft };
+}
+
 // FNV-1a fingerprint of a mesh gradient's patch geometry and corner colours.
 
 static uint64_t mesh_gradient_fingerprint(const MeshGradient &Mesh, GMT Mode, int Segments)
@@ -260,17 +272,17 @@ static uint64_t mesh_gradient_fingerprint(const MeshGradient &Mesh, GMT Mode, in
    hash = mix_fingerprint(hash, Mesh.patches.size());
 
    for (auto &patch : Mesh.patches) {
-      for (auto &edge : patch.edge) {
-         hash = mix_fingerprint(hash, std::bit_cast<uint64_t>(edge.p0.x));
-         hash = mix_fingerprint(hash, std::bit_cast<uint64_t>(edge.p0.y));
-         hash = mix_fingerprint(hash, std::bit_cast<uint64_t>(edge.c0.x));
-         hash = mix_fingerprint(hash, std::bit_cast<uint64_t>(edge.c0.y));
-         hash = mix_fingerprint(hash, std::bit_cast<uint64_t>(edge.c1.x));
-         hash = mix_fingerprint(hash, std::bit_cast<uint64_t>(edge.c1.y));
-         hash = mix_fingerprint(hash, std::bit_cast<uint64_t>(edge.p1.x));
-         hash = mix_fingerprint(hash, std::bit_cast<uint64_t>(edge.p1.y));
+      for (auto edge : mesh_edges(patch)) {
+         hash = mix_fingerprint(hash, std::bit_cast<uint64_t>(edge->StartX));
+         hash = mix_fingerprint(hash, std::bit_cast<uint64_t>(edge->StartY));
+         hash = mix_fingerprint(hash, std::bit_cast<uint64_t>(edge->X1));
+         hash = mix_fingerprint(hash, std::bit_cast<uint64_t>(edge->Y1));
+         hash = mix_fingerprint(hash, std::bit_cast<uint64_t>(edge->X2));
+         hash = mix_fingerprint(hash, std::bit_cast<uint64_t>(edge->Y2));
+         hash = mix_fingerprint(hash, std::bit_cast<uint64_t>(edge->EndX));
+         hash = mix_fingerprint(hash, std::bit_cast<uint64_t>(edge->EndY));
       }
-      for (auto &colour : patch.corner) {
+      for (auto &colour : mesh_corners(patch)) {
          hash = mix_fingerprint(hash, std::bit_cast<uint32_t>(colour.Red));
          hash = mix_fingerprint(hash, std::bit_cast<uint32_t>(colour.Green));
          hash = mix_fingerprint(hash, std::bit_cast<uint32_t>(colour.Blue));
@@ -605,11 +617,6 @@ static BS::thread_pool<> * gouraud_pool()
    return glGouraudPool.get();
 }
 
-BS::thread_pool<> * vector_worker_pool()
-{
-   return gouraud_pool();
-}
-
 // Bin in painter's order. The bevel around an edge extends at most half a pixel from its vertices.
 // Include a pixel for subpixel rounding. Bound replication for tall, heavily overlapping triangles.
 
@@ -909,20 +916,20 @@ struct MeshBasis {
    }
 };
 
-static agg::point_d mesh_edge_eval(const MeshPatchEdge &Edge, const MeshBasis &Basis)
+static agg::point_d mesh_edge_eval(const MeshControl &Edge, const MeshBasis &Basis)
 {
    const auto &b = Basis.bernstein;
-   return { Edge.p0.x * b[0] + Edge.c0.x * b[1] + Edge.c1.x * b[2] + Edge.p1.x * b[3],
-      Edge.p0.y * b[0] + Edge.c0.y * b[1] + Edge.c1.y * b[2] + Edge.p1.y * b[3] };
+   return { Edge.StartX * b[0] + Edge.X1 * b[1] + Edge.X2 * b[2] + Edge.EndX * b[3],
+      Edge.StartY * b[0] + Edge.Y1 * b[1] + Edge.Y2 * b[2] + Edge.EndY * b[3] };
 }
 
-static agg::point_d mesh_coons_eval(const MeshPatch &Patch, double U, double V, const agg::point_d &Top,
+static agg::point_d mesh_coons_eval(const MeshPatchRecord &Patch, double U, double V, const agg::point_d &Top,
    const agg::point_d &Right, const agg::point_d &Bottom, const agg::point_d &Left)
 {
-   const auto p00 = Patch.edge[0].p0;
-   const auto p10 = Patch.edge[0].p1;
-   const auto p11 = Patch.edge[1].p1;
-   const auto p01 = Patch.edge[3].p0;
+   const agg::point_d p00(Patch.Top.StartX, Patch.Top.StartY);
+   const agg::point_d p10(Patch.Top.EndX, Patch.Top.EndY);
+   const agg::point_d p11(Patch.Right.EndX, Patch.Right.EndY);
+   const agg::point_d p01(Patch.Left.StartX, Patch.Left.StartY);
 
    auto boundary = mesh_point_add(mesh_point_mul(Top, 1.0 - V), mesh_point_mul(Bottom, V));
    boundary = mesh_point_add(boundary, mesh_point_mul(Left, 1.0 - U));
@@ -936,14 +943,14 @@ static agg::point_d mesh_coons_eval(const MeshPatch &Patch, double U, double V, 
    return mesh_point_sub(boundary, bilinear);
 }
 
-static agg::rgba16 mesh_colour_eval(const MeshPatch &Patch, double U, double V, double Opacity, bool Linear)
+static agg::rgba16 mesh_colour_eval(const MeshPatchRecord &Patch, double U, double V, double Opacity, bool Linear)
 {
    const double w00 = (1.0 - U) * (1.0 - V);
    const double w10 = U * (1.0 - V);
    const double w11 = U * V;
    const double w01 = (1.0 - U) * V;
 
-   FRGB corner[4] = { Patch.corner[0], Patch.corner[1], Patch.corner[2], Patch.corner[3] };
+   auto corner = mesh_corners(Patch);
    if (Linear) {
       for (auto &colour : corner) glLinearRGB.convert(colour);
    }
@@ -1006,7 +1013,7 @@ static bool build_mesh_colour_grid(const MeshGradient &Mesh, bool Linear, MeshCo
          const int pc = std::min(j, Grid.cols - 1);
          const auto &patch = Mesh.patches[(size_t(pr) * size_t(Grid.cols)) + size_t(pc)];
          const int corner = (i > pr) ? ((j > pc) ? 2 : 3) : ((j > pc) ? 1 : 0);
-         auto colour = patch.corner[corner];
+         auto colour = mesh_corners(patch)[corner];
          if (Linear) glLinearRGB.convert(colour);
          Grid.value[(size_t(i) * size_t(nodes_x)) + size_t(j)] = colour;
       }
@@ -1061,11 +1068,13 @@ static agg::rgba16 mesh_colour_eval_bicubic(const MeshColourGrid &Grid, int Row,
 // The maximum second difference bounds cubic chord error by 3/4 of that difference divided by n squared.
 // Limit screen-space step length as well: even straight edges can bound a twisting Coons patch.
 
-static int mesh_edge_segments(const MeshPatchEdge &Edge, const agg::trans_affine &Transform, double ColourCurvature,
+static int mesh_edge_segments(const MeshControl &Edge, const agg::trans_affine &Transform, double ColourCurvature,
    int Limit)
 {
-   const auto a = Transform.transform(Edge.p0), b = Transform.transform(Edge.c0);
-   const auto c = Transform.transform(Edge.c1), d = Transform.transform(Edge.p1);
+   const auto a = Transform.transform({ Edge.StartX, Edge.StartY });
+   const auto b = Transform.transform({ Edge.X1, Edge.Y1 });
+   const auto c = Transform.transform({ Edge.X2, Edge.Y2 });
+   const auto d = Transform.transform({ Edge.EndX, Edge.EndY });
    const double length = std::hypot(b.x - a.x, b.y - a.y) + std::hypot(c.x - b.x, c.y - b.y) +
       std::hypot(d.x - c.x, d.y - c.y);
    const double bend = std::max(std::hypot(a.x - 2 * b.x + c.x, a.y - 2 * b.y + c.y),
@@ -1083,16 +1092,18 @@ static void mesh_strip_segments(const MeshGradient &Mesh, const MeshColourGrid &
    for (int r = 0; r < Mesh.rows; r++) {
       for (int c = 0; c < Mesh.cols; c++) {
          const auto &patch = Mesh.patches[size_t(r) * Mesh.cols + c];
+         const auto edges = mesh_edges(patch);
+         const auto corners = mesh_corners(patch);
          for (int edge = 0; edge < 4; edge++) {
             const bool horizontal = (edge % 2) IS 0;
             const int y = r + (edge IS 2), x = c + (edge IS 1);
             const int ny = y + (not horizontal), nx = x + horizontal;
             double curvature = 0, delta = 0;
             for (auto ch : { &FRGB::Red, &FRGB::Green, &FRGB::Blue, &FRGB::Alpha }) {
-               delta = std::max(delta, double(std::abs(patch.corner[edge].*ch - patch.corner[(edge + 1) % 4].*ch)));
+               delta = std::max(delta, double(std::abs(corners[edge].*ch - corners[(edge + 1) % 4].*ch)));
                // Mixed variation controls the error from cutting a bilinear cell along its diagonal.
-               const double twist = patch.corner[0].*ch - patch.corner[1].*ch + patch.corner[2].*ch -
-                  patch.corner[3].*ch;
+               const double twist = corners[0].*ch - corners[1].*ch + corners[2].*ch -
+                  corners[3].*ch;
                curvature = std::max(curvature, 0.25 * std::abs(twist));
                if (not Grid.value.empty()) {
                   const auto &derivative = horizontal ? Grid.du : Grid.dv;
@@ -1106,7 +1117,7 @@ static void mesh_strip_segments(const MeshGradient &Mesh, const MeshColourGrid &
             // The bevel blends neighbouring triangle colours over half a pixel. Bound their endpoint
             // variation to one byte per segment, up to the requested resolution.
             n = std::max(n, int(std::min(double(Limit), std::ceil(255.0 * delta))));
-            n = std::max(n, mesh_edge_segments(patch.edge[edge], Transform, curvature, Limit));
+            n = std::max(n, mesh_edge_segments(*edges[edge], Transform, curvature, Limit));
          }
       }
    }
@@ -1163,12 +1174,12 @@ static void rebuild_mesh_cache(extGradientMesh &Gradient, const agg::trans_affin
          left.resize(nv + 1);
          right.resize(nv + 1);
          for (int x = 0; x <= nu; x++) {
-            top[x] = mesh_edge_eval(patch.edge[0], u[x]);
-            bottom[x] = mesh_edge_eval(patch.edge[2], u[nu - x]);
+            top[x] = mesh_edge_eval(patch.Top, u[x]);
+            bottom[x] = mesh_edge_eval(patch.Bottom, u[nu - x]);
          }
          for (int y = 0; y <= nv; y++) {
-            right[y] = mesh_edge_eval(patch.edge[1], v[y]);
-            left[y] = mesh_edge_eval(patch.edge[3], v[nv - y]);
+            right[y] = mesh_edge_eval(patch.Right, v[y]);
+            left[y] = mesh_edge_eval(patch.Left, v[nv - y]);
          }
          vertices.resize(size_t(stride) * (nv + 1));
          for (int y = 0; y <= nv; y++) {
@@ -1243,7 +1254,7 @@ static const GouraudCache * prepare_mesh_cache(extGradientMesh &Gradient, const 
    auto translucent = [&]() {
       if (Opacity < 1.0) return true;
       for (auto &patch : Gradient.Mesh->patches) {
-         for (auto &corner : patch.corner) if (corner.Alpha < 1.0) return true;
+         for (auto &corner : mesh_corners(patch)) if (corner.Alpha < 1.0) return true;
       }
       return false;
    };
@@ -1584,7 +1595,7 @@ static void fill_diffusion(const TClipRectangle<double> &Bounds, const TClipRect
    const int grid_width  = grid.padded_width();
    const int grid_height = grid.padded_height();
 
-   auto field = Gradient.get_field(grid, solve_rect);
+   auto field = Gradient.get_field(grid, solve_rect, gouraud_pool);
    if (field.empty()) return;
 
    // Build the grid-to-scene transform, then invert it for span sampling - the same sequence as fill_image().

@@ -1448,7 +1448,7 @@ class objGradientMesh : public objGradient {
       return ERR::Okay;
    }
 
-   inline ERR getPatches(std::span<MeshPatchRecord> &Value) noexcept {
+   inline ERR getPatches(std::span<const MeshPatchRecord> &Value) noexcept {
       auto field = &this->Class->Dictionary[24];
       return field->GetValue(this, &Value);
    }
@@ -1478,7 +1478,7 @@ class objGradientMesh : public objGradient {
 
    inline ERR setPatches(const std::span<const MeshPatchRecord> Value) noexcept {
       auto field = &this->Class->Dictionary[24];
-      return field->WriteValue(this, field, 0x00101318, &Value);
+      return field->WriteValue(this, field, 0x0010131c, &Value);
    }
 
 };
@@ -1501,7 +1501,7 @@ class objGradientDiffusion : public objGradient {
 
    // Customised field getting
 
-   inline ERR getCurves(std::span<DiffusionCurveRecord> &Value) noexcept {
+   inline ERR getCurves(std::span<const DiffusionCurveRecord> &Value) noexcept {
       auto field = &this->Class->Dictionary[21];
       return field->GetValue(this, &Value);
    }
@@ -1516,7 +1516,7 @@ class objGradientDiffusion : public objGradient {
 
    inline ERR setCurves(const std::span<const DiffusionCurveRecord> Value) noexcept {
       auto field = &this->Class->Dictionary[21];
-      return field->WriteValue(this, field, 0x00101318, &Value);
+      return field->WriteValue(this, field, 0x0010131c, &Value);
    }
 
 };

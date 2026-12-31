@@ -132,16 +132,8 @@ static ERR VECTORPATTERN_Draw(extVectorPattern *Self, struct acDraw *Args)
 
 static ERR VECTORPATTERN_Init(extVectorPattern *Self)
 {
-   kt::Log log;
-
-   if ((int(Self->SpreadMethod) <= 0) or (int(Self->SpreadMethod) >= int(VSPREAD::END))) {
-      log.traceWarning("Invalid SpreadMethod value of %d", Self->SpreadMethod);
-      return log.warning(ERR::OutOfRange);
-   }
-
-   if ((int(Self->Units) <= 0) or (int(Self->Units) >= int(VUNIT::END))) {
-      log.traceWarning("Invalid Units value of %d", Self->Units);
-      return log.warning(ERR::OutOfRange);
+   if (auto error = validate_spread_and_units(Self->SpreadMethod, Self->Units); error != ERR::Okay) {
+      return kt::Log().warning(error);
    }
 
    if ((not Self->Width.defined()) or (double(Self->Width) IS 0)) Self->Width = Unit(1.0, FD_SCALED);
@@ -211,17 +203,6 @@ The (Width,Height) field values define the dimensions of the pattern tile.  If t
 then the dimension is calculated relative to the bounding box or viewport applying the pattern, dependent on the
 #Units setting.
 
-*********************************************************************************************************************/
-
-static ERR VECTORPATTERN_SET_Height(extVectorPattern *Self, Unit &Value)
-{
-   Self->Height = Value;
-   Self->modified();
-   return ERR::Okay;
-}
-
-/*********************************************************************************************************************
-
 -FIELD-
 Inherit: Inherit attributes from a VectorPattern referenced here.
 
@@ -252,29 +233,6 @@ rendered within their vector space.  Each matrix is represented by a !VectorMatr
 linked in the order in which they should be applied.
 
 !VectorMatrix
-
-*********************************************************************************************************************/
-
-static ERR VECTORPATTERN_SET_Matrices(extVectorPattern *Self, const std::span<const VectorMatrix> *Value)
-{
-   if (Value) {
-      Self->Matrices.assign(Value->begin(), Value->end());
-
-      VectorMatrix *prev = nullptr;
-      for (auto &matrix : Self->Matrices) {
-         matrix.Vector = nullptr;
-         matrix.Next = nullptr;
-         if (prev) prev->Next = &matrix;
-         prev = &matrix;
-      }
-   }
-   else Self->Matrices.clear();
-
-   if (Self->initialised()) Self->modified();
-   return ERR::Okay;
-}
-
-/*********************************************************************************************************************
 
 -FIELD-
 Opacity: The opacity of the pattern.
@@ -323,26 +281,6 @@ Transform: Applies a transform to the pattern during the render process.
 
 A transform can be applied to the pattern by setting this field with an SVG compliant transform string.
 
-*********************************************************************************************************************/
-
-static ERR VECTORPATTERN_SET_Transform(extVectorPattern *Self, const std::string_view &Commands)
-{
-   if (Commands.empty()) return kt::Log().warning(ERR::InvalidValue);
-
-   if (Self->initialised()) Self->modified();
-
-   if (Self->Matrices.empty()) {
-      Self->Matrices.resize(1);
-      return vec::ParseTransform(Self->Matrices.data(), Commands);
-   }
-   else {
-      vec::ResetMatrix(Self->Matrices.data());
-      return vec::ParseTransform(Self->Matrices.data(), Commands);
-   }
-}
-
-/*********************************************************************************************************************
-
 -FIELD-
 Units:  Defines the coordinate system for fields X, Y, Width and Height.
 
@@ -371,32 +309,10 @@ The (Width,Height) field values define the dimensions of the pattern tile.  If t
 the dimension is calculated relative to the bounding box or viewport applying the pattern, dependent on the
 #Units setting.
 
-*********************************************************************************************************************/
-
-static ERR VECTORPATTERN_SET_Width(extVectorPattern *Self, Unit &Value)
-{
-   Self->Width = Value;
-   Self->modified();
-   return ERR::Okay;
-}
-
-/*********************************************************************************************************************
-
 -FIELD-
 X: X coordinate for the pattern.
 
 The (X,Y) field values define the starting coordinate for mapping patterns.
-
-*********************************************************************************************************************/
-
-static ERR VECTORPATTERN_SET_X(extVectorPattern *Self, Unit &Value)
-{
-   Self->X = Value;
-   Self->modified();
-   return ERR::Okay;
-}
-
-/*********************************************************************************************************************
 
 -FIELD-
 Y: Y coordinate for the pattern.
@@ -405,15 +321,6 @@ The (X,Y) field values define the starting coordinate for mapping patterns.
 -END-
 
 *********************************************************************************************************************/
-
-static ERR VECTORPATTERN_SET_Y(extVectorPattern *Self, Unit &Value)
-{
-   Self->Y = Value;
-   Self->modified();
-   return ERR::Okay;
-}
-
-//********************************************************************************************************************
 
 extVectorPattern::~extVectorPattern() {
    if (Bitmap) FreeResource(Bitmap);
@@ -425,11 +332,11 @@ extVectorPattern::~extVectorPattern() {
 #include "pattern_def.cpp"
 
 static const FieldArray clVectorPatternFields[] = {
-   { "X",            FDF_UNIT|FDF_RW, nullptr, VECTORPATTERN_SET_X },
-   { "Y",            FDF_UNIT|FDF_RW, nullptr, VECTORPATTERN_SET_Y },
-   { "Width",        FDF_UNIT|FDF_RW, nullptr, VECTORPATTERN_SET_Width },
-   { "Height",       FDF_UNIT|FDF_RW, nullptr, VECTORPATTERN_SET_Height },
-   { "Matrices",     FDF_VECTOR|FDF_STRUCT|FDF_RW, nullptr, VECTORPATTERN_SET_Matrices, "VectorMatrix" },
+   { "X",            FDF_UNIT|FDF_RW, nullptr, set_unit_field<extVectorPattern, &extVectorPattern::X> },
+   { "Y",            FDF_UNIT|FDF_RW, nullptr, set_unit_field<extVectorPattern, &extVectorPattern::Y> },
+   { "Width",        FDF_UNIT|FDF_RW, nullptr, set_unit_field<extVectorPattern, &extVectorPattern::Width> },
+   { "Height",       FDF_UNIT|FDF_RW, nullptr, set_unit_field<extVectorPattern, &extVectorPattern::Height> },
+   { "Matrices",     FDF_VECTOR|FDF_STRUCT|FDF_RW, nullptr, set_painter_matrices<extVectorPattern>, "VectorMatrix" },
    { "Opacity",      FDF_DOUBLE|FDF_RW, nullptr, VECTORPATTERN_SET_Opacity },
    { "Scene",        FDF_LOCAL|FDF_R, nullptr, nullptr, CLASSID::VECTORSCENE },
    { "Viewport",     FDF_LOCAL|FDF_R, nullptr, nullptr, CLASSID::VECTORVIEWPORT },
@@ -439,7 +346,7 @@ static const FieldArray clVectorPatternFields[] = {
    { "ContentUnits", FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, nullptr, &clVectorPatternContentUnits },
    // Virtual fields
    { "AspectRatio",  FDF_VIRTUAL|FDF_INTFLAGS|FDF_RW, VECTORPATTERN_GET_AspectRatio, VECTORPATTERN_SET_AspectRatio, &clAspectRatio },
-   { "Transform",    FDF_VIRTUAL|FDF_CPPSTRING|FDF_W, nullptr, VECTORPATTERN_SET_Transform },
+   { "Transform",    FDF_VIRTUAL|FDF_CPPSTRING|FDF_W, nullptr, set_painter_transform<extVectorPattern> },
    END_FIELD
 };
 

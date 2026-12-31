@@ -8,37 +8,18 @@ support displaced radial gradients.
 
 -END-
 
-*********************************************************************************************************************/
-
-/*********************************************************************************************************************
 -FIELD-
 CX: The horizontal centre point of the gradient.
 
 The `(CX, CY)` coordinates define the centre point of the radial gradient.  By default, the centre point
 is set to `50%`.
 
-*********************************************************************************************************************/
-
-static ERR GRADIENTRADIAL_SET_CX(extGradientRadial *Self, Unit &Value)
-{
-   return set_gradient_unit(Self, Self->CX, Value);
-}
-
-/*********************************************************************************************************************
 -FIELD-
 CY: The vertical centre point of the gradient.
 
 The `(CX, CY)` coordinates define the centre point of the radial gradient.  By default, the centre point
 is set to `50%`.
 
-*********************************************************************************************************************/
-
-static ERR GRADIENTRADIAL_SET_CY(extGradientRadial *Self, Unit &Value)
-{
-   return set_gradient_unit(Self, Self->CY, Value);
-}
-
-/*********************************************************************************************************************
 -FIELD-
 ContainFocal: Confines the focal point to the base radius.
 
@@ -54,6 +35,7 @@ static ERR GRADIENTRADIAL_SET_ContainFocal(extGradientRadial *Self, int Value)
 }
 
 /*********************************************************************************************************************
+
 -FIELD-
 FocalRadius: The size of the focal radius for radial gradients.
 Range: [0,)
@@ -61,42 +43,18 @@ Range: [0,)
 If a radial gradient has a defined focal point by setting #FX and #FY, the FocalRadius can adjust the size of
 the focal area.  The default of zero ensures that the focal area matches that defined by #Radius.
 
-*********************************************************************************************************************/
-
-static ERR GRADIENTRADIAL_SET_FocalRadius(extGradientRadial *Self, Unit &Value)
-{
-   return set_gradient_radius(Self, Self->FocalRadius, Value);
-}
-
-/*********************************************************************************************************************
 -FIELD-
 FX: The horizontal focal point for radial gradients.
 
 The `(FX, FY)` coordinates define the focal point for radial gradients.  If left undefined, the focal point
 will match the centre of the gradient.
 
-*********************************************************************************************************************/
-
-static ERR GRADIENTRADIAL_SET_FX(extGradientRadial *Self, Unit &Value)
-{
-   return set_gradient_unit(Self, Self->FX, Value);
-}
-
-/*********************************************************************************************************************
 -FIELD-
 FY: The vertical focal point for radial gradients.
 
 The `(FX, FY)` coordinates define the focal point for radial gradients.  If left undefined, the focal point
 will match the centre of the gradient.
 
-*********************************************************************************************************************/
-
-static ERR GRADIENTRADIAL_SET_FY(extGradientRadial *Self, Unit &Value)
-{
-   return set_gradient_unit(Self, Self->FY, Value);
-}
-
-/*********************************************************************************************************************
 -FIELD-
 Radius: The radius of the gradient.
 Range: [0,)
@@ -104,15 +62,6 @@ Range: [0,)
 The radius of the gradient can be defined as a fixed unit or scaled relative to its container.  A default radius of
 50% applies if this field is not set.
 
--END-
-*********************************************************************************************************************/
-
-static ERR GRADIENTRADIAL_SET_Radius(extGradientRadial *Self, Unit &Value)
-{
-   return set_gradient_radius(Self, Self->Radius, Value);
-}
-
-/*********************************************************************************************************************
 -FIELD-
 XMLDef: Returns an SVG compliant XML string that describes the effect.
 -END-
@@ -137,12 +86,14 @@ static ERR GRADIENTRADIAL_GET_XMLDef(extGradientRadial *Self, std::string &Value
 #include "gradient_radial_def.cpp"
 
 static const FieldArray clGradientRadialFields[] = {
-   { "CX",           FDF_UNIT|FDF_RW, nullptr, GRADIENTRADIAL_SET_CX },
-   { "CY",           FDF_UNIT|FDF_RW, nullptr, GRADIENTRADIAL_SET_CY },
-   { "FX",           FDF_UNIT|FDF_RW, nullptr, GRADIENTRADIAL_SET_FX },
-   { "FY",           FDF_UNIT|FDF_RW, nullptr, GRADIENTRADIAL_SET_FY },
-   { "Radius",       FDF_UNIT|FDF_RW, nullptr, GRADIENTRADIAL_SET_Radius },
-   { "FocalRadius",  FDF_UNIT|FDF_RW, nullptr, GRADIENTRADIAL_SET_FocalRadius },
+   { "CX",           FDF_UNIT|FDF_RW, nullptr, set_unit_field<extGradientRadial, &extGradientRadial::CX> },
+   { "CY",           FDF_UNIT|FDF_RW, nullptr, set_unit_field<extGradientRadial, &extGradientRadial::CY> },
+   { "FX",           FDF_UNIT|FDF_RW, nullptr, set_unit_field<extGradientRadial, &extGradientRadial::FX> },
+   { "FY",           FDF_UNIT|FDF_RW, nullptr, set_unit_field<extGradientRadial, &extGradientRadial::FY> },
+   { "Radius",       FDF_UNIT|FDF_RW, nullptr,
+      set_non_negative_unit_field<extGradientRadial, &extGradientRadial::Radius> },
+   { "FocalRadius",  FDF_UNIT|FDF_RW, nullptr,
+      set_non_negative_unit_field<extGradientRadial, &extGradientRadial::FocalRadius> },
    { "ContainFocal", FDF_INT|FDF_RW, nullptr, GRADIENTRADIAL_SET_ContainFocal },
    { "XMLDef",       FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, GRADIENTRADIAL_GET_XMLDef },
    END_FIELD
@@ -152,15 +103,6 @@ static const FieldArray clGradientRadialFields[] = {
 
 static ERR init_gradient_radial(void)
 {
-   clGradientRadial = objMetaClass::create::global(
-      fl::BaseClassID(CLASSID::GRADIENT),
-      fl::ClassID(CLASSID::GRADIENTRADIAL),
-      fl::Name("GradientRadial"),
-      fl::Category(CCF::GRAPHICS),
-      fl::Actions(clGradientRadialActions),
-      fl::Fields(clGradientRadialFields),
-      fl::Size(sizeof(extGradientRadial)),
-      fl::Path(MOD_PATH));
-
-   return clGradientRadial ? ERR::Okay : ERR::AddClass;
+   return register_gradient_class<extGradientRadial>(clGradientRadial, clGradientRadialActions,
+      clGradientRadialFields);
 }
