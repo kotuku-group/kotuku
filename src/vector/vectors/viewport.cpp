@@ -23,24 +23,41 @@ NOTE: Refer to gen_vector_path() for the code that manages viewport dimensions i
 
 *********************************************************************************************************************/
 
-static double viewport_parent_width(extVectorViewport *Self)
+static UnitAxis viewport_axis(extVectorViewport *Self, bool Horizontal)
 {
-   if (Self->ParentView) return viewport_coordinate_width(Self->ParentView);
-   else if (Self->Scene) return Self->Scene->PageWidth;
-   else return 0;
+   gen_vector_tree(Self);
+
+   if (Horizontal) return { Self->vpTargetX, Self->vpTargetWidth, Self->vpTargetXO, get_parent_width(Self) };
+   else return { Self->vpTargetY, Self->vpTargetHeight, Self->vpTargetYO, get_parent_height(Self) };
 }
 
-static double viewport_parent_height(extVectorViewport *Self)
+static ERR get_viewport_unit(Unit &Value, const Unit &Target, double Fixed, double ParentSize)
 {
-   if (Self->ParentView) return viewport_coordinate_height(Self->ParentView);
-   else if (Self->Scene) return Self->Scene->PageHeight;
-   else return 0;
+   if (Value.verbatim()) {
+      Value = Target;
+      Value.Type |= FD_PURE;
+   }
+   else if (Value.scaled()) Value = Unit(ParentSize ? Fixed / ParentSize : 0, FD_SCALED);
+   else Value = Unit(Fixed);
+   return ERR::Okay;
 }
 
-static Unit fixed_to_requested_unit(double Value, double ParentSize, bool Scaled)
+static ERR get_viewport_size(Unit &Value, const UnitAxis &Axis)
 {
-   if (Scaled) return Unit(ParentSize ? Value / ParentSize : 0, FD_SCALED);
-   else return Unit(Value);
+   return get_viewport_unit(Value, Axis.size, Axis.fixed_size(), Axis.parent);
+}
+
+static ERR get_viewport_pos(Unit &Value, const UnitAxis &Axis)
+{
+   return get_viewport_unit(Value, Axis.pos, Axis.fixed_pos(), Axis.parent);
+}
+
+static ERR get_viewport_offset(Unit &Value, const UnitAxis &Axis)
+{
+   double offset = 0;
+   if (Axis.offset.defined()) offset = unit_to_fixed(Axis.offset, Axis.parent);
+   else if (Axis.pos.defined() and Axis.size.defined()) offset = Axis.parent - Axis.fixed_pos() - Axis.fixed_size();
+   return get_viewport_unit(Value, Axis.offset, offset, Axis.parent);
 }
 
 //********************************************************************************************************************
@@ -61,9 +78,8 @@ static void set_target(extVectorViewport *Self, Unit &Target, const Unit &Value)
 
 static ERR drag_callback(extVectorViewport *Viewport, const InputEvent *Events)
 {
-   static double glAnchorX = 0, glAnchorY = 0; // Anchoring is process-exclusive, so we can store the coordinates as global variables
-   static double glDragOriginX = 0, glDragOriginY = 0;
-
+   auto &anchor = Viewport->vpDragAnchor;
+   auto &origin = Viewport->vpDragOrigin;
    gen_vector_tree(Viewport);
 
    for (auto event=Events; event; event=event->Next) {
@@ -75,18 +91,18 @@ static ERR drag_callback(extVectorViewport *Viewport, const InputEvent *Events)
                event = event->Next;
             }
 
-            double x = glDragOriginX + (event->AbsX - glAnchorX);
-            double y = glDragOriginY + (event->AbsY - glAnchorY);
+            double x = origin.x + (event->AbsX - anchor.x);
+            double y = origin.y + (event->AbsY - anchor.y);
 
             if (Viewport->vpDragCallback.isC()) {
                kt::SwitchContext context(Viewport->vpDragCallback.Context);
                auto routine = (void (*)(extVectorViewport *, double, double, double, double, APTR Meta))Viewport->vpDragCallback.Routine;
-               routine(Viewport, x, y, glDragOriginX, glDragOriginY, Viewport->vpDragCallback.Meta);
+               routine(Viewport, x, y, origin.x, origin.y, Viewport->vpDragCallback.Meta);
             }
             else if (Viewport->vpDragCallback.isScript()) {
                sc::Call(Viewport->vpDragCallback, std::to_array<ScriptArg>({
                   { "Viewport", Viewport, FD_OBJECTPTR }, { "X", x }, { "Y", y },
-                  { "OriginX", glDragOriginX }, { "OriginY", glDragOriginY }
+                  { "OriginX", origin.x }, { "OriginY", origin.y }
                }));
             }
          }
@@ -95,15 +111,14 @@ static ERR drag_callback(extVectorViewport *Viewport, const InputEvent *Events)
          if (event->Value > 0) {
             if (Viewport->Visibility != VIS::VISIBLE) continue;
             Viewport->vpDragging = 1;
-            glAnchorX = event->AbsX;
-            glAnchorY = event->AbsY;
+            anchor = { event->AbsX, event->AbsY };
 
             Unit unit;
             ((objVectorViewport *)Viewport)->getX(unit);
-            glDragOriginX = unit;
+            origin.x = unit;
 
             ((objVectorViewport *)Viewport)->getY(unit);
-            glDragOriginY = unit;
+            origin.y = unit;
          }
          else Viewport->vpDragging = 0; // Released
       }
@@ -524,26 +539,7 @@ full coverage.
 
 static ERR VIEW_GET_Height(extVectorViewport *Self, Unit &Value)
 {
-   gen_vector_tree(Self);
-
-   if (Value.verbatim()) {
-      Value = Self->vpTargetHeight;
-      Value.Type |= FD_PURE;
-      return ERR::Okay;
-   }
-
-   auto parent_height = viewport_parent_height(Self);
-   double val;
-
-   if (Self->vpTargetHeight.defined()) val = unit_to_fixed(Self->vpTargetHeight, parent_height);
-   else if (Self->vpTargetYO.defined()) {
-      auto y = Self->vpTargetY.defined() ? unit_to_fixed(Self->vpTargetY, parent_height) : 0;
-      val = parent_height - unit_to_fixed(Self->vpTargetYO, parent_height) - y;
-   }
-   else val = parent_height;
-
-   Value = fixed_to_requested_unit(val, parent_height, Value.scaled());
-   return ERR::Okay;
+   return get_viewport_size(Value, viewport_axis(Self, false));
 }
 
 static ERR VIEW_SET_Height(extVectorViewport *Self, Unit &Value)
@@ -703,26 +699,7 @@ full coverage.
 
 static ERR VIEW_GET_Width(extVectorViewport *Self, Unit &Value)
 {
-   gen_vector_tree(Self);
-
-   if (Value.verbatim()) {
-      Value = Self->vpTargetWidth;
-      Value.Type |= FD_PURE;
-      return ERR::Okay;
-   }
-
-   auto parent_width = viewport_parent_width(Self);
-   double val;
-
-   if (Self->vpTargetWidth.defined()) val = unit_to_fixed(Self->vpTargetWidth, parent_width);
-   else if (Self->vpTargetXO.defined()) {
-      auto x = Self->vpTargetX.defined() ? unit_to_fixed(Self->vpTargetX, parent_width) : 0;
-      val = parent_width - unit_to_fixed(Self->vpTargetXO, parent_width) - x;
-   }
-   else val = parent_width;
-
-   Value = fixed_to_requested_unit(val, parent_width, Value.scaled());
-   return ERR::Okay;
+   return get_viewport_size(Value, viewport_axis(Self, true));
 }
 
 static ERR VIEW_SET_Width(extVectorViewport *Self, Unit &Value)
@@ -746,25 +723,7 @@ width.
 
 static ERR VIEW_GET_X(extVectorViewport *Self, Unit &Value)
 {
-   gen_vector_tree(Self);
-
-   if (Value.verbatim()) {
-      Value = Self->vpTargetX;
-      Value.Type |= FD_PURE;
-      return ERR::Okay;
-   }
-
-   auto parent_width = viewport_parent_width(Self);
-   double value = 0;
-
-   if (Self->vpTargetX.defined()) value = unit_to_fixed(Self->vpTargetX, parent_width);
-   else if (Self->vpTargetWidth.defined() and Self->vpTargetXO.defined()) {
-      value = parent_width - unit_to_fixed(Self->vpTargetWidth, parent_width) -
-         unit_to_fixed(Self->vpTargetXO, parent_width);
-   }
-
-   Value = fixed_to_requested_unit(value, parent_width, Value.scaled());
-   return ERR::Okay;
+   return get_viewport_pos(Value, viewport_axis(Self, true));
 }
 
 static ERR VIEW_SET_X(extVectorViewport *Self, Unit &Value)
@@ -788,25 +747,7 @@ parent's width.
 
 static ERR VIEW_GET_XOffset(extVectorViewport *Self, Unit &Value)
 {
-   gen_vector_tree(Self);
-
-   if (Value.verbatim()) {
-      Value = Self->vpTargetXO;
-      Value.Type |= FD_PURE;
-      return ERR::Okay;
-   }
-
-   auto parent_width = viewport_parent_width(Self);
-   double value = 0;
-
-   if (Self->vpTargetXO.defined()) value = unit_to_fixed(Self->vpTargetXO, parent_width);
-   else if (Self->vpTargetX.defined() and Self->vpTargetWidth.defined()) {
-      value = parent_width - unit_to_fixed(Self->vpTargetX, parent_width) -
-         unit_to_fixed(Self->vpTargetWidth, parent_width);
-   }
-
-   Value = fixed_to_requested_unit(value, parent_width, Value.scaled());
-   return ERR::Okay;
+   return get_viewport_offset(Value, viewport_axis(Self, true));
 }
 
 static ERR VIEW_SET_XOffset(extVectorViewport *Self, Unit &Value)
@@ -830,25 +771,7 @@ height.
 
 static ERR VIEW_GET_Y(extVectorViewport *Self, Unit &Value)
 {
-   gen_vector_tree(Self);
-
-   if (Value.verbatim()) {
-      Value = Self->vpTargetY;
-      Value.Type |= FD_PURE;
-      return ERR::Okay;
-   }
-
-   auto parent_height = viewport_parent_height(Self);
-   double value = 0;
-
-   if (Self->vpTargetY.defined()) value = unit_to_fixed(Self->vpTargetY, parent_height);
-   else if (Self->vpTargetHeight.defined() and Self->vpTargetYO.defined()) {
-      value = parent_height - unit_to_fixed(Self->vpTargetHeight, parent_height) -
-         unit_to_fixed(Self->vpTargetYO, parent_height);
-   }
-
-   Value = fixed_to_requested_unit(value, parent_height, Value.scaled());
-   return ERR::Okay;
+   return get_viewport_pos(Value, viewport_axis(Self, false));
 }
 
 static ERR VIEW_SET_Y(extVectorViewport *Self, Unit &Value)
@@ -872,25 +795,7 @@ height.
 
 static ERR VIEW_GET_YOffset(extVectorViewport *Self, Unit &Value)
 {
-   gen_vector_tree(Self);
-
-   if (Value.verbatim()) {
-      Value = Self->vpTargetYO;
-      Value.Type |= FD_PURE;
-      return ERR::Okay;
-   }
-
-   auto parent_height = viewport_parent_height(Self);
-   double value = 0;
-
-   if (Self->vpTargetYO.defined()) value = unit_to_fixed(Self->vpTargetYO, parent_height);
-   else if (Self->vpTargetY.defined() and Self->vpTargetHeight.defined()) {
-      value = parent_height - unit_to_fixed(Self->vpTargetY, parent_height) -
-         unit_to_fixed(Self->vpTargetHeight, parent_height);
-   }
-
-   Value = fixed_to_requested_unit(value, parent_height, Value.scaled());
-   return ERR::Okay;
+   return get_viewport_offset(Value, viewport_axis(Self, false));
 }
 
 static ERR VIEW_SET_YOffset(extVectorViewport *Self, Unit &Value)

@@ -1286,6 +1286,7 @@ class extVectorViewport : public extVector {
    ARF   vpAspectRatio;
    VOF   vpOverflowX, vpOverflowY;
 
+   agg::point_d vpDragAnchor, vpDragOrigin;
    FUNCTION vpDragCallback;
    FUNCTION vpDropPrepare;
    Unit vpTargetX, vpTargetY;
@@ -2195,9 +2196,9 @@ inline void reset_matrix(VectorMatrix &Matrix)
 //********************************************************************************************************************
 
 template <class T>
-void configure_stroke(extVector &Vector, T &Stroke)
+void configure_stroke(extVector &Vector, T &Stroke, double Width)
 {
-   Stroke.width(Vector.fixed_stroke_width());
+   Stroke.width(Width);
 
    if (Vector.LineJoin != VLJ::INHERIT)  Stroke.line_join(Vector.LineJoin); // miter, round, bevel
    if (Vector.LineCap != VLC::INHERIT)   Stroke.line_cap(Vector.LineCap); // butt, square, round
@@ -2213,7 +2214,7 @@ template <class Function>
 auto with_stroke_outline(extVector &Vector, const agg::trans_affine &Transform, Function Inspect)
 {
    const auto inspect_stroke = [&](auto &Stroke) {
-      configure_stroke(Vector, Stroke);
+      configure_stroke(Vector, Stroke, Vector.fixed_stroke_width());
 
       // SVG requires round and square caps to be drawn for zero-length dashes and subpaths.  Dashes are orientated to
       // the path and empty subpaths to the X axis.  The extent is relative to the stroke width so that it is

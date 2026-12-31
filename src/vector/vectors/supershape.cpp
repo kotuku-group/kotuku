@@ -69,36 +69,20 @@ class extVectorShape : public extVector {
 
 //********************************************************************************************************************
 
-static double shape_fixed_x(extVectorShape *Vector, const Unit &Value)
-{
-   if (!Value.defined()) return 0;
-   return Value.scaled() ? double(Value) * get_parent_width(Vector) : double(Value);
-}
-
-static double shape_fixed_y(extVectorShape *Vector, const Unit &Value)
-{
-   if (!Value.defined()) return 0;
-   return Value.scaled() ? double(Value) * get_parent_height(Vector) : double(Value);
-}
-
-static double shape_fixed_radius(extVectorShape *Vector, const Unit &Value)
-{
-   if (!Value.defined()) return 0;
-   return Value.scaled() ? double(Value) * svg_diag(get_parent_width(Vector), get_parent_height(Vector)) : double(Value);
-}
-
-//********************************************************************************************************************
-
 static void generate_supershape(extVectorShape *Vector, agg::path_storage &Path)
 {
-   double cx = shape_fixed_x(Vector, Vector->CX);
-   double cy = shape_fixed_y(Vector, Vector->CY);
+   const bool scaled_radius = Vector->Radius.defined() and Vector->Radius.scaled();
+   const double width = (scaled_radius or Vector->CX.scaled()) ? get_parent_width(Vector) : 0;
+   const double height = (scaled_radius or Vector->CY.scaled()) ? get_parent_height(Vector) : 0;
+   const double cx = Vector->CX.defined() ? unit_to_fixed(Vector->CX, width) : 0;
+   const double cy = Vector->CY.defined() ? unit_to_fixed(Vector->CY, height) : 0;
+   double scale = Vector->Radius.defined() ? double(Vector->Radius) : 0;
+   if (scaled_radius) scale *= svg_diag(width, height);
 
    agg::path_storage path_buffer, *target;
    if (Path.empty()) target = &Path;
    else target = &path_buffer;
 
-   const double scale = shape_fixed_radius(Vector, Vector->Radius);
    Vector->Bounds = { 0, 0, 0, 0 };
    if ((not std::isfinite(cx)) or (not std::isfinite(cy)) or (not std::isfinite(scale))) return;
    double rescale = 0;

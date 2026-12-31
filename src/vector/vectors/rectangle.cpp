@@ -9,172 +9,90 @@ VectorRectangle extends the @Vector class with the ability to generate rectangul
 
 *********************************************************************************************************************/
 
-inline double rect_fixed_width(extVectorRectangle *Vector, const Unit &Value) {
-   return Value.scaled() ? double(Value) * get_parent_width(Vector) : double(Value);
-}
-
-inline double rect_fixed_height(extVectorRectangle *Vector, const Unit &Value) {
-   return Value.scaled() ? double(Value) * get_parent_height(Vector) : double(Value);
-}
-
 struct RectangleGeometry {
    double x, y, width, height;
 };
 
 static RectangleGeometry get_rectangle_geometry(extVectorRectangle *Vector)
 {
-   double x, y, width, height;
-   const double parent_width  = get_parent_width(Vector);
-   const double parent_height = get_parent_height(Vector);
-
-   if (Vector->rX.defined()) x = rect_fixed_width(Vector, Vector->rX);
-   else if ((Vector->rWidth.defined()) and (Vector->rXOffset.defined())) {
-      width = rect_fixed_width(Vector, Vector->rWidth);
-      x = parent_width - width - rect_fixed_width(Vector, Vector->rXOffset);
-   }
-   else x = 0;
-
-   if (Vector->rY.defined()) y = rect_fixed_height(Vector, Vector->rY);
-   else if ((Vector->rHeight.defined()) and (Vector->rYOffset.defined())) {
-      height = rect_fixed_height(Vector, Vector->rHeight);
-      y = parent_height - height - rect_fixed_height(Vector, Vector->rYOffset);
-   }
-   else y = 0;
-
-   if (Vector->rWidth.defined()) width = rect_fixed_width(Vector, Vector->rWidth);
-   else if (Vector->rXOffset.defined()) {
-      if (not Vector->rX.defined()) x = 0;
-      width = parent_width - rect_fixed_width(Vector, Vector->rXOffset) - x;
-   }
-   else width = parent_width;
-
-   if (Vector->rHeight.defined()) height = rect_fixed_height(Vector, Vector->rHeight);
-   else if (Vector->rYOffset.defined()) {
-      if (not Vector->rY.defined()) y = 0;
-      height = parent_height - rect_fixed_height(Vector, Vector->rYOffset) - y;
-   }
-   else height = parent_height;
-
-   return { x, y, width, height };
+   const UnitAxis x { Vector->rX, Vector->rWidth, Vector->rXOffset, get_parent_width(Vector) };
+   const UnitAxis y { Vector->rY, Vector->rHeight, Vector->rYOffset, get_parent_height(Vector) };
+   return { x.fixed_pos(), y.fixed_pos(), x.fixed_size(), y.fixed_size() };
 }
+
+static ERR get_rectangle_offset(Unit &Value, const UnitAxis &Axis)
+{
+   double offset = 0;
+   if (Axis.offset.defined()) offset = unit_to_fixed(Axis.offset, Axis.parent);
+   else if (Axis.pos.defined() and Axis.size.defined()) offset = Axis.parent - (Axis.fixed_pos() + Axis.fixed_size());
+
+   if (Value.scaled() and (Axis.parent != 0)) Value = Unit(offset / Axis.parent, FD_SCALED);
+   else Value = Unit(offset);
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
 
 static void generate_rectangle(extVectorRectangle *Vector, agg::path_storage &Path)
 {
-   auto geometry = get_rectangle_geometry(Vector);
-   double x      = geometry.x;
-   double y      = geometry.y;
-   double width  = geometry.width;
-   double height = geometry.height;
+   const auto [x, y, width, height] = get_rectangle_geometry(Vector);
+   const double right = x + width;
+   const double bottom = y + height;
+   const auto &corners = Vector->rRound;
+   bool rounded = Vector->rFullControl or corners[0].x.defined() or corners[0].y.defined();
+   std::array<agg::point_d, 4> radii;
 
-   // Clamp radius magnitudes, then orient offsets and arcs to preserve flipped dimensions.
+   if (rounded) {
+      // An unspecified radius inherits the other axis.  Clamp the magnitudes before orientating the arcs
+      // so that flipped dimensions retain the same corner order.
 
-   const double half_width = std::abs(width) * 0.5;
-   const double half_height = std::abs(height) * 0.5;
-   const bool sweep = (width < 0) IS (height < 0);
-
-   if (Vector->rFullControl) {
-      // Full control of rounded corners has been requested by the client (four X,Y coordinate pairs, clockwise from
-      // the top-left).  Each corner follows the SVG rules for a single corner: an undefined radius takes the other
-      // axis' value, and radii are clamped to half the width or height.  A corner with a zero radius is square.
-      // This feature is not SVG compliant.
-
+      const double half_width = std::abs(width) * 0.5;
+      const double half_height = std::abs(height) * 0.5;
       const double diagonal = sqrt((width * width) + (height * height)) * INV_SQRT2;
+      const unsigned count = Vector->rFullControl ? 4 : 1;
 
-      double rx[4], ry[4];
-      for (unsigned i=0; i < 4; i++) {
-         const auto &round_x = Vector->rRound[i].x;
-         const auto &round_y = Vector->rRound[i].y;
+      for (unsigned i=0; i < count; i++) {
+         double rx = unit_to_fixed(corners[i].x, diagonal);
+         double ry = unit_to_fixed(corners[i].y, diagonal);
+         if (std::isnan(rx)) rx = std::isnan(ry) ? 0 : ry;
+         if (std::isnan(ry)) ry = rx;
 
-         double cx = round_x.defined() ? (round_x.scaled() ? double(round_x) * diagonal : double(round_x)) : NAN;
-         double cy = round_y.defined() ? (round_y.scaled() ? double(round_y) * diagonal : double(round_y)) : NAN;
-         if (std::isnan(cx)) cx = std::isnan(cy) ? 0 : cy;
-         if (std::isnan(cy)) cy = cx;
-
-         rx[i] = std::copysign(std::clamp<double>(cx, 0.0, half_width), width);
-         ry[i] = std::copysign(std::clamp<double>(cy, 0.0, half_height), height);
+         radii[i].x = std::copysign(std::clamp(rx, 0.0, half_width), width);
+         radii[i].y = std::copysign(std::clamp(ry, 0.0, half_height), height);
       }
 
-      // Each edge runs from the end of one corner's arc to the start of the next.
-
-      // Top left -> Top right
-      Path.move_to(x+rx[0], y);
-      Path.line_to(x+width-rx[1], y);
-      Path.arc_to(rx[1], ry[1], 0 /* angle */, 0 /* large */, sweep, x+width, y+ry[1]);
-
-      // Top right -> Bottom right
-      Path.line_to(x+width, y+height-ry[2]);
-      Path.arc_to(rx[2], ry[2], 0, 0, sweep, x+width-rx[2], y+height);
-
-      // Bottom right -> Bottom left
-      Path.line_to(x+rx[3], y+height);
-      Path.arc_to(rx[3], ry[3], 0, 0, sweep, x, y+height-ry[3]);
-
-      // Bottom left -> Top left
-      Path.line_to(x, y+ry[0]);
-      Path.arc_to(rx[0], ry[0], 0, 0, sweep, x+rx[0], y);
-
-      Path.close_polygon();
+      if (not Vector->rFullControl) {
+         if ((radii[0].x IS 0) or (radii[0].y IS 0)) rounded = false;
+         else radii.fill(radii[0]);
+      }
    }
-   else if (Vector->rRound[0].x.defined() or Vector->rRound[0].y.defined()) {
-      // Simple rounded rectangle (all four corners identical)
-      //
-      // SVG rules that RX will also apply to RY unless RY != 0.
-      // If RX is greater than width/2, set RX to width/2.  Same for RY on the vertical axis.
-      // If RX or RY is explicitly defined as zero by the client, the corners are square.
 
-      Unit rx = Vector->rRound[0].x, ry = Vector->rRound[0].y;
-      bool x_defined = Vector->rRound[0].x.defined();
-      bool y_defined = Vector->rRound[0].y.defined();
+   if (rounded) {
+      const bool sweep = (width < 0) IS (height < 0);
+      const auto &[tl, tr, br, bl] = radii;
 
-      if (rx.scaled()) rx = rx * sqrt((width * width) + (height * height)) * INV_SQRT2;
-      if (ry.scaled()) ry = ry * sqrt((width * width) + (height * height)) * INV_SQRT2;
-      if (not x_defined) { rx = ry; x_defined = true; }
-      if (not y_defined) { ry = rx; y_defined = true; }
-
-      rx = std::copysign(std::clamp<double>(rx, 0.0, half_width), width);
-      ry = std::copysign(std::clamp<double>(ry, 0.0, half_height), height);
-
-      if ((rx IS 0) or (ry IS 0)) {
-         Path.move_to(x, y);
-         Path.line_to(x+width, y);
-         Path.line_to(x+width, y+height);
-         Path.line_to(x, y+height);
-         Path.close_polygon();
-      }
-      else {
-         // Top left -> Top right
-         Path.move_to(x+rx, y);
-         Path.line_to(x+width-rx, y);
-         Path.arc_to(rx, ry, 0 /* angle */, 0 /* large */, sweep, x+width, y+ry);
-
-         // Top right -> Bottom right
-         Path.line_to(x+width, y+height-ry);
-         Path.arc_to(rx, ry, 0, 0, sweep, x+width-rx, y+height);
-
-         // Bottom right -> Bottom left
-         Path.line_to(x+rx, y+height);
-         Path.arc_to(rx, ry, 0, 0, sweep, x, y+height-ry);
-
-         // Bottom left -> Top left
-         Path.line_to(x, y+ry);
-         Path.arc_to(rx, ry, 0, 0, sweep, x+rx, y);
-      }
-      Path.close_polygon();
+      Path.move_to(x + tl.x, y);
+      Path.line_to(right - tr.x, y);
+      Path.arc_to(tr.x, tr.y, 0, 0, sweep, right, y + tr.y);
+      Path.line_to(right, bottom - br.y);
+      Path.arc_to(br.x, br.y, 0, 0, sweep, right - br.x, bottom);
+      Path.line_to(x + bl.x, bottom);
+      Path.arc_to(bl.x, bl.y, 0, 0, sweep, x, bottom - bl.y);
+      Path.line_to(x, y + tl.y);
+      Path.arc_to(tl.x, tl.y, 0, 0, sweep, x + tl.x, y);
    }
    else {
       Path.move_to(x, y);
-      Path.line_to(x+width, y);
-      Path.line_to(x+width, y+height);
-      Path.line_to(x, y+height);
-      Path.close_polygon();
+      Path.line_to(right, y);
+      Path.line_to(right, bottom);
+      Path.line_to(x, bottom);
    }
+   Path.close_polygon();
 
-   Vector->Bounds = { x, y, x + width, y + height };
+   // SVG keeps the bounding box of a rectangle with a missing dimension but does not draw it.
 
-   // SVG rules stipulate that a rectangle missing a dimension won't be drawn, but it does maintain a bounding box.
-
-   if ((not width) or (not height)) Vector->ValidState = false;
-   else Vector->ValidState = true;
+   Vector->Bounds = { x, y, right, bottom };
+   Vector->ValidState = (width != 0) and (height != 0);
 }
 
 /*********************************************************************************************************************
@@ -187,16 +105,14 @@ static ERR VECTORRECTANGLE_Move(extVectorRectangle *Self, struct acMove *Args)
 {
    if (not Args) return ERR::NullArgs;
 
-   const auto geometry = get_rectangle_geometry(Self);
+   if ((not Self->rX.defined()) or (not Self->rY.defined())) {
+      const auto geometry = get_rectangle_geometry(Self);
+      if (not Self->rX.defined()) Self->rX = geometry.x;
+      if (not Self->rY.defined()) Self->rY = geometry.y;
+   }
 
-   if (Self->rX.scaled()) Self->rX.set(rect_fixed_width(Self, Self->rX));
-   else if (not Self->rX.defined()) Self->rX = geometry.x;
-
-   if (Self->rY.scaled()) Self->rY.set(rect_fixed_height(Self, Self->rY));
-   else if (not Self->rY.defined()) Self->rY = geometry.y;
-
-   Self->rX = Unit(Self->rX + Args->DeltaX);
-   Self->rY = Unit(Self->rY + Args->DeltaY);
+   move_unit_delta(Self->rX, get_parent_width(Self), Args->DeltaX);
+   move_unit_delta(Self->rY, get_parent_height(Self), Args->DeltaY);
    reset_path(Self);
    return ERR::Okay;
 }
@@ -209,18 +125,7 @@ MoveToPoint: Moves the vector to a new fixed position.
 
 static ERR VECTORRECTANGLE_MoveToPoint(extVectorRectangle *Self, struct acMoveToPoint *Args)
 {
-   if (not Args) return ERR::NullArgs;
-
-   if ((Args->Flags & MTF::RELATIVE) != MTF::NIL) {
-      if ((Args->Flags & MTF::X) != MTF::NIL) Self->rX = Unit(Args->X, FD_SCALED);
-      if ((Args->Flags & MTF::Y) != MTF::NIL) Self->rY = Unit(Args->Y, FD_SCALED);
-   }
-   else {
-      if ((Args->Flags & MTF::X) != MTF::NIL) Self->rX = Unit(Args->X);
-      if ((Args->Flags & MTF::Y) != MTF::NIL) Self->rY = Unit(Args->Y);
-   }
-   reset_path(Self);
-   return ERR::Okay;
+   return move_unit_point(Self, Self->rX, Self->rY, Args);
 }
 
 /*********************************************************************************************************************
@@ -383,19 +288,7 @@ XOffset: The right-side of the rectangle, expressed as a fixed or scaled offset 
 
 static ERR VECTORRECTANGLE_GET_XOffset(extVectorRectangle *Self, Unit &Value)
 {
-   double value = 0;
-
-   if (Self->rXOffset.defined()) value = rect_fixed_width(Self, Self->rXOffset);
-   else if ((Self->rX.defined()) and (Self->rWidth.defined())) {
-      const double width = rect_fixed_width(Self, Self->rWidth);
-      value = get_parent_width(Self) - (rect_fixed_width(Self, Self->rX) + width);
-   }
-   else value = 0;
-
-   if ((Value.scaled()) and (get_parent_width(Self) != 0)) Value = Unit(value / get_parent_width(Self), FD_SCALED);
-   else Value = Unit(value);
-
-   return ERR::Okay;
+   return get_rectangle_offset(Value, { Self->rX, Self->rWidth, Self->rXOffset, get_parent_width(Self) });
 }
 
 static ERR VECTORRECTANGLE_SET_XOffset(extVectorRectangle *Self, Unit &Value)
@@ -461,18 +354,7 @@ YOffset: The bottom of the rectangle, expressed as a fixed or scaled offset valu
 
 static ERR VECTORRECTANGLE_GET_YOffset(extVectorRectangle *Self, Unit &Value)
 {
-   double value = 0;
-
-   if (Self->rYOffset.defined()) value = rect_fixed_height(Self, Self->rYOffset);
-   else if ((Self->rY.defined()) and (Self->rHeight.defined())) {
-      const double height = rect_fixed_height(Self, Self->rHeight);
-      value = get_parent_height(Self) - (rect_fixed_height(Self, Self->rY) + height);
-   }
-   else value = 0;
-
-   if ((Value.scaled()) and (get_parent_height(Self) != 0)) Value = Unit(value / get_parent_height(Self), FD_SCALED);
-   else Value = Unit(value);
-   return ERR::Okay;
+   return get_rectangle_offset(Value, { Self->rY, Self->rHeight, Self->rYOffset, get_parent_height(Self) });
 }
 
 static ERR VECTORRECTANGLE_SET_YOffset(extVectorRectangle *Self, Unit &Value)

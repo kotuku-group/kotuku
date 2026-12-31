@@ -87,6 +87,27 @@ end
    assertOrder(parent, 'a,c,b', 'MoveToFront() should be unaffected by STICK_TO_BACK')
 end
 
+@Test function SiblingFieldsUpdateBothLinks()
+   local parent, v = buildStack(array<str> { 'a', 'b', 'c' })
+   v.c.next = v.a
+   assertOrder(parent, 'c,a,b', 'Setting Next should insert before the first child')
+   assert(not v.c.prev and v.a.prev.id is v.c.id, 'The new head must be linked back from its successor')
+
+   v.c.prev = v.b
+   assertOrder(parent, 'a,b,c', 'Setting Prev should move the head to the end')
+   assert(not v.a.prev and v.c.prev.id is v.b.id, 'Moving the head must repair the previous links')
+end
+
+@Test function SceneTracksFirstViewport()
+   local scene <close> = obj.new('VectorScene', { pageWidth=100, pageHeight=100 })
+   local first = scene.new('VectorViewport', { width=50 })
+   local second = scene.new('VectorViewport', { x=50, width=50 })
+   check first.acMoveToFront()
+   assert(scene.viewport.id is second.id, 'Pushing a root viewport must update the scene')
+   second.free()
+   assert(scene.viewport.id is first.id and not first.prev, 'Freeing the head must promote its successor')
+end
+
 @Test function InitMovesStickyToBack()
    local parent, v = buildStack(array<str> { 'a', 'b', '*c' })
    assertOrder(parent, 'c,a,b', 'A STICK_TO_BACK vector should move to the back on initialisation')

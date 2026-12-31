@@ -674,6 +674,34 @@ end
    assert(traced > 0, 'Applied curve path should produce traced coordinates')
 end
 
+@Test function OffsetPlacementAndRelativeMovement()
+   local scene <close> = obj.new('VectorScene', { pageWidth=240, pageHeight=120 })
+   local root = scene.new('VectorViewport', { width=240, height=120 })
+   local view = root.new('VectorViewport', { width='50%', xOffset='25%', y=10, yOffset='25%' })
+   assertNear(view.x, 60, 'Viewport anchored at the right')
+   assertNear(view.height, 80, 'Viewport stretched between the top and bottom')
+
+   local rect = view.new('VectorRectangle', { width=30, xOffset='25%', height=20, yOffset=10 })
+   check rect.acMove(2, -3, 0)
+   assertBoundary(rect, 62, 47, 30, 20, 'Move starts from the position implied by the offsets')
+
+   check rect.acMoveToPoint(0.25, 0, 0, MTF_X | MTF_RELATIVE)
+   check rect.acMove(5, 1, 0)
+   assertBoundary(rect, 35, 48, 30, 20, 'A relative X move preserves Y and resolves against the viewport width')
+end
+
+@Test function WaveOutlineRespectsMiterLimit()
+   local scene <close> = obj.new('VectorScene', { pageWidth=100, pageHeight=100 })
+   local view = scene.new('VectorViewport', { width=100, height=100 })
+   local wave = view.new('VectorWave', { x=10, y=50, length=80, amplitude=60, type='triangle',
+      frequency=1, thickness=4, strokeWidth=1, lineJoin='miter', miterLimit=1 })
+   local _, _, _, _, clipped = check wave.mtGetBoundary(VBF_NO_TRANSFORM)
+   wave.miterLimit = 4
+   local _, _, _, _, full = check wave.mtGetBoundary(VBF_NO_TRANSFORM)
+   assert(full > clipped, 'Increasing the miter limit must extend the peaks of a thick triangle wave')
+   assertNear(full, 60 + 2 * math.sqrt(13), 'The outline uses the wave thickness independently of the stroke width')
+end
+
 @Test function ViewportTraceAppliesTransformsOnce()
    local scene = obj.new('VectorScene', { pageWidth=400, pageHeight=400 })
    local root = scene.new('VectorViewport', { x=0, y=0, width=400, height=400 })

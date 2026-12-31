@@ -153,6 +153,73 @@ static void notify_filter_free(OBJECTPTR Object, ACTIONID ActionID, ERR Result, 
 }
 
 //********************************************************************************************************************
+
+static void set_parent_first_child(OBJECTPTR Parent, objVector *Child)
+{
+   if (not Parent) return;
+   if (Parent->classID() IS CLASSID::VECTORSCENE) ((objVectorScene *)Parent)->Viewport = (objVectorViewport *)Child;
+   else if (Parent->Class->BaseClassID IS CLASSID::VECTOR) ((objVector *)Parent)->Child = Child;
+}
+
+static void unlink_vector_sibling(extVector *Self)
+{
+   if (Self->Next) Self->Next->Prev = Self->Prev;
+   if (Self->Prev) Self->Prev->Next = Self->Next;
+   else set_parent_first_child(Self->Parent, Self->Next);
+}
+
+static void link_vector_sibling(extVector *Self, OBJECTPTR Parent, objVector *Prev, objVector *Next)
+{
+   Self->Parent = Parent;
+   Self->Prev = Prev;
+   Self->Next = Next;
+
+   if (Next) Next->Prev = Self;
+   if (Prev) Prev->Next = Self;
+   else set_parent_first_child(Parent, Self);
+}
+
+//********************************************************************************************************************
+// Viewports and rectangles resolve each axis from a position, a size and a far-edge offset.
+
+struct UnitAxis {
+   const Unit &pos, &size, &offset;
+   double parent;
+
+   double fixed_pos() const {
+      if (pos.defined()) return unit_to_fixed(pos, parent);
+      if (size.defined() and offset.defined()) {
+         return parent - unit_to_fixed(size, parent) - unit_to_fixed(offset, parent);
+      }
+      return 0;
+   }
+
+   double fixed_size() const {
+      if (size.defined()) return unit_to_fixed(size, parent);
+      if (offset.defined()) return parent - unit_to_fixed(offset, parent) - fixed_pos();
+      return parent;
+   }
+};
+
+//********************************************************************************************************************
+
+static ERR move_unit_point(extVector *Self, Unit &X, Unit &Y, const struct acMoveToPoint *Args)
+{
+   if (not Args) return ERR::NullArgs;
+
+   const auto type = (Args->Flags & MTF::RELATIVE) != MTF::NIL ? FD_SCALED : 0;
+   if ((Args->Flags & MTF::X) != MTF::NIL) X = Unit(Args->X, type);
+   if ((Args->Flags & MTF::Y) != MTF::NIL) Y = Unit(Args->Y, type);
+   reset_path(Self);
+   return ERR::Okay;
+}
+
+static void move_unit_delta(Unit &Position, double ParentSize, double Delta)
+{
+   Position = Unit(unit_to_fixed(Position, ParentSize) + Delta);
+}
+
+//********************************************************************************************************************
 // Determine the parent object, based on the owner.
 
 static ERR set_parent(extVector *Self, OBJECTPTR Owner)
@@ -176,33 +243,21 @@ static ERR set_parent(extVector *Self, OBJECTPTR Owner)
    if ((Self->Prev) and (Self->Prev->Parent != Self->Parent)) Self->Prev = nullptr;
    if ((Self->Next) and (Self->Next->Parent != Self->Parent)) Self->Next = nullptr;
 
-   if (Self->Parent->Class->BaseClassID IS CLASSID::VECTOR) {
-      if ((!Self->Prev) and (!Self->Next)) {
-         if (((extVector *)Self->Parent)->Child) { // Insert at the end
-            auto end = ((extVector *)Self->Parent)->Child;
-            while (end->Next) end = end->Next;
-            end->Next = Self;
-            Self->Prev = end;
-         }
-         else ((extVector *)Self->Parent)->Child = Self;
-      }
-
-      Self->Scene = ((extVector *)Self->Parent)->Scene;
+   objVector *first;
+   if (Owner->classID() IS CLASSID::VECTORSCENE) {
+      Self->Scene = (objVectorScene *)Owner;
+      first = Self->Scene->Viewport;
    }
-   else if (Self->Parent->Class->BaseClassID IS CLASSID::VECTORSCENE) {
-      if ((!Self->Prev) and (!Self->Next)) {
-         if (((objVectorScene *)Self->Parent)->Viewport) { // Insert at the end
-            auto end = ((objVectorScene *)Self->Parent)->Viewport;
-            while (end->Next) end = (objVectorViewport *)end->Next;
-            end->Next = Self;
-            Self->Prev = end;
-         }
-         else ((objVectorScene *)Self->Parent)->Viewport = (objVectorViewport *)Self;
-      }
-
-      Self->Scene = (objVectorScene *)Self->Parent;
+   else {
+      Self->Scene = ((objVector *)Owner)->Scene;
+      first = ((objVector *)Owner)->Child;
    }
-   else return ERR::UnsupportedOwner;
+
+   if ((not Self->Prev) and (not Self->Next)) {
+      auto last = first;
+      while (last and last->Next) last = last->Next;
+      link_vector_sibling(Self, Owner, last, nullptr);
+   }
 
    return ERR::Okay;
 }
@@ -714,37 +769,15 @@ static ERR VECTOR_Push(extVector *Self, struct vec::Push *Args)
       }
       if (scan IS Self) return ERR::Okay;
 
-      // Patch up either side of the current position.
-
-      if (Self->Prev) Self->Prev->Next = Self->Next;
-      if (Self->Next) Self->Next->Prev = Self->Prev;
-
-      Self->Prev = scan->Prev; // Vector is behind scan
-      Self->Next = scan;
-      scan->Prev = Self;
-
-      if (!Self->Prev) { // Reconfigure the parent's child relationship
-         if (Self->Parent->Class->BaseClassID IS CLASSID::VECTOR) ((extVector *)Self->Parent)->Child = Self;
-         else if (Self->Parent->classID() IS CLASSID::VECTORSCENE) ((objVectorScene *)Self->Parent)->Viewport = (objVectorViewport *)Self;
-      }
-      else Self->Prev->Next = Self;
+      unlink_vector_sibling(Self);
+      link_vector_sibling(Self, scan->Parent, scan->Prev, scan);
    }
    else { // Move forward through the stack.
       for (int i=Args->Position; (scan->Next) and (i); i--) scan = (extVector *)scan->Next;
       if (scan IS Self) return ERR::Okay;
 
-      if (Self->Prev) Self->Prev->Next = Self->Next;
-      if (Self->Next) Self->Next->Prev = Self->Prev;
-
-      if (!Self->Prev) {
-         if (Self->Parent->Class->BaseClassID IS CLASSID::VECTOR) ((extVector *)Self->Parent)->Child = Self->Next;
-         else if (Self->Parent->classID() IS CLASSID::VECTORSCENE) ((objVectorScene *)Self->Parent)->Viewport = (objVectorViewport *)Self->Next;
-      }
-
-      Self->Prev = scan; // Vector is ahead of scan
-      Self->Next = scan->Next;
-      if (Self->Next) Self->Next->Prev = Self;
-      scan->Next = Self;
+      unlink_vector_sibling(Self);
+      link_vector_sibling(Self, scan->Parent, scan, scan->Next);
    }
 
    return ERR::Okay;
@@ -1139,6 +1172,23 @@ static ERR VECTOR_Trace(extVector *Self, struct vec::Trace *Args)
    return ERR::Okay;
 }
 
+//********************************************************************************************************************
+
+template <class T>
+static ERR set_weak_vector_ref(T * &Target, T *Value)
+{
+   if (Value) {
+      const auto id = T::CLASS_ID IS CLASSID::VECTOR ? Value->Class->BaseClassID : Value->classID();
+      if (id != T::CLASS_ID) return kt::Log().warning(ERR::InvalidObject);
+      if (not Value->initialised()) return kt::Log().warning(ERR::NotInitialised);
+      Value->pinWeak();
+   }
+
+   if (Target) Target->unpinWeak();
+   Target = Value;
+   return ERR::Okay;
+}
+
 /*********************************************************************************************************************
 -FIELD-
 AppendPath: Experimental.  Append the path of the referenced vector during path generation.
@@ -1165,27 +1215,8 @@ static ERR VECTOR_GET_AppendPath(extVector *Self, extVector * &Value)
 
 static ERR VECTOR_SET_AppendPath(extVector *Self, extVector *Value)
 {
-   kt::Log log;
-
    mark_dirty(Self, RC::BASE_PATH);
-
-   if (!Value) {
-      if (Self->AppendPath) {
-         Self->AppendPath->unpinWeak();
-         Self->AppendPath = nullptr;
-      }
-      return ERR::Okay;
-   }
-   else if (Value->Class->BaseClassID IS CLASSID::VECTOR) {
-      if (Value->initialised()) { // The object must be initialised.
-         if (Self->AppendPath) Self->AppendPath->unpinWeak();
-         Value->pinWeak();
-         Self->AppendPath = Value;
-         return ERR::Okay;
-      }
-      else return log.warning(ERR::NotInitialised);
-   }
-   else return log.warning(ERR::InvalidObject);
+   return set_weak_vector_ref(Self->AppendPath, Value);
 }
 
 /*********************************************************************************************************************
@@ -1710,6 +1741,15 @@ static ERR VECTOR_SET_FillRule(extVector *Self, VFR Value)
    return ERR::Okay;
 }
 
+//********************************************************************************************************************
+// Spirals and waves can incorporate the stroke outline directly into their base path.
+
+static void invalidate_stroke_style(extVector *Self)
+{
+   if ((Self->classID() IS CLASSID::VECTORSPIRAL) or (Self->classID() IS CLASSID::VECTORWAVE)) reset_path(Self);
+   else mark_buffers_for_refresh(Self);
+}
+
 /*********************************************************************************************************************
 -FIELD-
 SID: String identifier for a vector.
@@ -1737,8 +1777,7 @@ path.
 static ERR VECTOR_SET_InnerJoin(extVector *Self, VIJ Value)
 {
    Self->InnerJoin = Value;
-   if ((Self->classID() IS CLASSID::VECTORSPIRAL) or (Self->classID() IS CLASSID::VECTORWAVE)) reset_path(Self);
-   else mark_buffers_for_refresh(Self);
+   invalidate_stroke_style(Self);
    return ERR::Okay;
 }
 
@@ -1762,8 +1801,7 @@ the stroke develops spikes or unwanted self-overlap at tight corners.
 static ERR VECTOR_SET_InnerMiterLimit(extVector *Self, double Value)
 {
    Self->InnerMiterLimit = Value;
-   if ((Self->classID() IS CLASSID::VECTORSPIRAL) or (Self->classID() IS CLASSID::VECTORWAVE)) reset_path(Self);
-   else mark_buffers_for_refresh(Self);
+   invalidate_stroke_style(Self);
    return ERR::Okay;
 }
 
@@ -1781,8 +1819,7 @@ of a stroked path.
 static ERR VECTOR_SET_LineCap(extVector *Self, VLC Value)
 {
    Self->LineCap = Value;
-   if ((Self->classID() IS CLASSID::VECTORSPIRAL) or (Self->classID() IS CLASSID::VECTORWAVE)) reset_path(Self);
-   else mark_buffers_for_refresh(Self);
+   invalidate_stroke_style(Self);
    return ERR::Okay;
 }
 
@@ -1799,8 +1836,7 @@ that are being stroked.
 static ERR VECTOR_SET_LineJoin(extVector *Self, VLJ Value)
 {
    Self->LineJoin = Value;
-   if ((Self->classID() IS CLASSID::VECTORSPIRAL) or (Self->classID() IS CLASSID::VECTORWAVE)) reset_path(Self);
-   else mark_buffers_for_refresh(Self);
+   invalidate_stroke_style(Self);
    return ERR::Okay;
 }
 
@@ -1822,28 +1858,12 @@ static ERR VECTOR_GET_Mask(extVector *Self, extVectorClip * &Value)
 
 static ERR VECTOR_SET_Mask(extVector *Self, extVectorClip *Value)
 {
-   kt::Log log;
+   if ((not Value) and (not Self->ClipMask)) return ERR::Okay;
 
-   if (!Value) {
-      if (Self->ClipMask) {
-         Self->ClipMask->unpinWeak();
-         Self->ClipMask = nullptr;
-         Self->ClipCache.reset();
-      }
-      return ERR::Okay;
-   }
-   else if (Value->classID() IS CLASSID::VECTORCLIP) {
-      Self->ClipCache.reset();
-      if (Value->initialised()) { // Ensure that the mask is initialised.
-         if (Self->ClipMask) Self->ClipMask->unpinWeak();
-         Value->pinWeak();
-         Self->ClipMask = Value;
-         mark_buffers_for_refresh(Self);
-         return ERR::Okay;
-      }
-      else return log.warning(ERR::NotInitialised);
-   }
-   else return log.warning(ERR::InvalidObject);
+   auto error = set_weak_vector_ref(Self->ClipMask, Value);
+   if (error != ERR::InvalidObject) Self->ClipCache.reset();
+   if ((error IS ERR::Okay) and Value) mark_buffers_for_refresh(Self);
+   return error;
 }
 
 /*********************************************************************************************************************
@@ -1890,8 +1910,7 @@ static ERR VECTOR_SET_MiterLimit(extVector *Self, double Value)
 {
    if (Value >= 1.0) {
       Self->MiterLimit = Value;
-      if ((Self->classID() IS CLASSID::VECTORSPIRAL) or (Self->classID() IS CLASSID::VECTORWAVE)) reset_path(Self);
-      else mark_buffers_for_refresh(Self);
+      invalidate_stroke_style(Self);
       return ERR::Okay;
    }
    else return ERR::InvalidValue;
@@ -1915,25 +1934,11 @@ static ERR VECTOR_GET_GuidePath(extVector *Self, extVector * &Value)
 
 static ERR VECTOR_SET_GuidePath(extVector *Self, extVector *Value)
 {
-   kt::Log log;
+   if ((not Value) and (not Self->GuidePath)) return ERR::Okay;
 
-   // The guide is applied during base path generation, so a path generated earlier must be rebuilt.
-
-   if (not Value) {
-      if (Self->GuidePath) { Self->GuidePath->unpinWeak(); Self->GuidePath = nullptr; reset_path(Self); }
-      return ERR::Okay;
-   }
-   else if (Value->Class->BaseClassID IS CLASSID::VECTOR) {
-      if (Value->initialised()) { // The object must be initialised.
-         if (Self->GuidePath) Self->GuidePath->unpinWeak();
-         Value->pinWeak();
-         Self->GuidePath = Value;
-         reset_path(Self);
-         return ERR::Okay;
-      }
-      else return log.warning(ERR::NotInitialised);
-   }
-   else return log.warning(ERR::InvalidObject);
+   auto error = set_weak_vector_ref(Self->GuidePath, Value);
+   if (error IS ERR::Okay) reset_path(Self);
+   return error;
 }
 
 /*********************************************************************************************************************
@@ -1978,31 +1983,8 @@ static ERR VECTOR_SET_Next(extVector *Self, extVector *Value)
    if (Self->Owner != Value->Owner) return log.warning(ERR::UnsupportedOwner); // Owners must match
    if ((Self->Next IS Value) and (Value->Prev IS Self)) return ERR::Okay;
 
-   auto old_parent = Self->Parent;
-   auto old_prev = Self->Prev;
-   auto old_next = Self->Next;
-
-   if (old_next) old_next->Prev = old_prev;
-   if (old_prev) old_prev->Next = old_next;
-   else if (old_parent) {
-      if (old_parent->classID() IS CLASSID::VECTORSCENE) ((objVectorScene *)old_parent)->Viewport = (objVectorViewport *)old_next;
-      else if (old_parent->Class->BaseClassID IS CLASSID::VECTOR) ((extVector *)old_parent)->Child = old_next;
-      if (old_next) old_next->Parent = old_parent;
-   }
-
-   auto value_parent = Value->Parent;
-   auto value_prev = Value->Prev;
-
-   Self->Parent = value_parent;
-   Self->Prev   = value_prev;
-   Self->Next   = Value;
-
-   Value->Prev = Self;
-   if (value_prev) value_prev->Next = Self;
-   else if (value_parent) {
-      if (value_parent->classID() IS CLASSID::VECTORSCENE) ((objVectorScene *)value_parent)->Viewport = (objVectorViewport *)Self;
-      else if (value_parent->Class->BaseClassID IS CLASSID::VECTOR) ((extVector *)value_parent)->Child = Self;
-   }
+   unlink_vector_sibling(Self);
+   link_vector_sibling(Self, Value->Parent, Value->Prev, Value);
 
    mark_buffers_for_refresh(Self);
    return ERR::Okay;
@@ -2112,6 +2094,27 @@ static ERR VECTOR_SET_PointerEvents(extVector *Self, VPE Value)
    return ERR::Okay;
 }
 
+//********************************************************************************************************************
+// Shared by VectorPath, VectorPolygon and VectorSpiral.
+
+static ERR VECTOR_GET_PathLength(extVector *Self, int &Value)
+{
+   Value = Self->PathLength;
+   return ERR::Okay;
+}
+
+static ERR VECTOR_SET_PathLength(extVector *Self, int Value)
+{
+   if (Value < 0) {
+      if (Self->classID() IS CLASSID::VECTORSPIRAL) return kt::Log().warning(ERR::InvalidValue);
+      return ERR::InvalidValue;
+   }
+
+   Self->PathLength = Value;
+   if (Self->classID() IS CLASSID::VECTORPATH) ((extVectorPath *)Self)->modified();
+   return ERR::Okay;
+}
+
 /*********************************************************************************************************************
 
 -FIELD-
@@ -2161,27 +2164,8 @@ static ERR VECTOR_SET_Prev(extVector *Self, extVector *Value)
    if (Self->Owner != Value->Owner) return log.warning(ERR::UnsupportedOwner); // Owners must match
    if ((Self->Prev IS Value) and (Value->Next IS Self)) return ERR::Okay;
 
-   auto old_parent = Self->Parent;
-   auto old_prev = Self->Prev;
-   auto old_next = Self->Next;
-
-   if (old_next) old_next->Prev = old_prev;
-   if (old_prev) old_prev->Next = old_next;
-   else if (old_parent) {
-      if (old_parent->classID() IS CLASSID::VECTORSCENE) ((objVectorScene *)old_parent)->Viewport = (objVectorViewport *)old_next;
-      else if (old_parent->Class->BaseClassID IS CLASSID::VECTOR) ((extVector *)old_parent)->Child = old_next;
-      if (old_next) old_next->Parent = old_parent;
-   }
-
-   auto value_parent = Value->Parent;
-   auto value_next = Value->Next;
-
-   Self->Parent = value_parent;
-   Self->Prev   = Value;
-   Self->Next   = value_next;
-
-   if (value_next) value_next->Prev = Self;
-   Value->Next = Self;
+   unlink_vector_sibling(Self);
+   link_vector_sibling(Self, Value->Parent, Value, Value->Next);
 
    mark_buffers_for_refresh(Self);
    return ERR::Okay;
@@ -2551,29 +2535,11 @@ static ERR VECTOR_GET_Transition(extVector *Self, extVectorTransition * &Value)
 
 static ERR VECTOR_SET_Transition(extVector *Self, extVectorTransition *Value)
 {
-   kt::Log log;
+   if ((not Value) and (not Self->Transition)) return ERR::Okay;
 
-   // Transitions are applied during base path generation, so a path generated earlier must be rebuilt.
-
-   if (not Value) {
-      if (Self->Transition) {
-         Self->Transition->unpinWeak();
-         Self->Transition = nullptr;
-         reset_path(Self);
-      }
-      return ERR::Okay;
-   }
-   else if (Value->classID() IS CLASSID::VECTORTRANSITION) {
-      if (Value->initialised()) { // The object must be initialised.
-         if (Self->Transition) Self->Transition->unpinWeak();
-         Value->pinWeak();
-         Self->Transition = Value;
-         reset_path(Self);
-         return ERR::Okay;
-      }
-      else return log.warning(ERR::NotInitialised);
-   }
-   else return log.warning(ERR::InvalidObject);
+   auto error = set_weak_vector_ref(Self->Transition, Value);
+   if (error IS ERR::Okay) reset_path(Self);
+   return error;
 }
 
 /*********************************************************************************************************************
@@ -2685,13 +2651,7 @@ extVector::~extVector() {
    if (GuidePath)  GuidePath->unpinWeak();
    if (AppendPath) AppendPath->unpinWeak();
 
-   // Patch the nearest vectors that are linked to this one.
-   if (Next) Next->Prev = Prev;
-   if (Prev) Prev->Next = Next;
-   if ((Parent) and (!Prev)) {
-      if (Parent->classID() IS CLASSID::VECTORSCENE) ((objVectorScene *)Parent)->Viewport = (objVectorViewport *)Next;
-      else if (Parent->Class->BaseClassID IS CLASSID::VECTOR) ((extVector *)Parent)->Child = Next;
-   }
+   unlink_vector_sibling(this);
 
    if (Child) {
       // Clear the parent reference for all children of the vector (essential for maintaining pointer integrity).
@@ -2759,11 +2719,11 @@ extVector::~extVector() {
       }
    }
 
-   {
+   if (ResizeSubscription) {
       const std::lock_guard<std::mutex> lock(glResizeLock);
-      if ((!glResizeSubscriptions.empty()) and (glResizeSubscriptions.contains(this))) {
-         release_callback(glResizeSubscriptions[this]);
-         glResizeSubscriptions.erase(this);
+      if (auto sub = glResizeSubscriptions.find(this); sub != glResizeSubscriptions.end()) {
+         release_callback(sub->second);
+         glResizeSubscriptions.erase(sub);
       }
    }
 }

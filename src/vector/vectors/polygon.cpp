@@ -172,6 +172,7 @@ static ERR VECTORPOLYGON_MoveToPoint(extVectorPolygon *Self, struct acMoveToPoin
 }
 
 /*********************************************************************************************************************
+
 -ACTION-
 Resize: Resize the polygon by its width and height.
 
@@ -202,6 +203,7 @@ static ERR VECTORPOLYGON_Resize(extVectorPolygon *Self, struct acResize *Args)
 }
 
 /*********************************************************************************************************************
+
 -FIELD-
 Closed: If `true`, the polygon will be closed between the start and end points.
 
@@ -225,6 +227,7 @@ static ERR POLY_SET_Closed(extVectorPolygon *Self, int Value)
 }
 
 /*********************************************************************************************************************
+
 -FIELD-
 PathLength: Calibrates the user agent's distance-along-a-path calculations with that of the author.
 Range: [0,)
@@ -235,24 +238,6 @@ distance-along-a-path computations by the ratio of PathLength to the user agent'
 length.  This feature potentially affects calculations for text on a path, motion animation and various stroke
 operations.
 
-*********************************************************************************************************************/
-
-static ERR POLY_GET_PathLength(extVectorPolygon *Self, int *Value)
-{
-   *Value = Self->PathLength;
-   return ERR::Okay;
-}
-
-static ERR POLY_SET_PathLength(extVectorPolygon *Self, int Value)
-{
-   if (Value >= 0) {
-      Self->PathLength = Value;
-      return ERR::Okay;
-   }
-   else return ERR::InvalidValue;
-}
-
-/*********************************************************************************************************************
 -FIELD-
 PointsArray: A series of numbered pairs that define the polygon.
 
@@ -280,6 +265,7 @@ static ERR POLY_SET_PointsArray(extVectorPolygon *Self, std::span<const VectorPo
 }
 
 /*********************************************************************************************************************
+
 -FIELD-
 Points: A series of (X,Y) coordinates that define the polygon.
 
@@ -299,6 +285,7 @@ static ERR POLY_SET_Points(extVectorPolygon *Self, const std::string_view &Value
 }
 
 /*********************************************************************************************************************
+
 -FIELD-
 X1: Defines the X coordinate of the first point.
 
@@ -325,6 +312,7 @@ static ERR POLY_SET_X1(extVectorPolygon *Self, Unit &Value)
 }
 
 /*********************************************************************************************************************
+
 -FIELD-
 X2: Defines the X coordinate of the second point.
 
@@ -351,6 +339,7 @@ static ERR POLY_SET_X2(extVectorPolygon *Self, Unit &Value)
 }
 
 /*********************************************************************************************************************
+
 -FIELD-
 Y1: Defines the Y coordinate of the first point.
 
@@ -377,6 +366,7 @@ static ERR POLY_SET_Y1(extVectorPolygon *Self, Unit &Value)
 }
 
 /*********************************************************************************************************************
+
 -FIELD-
 Y2: Defines the Y coordinate of the second point.
 
@@ -386,6 +376,7 @@ when creating a VectorPolygon that will be used to draw a single line.
 By default the value will be treated as a fixed coordinate.  Scaled values are supported if the value is a defined as
 a percentage.
 -END-
+
 *********************************************************************************************************************/
 
 static ERR POLY_GET_Y2(extVectorPolygon *Self, Unit &Value)
@@ -417,7 +408,7 @@ extVectorPolygon::extVectorPolygon(objMetaClass *ClassPtr, OBJECTID ObjectID) : 
 
 static const FieldArray clPolygonFields[] = {
    { "Closed",      FDF_VIRTUAL|FDF_INT|FD_RW|FDF_PURE,               POLY_GET_Closed, POLY_SET_Closed },
-   { "PathLength",  FDF_VIRTUAL|FDF_INT|FDF_RW|FDF_PURE,              POLY_GET_PathLength, POLY_SET_PathLength },
+   { "PathLength",  FDF_VIRTUAL|FDF_INT|FDF_RW|FDF_PURE,              VECTOR_GET_PathLength, VECTOR_SET_PathLength },
    { "PointsArray", FDF_VIRTUAL|FDF_ARRAY|FDF_STRUCT|FDF_RW|FDF_PURE, POLY_GET_PointsArray, POLY_SET_PointsArray, "VectorPoint" },
    { "Points",      FDF_VIRTUAL|FDF_CPPSTRING|FDF_W,                  nullptr, POLY_SET_Points },
    { "X1",          FDF_VIRTUAL|FDF_UNIT|FDF_RW|FDF_PURE, POLY_GET_X1, POLY_SET_X1 },

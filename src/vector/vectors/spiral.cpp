@@ -154,9 +154,7 @@ static void generate_spiral(extVectorSpiral *Vector, agg::path_storage &Path)
       }
 
       agg::conv_stroke<agg::path_storage> ribbon(centreline);
-      configure_stroke(*Vector, ribbon);
-
-      ribbon.width(thickness);
+      configure_stroke(*Vector, ribbon, thickness);
       if (Vector->Tolerance > 0) {
          ribbon.approximation_scale(std::clamp(0.25 / Vector->Tolerance, 1.0, 1000000.0));
       }
@@ -445,25 +443,6 @@ agent's own distance-along-a-path calculations with that of the author. The user
 distance-along-a-path computations by the ratio of PathLength to the user agent's own computed value for total path
 length.
 
-*********************************************************************************************************************/
-
-static ERR VECTORSPIRAL_GET_PathLength(extVectorSpiral *Self, int &Value)
-{
-   Value = Self->PathLength;
-   return ERR::Okay;
-}
-
-static ERR VECTORSPIRAL_SET_PathLength(extVectorSpiral *Self, int Value)
-{
-   if (Value >= 0) {
-      Self->PathLength = Value;
-      return ERR::Okay;
-   }
-   else return kt::Log().warning(ERR::InvalidValue);
-}
-
-/*********************************************************************************************************************
-
 -FIELD-
 Radius: Clamps the radius of the spiral.  Expressed as a fixed or scaled coordinate.
 Range: [0,)
@@ -609,7 +588,7 @@ static const FieldArray clVectorSpiralFields[] = {
    { "Clockwise",  FDF_INT|FDF_RW, nullptr, VECTORSPIRAL_SET_Clockwise },
    { "Reverse",    FDF_INT|FDF_RW, nullptr, VECTORSPIRAL_SET_Reverse },
    { "Thickness",  FDF_UNIT|FDF_RW, nullptr, VECTORSPIRAL_SET_Thickness },
-   { "PathLength", FDF_VIRTUAL|FDF_INT|FDF_RW|FDF_PURE, VECTORSPIRAL_GET_PathLength, VECTORSPIRAL_SET_PathLength },
+   { "PathLength", FDF_VIRTUAL|FDF_INT|FDF_RW|FDF_PURE, VECTOR_GET_PathLength, VECTOR_SET_PathLength },
    { "Width",      FDF_VIRTUAL|FDF_UNIT|FDF_RW|FDF_PURE, VECTORSPIRAL_GET_Width,   VECTORSPIRAL_SET_Width },
    { "Height",     FDF_VIRTUAL|FDF_UNIT|FDF_RW|FDF_PURE, VECTORSPIRAL_GET_Height,  VECTORSPIRAL_SET_Height },
    END_FIELD

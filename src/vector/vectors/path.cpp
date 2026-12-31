@@ -114,14 +114,6 @@ static TClipRectangle<double> get_authored_path_bounds(const agg::path_storage &
 
 //********************************************************************************************************************
 
-inline double path_fixed_width(extVectorPath *Vector, const Unit &Value) {
-   return Value.scaled() ? double(Value) * get_parent_width(Vector) : double(Value);
-}
-
-inline double path_fixed_height(extVectorPath *Vector, const Unit &Value) {
-   return Value.scaled() ? double(Value) * get_parent_height(Vector) : double(Value);
-}
-
 // True if an axis of the path has '~' coordinates.  CoordinateDependencies must be current, which holds after
 // refresh_unplaced_path().
 
@@ -131,51 +123,25 @@ inline bool path_uses_tilde(extVectorPath *Vector, bool Horizontal) {
    return (Vector->CoordinateDependencies & mask) != PCO::NIL;
 }
 
-// The box of one axis, following the VectorRectangle conventions.  An axis has a box if it is sized by Width, or
-// stretched between X and XOffset.  On an axis with '~' coordinates the box is the reference frame of the path: '~'
-// is measured from the box size, the path is not scaled, and its coordinates are relative to the box start.  A
-// negative size is treated as zero because the frame cannot be flipped.
+// '~' coordinates are measured from the box size, or the parent size if there is no box.  A box is sized by
+// Width or stretched between X and XOffset.  A negative size is treated as zero because the box cannot be flipped.
 
-struct PathBox {
-   bool defined;
-   double start, size;
-};
-
-static PathBox resolve_path_box(extVectorPath *Vector, bool Horizontal)
+static double path_reference_size(extVectorPath *Vector, bool Horizontal)
 {
    const Unit &pos    = Horizontal ? Vector->pX : Vector->pY;
    const Unit &offset = Horizontal ? Vector->pXOffset : Vector->pYOffset;
    const Unit &size   = Horizontal ? Vector->pWidth : Vector->pHeight;
 
-   auto fixed = [Vector, Horizontal](const Unit &Value) {
-      return Horizontal ? path_fixed_width(Vector, Value) : path_fixed_height(Vector, Value);
-   };
+   if (size.defined() and (not size.scaled())) return std::max(0.0, double(size));
 
-   auto parent_size = [Vector, Horizontal]() {
-      return Horizontal ? get_parent_width(Vector) : get_parent_height(Vector);
-   };
+   const double parent_size = Horizontal ? get_parent_width(Vector) : get_parent_height(Vector);
+   if (size.defined()) return std::max(0.0, unit_to_fixed(size, parent_size));
 
-   if (size.defined()) {
-      const double box_size = std::max(0.0, fixed(size));
-      double start = 0;
-      if (pos.defined()) start = fixed(pos);
-      else if (offset.defined()) start = parent_size() - box_size - fixed(offset);
-      return { true, start, box_size };
+   if (pos.defined() and offset.defined()) {
+      const double start = unit_to_fixed(pos, parent_size);
+      return std::max(0.0, parent_size - unit_to_fixed(offset, parent_size) - start);
    }
-   else if (pos.defined() and offset.defined()) {
-      const double start = fixed(pos);
-      return { true, start, std::max(0.0, parent_size() - fixed(offset) - start) };
-   }
-   else return { false, 0, 0 };
-}
-
-// The size that '~' coordinates are measured from on one axis: the box if the axis has one, otherwise the parent.
-
-static double path_reference_size(extVectorPath *Vector, bool Horizontal)
-{
-   const auto box = resolve_path_box(Vector, Horizontal);
-   if (box.defined) return box.size;
-   return Horizontal ? get_parent_width(Vector) : get_parent_height(Vector);
+   return parent_size;
 }
 
 //********************************************************************************************************************
@@ -237,30 +203,35 @@ struct PathAxis {
 static PathAxis resolve_path_axis(extVectorPath *Vector, double Near, double Far, const Unit &Pos,
    const Unit &Offset, const Unit &Size, bool Horizontal)
 {
-   auto fixed = [Vector, Horizontal](const Unit &Value) {
-      return Horizontal ? path_fixed_width(Vector, Value) : path_fixed_height(Vector, Value);
-   };
+   const bool stretched = (not Size.defined()) and Pos.defined() and Offset.defined();
+   const bool boxed = path_uses_tilde(Vector, Horizontal) and (Size.defined() or stretched);
+   const bool anchored = (not Pos.defined()) and Offset.defined();
+   const bool needs_parent = Pos.scaled() or anchored or ((not boxed) and (Size.scaled() or stretched));
+   const double parent_size = needs_parent ? (Horizontal ? get_parent_width(Vector) : get_parent_height(Vector)) : 0;
 
-   auto parent_size = [Vector, Horizontal]() {
-      return Horizontal ? get_parent_width(Vector) : get_parent_height(Vector);
-   };
+   // refresh_unplaced_path() has already resolved the box size for the '~' coordinates.
 
-   if (path_uses_tilde(Vector, Horizontal)) {
-      const auto box = resolve_path_box(Vector, Horizontal);
-      if (box.defined) return { 1.0, box.start, box.size, true };
+   if (boxed) {
+      const double size = Horizontal ? Vector->ReferenceWidth : Vector->ReferenceHeight;
+      double start = 0;
+      if (Pos.defined()) start = unit_to_fixed(Pos, parent_size);
+      else if (anchored) start = parent_size - size - unit_to_fixed(Offset, parent_size);
+      return { 1.0, start, size, true };
    }
 
    const double extent = Far - Near;
    double target = extent;
-   if (Size.defined()) target = fixed(Size);
-   else if (Pos.defined() and Offset.defined()) target = parent_size() - fixed(Offset) - fixed(Pos);
+   if (Size.defined()) target = unit_to_fixed(Size, parent_size);
+   else if (stretched) {
+      target = parent_size - unit_to_fixed(Offset, parent_size) - unit_to_fixed(Pos, parent_size);
+   }
 
    const double scale = (extent >= MIN_SCALABLE_EXTENT) ? target / extent : 1.0;
    const double size = extent * scale;
 
    double position;
-   if (Pos.defined()) position = fixed(Pos);
-   else if (Offset.defined()) position = parent_size() - std::max(0.0, size) - fixed(Offset);
+   if (Pos.defined()) position = unit_to_fixed(Pos, parent_size);
+   else if (Offset.defined()) position = parent_size - std::max(0.0, size) - unit_to_fixed(Offset, parent_size);
    else position = Near;
 
    return { scale, position, size, false };
@@ -944,14 +915,14 @@ static ERR VECTORPATH_Move(extVectorPath *Self, struct acMove *Args)
    if ((not Self->pX.defined()) and (not Self->pXOffset.defined())) {
       Self->pX = resolve_path_x(Self, bounds).position;
    }
-   if (Self->pX.defined()) Self->pX = Unit(path_fixed_width(Self, Self->pX) + Args->DeltaX);
-   if (Self->pXOffset.defined()) Self->pXOffset = Unit(path_fixed_width(Self, Self->pXOffset) - Args->DeltaX);
+   if (Self->pX.defined()) move_unit_delta(Self->pX, get_parent_width(Self), Args->DeltaX);
+   if (Self->pXOffset.defined()) move_unit_delta(Self->pXOffset, get_parent_width(Self), -Args->DeltaX);
 
    if ((not Self->pY.defined()) and (not Self->pYOffset.defined())) {
       Self->pY = resolve_path_y(Self, bounds).position;
    }
-   if (Self->pY.defined()) Self->pY = Unit(path_fixed_height(Self, Self->pY) + Args->DeltaY);
-   if (Self->pYOffset.defined()) Self->pYOffset = Unit(path_fixed_height(Self, Self->pYOffset) - Args->DeltaY);
+   if (Self->pY.defined()) move_unit_delta(Self->pY, get_parent_height(Self), Args->DeltaY);
+   if (Self->pYOffset.defined()) move_unit_delta(Self->pYOffset, get_parent_height(Self), -Args->DeltaY);
 
    reset_path(Self);
    return ERR::Okay;
@@ -967,18 +938,7 @@ This action updates the #X and #Y placement fields.  The path commands remain un
 
 static ERR VECTORPATH_MoveToPoint(extVectorPath *Self, struct acMoveToPoint *Args)
 {
-   if (not Args) return ERR::NullArgs;
-
-   if ((Args->Flags & MTF::RELATIVE) != MTF::NIL) {
-      if ((Args->Flags & MTF::X) != MTF::NIL) Self->pX = Unit(Args->X, FD_SCALED);
-      if ((Args->Flags & MTF::Y) != MTF::NIL) Self->pY = Unit(Args->Y, FD_SCALED);
-   }
-   else {
-      if ((Args->Flags & MTF::X) != MTF::NIL) Self->pX = Unit(Args->X);
-      if ((Args->Flags & MTF::Y) != MTF::NIL) Self->pY = Unit(Args->Y);
-   }
-   reset_path(Self);
-   return ERR::Okay;
+   return move_unit_point(Self, Self->pX, Self->pY, Args);
 }
 
 /*********************************************************************************************************************
@@ -1369,25 +1329,6 @@ operations.
 PathLength is always relative to the authored path.  It is not adjusted when the path is sized by the #Width and
 #Height fields.
 
-*********************************************************************************************************************/
-
-static ERR VECTORPATH_GET_PathLength(extVectorPath *Self, int *Value)
-{
-   *Value = Self->PathLength;
-   return ERR::Okay;
-}
-
-static ERR VECTORPATH_SET_PathLength(extVectorPath *Self, int Value)
-{
-   if (Value >= 0) {
-      Self->PathLength = Value;
-      Self->modified();
-      return ERR::Okay;
-   }
-   else return ERR::InvalidValue;
-}
-
-/*********************************************************************************************************************
 -FIELD-
 Position: Interpolates the path between its source and the target loaded by LoadTargetPath().
 
@@ -1401,7 +1342,7 @@ segments.  At exactly `0.0` and `1.0` the original curves are drawn.
 Position has no effect until a target path is loaded.  It can be set before #LoadTargetPath() is called.
 
 Non-finite values are rejected with `InvalidValue`.
--END-
+
 *********************************************************************************************************************/
 
 static ERR VECTORPATH_GET_Position(extVectorPath *Self, double *Value)
@@ -1424,6 +1365,7 @@ static ERR VECTORPATH_SET_Position(extVectorPath *Self, double Value)
 }
 
 /*********************************************************************************************************************
+
 -FIELD-
 X: The left-side of the path.  Can be expressed as a fixed or scaled coordinate.
 
@@ -1435,7 +1377,7 @@ left of X.
 
 If the path has a horizontal box and `~` coordinates on that axis, X is the left edge of the box and the path's
 coordinates are relative to it, as described in #Sequence.
--END-
+
 *********************************************************************************************************************/
 
 static ERR VECTORPATH_GET_X(extVectorPath *Self, Unit &Value)
@@ -1457,6 +1399,7 @@ static ERR VECTORPATH_SET_X(extVectorPath *Self, Unit &Value)
 }
 
 /*********************************************************************************************************************
+
 -FIELD-
 Y: The top of the path.  Can be expressed as a fixed or scaled coordinate.
 
@@ -1465,7 +1408,7 @@ commands remain unchanged.
 
 If the path is sized by #Height, Y places the top edge of the sized path.  A negative #Height extends the path above
 Y.
--END-
+
 *********************************************************************************************************************/
 
 static ERR VECTORPATH_GET_Y(extVectorPath *Self, Unit &Value)
@@ -1486,6 +1429,7 @@ static ERR VECTORPATH_SET_Y(extVectorPath *Self, Unit &Value)
 }
 
 /*********************************************************************************************************************
+
 -FIELD-
 XOffset: The right-side of the path, expressed as a fixed or scaled offset value.
 
@@ -1505,7 +1449,7 @@ XOffset follows the @VectorRectangle conventions and is combined with #X and #Wi
 When XOffset is set, reading it returns the stored value.  Otherwise it returns the distance between the right edge of
 the placed path, or of its box (see #Sequence), and the right edge of the parent viewport.  To remove the offset, set
 an undefined value (NaN).
--END-
+
 *********************************************************************************************************************/
 
 static ERR VECTORPATH_GET_XOffset(extVectorPath *Self, Unit &Value)
@@ -1533,6 +1477,7 @@ static ERR VECTORPATH_SET_XOffset(extVectorPath *Self, Unit &Value)
 }
 
 /*********************************************************************************************************************
+
 -FIELD-
 YOffset: The bottom of the path, expressed as a fixed or scaled offset value.
 
@@ -1542,7 +1487,7 @@ values are relative to the height of the parent viewport.
 
 YOffset behaves in the same way as #XOffset on the vertical axis, in combination with #Y and #Height.  Refer to
 #XOffset for further details.
--END-
+
 *********************************************************************************************************************/
 
 static ERR VECTORPATH_GET_YOffset(extVectorPath *Self, Unit &Value)
@@ -1570,6 +1515,7 @@ static ERR VECTORPATH_SET_YOffset(extVectorPath *Self, Unit &Value)
 }
 
 /*********************************************************************************************************************
+
 -FIELD-
 Width: Scales the path to a fixed or scaled width.
 
@@ -1599,7 +1545,7 @@ The path commands remain unchanged, so reading #Commands or calling #GetCommand(
 When Width is not set, reading it returns the resolved width of the path, or of its box if it is stretched between
 #X and #XOffset with `~` coordinates.  To return the path to its natural width,
 set an undefined value (NaN).
--END-
+
 *********************************************************************************************************************/
 
 static ERR VECTORPATH_GET_Width(extVectorPath *Self, Unit &Value)
@@ -1620,6 +1566,7 @@ static ERR VECTORPATH_SET_Width(extVectorPath *Self, Unit &Value)
 }
 
 /*********************************************************************************************************************
+
 -FIELD-
 Height: Scales the path to a fixed or scaled height.
 
@@ -1629,7 +1576,7 @@ Scaled values are relative to the height of the parent viewport.  The path is sc
 
 Height behaves in the same way as #Width on the vertical axis.  Negative values flip the path, so that it spans from
 `Y + Height` to #Y.  Refer to #Width for further details.
--END-
+
 *********************************************************************************************************************/
 
 static ERR VECTORPATH_GET_Height(extVectorPath *Self, Unit &Value)
@@ -1650,6 +1597,7 @@ static ERR VECTORPATH_SET_Height(extVectorPath *Self, Unit &Value)
 }
 
 /*********************************************************************************************************************
+
 -FIELD-
 Sequence: A sequence of points and instructions that will define the path.
 
@@ -1715,6 +1663,7 @@ static ERR VECTORPATH_SET_Sequence(extVectorPath *Self, const std::string_view &
 }
 
 /*********************************************************************************************************************
+
 -FIELD-
 TotalCommands: The total number of points defined in the path sequence.
 Range: [0,1000000]
@@ -1722,6 +1671,7 @@ Range: [0,1000000]
 The total number of points defined in the path #Sequence is reflected in this field.  Modifying the total directly is
 permitted.  Expansion creates zero-initialised entries with no coordinate modes.  The maximum is one million entries.
 -END-
+
 *********************************************************************************************************************/
 
 static ERR VECTORPATH_GET_TotalCommands(extVectorPath *Self, int *Value)
@@ -1758,7 +1708,7 @@ static const FieldArray clPathFields[] = {
    { "Width",         FDF_VIRTUAL|FD_UNIT|FDF_SCALED|FDF_RW|FDF_PURE, VECTORPATH_GET_Width, VECTORPATH_SET_Width },
    { "Height",        FDF_VIRTUAL|FD_UNIT|FDF_SCALED|FDF_RW|FDF_PURE, VECTORPATH_GET_Height, VECTORPATH_SET_Height },
    { "TotalCommands", FDF_VIRTUAL|FDF_INT|FDF_RW|FDF_PURE, VECTORPATH_GET_TotalCommands, VECTORPATH_SET_TotalCommands },
-   { "PathLength",    FDF_VIRTUAL|FDF_INT|FDF_RW|FDF_PURE, VECTORPATH_GET_PathLength, VECTORPATH_SET_PathLength },
+   { "PathLength",    FDF_VIRTUAL|FDF_INT|FDF_RW|FDF_PURE, VECTOR_GET_PathLength, VECTOR_SET_PathLength },
    { "Position",      FDF_VIRTUAL|FDF_DOUBLE|FDF_RW|FDF_PURE, VECTORPATH_GET_Position, VECTORPATH_SET_Position },
    { "Commands",      FDF_VIRTUAL|FDF_ARRAY|FDF_STRUCT|FDF_RW|FDF_PURE, VECTORPATH_GET_Commands, VECTORPATH_SET_Commands, "PathCommand" },
    END_FIELD
