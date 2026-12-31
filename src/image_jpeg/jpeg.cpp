@@ -9,7 +9,7 @@ related to this Package.  The original libjpeg source code can be obtained from 
 
 *********************************************************************************************************************/
 
-#include <array>
+#include <csetjmp>
 
 #include <kotuku/main.h>
 #include <kotuku/modules/image.h>
@@ -35,7 +35,22 @@ static ERR JPEG_Init(extImage *);
 static ERR JPEG_Query(extImage *);
 static ERR JPEG_SaveImage(extImage *, struct acSaveImage *);
 
-static void decompress_jpeg(extImage *, objBitmap *, struct jpeg_decompress_struct *);
+// Keep libjpeg state in the caller.  Each operation sets its own recovery point so that a decoder error
+// never jumps over the destructor of a scoped bitmap or the decoder itself.
+
+struct JpegDecoder {
+   jpeg_decompress_struct Info = {};
+   jpeg_error_mgr Error;
+   std::jmp_buf Jump;
+
+   JpegDecoder() = default;
+   JpegDecoder(const JpegDecoder &) = delete;
+   JpegDecoder & operator=(const JpegDecoder &) = delete;
+   ~JpegDecoder() { jpeg_destroy_decompress(&Info); }
+
+   ERR readHeader(extImage *);
+   ERR decompress(objBitmap *);
+};
 
 // Custom data source manager for Kotuku objFile
 typedef struct {
@@ -60,7 +75,8 @@ METHODDEF(boolean) fill_kotuku_input_buffer(j_decompress_ptr cinfo) {
    kotuku_src_ptr src = (kotuku_src_ptr)cinfo->src;
    int nbytes;
 
-   if (src->infile->read(std::span<int8_t>((int8_t *)src->buffer, INPUT_BUF_SIZE), &nbytes) != ERR::Okay) {
+   auto error = src->infile->read(std::span<int8_t>((int8_t *)src->buffer, INPUT_BUF_SIZE), &nbytes);
+   if ((error != ERR::Okay) or (nbytes <= 0)) {
       if (src->start_of_file) ERREXIT(cinfo, JERR_INPUT_EMPTY);
       WARNMS(cinfo, JWRN_JPEG_EOF);
       src->buffer[0] = 0xFF;
@@ -184,36 +200,55 @@ static void jpeg_kotuku_dest(j_compress_ptr cinfo, objFile *outfile) {
 
 //********************************************************************************************************************
 
+static void jpeg_decode_error(j_common_ptr Cinfo)
+{
+   char message[JMSG_LENGTH_MAX];
+   Cinfo->err->format_message(Cinfo, message);
+   kt::Log("JPEG").warning("%s", message);
+   std::longjmp(((JpegDecoder *)Cinfo->client_data)->Jump, 1);
+}
+
+//********************************************************************************************************************
+
+ERR JpegDecoder::readHeader(extImage *Self)
+{
+   if (!Self->prvFile) {
+      std::string_view path;
+      if (Self->getPath(path) != ERR::Okay) return ERR::GetField;
+
+      Self->prvFile = objFile::create::local(fl::Path(path), fl::Flags(FL::READ|FL::APPROXIMATE));
+      if (!Self->prvFile) return ERR::File;
+   }
+
+   if (auto error = Self->prvFile->seekStart(0); error != ERR::Okay) return error;
+
+   Info.err = jpeg_std_error(&Error);
+   Error.error_exit = jpeg_decode_error;
+   Info.client_data = this;
+   if (setjmp(Jump)) return ERR::InvalidData;
+
+   jpeg_create_decompress(&Info);
+   jpeg_kotuku_src(&Info, Self->prvFile);
+   if (jpeg_read_header(&Info, TRUE) != JPEG_HEADER_OK) return ERR::InvalidData;
+   if ((Info.out_color_space != JCS_RGB) and (Info.out_color_space != JCS_GRAYSCALE) and
+       (Info.out_color_space != JCS_CMYK)) return ERR::NoSupport;
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+
 static ERR JPEG_Activate(extImage *Self)
 {
    kt::Log log;
-   struct jpeg_decompress_struct cinfo;
-   struct jpeg_error_mgr jerr;
-
-   // Return if the image object has already been activated
-
-   if (Self->Bitmap->initialised()) return ERR::Okay;
-
-   if (!Self->prvFile) {
-      std::string_view path;
-      if (Self->getPath(path) != ERR::Okay) return log.warning(ERR::GetField);
-
-      if (!(Self->prvFile = objFile::create::local(fl::Path(path), fl::Flags(FL::READ|FL::APPROXIMATE)))) {
-         log.warning("Failed to open file \"%.*s\".", int(path.size()), path.empty() ? "" : path.data());
-         return ERR::File;
-      }
-   }
-
-   // Read the JPEG file
-
-   acSeek(Self->prvFile, 0.0, SEEK::START);
-
    auto bmp = Self->Bitmap;
-   cinfo.err = jpeg_std_error((struct jpeg_error_mgr *)&jerr);
-   jpeg_create_decompress(&cinfo);
-   jpeg_kotuku_src(&cinfo, Self->prvFile);
-   jpeg_read_header(&cinfo, TRUE);
 
+   // A failed scan can leave an initialised bitmap with incomplete pixels.
+   if (bmp->initialised()) return Self->Cached ? ERR::Okay : ERR::Decompression;
+
+   JpegDecoder decoder;
+   if (auto error = decoder.readHeader(Self); error != ERR::Okay) return error;
+
+   auto &cinfo = decoder.Info;
    bmp->Width  = cinfo.image_width;
    bmp->Height = cinfo.image_height;
    if (!Self->DisplayWidth)   Self->DisplayWidth  = bmp->Width;
@@ -225,83 +260,72 @@ static ERR JPEG_Activate(extImage *Self)
       bmp->BitsPerPixel = 32;
    }
 
-   if (!acQuery(bmp)) {
-      if (InitObject(bmp) != ERR::Okay) {
-         jpeg_destroy_decompress(&cinfo);
-         return ERR::Init;
-      }
-   }
-   else {
-      jpeg_destroy_decompress(&cinfo);
-      return ERR::Query;
-   }
+   if (acQuery(bmp) != ERR::Okay) return ERR::Query;
+   if (InitObject(bmp) != ERR::Okay) return ERR::Init;
 
    if (bmp->BitsPerPixel >= 24) {
-      decompress_jpeg(Self, bmp, &cinfo);
+      if (auto error = decoder.decompress(bmp); error != ERR::Okay) return error;
    }
    else {
       log.trace("Dest BPP of %d requires dithering.", bmp->BitsPerPixel);
 
       objBitmap::create tmp = { fl::Width(bmp->Width), fl::Height(bmp->Height), fl::BitsPerPixel(24) };
-      if (tmp.ok()) {
-         decompress_jpeg(Self, *tmp, &cinfo);
-         gfx::CopyArea(*tmp, bmp, BAF::DITHER, 0, 0, bmp->Width, bmp->Height, 0, 0);
-      }
+      if (!tmp.ok()) return tmp.error;
+      if (auto error = decoder.decompress(*tmp); error != ERR::Okay) return error;
+      if (auto error = gfx::CopyArea(*tmp, bmp, BAF::DITHER, 0, 0, bmp->Width, bmp->Height, 0, 0);
+          error != ERR::Okay) return error;
    }
 
+   Self->Cached = true;
    FreeResource(Self->prvFile);
    Self->prvFile = nullptr;
 
    return ERR::Okay;
 }
 
-static void decompress_jpeg(extImage *Self, objBitmap *Bitmap, struct jpeg_decompress_struct *Cinfo)
+//********************************************************************************************************************
+
+ERR JpegDecoder::decompress(objBitmap *Bitmap)
 {
    kt::Log log;
-   RGB8 rgb;
+   if (setjmp(Jump)) return ERR::Decompression;
 
-   jpeg_start_decompress(Cinfo);
-
+   jpeg_start_decompress(&Info);
    log.trace("Unpacking data to a %dbpp Bitmap...", Bitmap->BitsPerPixel);
 
-   int row_stride = Cinfo->output_width * Cinfo->output_components;
-   JSAMPARRAY buffer = (*Cinfo->mem->alloc_sarray)((j_common_ptr) Cinfo, JPOOL_IMAGE, row_stride, 1);
-   for (JDIMENSION y=0; Cinfo->output_scanline < Cinfo->output_height; y++) {
-      jpeg_read_scanlines(Cinfo, buffer, 1);
+   int row_stride = Info.output_width * Info.output_components;
+   JSAMPARRAY buffer = Info.mem->alloc_sarray((j_common_ptr)&Info, JPOOL_IMAGE, row_stride, 1);
+   for (JDIMENSION y=0; Info.output_scanline < Info.output_height; y++) {
+      jpeg_read_scanlines(&Info, buffer, 1);
       JSAMPROW row = buffer[0];
 
-      if (Cinfo->output_components IS 3) {
-         for (JDIMENSION x=0; x < Cinfo->output_width; x++) {
-            rgb.Red   = *row++;
-            rgb.Green = *row++;
-            rgb.Blue  = *row++;
-            rgb.Alpha = 255;
+      if (Info.out_color_space IS JCS_RGB) {
+         for (JDIMENSION x=0; x < Info.output_width; x++, row += 3) {
+            RGB8 rgb(row[0], row[1], row[2]);
             Bitmap->DrawUCRPixel(Bitmap, x, y, &rgb);
          }
       }
-      else if (Cinfo->out_color_space IS JCS_RGB) {
-         for (JDIMENSION x=0; x < Cinfo->output_width; x++) {
-            int16_t i = *row++;
-            rgb.Red   = GETJSAMPLE(Cinfo->colormap[0][i]);
-            rgb.Green = GETJSAMPLE(Cinfo->colormap[1][i]);
-            rgb.Blue  = GETJSAMPLE(Cinfo->colormap[2][i]);
-            rgb.Alpha = 255;
+      else if (Info.out_color_space IS JCS_CMYK) {
+         // libjpeg converts YCCK to CMYK.  Adobe JPEGs already store inverted ink levels.
+         const int invert = Info.saw_Adobe_marker ? 0 : 255;
+         for (JDIMENSION x=0; x < Info.output_width; x++, row += 4) {
+            const int black = row[3] ^ invert;
+            RGB8 rgb(((row[0] ^ invert) * black + 127) / 255,
+                     ((row[1] ^ invert) * black + 127) / 255,
+                     ((row[2] ^ invert) * black + 127) / 255);
             Bitmap->DrawUCRPixel(Bitmap, x, y, &rgb);
          }
       }
       else {
-         // Greyscale
-         for (JDIMENSION x=0; x < Cinfo->output_width; x++) {
-            rgb.Red = rgb.Green = rgb.Blue = *row++;
-            rgb.Alpha = 255;
+         for (JDIMENSION x=0; x < Info.output_width; x++) {
+            RGB8 rgb(row[x], row[x], row[x]);
             Bitmap->DrawUCRPixel(Bitmap, x, y, &rgb);
          }
       }
    }
 
-   log.trace("Decompression complete.");
-   jpeg_finish_decompress(Cinfo);
-   jpeg_destroy_decompress(Cinfo);
+   jpeg_finish_decompress(&Info);
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
@@ -315,14 +339,14 @@ static ERR JPEG_Init(extImage *Self)
    Self->getPath(path);
 
    if (path.empty() or ((Self->Flags & PCF::NEW) != PCF::NIL)) {
-      // If no location has been specified, assume that the image is being created from scratch (e.g. to save an image to disk).  The
-      // programmer is required to specify the dimensions and colours of the Bitmap so that we can initialise it.
+      // A new image needs bitmap dimensions and colours supplied by the caller.
 
       if (!Self->Bitmap->Width) Self->Bitmap->Width = Self->DisplayWidth;
       if (!Self->Bitmap->Height) Self->Bitmap->Height = Self->DisplayHeight;
 
       if ((Self->Bitmap->Width) and (Self->Bitmap->Height)) {
          if (!InitObject(Self->Bitmap)) {
+            Self->Cached = true;
             return ERR::Okay;
          }
          else return log.warning(ERR::Init);
@@ -330,11 +354,12 @@ static ERR JPEG_Init(extImage *Self)
       else return log.warning(ERR::FieldNotSet);
    }
    else if (!Self->getHeader(buffer)) {
-      if ((uint8_t(buffer[0]) IS 0xff) and (uint8_t(buffer[1]) IS 0xd8) and (uint8_t(buffer[2]) IS 0xff) and
-          ((uint8_t(buffer[3]) IS 0xe0) or (uint8_t(buffer[3]) IS 0xe1) or (uint8_t(buffer[3]) IS 0xfe))) {
+      // Match the start of image and the next marker prefix.  JFIF and Exif segments are optional.
+      if ((uint8_t(buffer[0]) IS 0xff) and (uint8_t(buffer[1]) IS 0xd8) and (uint8_t(buffer[2]) IS 0xff)) {
          log.msg("The file is a JPEG image.");
-         if ((Self->Flags & PCF::LAZY) IS PCF::NIL) acActivate(Self);
-         return ERR::Okay;
+         Self->Cached = false;
+         if ((Self->Flags & PCF::LAZY) != PCF::NIL) return ERR::Okay;
+         return acActivate(Self);
       }
       else log.msg("The \"%.*s\" file is not a JPEG image.", int(path.size()), path.empty() ? "" : path.data());
    }
@@ -347,28 +372,13 @@ static ERR JPEG_Init(extImage *Self)
 static ERR JPEG_Query(extImage *Self)
 {
    kt::Log log;
-   struct jpeg_error_mgr jerr;
-
    log.branch();
 
-   if (!Self->prvFile) {
-      std::string_view path;
-      if (Self->getPath(path) != ERR::Okay) return log.warning(ERR::GetField);
+   JpegDecoder decoder;
+   if (auto error = decoder.readHeader(Self); error != ERR::Okay) return error;
 
-      if (!(Self->prvFile = objFile::create::local(fl::Path(path), fl::Flags(FL::READ|FL::APPROXIMATE)))) {
-         return log.warning(ERR::CreateObject);
-      }
-   }
-
-   acSeek(Self->prvFile, 0.0, SEEK::START);
-
-   struct jpeg_decompress_struct cinfo;
    auto bmp = Self->Bitmap;
-   cinfo.err = jpeg_std_error((struct jpeg_error_mgr *)&jerr);
-   jpeg_create_decompress(&cinfo);
-   jpeg_kotuku_src(&cinfo, Self->prvFile);
-   jpeg_read_header(&cinfo, FALSE);
-
+   auto &cinfo = decoder.Info;
    if (!bmp->Width)           bmp->Width          = cinfo.image_width;
    if (!bmp->Height)          bmp->Height         = cinfo.image_height;
    if (!Self->DisplayWidth)   Self->DisplayWidth  = bmp->Width;
@@ -379,7 +389,6 @@ static ERR JPEG_Query(extImage *Self)
       bmp->BytesPerPixel = 3;
    }
 
-   jpeg_destroy_decompress(&cinfo);
    return acQuery(bmp);
 }
 
@@ -492,7 +501,7 @@ static ERR MODInit(OBJECTPTR argModule, struct CoreBase *argCoreBase)
       fl::Category(CCF::GRAPHICS),
       fl::FileExtension("jpeg|jpg|jfif"),
       fl::FileDescription("JPEG Image"),
-      fl::FileHeader("[0:$ffd8ffe0]|[0:$ffd8ffe1]|[0:$ffd8fffe]"),
+      fl::FileHeader("[0:$ffd8ff]"),
       fl::Actions(clActions),
       fl::Path(MOD_PATH));
 

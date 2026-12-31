@@ -674,9 +674,8 @@ FileHeader: Defines a string expression that will allow relevant file data to be
 If a class supports file data, then the FileHeader field is used to identify the types of data that the class supports.
 This feature is used by routines that need to analyse files and determine which classes support them.
 
-For example, the JPEG class supports files that start with a 32-bit token to identify them as JPEG.  Declaring a
-FileHeader expression to match these tokens will allow the FileView feature to detect JPEG files and display an
-appropriate icon for each JPEG entry in the file list.
+For example, the JPEG class uses `[0:$ffd8ff]` to match the start-of-image marker and the first byte of the next
+marker.  This allows FileView to recognise JPEG files even when they have no JFIF or Exif segment.
 
 The expression format is `[Offset:Value]...`
 
@@ -685,9 +684,8 @@ expressed as a hexadecimal number if it is prefixed with a dollar sign $, otherw
 case-sensitive text.  Multiple expressions can be specified in sequence if there is more than one comparison to be
 made - so `[0:$ff][8:$fe]` would require $ff at offset 0 and $fe at offset 8 in order to generate a match.
 
-In some cases, a series of unrelated token sequences may need to be used to match against files.  This is true for the
-JPEG class, which supports three different tokens all at offset 0 for identification.  Each matching sequence must be
-separated with an OR symbol | as demonstrated in this example for the JPEG header: `[0:$ffd8ffe0]|[0:$ffd8ffe1]|[0:$ffd8fffe]`.
+Separate alternative sequences with the OR symbol |.  For example, the Task class uses `[0:$4d5a]|[0:$7f454c46]`
+to match either an MZ or an ELF header.
 
 -FIELD-
 Flags: Optional flag settings.
