@@ -18,7 +18,6 @@ struct shaped_glyph {
    uint32_t glyph;      // Glyph index after substitution
    uint32_t cluster;    // Byte offset of the first codepoint in the source line
    uint32_t codepoints; // Cluster's codepoint count on its first glyph; zero on subsequent glyphs
-   uint8_t mark_class;  // GDEF class, populated when substitution is supported
    uint32_t unicode;    // Source character for whitespace, word spacing and transition counting
    uint32_t attachment = INVISIBLE; // Index of an attached mark's base within the shaped hard line
    double mark_x = 0, mark_y = 0; // Base-relative anchor difference in font units, with Y increasing upwards
