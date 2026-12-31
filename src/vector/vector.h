@@ -701,6 +701,7 @@ class extVectorPattern : public objVectorPattern, public SceneDef {
 
    objBitmap *Bitmap;
    std::optional<double> TileTime; // Empty for a tile that does not depend on the clock.
+   uint64_t TileShareVersion = 0; // Shared definitions used when the tile was rendered.
    uint64_t FeedbackDraw = 0; // Feedback tiles can only be shared within the draw that produced them.
    bool Configuring = false; // Consumer-specific layout changes only invalidate the local tile.
    bool RefreshTile = false; // A live viewport draw consumed changes without updating the bitmap.
@@ -1216,7 +1217,7 @@ class extVectorScene : public objVectorScene {
    int InputHandle;
    PTC Cursor; // Current cursor image
    // Definitions and effects are permitted to access ShareVersion without a prior object lock.
-   std::atomic_uint64_t ShareVersion; // Version of the shared content used by buffered viewports.
+   std::atomic_uint64_t ShareVersion; // Version of the shared content used by buffered viewports and pattern tiles.
    std::atomic_uint64_t FilterSourceRevision { 1 }; // Vector branches and paint definitions captured by SourceFX.
    bool RefreshCursor;
    bool SubtreeDirty; // True if any vector in this scene's tree has been marked dirty since the last completed draw.
@@ -1240,6 +1241,18 @@ class extVectorScene : public objVectorScene {
    }
 
    ~extVectorScene();
+
+   // Hosted scenes resolve definitions in their host.  Either counter can advance between draws.
+
+   uint64_t shared_version() const {
+      return ShareVersion.load() + (HostScene ? ((extVectorScene *)HostScene)->ShareVersion.load() : 0);
+   }
+
+   extVectorPattern * owning_pattern() const {
+      if ((not Owner) or (Owner->classID() != CLASSID::VECTORPATTERN) or Owner->collecting()) return nullptr;
+      auto pattern = (extVectorPattern *)Owner;
+      return pattern->Scene IS this ? pattern : nullptr;
+   }
 
    // Returns the rasteriser gamma table for the scene's current Gamma value; one shared LUT serves
    // every rasteriser in the scene.  Returns nullptr for identity gamma, which restores the
@@ -1549,8 +1562,11 @@ inline static void share_modified(extVectorScene *Scene, bool SourceContent = fa
       Scene->ShareVersion++;
 
       if (Scene->collecting()) break;
-      auto owner = Scene->Owner;
-      Scene = (owner and (owner->classID() IS CLASSID::VECTORSCENE)) ? (extVectorScene *)owner : nullptr;
+      if (auto pattern = Scene->owning_pattern()) Scene = pattern->HostScene;
+      else {
+         auto owner = Scene->Owner;
+         Scene = (owner and (owner->classID() IS CLASSID::VECTORSCENE)) ? (extVectorScene *)owner : nullptr;
+      }
    }
 }
 
@@ -1567,16 +1583,11 @@ static void mark_buffers_for_refresh(extVector *Vector, bool NotifyFilterSources
 {
    auto scene = (extVectorScene *)Vector->Scene;
 
-   // A pattern can itself be a definition of another pattern scene.  Propagate the first edit
-   // through enclosing tiles and invalidate buffered consumers once, even for a colour-only change.
-   for (auto current = scene; current and (not current->SubtreeDirty); ) {
-      current->SubtreeDirty = true;
-      auto owner = current->Owner;
-      if ((not owner) or (owner->classID() != CLASSID::VECTORPATTERN) or owner->collecting()) break;
-      auto pattern = (extVectorPattern *)owner;
-      if ((pattern->Scene != current) or pattern->Configuring) break;
-      pattern->modified();
-      current = pattern->HostScene;
+   // The first edit to a tile also changes its definition in the enclosing scene.  Consumer-specific layout
+   // changes only affect the local tile.
+   if (scene and (not scene->SubtreeDirty)) {
+      scene->SubtreeDirty = true;
+      if (auto pattern = scene->owning_pattern(); pattern and (not pattern->Configuring)) pattern->modified();
    }
 
    bool source_changed = false;

@@ -2629,7 +2629,7 @@ void SceneRenderer::render_buffered_viewport(extVectorViewport *View, extVector 
    bool redraw = capture or View->vpRefreshBuffer or State.mDirty;
    if (not capture) View->vpRefreshBuffer = false;
 
-   if ((not redraw) and (View->vpSeenShareVersion != Scene->ShareVersion)) redraw = true;
+   if ((not redraw) and (View->vpSeenShareVersion != Scene->shared_version())) redraw = true;
 
    // A scaled capture draws into a temporary viewport buffer to preserve group compositing.
    // A normal draw can reuse its buffer across whole-pixel moves.
@@ -2675,7 +2675,7 @@ void SceneRenderer::render_buffered_viewport(extVectorViewport *View, extVector 
 
    if (redraw) {
       // Changes made by a drawing callback must invalidate this buffer on the next draw.
-      const auto share_version = Scene->ShareVersion.load();
+      const auto share_version = Scene->shared_version();
       buffer->BkgdIndex = 0;
       buffer->clear();
       if (not capture) {

@@ -97,6 +97,7 @@ ERR render_pattern(extVectorPattern *Self, BLM BlendMode)
    // Filter captures can use a private renderer to paint shapes that still belong to this scene.
 
    auto scene = (extVectorScene *)Self->Scene;
+   const auto share_version = scene->shared_version();
    const bool previous = std::exchange(scene->RenderingTile, true);
    auto restore = kt::Defer([&]() { scene->RenderingTile = previous; });
 
@@ -106,6 +107,7 @@ ERR render_pattern(extVectorPattern *Self, BLM BlendMode)
    }
 
    Self->RefreshTile = false;
+   Self->TileShareVersion = share_version;
    if (samples != glTimeSamples) Self->TileTime = time;
    else Self->TileTime.reset();
    Self->FeedbackDraw = feedback != glFeedbackSamples ? glDrawID : 0;
@@ -277,21 +279,6 @@ Transform: Applies a transform to the pattern during the render process.
 
 A transform can be applied to the pattern by setting this field with an SVG compliant transform string.
 
-*********************************************************************************************************************/
-
-static ERR VECTORPATTERN_SET_Transform(extVectorPattern *Self, const std::string_view &Value)
-{
-   if (Value.empty()) return kt::Log().warning(ERR::InvalidValue);
-
-   VectorMatrix matrix {};
-   if (auto error = vec::ParseTransform(&matrix, Value); error != ERR::Okay) return error;
-
-   const std::span<const VectorMatrix> matrices(&matrix, 1);
-   return set_painter_matrices(Self, &matrices);
-}
-
-/*********************************************************************************************************************
-
 -FIELD-
 Units:  Defines the coordinate system for fields X, Y, Width and Height.
 
@@ -353,11 +340,12 @@ static const FieldArray clVectorPatternFields[] = {
    { "Viewport",     FDF_LOCAL|FDF_R, nullptr, nullptr, CLASSID::VECTORVIEWPORT },
    { "Inherit",      FDF_OBJECT|FDF_RW, nullptr, VECTORPATTERN_SET_Inherit },
    { "SpreadMethod", FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, VECTORPATTERN_SET_SpreadMethod, &clVectorPatternSpreadMethod },
-   { "Units",        FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, nullptr, &clVectorPatternUnits },
-   { "ContentUnits", FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, nullptr, &clVectorPatternContentUnits },
+   { "Units",        FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, set_painter_units<extVectorPattern>, &clVectorPatternUnits },
+   { "ContentUnits", FDF_INT|FDF_LOOKUP|FDF_RW, nullptr,
+      set_painter_units<extVectorPattern, &extVectorPattern::ContentUnits>, &clVectorPatternContentUnits },
    // Virtual fields
    { "AspectRatio",  FDF_VIRTUAL|FDF_INTFLAGS|FDF_RW, VECTORPATTERN_GET_AspectRatio, VECTORPATTERN_SET_AspectRatio, &clAspectRatio },
-   { "Transform",    FDF_VIRTUAL|FDF_CPPSTRING|FDF_W, nullptr, VECTORPATTERN_SET_Transform },
+   { "Transform",    FDF_VIRTUAL|FDF_CPPSTRING|FDF_W, nullptr, set_painter_transform<extVectorPattern> },
    END_FIELD
 };
 

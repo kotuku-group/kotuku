@@ -125,6 +125,8 @@ static void fill_image(const TClipRectangle<double> &Bounds, agg::path_storage &
    agg::renderer_base<agg::pixfmt_psl> &RenderBase, agg::rasterizer_scanline_aa<> &Raster, double Alpha,
    SceneRenderer *Render)
 {
+   if (not Image.Bitmap) return;
+
    const double c_width  = (Image.Units IS VUNIT::USERSPACE) ? ViewWidth : Bounds.width();
    const double c_height = (Image.Units IS VUNIT::USERSPACE) ? ViewHeight : Bounds.height();
    const double dx = Bounds.left + (Image.X.scaled() ? (c_width * double(Image.X)) : double(Image.X));
@@ -2580,8 +2582,10 @@ static ERR update_pattern_tile(extVectorPattern &Pattern, const VectorState &Sta
    const auto time = Pattern.scene_time();
    const bool changed = Pattern.TileTime and (*Pattern.TileTime != time) and
       (std::isfinite(*Pattern.TileTime) or std::isfinite(time));
-   if (changed or Pattern.FeedbackDraw or Pattern.RefreshTile or ((extVectorScene *)Pattern.Scene)->SubtreeDirty or
-       (not Pattern.Bitmap) or (Pattern.Bitmap->BlendMode != tile_mode)) {
+   auto scene = (extVectorScene *)Pattern.Scene;
+   if (changed or Pattern.FeedbackDraw or Pattern.RefreshTile or scene->SubtreeDirty or
+       (Pattern.TileShareVersion != scene->shared_version()) or (not Pattern.Bitmap) or
+       (Pattern.Bitmap->BlendMode != tile_mode)) {
       return render_pattern(&Pattern, tile_mode);
    }
    if (Pattern.TileTime) ++glTimeSamples;

@@ -40,7 +40,7 @@
       <access read="R" write="S">Read/Set</access>
       <type class="Bitmap">*Bitmap</type>
       <description>
-<p>Supply a 32-bit <class name="Bitmap">Bitmap</class> directly or set <fl>Image</fl> before initialisation.  Assigning a bitmap clears the <fl>Image</fl> reference.  The initialisation check also accepts an existing 24-bit bitmap, but both setters require 32-bit input.</p>
+<p>Supply a 32-bit <class name="Bitmap">Bitmap</class> directly or set <fl>Image</fl> before initialisation.  Assigning a bitmap clears the <fl>Image</fl> reference.  Clearing either field clears both references and suspends painting until a new source is assigned. The initialisation check also accepts an existing 24-bit bitmap, but both setters require 32-bit input.</p>
       </description>
     </field>
 
@@ -79,7 +79,7 @@
     <field>
       <name>Units</name>
       <comment>Declares the coordinate system to use for the <fl>X</fl> and <fl>Y</fl> values.</comment>
-      <access read="R" write="W">Read/Write</access>
+      <access read="R" write="S">Read/Set</access>
       <type lookup="VUNIT">VUNIT</type>
       <description>
 <p>This field declares the coordinate system that is used for values in the <fl>X</fl> and <fl>Y</fl> fields.  The default is <code>BOUNDING_BOX</code>.</p>

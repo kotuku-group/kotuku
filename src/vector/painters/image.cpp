@@ -56,20 +56,27 @@ static ERR VECTORIMAGE_SET_AspectRatio(extVectorImage *Self, ARF Value)
 Bitmap: Reference to a source bitmap for the rendering algorithm.
 
 Supply a 32-bit @Bitmap directly or set #Image before initialisation.  Assigning a bitmap clears the #Image
-reference.  The initialisation check also accepts an existing 24-bit bitmap, but both setters require 32-bit input.
+reference.  Clearing either field clears both references and suspends painting until a new source is assigned.
+The initialisation check also accepts an existing 24-bit bitmap, but both setters require 32-bit input.
 
 *********************************************************************************************************************/
 
-static ERR VECTORIMAGE_SET_Bitmap(extVectorImage *Self, objBitmap *Value)
+static ERR set_image_source(extVectorImage *Self, objBitmap *Bitmap, objImage *Image)
 {
-   if (Value->BitsPerPixel < 32) {
-      kt::Log().warning("The source image must be 32 bit, not %d bit.", Value->BitsPerPixel);
+   if (Bitmap and (Bitmap->BitsPerPixel < 32)) {
+      kt::Log().warning("The source image must be 32 bit, not %d bit.", Bitmap->BitsPerPixel);
       return ERR::InvalidData;
    }
 
-   Self->Bitmap = Value;
-   Self->Image = nullptr;
+   Self->Bitmap = Bitmap;
+   Self->Image = Image;
+   if (Self->initialised()) Self->modified();
    return ERR::Okay;
+}
+
+static ERR VECTORIMAGE_SET_Bitmap(extVectorImage *Self, objBitmap *Value)
+{
+   return set_image_source(Self, Value, nullptr);
 }
 
 /*********************************************************************************************************************
@@ -104,22 +111,8 @@ Assigning an image sets #Bitmap to its 32-bit bitmap.  Clearing this field clear
 
 static ERR VECTORIMAGE_SET_Image(extVectorImage *Self, objImage *Value)
 {
-   if (not Value) {
-      Self->Image = nullptr;
-      Self->Bitmap = nullptr;
-      return ERR::Okay;
-   }
-
-   if (not Value->Bitmap) return ERR::InvalidData;
-
-   if (Value->Bitmap->BitsPerPixel < 32) {
-      kt::Log().warning("The source image must be 32 bit, not %d bit.", Value->Bitmap->BitsPerPixel);
-      return ERR::InvalidData;
-   }
-
-   Self->Image = Value;
-   Self->Bitmap = Value->Bitmap;
-   return ERR::Okay;
+   if (Value and (not Value->Bitmap)) return ERR::InvalidData;
+   return set_image_source(Self, Value ? Value->Bitmap : nullptr, Value);
 }
 
 /*********************************************************************************************************************
@@ -163,7 +156,7 @@ static const FieldArray clImageFields[] = {
    { "Y",            FDF_UNIT|FDF_RW, nullptr, set_unit_field<extVectorImage, &extVectorImage::Y> },
    { "Image",        FDF_OBJECT|FDF_RW, nullptr, VECTORIMAGE_SET_Image, CLASSID::IMAGE },
    { "Bitmap",       FDF_OBJECT|FDF_RW, nullptr, VECTORIMAGE_SET_Bitmap, CLASSID::BITMAP },
-   { "Units",        FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, nullptr, &clVectorImageUnits },
+   { "Units",        FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, set_painter_units<extVectorImage>, &clVectorImageUnits },
    { "SpreadMethod", FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, VECTORIMAGE_SET_SpreadMethod, &clVectorImageSpreadMethod },
    { "AspectRatio",  FDF_INTFLAGS|FDF_RW, nullptr, VECTORIMAGE_SET_AspectRatio, &clVectorImageAspectRatio },
    { "Flags",        FDF_INTFLAGS|FDF_RW, nullptr, VECTORIMAGE_SET_Flags, &clVectorImageFlags },

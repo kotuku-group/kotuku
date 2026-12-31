@@ -76,6 +76,63 @@ end
    assert(mGfx.ReadRGBPixel(after, 5, 15).red is 255, 'Overflow must refresh vertical clipping')
 end
 
+@Test function ImageSourceAndUnitsRefreshBufferedParent()
+   local scene <close>, page, bar = newScene(true, 1, 0, 0)
+   local source <close> = obj.new('Bitmap', { width=60, height=20, bitsPerPixel=32, bkgd='0,0,0,255' })
+   check source.acClear()
+   local image <close> = obj.new('Image', { width=60, height=20, bitsPerPixel=32, flags='NEW' })
+   local pixels = image.bitmap
+   pixels.bkgd = '255,255,255,255'
+   check pixels.acClear()
+   local _, black = check pixels.mtGetColour(0, 0, 0, 255)
+   check pixels.mtDrawRectangle(0, 0, 30, 20, black, BAF_FILL)
+   local paint = scene.new('VectorImage', { bitmap=source, aspectRatio=ARF_NONE })
+   check scene.mtAddDef('source', paint)
+   bar.fill = 'url(#source)'
+
+   function red(X:num!):num
+      local bmp <close> = render(scene)
+      return mGfx.ReadRGBPixel(bmp, X, 20).red
+   end
+
+   assert(red(50) is 0, 'The initial bitmap should cover the bar')
+   paint.image = image
+   assert(red(50) is 255, 'Changing Image should expose the white right half')
+   local invalid <close> = obj.new('Bitmap', { width=60, height=20, bitsPerPixel=24 })
+   try
+      paint.bitmap = invalid
+   except e when ERR_InvalidData
+   success
+      raise 'A 24-bit replacement should be rejected'
+   end
+   assert(paint.image.id is image.id and paint.bitmap.id is pixels.id, 'A rejected bitmap must leave Image intact')
+   paint.units = VUNIT_USERSPACE
+   assert(red(50) is 0, 'User-space units should stretch the black half across half the viewport')
+   paint.image = nil
+   assert(red(20) is 255, 'Clearing Image should remove the fill')
+   paint.bitmap = source
+   assert(red(20) is 0, 'Assigning Bitmap should restore the fill')
+   paint.bitmap = nil
+   assert(not paint.bitmap and not paint.image and red(20) is 255, 'Clearing Bitmap should remove the fill')
+end
+
+@Test function PatternUnitsRefreshBufferedParent()
+   local scene <close>, page, bar = newScene(true, 1, 0, 0)
+   local pattern = scene.new('VectorPattern', { width='50%', height='100%' })
+   pattern.viewport.new('VectorRectangle', { width=0.25, height=1, fill='black' })
+   check scene.mtAddDef('tiles', pattern)
+   bar.fill = 'url(#tiles)'
+
+   local before <close> = render(scene)
+   assert(mGfx.ReadRGBPixel(before, 45, 20).red is 255, 'The initial tile should have subpixel content')
+   pattern.contentUnits = VUNIT_BOUNDING_BOX
+   local scaled <close> = render(scene)
+   assert(mGfx.ReadRGBPixel(scaled, 45, 20).red is 0, 'Scaled content should cover the start of the second tile')
+   pattern.units = VUNIT_USERSPACE
+   local moved <close> = render(scene)
+   assert(mGfx.ReadRGBPixel(moved, 45, 20).red is 255, 'User-space tiles should repeat at half the viewport width')
+end
+
 @Test function FractionalPositionMatchesUnbuffered()
    for scale in values(array<double> { 1, 0.97 }) do
       local expected = extentOf(false, scale, 20.4, 10.7)
