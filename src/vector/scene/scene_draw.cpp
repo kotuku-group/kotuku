@@ -496,7 +496,9 @@ static bool is_aliased(RQ Quality)
 
 static void with_scanline(SceneRenderer *Render, auto &Scanline, auto Draw)
 {
-   if (auto mask = Render ? Render->active_mask() : std::optional<scene_alpha_mask>{}) {
+   if (not Render) return Draw(Scanline);
+
+   if (auto mask = Render->active_mask()) {
       agg::scanline_u8_am<scene_alpha_mask> masked(*mask);
       Draw(masked);
    }
