@@ -124,16 +124,18 @@ static void apply_primitive_profiles(extSVG *Self, objFilterEffect *Effect, cons
          assign("Profile", "profile");
          break;
 
-      case CLASSID::REMAPFX:
+      case CLASSID::REMAPFX: {
          assign("Profile", "profile");
-         if (const auto value = find_kotuku_attrib(Self, Tag, "preserveColour") ?
-             find_kotuku_attrib(Self, Tag, "preserveColour") : find_kotuku_attrib(Self, Tag, "preserveColor")) {
+         auto value = find_kotuku_attrib(Self, Tag, "preserveColour");
+         if (not value) value = find_kotuku_attrib(Self, Tag, "preserveColor");
+         if (value) {
             if (auto mode = read_preserve_colour(*value, true)) {
                ((objRemapFX *)Effect)->setPreserveColour(*mode);
             }
             else log.warning("Invalid preserveColour on %s at line %d.", Tag.name(), Tag.LineNo);
          }
          break;
+      }
 
       case CLASSID::PAVINGFX:
          assign("BevelProfile", "bevelProfile");
@@ -5543,33 +5545,28 @@ ERR svgState::parse_fe_component_xfer(objVectorFilter *Filter, XTag &Tag) noexce
          if (const auto extension = find_kotuku_attrib(Self, child, "type")) type = strhash(*extension);
 
          if (not type) type = SVF_identity;
-         if (type) {
-            // An empty tableValues list is equivalent to the identity function for table and discrete types.
 
-            if (((type IS SVF_table) or (type IS SVF_discrete)) and (values.empty())) type = SVF_identity;
+         // An empty tableValues list is equivalent to the identity function for table and discrete types.
 
-            ERR error;
-            switch(type) {
-               case SVF_table:    error = fx->selectTable(cmp, values); break;
-               case SVF_linear:   error = fx->selectLinear(cmp, slope, intercept);  break;
-               case SVF_gamma:    error = fx->selectGamma(cmp, amp, offset, exp);  break;
-               case SVF_discrete: error = fx->selectDiscrete(cmp, values);  break;
-               case SVF_identity: error = fx->selectIdentity(cmp); break;
-               // The following additions are specific to Kotuku and not SVG compatible.
-               case SVF_invert:   error = fx->selectInvert(cmp); break;
-               case SVF_mask:     error = fx->selectMask(cmp, mask); break;
-               default:
-                  log.warning("feComponentTransfer type invalid.");
-                  return ERR::InvalidValue;
-            }
+         if (((type IS SVF_table) or (type IS SVF_discrete)) and (values.empty())) type = SVF_identity;
 
-            if (error != ERR::Okay) {
-               log.warning("Failed to apply the %s transfer function: %s", child.name(), GetErrorMsg(error));
-            }
+         ERR error;
+         switch (type) {
+            case SVF_table:    error = fx->selectTable(cmp, values); break;
+            case SVF_linear:   error = fx->selectLinear(cmp, slope, intercept); break;
+            case SVF_gamma:    error = fx->selectGamma(cmp, amp, offset, exp); break;
+            case SVF_discrete: error = fx->selectDiscrete(cmp, values); break;
+            case SVF_identity: error = fx->selectIdentity(cmp); break;
+            // The following additions are specific to Kotuku and not SVG compatible.
+            case SVF_invert:   error = fx->selectInvert(cmp); break;
+            case SVF_mask:     error = fx->selectMask(cmp, mask); break;
+            default:
+               log.warning("feComponentTransfer type invalid.");
+               return ERR::InvalidValue;
          }
-         else {
-            log.warning("feComponentTransfer requires a type.");
-            return ERR::FieldNotSet;
+
+         if (error != ERR::Okay) {
+            log.warning("Failed to apply the %s transfer function: %s", child.name(), GetErrorMsg(error));
          }
       }
       else log.warning("Unrecognised feComponentTransfer child node '%s'", child.name());
@@ -6804,17 +6801,6 @@ void svgState::proc_filter(XTag &Tag) noexcept
                else if ("objectBoundingBox" IS val) filter->PrimitiveUnits = VUNIT::BOUNDING_BOX;
                break;
 
-/*
-            case SVF_viewBox: {
-               double x=0, y=0, width=0, height=0;
-               read_numseq(val, { &x, &y, &width, &height });
-               filter->Viewport->setViewX(x);
-               filter->Viewport->setViewY(y);
-               filter->Viewport->setViewWidth(width);
-               filter->Viewport->setViewHeight(height);
-               break;
-            }
-*/
             default:
                if (is_general_attrib(Self, Tag, Tag.Attribs[a].Name)) break;
                log.warning("<%s> attribute '%s' unrecognised @ line %d", Tag.name(),

@@ -73,11 +73,6 @@ struct svgTextCascade {
    unsigned overrides = 0; // Explicitly specified animated text properties on this element
 };
 
-struct svgInherit {
-   OBJECTPTR Object;
-   std::string ID;
-};
-
 struct svgInputNode {
    std::string id;
    int source_tag = 0; // Shared by the render instances of a definition expanded by <use>.
@@ -100,16 +95,6 @@ struct svgHref {
       apply(Target, Ref);
       current = Ref;
    }
-};
-
-struct svgID { // All elements using the 'id' attribute will be registered with one of these structures.
-   int TagIndex;
-
-   svgID(const int Tag) {
-      TagIndex = Tag;
-   }
-
-   svgID() { TagIndex = -1; }
 };
 
 struct SVGStringHash {
@@ -291,7 +276,6 @@ class extSVG : public svg_render_source {
    // Results visible while parsing a single filter.
    ankerl::unordered_dense::map<std::string, objFilterEffect *> Effects;
    SVGStringLookupMap<OBJECTID> CurveIDs; // Authored IDs of curve definitions in the filter being parsed
-   double SVGVersion;
    int64_t AnimEpoch = 0; // Monotonic microseconds at the first frame, last seek or resume. Zero until started.
    double AnimPosition = 0; // Document seconds at AnimEpoch, or the exact frozen position while paused.
    objXML *XML;
@@ -311,7 +295,6 @@ class extSVG : public svg_render_source {
    std::map<int, std::set<std::string>> HrefChoices; // Source tag ID to externally declared animation endpoints
    std::set<int> AnimatedUses; // Instance groups targeted by animations outside the <use> element
    std::map<OBJECTID, svgHref> LiveHrefs;
-   std::vector<svgInherit> Inherit;
    std::vector<OBJECTID> Resources; // Resources to terminate if ENFORCE_TRACKING was enabled.
    OBJECTID SourceGroup = 0; // Hidden parent of the definitions created for feImage fragment references
    std::vector<svgValueAnimation> ValueAnimations;
@@ -486,8 +469,6 @@ private:
    void proc_use(XTag &, OBJECTPTR, OBJECTID * = nullptr) noexcept;
    void proc_clippath(XTag &) noexcept;
    void proc_guide_path(XTag &Tag, OBJECTPTR Parent) noexcept;
-   ERR  proc_style(XTag &);
-   void proc_symbol(XTag &Tag) noexcept;
    ERR  proc_conicgradient(XTag &) noexcept;
    ERR  proc_contourgradient(XTag &) noexcept;
    ERR  proc_diamondgradient(XTag &) noexcept;
@@ -591,8 +572,6 @@ inline constexpr auto SVF_animateTransform    = kt::strhash("animateTransform");
 inline constexpr auto SVF_anisotropy          = kt::strhash("anisotropy");
 inline constexpr auto SVF_append_path         = kt::strhash("append-path");
 inline constexpr auto SVF_appendPath          = kt::strhash("appendPath");
-inline constexpr auto SVF_arithmetic          = kt::strhash("arithmetic");
-inline constexpr auto SVF_atop                = kt::strhash("atop");
 inline constexpr auto SVF_attributeName       = kt::strhash("attributeName");
 inline constexpr auto SVF_attributeType       = kt::strhash("attributeType");
 inline constexpr auto SVF_azimuth             = kt::strhash("azimuth");
@@ -606,13 +585,8 @@ inline constexpr auto SVF_bevel               = kt::strhash("bevel");
 inline constexpr auto SVF_bevelWidth          = kt::strhash("bevelWidth");
 inline constexpr auto SVF_bias                = kt::strhash("bias");
 inline constexpr auto SVF_blackPoint          = kt::strhash("blackPoint");
-inline constexpr auto SVF_blink               = kt::strhash("blink");
 inline constexpr auto SVF_blur_stop           = kt::strhash("blur-stop");
-inline constexpr auto SVF_bold                = kt::strhash("bold");
-inline constexpr auto SVF_bolder              = kt::strhash("bolder");
-inline constexpr auto SVF_bottom              = kt::strhash("bottom");
 inline constexpr auto SVF_brightness          = kt::strhash("brightness");
-inline constexpr auto SVF_burn                = kt::strhash("burn");
 inline constexpr auto SVF_butt                = kt::strhash("butt");
 inline constexpr auto SVF_by                  = kt::strhash("by");
 inline constexpr auto SVF_calcMode            = kt::strhash("calcMode");
@@ -628,7 +602,6 @@ inline constexpr auto SVF_clipPath            = kt::strhash("clipPath");
 inline constexpr auto SVF_clipPathUnits       = kt::strhash("clipPathUnits");
 inline constexpr auto SVF_clockwise           = kt::strhash("clockwise");
 inline constexpr auto SVF_close               = kt::strhash("close");
-inline constexpr auto SVF_collapse            = kt::strhash("collapse");
 inline constexpr auto SVF_color               = kt::strhash("color");
 inline constexpr auto SVF_color_interpolation = kt::strhash("color-interpolation");
 inline constexpr auto SVF_color_interpolation_filters = kt::strhash("color-interpolation-filters");
@@ -642,7 +615,6 @@ inline constexpr auto SVF_colourmap           = kt::strhash("colourmap");
 inline constexpr auto SVF_colourise           = kt::strhash("colourise");
 inline constexpr auto SVF_coordinateMode      = kt::strhash("coordinateMode");
 inline constexpr auto SVF_coordinates         = kt::strhash("coordinates");
-inline constexpr auto SVF_condensed           = kt::strhash("condensed");
 inline constexpr auto SVF_conicGradient       = kt::strhash("conicGradient");
 inline constexpr auto SVF_content_value       = kt::strhash("content-value");
 inline constexpr auto SVF_contourGradient     = kt::strhash("contourGradient");
@@ -654,7 +626,6 @@ inline constexpr auto SVF_curve               = kt::strhash("curve");
 inline constexpr auto SVF_cx                  = kt::strhash("cx");
 inline constexpr auto SVF_cy                  = kt::strhash("cy");
 inline constexpr auto SVF_d                   = kt::strhash("d");
-inline constexpr auto SVF_darken              = kt::strhash("darken");
 inline constexpr auto SVF_decay               = kt::strhash("decay");
 inline constexpr auto SVF_decoding            = kt::strhash("decoding");
 inline constexpr auto SVF_defs                = kt::strhash("defs");
@@ -663,13 +634,11 @@ inline constexpr auto SVF_desc                = kt::strhash("desc");
 inline constexpr auto SVF_deuteranomaly       = kt::strhash("deuteranomaly");
 inline constexpr auto SVF_deuteranopia        = kt::strhash("deuteranopia");
 inline constexpr auto SVF_diamondGradient     = kt::strhash("diamondGradient");
-inline constexpr auto SVF_difference          = kt::strhash("difference");
 inline constexpr auto SVF_diffuseConstant     = kt::strhash("diffuseConstant");
 inline constexpr auto SVF_dilate              = kt::strhash("dilate");
 inline constexpr auto SVF_discrete            = kt::strhash("discrete");
 inline constexpr auto SVF_display             = kt::strhash("display");
 inline constexpr auto SVF_divisor             = kt::strhash("divisor");
-inline constexpr auto SVF_dodge               = kt::strhash("dodge");
 inline constexpr auto SVF_domainPolicy        = kt::strhash("domainPolicy");
 inline constexpr auto SVF_dur                 = kt::strhash("dur");
 inline constexpr auto SVF_dx                  = kt::strhash("dx");
@@ -689,12 +658,8 @@ inline constexpr auto SVF_endAngle            = kt::strhash("endAngle");
 inline constexpr auto SVF_endTurn             = kt::strhash("endTurn");
 inline constexpr auto SVF_envelope            = kt::strhash("envelope");
 inline constexpr auto SVF_erode               = kt::strhash("erode");
-inline constexpr auto SVF_exclusion           = kt::strhash("exclusion");
-inline constexpr auto SVF_expanded            = kt::strhash("expanded");
 inline constexpr auto SVF_exponent            = kt::strhash("exponent");
 inline constexpr auto SVF_externalResourcesRequired = kt::strhash("externalResourcesRequired");
-inline constexpr auto SVF_extra_condensed     = kt::strhash("extra-condensed");
-inline constexpr auto SVF_extra_expanded      = kt::strhash("extra-expanded");
 inline constexpr auto SVF_feBlend             = kt::strhash("feBlend");
 inline constexpr auto SVF_feBlur              = kt::strhash("feBlur");
 inline constexpr auto SVF_feCellular          = kt::strhash("feCellular");
@@ -786,7 +751,6 @@ inline constexpr auto SVF_gamutMode           = kt::strhash("gamutMode");
 inline constexpr auto SVF_gradient            = kt::strhash("gradient");
 inline constexpr auto SVF_gradientTransform   = kt::strhash("gradientTransform");
 inline constexpr auto SVF_gradientUnits       = kt::strhash("gradientUnits");
-inline constexpr auto SVF_hardLight           = kt::strhash("hardLight");
 inline constexpr auto SVF_height              = kt::strhash("height");
 inline constexpr auto SVF_heightMax           = kt::strhash("heightMax");
 inline constexpr auto SVF_heightJitter        = kt::strhash("heightJitter");
@@ -812,9 +776,6 @@ inline constexpr auto SVF_auto                = kt::strhash("auto");
 inline constexpr auto SVF_intercept           = kt::strhash("intercept");
 inline constexpr auto SVF_interpolation       = kt::strhash("interpolation");
 inline constexpr auto SVF_invert              = kt::strhash("invert");
-inline constexpr auto SVF_invertRGB           = kt::strhash("invertRGB");
-inline constexpr auto SVF_invertXAxis         = kt::strhash("invertXAxis");
-inline constexpr auto SVF_invertYAxis         = kt::strhash("invertYAxis");
 inline constexpr auto SVF_isolation_mode      = kt::strhash("isolation-mode");
 inline constexpr auto SVF_jag                 = kt::strhash("jag");
 inline constexpr auto SVF_jitter              = kt::strhash("jitter");
@@ -880,7 +841,6 @@ inline constexpr auto SVF_kotuku_shape        = kt::strhash("xvg:shape");
 inline constexpr auto SVF_kotuku_spiral       = kt::strhash("xvg:spiral");
 inline constexpr auto SVF_kotuku_transition   = kt::strhash("xvg:transition");
 inline constexpr auto SVF_kotuku_wave         = kt::strhash("xvg:wave");
-inline constexpr auto SVF_l                   = kt::strhash("l");
 inline constexpr auto SVF_lacunarity          = kt::strhash("lacunarity");
 inline constexpr auto SVF_layout              = kt::strhash("layout");
 inline constexpr auto SVF_left_stop           = kt::strhash("left-stop");
@@ -889,14 +849,11 @@ inline constexpr auto SVF_lengthAdjust        = kt::strhash("lengthAdjust");
 inline constexpr auto SVF_line_height         = kt::strhash("line-height");
 inline constexpr auto SVF_letter_spacing      = kt::strhash("letter-spacing");
 inline constexpr auto SVF_lightJitter         = kt::strhash("lightJitter");
-inline constexpr auto SVF_lighten             = kt::strhash("lighten");
-inline constexpr auto SVF_lighter             = kt::strhash("lighter");
 inline constexpr auto SVF_lightness           = kt::strhash("lightness");
 inline constexpr auto SVF_lighting_color      = kt::strhash("lighting-color");
 inline constexpr auto SVF_lighting_colour     = kt::strhash("lighting-colour");
 inline constexpr auto SVF_limitingConeAngle   = kt::strhash("limitingConeAngle");
 inline constexpr auto SVF_line                = kt::strhash("line");
-inline constexpr auto SVF_line_through        = kt::strhash("line-through");
 inline constexpr auto SVF_linear              = kt::strhash("linear");
 inline constexpr auto SVF_linearGradient      = kt::strhash("linearGradient");
 inline constexpr auto SVF_loop_limit          = kt::strhash("loop-limit");
@@ -919,25 +876,19 @@ inline constexpr auto SVF_method              = kt::strhash("method");
 inline constexpr auto SVF_metric              = kt::strhash("metric");
 inline constexpr auto SVF_middle              = kt::strhash("middle");
 inline constexpr auto SVF_min                 = kt::strhash("min");
-inline constexpr auto SVF_minus               = kt::strhash("minus");
 inline constexpr auto SVF_miter               = kt::strhash("miter");
 inline constexpr auto SVF_miter_clip          = kt::strhash("miter-clip");
 inline constexpr auto SVF_miter_round         = kt::strhash("miter-round");
 inline constexpr auto SVF_mod                 = kt::strhash("mod");
 inline constexpr auto SVF_mode                = kt::strhash("mode");
 inline constexpr auto SVF_multiplier          = kt::strhash("multiplier");
-inline constexpr auto SVF_multiply            = kt::strhash("multiply");
-inline constexpr auto SVF_n                   = kt::strhash("n");
 inline constexpr auto SVF_n1                  = kt::strhash("n1");
 inline constexpr auto SVF_n2                  = kt::strhash("n2");
 inline constexpr auto SVF_n3                  = kt::strhash("n3");
 inline constexpr auto SVF_name                = kt::strhash("name");
-inline constexpr auto SVF_narrower            = kt::strhash("narrower");
 inline constexpr auto SVF_none                = kt::strhash("none");
 inline constexpr auto SVF_noise               = kt::strhash("noise");
-inline constexpr auto SVF_normal              = kt::strhash("normal");
 inline constexpr auto SVF_normalise           = kt::strhash("normalise");
-inline constexpr auto SVF_numeric_id          = kt::strhash("numeric-id");
 inline constexpr auto SVF_numOctaves          = kt::strhash("numOctaves");
 inline constexpr auto SVF_offset              = kt::strhash("offset");
 inline constexpr auto SVF_offsetX             = kt::strhash("offsetX");
@@ -950,11 +901,8 @@ inline constexpr auto SVF_origin              = kt::strhash("origin");
 inline constexpr auto SVF_outputBlack         = kt::strhash("outputBlack");
 inline constexpr auto SVF_outputWhite         = kt::strhash("outputWhite");
 inline constexpr auto SVF_out                 = kt::strhash("out");
-inline constexpr auto SVF_over                = kt::strhash("over");
 inline constexpr auto SVF_overflow            = kt::strhash("overflow");
 inline constexpr auto SVF_overflow_wrap       = kt::strhash("overflow-wrap");
-inline constexpr auto SVF_overlay             = kt::strhash("overlay");
-inline constexpr auto SVF_overline            = kt::strhash("overline");
 inline constexpr auto SVF_pointer_events      = kt::strhash("pointer-events");
 inline constexpr auto SVF_paint_order         = kt::strhash("paint-order");
 inline constexpr auto SVF_param               = kt::strhash("param");
@@ -970,7 +918,6 @@ inline constexpr auto SVF_persistence         = kt::strhash("persistence");
 inline constexpr auto SVF_phase               = kt::strhash("phase");
 inline constexpr auto SVF_phasePeriod         = kt::strhash("phasePeriod");
 inline constexpr auto SVF_phi                 = kt::strhash("phi");
-inline constexpr auto SVF_plus                = kt::strhash("plus");
 inline constexpr auto SVF_points              = kt::strhash("points");
 inline constexpr auto SVF_pointsAtX           = kt::strhash("pointsAtX");
 inline constexpr auto SVF_pointsAtY           = kt::strhash("pointsAtY");
@@ -1009,21 +956,16 @@ inline constexpr auto SVF_saturate            = kt::strhash("saturate");
 inline constexpr auto SVF_scale               = kt::strhash("scale");
 inline constexpr auto SVF_scaleX              = kt::strhash("scaleX");
 inline constexpr auto SVF_scaleY              = kt::strhash("scaleY");
-inline constexpr auto SVF_screen              = kt::strhash("screen");
 inline constexpr auto SVF_distalGradient      = kt::strhash("distalGradient");
-inline constexpr auto SVF_padding             = kt::strhash("padding");
 inline constexpr auto SVF_scroll              = kt::strhash("scroll");
 inline constexpr auto SVF_seed                = kt::strhash("seed");
 inline constexpr auto SVF_second              = kt::strhash("second");
 inline constexpr auto SVF_secondChannel       = kt::strhash("secondChannel");
 inline constexpr auto SVF_secondValue         = kt::strhash("secondValue");
-inline constexpr auto SVF_semi_condensed      = kt::strhash("semi_condensed");
-inline constexpr auto SVF_semi_expanded       = kt::strhash("semi_expanded");
 inline constexpr auto SVF_set                 = kt::strhash("set");
 inline constexpr auto SVF_shape_rendering     = kt::strhash("shape-rendering");
 inline constexpr auto SVF_slope               = kt::strhash("slope");
 inline constexpr auto SVF_smoothness          = kt::strhash("smoothness");
-inline constexpr auto SVF_softLight           = kt::strhash("softLight");
 inline constexpr auto SVF_SourceAlpha         = kt::strhash("SourceAlpha");
 inline constexpr auto SVF_SourceGraphic       = kt::strhash("SourceGraphic");
 inline constexpr auto SVF_spacing             = kt::strhash("spacing");
@@ -1047,12 +989,10 @@ inline constexpr auto SVF_string              = kt::strhash("string");
 inline constexpr auto SVF_stroke              = kt::strhash("stroke");
 inline constexpr auto SVF_stroke_dasharray        = kt::strhash("stroke-dasharray");
 inline constexpr auto SVF_stroke_dashoffset       = kt::strhash("stroke-dashoffset");
-inline constexpr auto SVF_stroke_inner_miterlimit = kt::strhash("stroke-inner-miterlimit");
 inline constexpr auto SVF_stroke_innerjoin        = kt::strhash("stroke-innerjoin");
 inline constexpr auto SVF_stroke_linecap          = kt::strhash("stroke-linecap");
 inline constexpr auto SVF_stroke_linejoin         = kt::strhash("stroke-linejoin");
 inline constexpr auto SVF_stroke_miterlimit       = kt::strhash("stroke-miterlimit");
-inline constexpr auto SVF_stroke_miterlimit_theta = kt::strhash("stroke-miterlimit-theta");
 inline constexpr auto SVF_stroke_opacity   = kt::strhash("stroke-opacity");
 inline constexpr auto SVF_stroke_width     = kt::strhash("stroke-width");
 inline constexpr auto SVF_StrokePaint      = kt::strhash("StrokePaint");
@@ -1079,16 +1019,12 @@ inline constexpr auto SVF_thirdValue       = kt::strhash("thirdValue");
 inline constexpr auto SVF_title            = kt::strhash("title");
 inline constexpr auto SVF_to               = kt::strhash("to");
 inline constexpr auto SVF_tolerance        = kt::strhash("tolerance");
-inline constexpr auto SVF_top              = kt::strhash("top");
 inline constexpr auto SVF_transform        = kt::strhash("transform");
 inline constexpr auto SVF_transition       = kt::strhash("transition");
 inline constexpr auto SVF_tritanomaly      = kt::strhash("tritanomaly");
 inline constexpr auto SVF_tritanopia       = kt::strhash("tritanopia");
 inline constexpr auto SVF_tspan            = kt::strhash("tspan");
 inline constexpr auto SVF_type             = kt::strhash("type");
-inline constexpr auto SVF_ultra_condensed  = kt::strhash("ultra_condensed");
-inline constexpr auto SVF_ultra_expanded   = kt::strhash("ultra_expanded");
-inline constexpr auto SVF_underline        = kt::strhash("underline");
 inline constexpr auto SVF_units            = kt::strhash("units");
 inline constexpr auto SVF_use              = kt::strhash("use");
 inline constexpr auto SVF_value            = kt::strhash("value");
@@ -1107,7 +1043,6 @@ inline constexpr auto SVF_visible          = kt::strhash("visible");
 inline constexpr auto SVF_visibility       = kt::strhash("visibility");
 inline constexpr auto SVF_whitePoint       = kt::strhash("whitePoint");
 inline constexpr auto SVF_white_space      = kt::strhash("white-space");
-inline constexpr auto SVF_wider            = kt::strhash("wider");
 inline constexpr auto SVF_width            = kt::strhash("width");
 inline constexpr auto SVF_word_break       = kt::strhash("word-break");
 inline constexpr auto SVF_word_spacing     = kt::strhash("word-spacing");
@@ -1120,7 +1055,6 @@ inline constexpr auto SVF_xlink_href       = kt::strhash("xlink:href");
 inline constexpr auto SVF_xml_space        = kt::strhash("xml:space");
 inline constexpr auto SVF_xmlns            = kt::strhash("xmlns");
 inline constexpr auto SVF_xOffset          = kt::strhash("xOffset");
-inline constexpr auto SVF_xor              = kt::strhash("xor");
 inline constexpr auto SVF_y                = kt::strhash("y");
 inline constexpr auto SVF_y1               = kt::strhash("y1");
 inline constexpr auto SVF_y2               = kt::strhash("y2");
@@ -1143,9 +1077,6 @@ inline constexpr auto SVF_circleIn         = kt::strhash("circleIn");
 inline constexpr auto SVF_circleOut        = kt::strhash("circleOut");
 inline constexpr auto SVF_circleInOut      = kt::strhash("circleInOut");
 inline constexpr auto SVF_easing           = kt::strhash("easing");
-inline constexpr auto SVF_quadratic        = kt::strhash("quadratic");
-inline constexpr auto SVF_smoothstep       = kt::strhash("smoothstep");
-inline constexpr auto SVF_exponential      = kt::strhash("exponential");
 inline constexpr auto glSVGNamespace       = kt::strhash("http://www.w3.org/2000/svg");
 inline constexpr auto glKotukuNamespace    = kt::strhash("http://www.kotuku.dev/namespaces/kotuku");
 inline constexpr auto glKotukuSVGNamespace = kt::strhash("http://www.kotuku.dev/xmlns/svg");

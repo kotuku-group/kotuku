@@ -1,6 +1,5 @@
 
 #include "../link/linear_rgb.h"
-#include <cctype>
 
 //********************************************************************************************************************
 
@@ -148,20 +147,6 @@ double anim_motion::get_total_dist()
          prev = pt;
       }
    }
-   else if (not from.empty()) {
-      if (not to.empty()) {
-         POINT<double> a, b;
-         read_numseq(from, { &a.x, &a.y });
-         read_numseq(to, { &b.x, &b.y } );
-         total_dist = a - b;
-      }
-      else if (not by.empty()) {
-         POINT<double> a = { 0, 0 }, b;
-         read_numseq(by, { &b.x, &b.y } );
-         total_dist = a - b;
-      }
-   }
-   else return 0;
 
    return total_dist;
 }
@@ -365,11 +350,6 @@ static std::optional<double> anim_leading_number(std::string_view Value) noexcep
    read_numseq(Value, { &result });
    if (std::isnan(result)) return std::nullopt;
    return result;
-}
-
-double anim_base::get_dimension(objVector &, FIELD)
-{
-   return sample_scalar(anim_leading_number);
 }
 
 //********************************************************************************************************************

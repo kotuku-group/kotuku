@@ -7,6 +7,9 @@
 //
 // Repeated drawables are factored into <defs> and <use> after all scene and collection assets have been exported.
 
+static ERR save_svg_scan_std(extSVG *, objXML *, objVector *, int);
+static ERR save_svg_transform(VectorMatrix *, std::stringstream &);
+
 //*********************************************************************************************************************
 // Format a floating point value for SVG output without trailing zeros, e.g. "10" rather than "10.000000".  Required
 // where the result is concatenated into a larger string (such as a percentage); plain attribute values are handled
@@ -668,7 +671,7 @@ static void save_mesh_gradient(objXML *XML, XTag *Tag, objGradientMesh *Mesh)
 
 //*********************************************************************************************************************
 
-static ERR save_svg_defs(extSVG *Self, objXML *XML, objVectorScene *Scene, int Parent, int *Index)
+static ERR save_svg_defs(extSVG *Self, objXML *XML, objVectorScene *Scene, int Parent, int *Index = nullptr)
 {
    kt::Log log(__FUNCTION__);
    ankerl::unordered_dense::map<std::string, OBJECTPTR> *defs;
@@ -1339,7 +1342,6 @@ static ERR save_svg_transform(VectorMatrix *Transform, std::stringstream &Buffer
 
    for (auto t=Transform; t; t=t->Next) list.push_back(t);
 
-   Buffer.setf(std::ios_base::hex);
    bool need_space = false;
    std::for_each(list.rbegin(), list.rend(), [&](auto t) {
       if (need_space) Buffer << " ";
@@ -1373,9 +1375,7 @@ static void reset_inherited(objXML *XML, objVector *Vector, XTag *Tag, const std
 
 static ERR save_svg_scan_std(extSVG *Self, objXML *XML, objVector *Vector, int TagID)
 {
-   kt::Log log(__FUNCTION__);
    char buffer[160];
-   std::string str;
    std::string_view sv;
    FRGB *colour;
    ERR error = ERR::Okay;
@@ -1814,7 +1814,6 @@ static ERR save_svg_scan_text(extSVG *Self, objXML *XML, objVector *Vector, int 
    Unit x, y;
    double text_length;
    int weight;
-   std::string str;
    std::string_view sv;
 
    ERR error = XML->insertStatement(Parent, XMI::CHILD_END, "<text/>", &tag);

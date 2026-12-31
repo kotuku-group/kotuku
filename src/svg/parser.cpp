@@ -1056,8 +1056,6 @@ void svgState::proc_clippath(XTag &Tag) noexcept
          clip->setFlags(VCLF::VIEWPORT_RELATIVE);
          clip->setSID(id);
 
-         if (not transform.empty()) parse_transform((objVector *)clip, transform, MTAG_SVG_TRANSFORM);
-
          if (not units.empty()) {
             if (iequals("userSpaceOnUse", units)) clip->setUnits(VUNIT::USERSPACE);
             else if (iequals("objectBoundingBox", units)) clip->setUnits(VUNIT::BOUNDING_BOX);
@@ -1509,7 +1507,6 @@ ERR svgState::process_tag(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent, objVecto
       case SVF_linearGradient:   process_inherit_refs(Tag); break;
       case SVF_meshgradient:     process_inherit_refs(Tag); break;
       case SVF_diffusionGradient: process_inherit_refs(Tag); break;
-      case SVF_symbol:           proc_symbol(Tag); break;
       case SVF_animate:          proc_animate(Tag, ParentTag, Parent); break;
       case SVF_animateColour:
       case SVF_animateColor:     proc_animate_colour(Tag, ParentTag, Parent); break;
@@ -1520,7 +1517,6 @@ ERR svgState::process_tag(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent, objVecto
       case SVF_defs:             proc_defs(Tag, Parent); break;
       case SVF_clipPath:         proc_clippath(Tag); break;
       case SVF_mask:             proc_mask(Tag); break;
-      case SVF_style:            proc_style(Tag); break;
       case SVF_pattern:          proc_pattern(Tag); break;
       case SVF_kotuku_lighting:  proc_lighting(Tag); break;
 
@@ -1551,6 +1547,8 @@ ERR svgState::process_tag(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent, objVecto
       case SVF_text:
          return proc_shape(CLASSID::VECTORTEXT, Tag, Parent, Vector);
 
+      case SVF_symbol:           break; // Expanded by <use>.
+      case SVF_style:            break; // Stylesheets are collected before the scene is built.
       case SVF_desc: case strhash("metadata"): break; // Ignore descriptions
       case SVF_kotuku_let:       break; // Evaluated before parsing the scene.
       case SVF_kotuku_params:    break;
@@ -1914,7 +1912,7 @@ static void append_href_choices(extSVG *Self, const XTag &Tag, std::set<std::str
    }
    if (auto values = Tag.attrib("values")) {
       anim_value anim(Self, 0, nullptr);
-      set_anim_property(anim, Tag, SVF_values, *values);
+      set_anim_property(anim, SVF_values, *values);
       Choices.insert(anim.values.begin(), anim.values.end());
    }
 }
@@ -1959,7 +1957,7 @@ ERR svgState::proc_image(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexc
 {
    svg_log log(__FUNCTION__);
 
-   std::string src, filter, transform, id;
+   std::string src, id;
    ARF ratio = ARF::X_MID|ARF::Y_MID|ARF::MEET; // SVG default if the client leaves preserveAspectRatio undefined
    Unit x, y, width, height;
 
@@ -1969,7 +1967,6 @@ ERR svgState::proc_image(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexc
          case SVF_xlink_href:
          case SVF_href: src = value; break;
          case SVF_id: id = value; break;
-         case SVF_transform: transform = value; break;
          case SVF_preserveAspectRatio: ratio = parse_aspect_ratio(value); break;
          case SVF_x: x = SVGUnit(value); break;
          case SVF_y: y = SVGUnit(value); break;
@@ -2145,17 +2142,6 @@ ERR svgState::proc_defs(XTag &Tag, OBJECTPTR Parent) noexcept
    }
 
    return ERR::Okay;
-}
-
-//********************************************************************************************************************
-// Declare a 'symbol' which is basically a template for inclusion elsewhere through the use of a 'use' element.
-//
-// When a use element is encountered, it looks for the associated symbol ID and then processes the XML child tags that
-// belong to it.
-
-void svgState::proc_symbol(XTag &Tag) noexcept
-{
-   // Symbols are ignored at these stage as they will already have been parsed for their 'id' reference.
 }
 
 //********************************************************************************************************************
@@ -2945,11 +2931,7 @@ void svgState::proc_svg(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexce
             break;
          }
 
-         case SVF_version: {
-            auto version = svtonum<double>(val);
-            if (version > Self->SVGVersion) Self->SVGVersion = version;
-            break;
-         }
+         case SVF_version: break;
 
          case SVF_x: viewport->setX(SVGUnit(val)); break;
          case SVF_y: viewport->setY(SVGUnit(val)); break;
@@ -3172,7 +3154,7 @@ ERR svgState::proc_animate_transform(XTag &Tag, OBJECTPTR Parent) noexcept
             break;
 
          default:
-            set_anim_property(anim, Tag, hash, value);
+            set_anim_property(anim, hash, value);
             break;
       }
    }
@@ -3203,7 +3185,7 @@ ERR svgState::proc_animate(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent) noexcep
       auto &value = Tag.Attribs[a].Value;
       if (value.empty()) continue;
 
-      set_anim_property(anim, Tag, strhash(Tag.Attribs[a].Name), value);
+      set_anim_property(anim, strhash(Tag.Attribs[a].Name), value);
    }
 
    if ((strhash(anim.target_attrib) IS SVF_font_size) and (anim.calc_mode != CMODE::DISCRETE)) {
@@ -3251,7 +3233,7 @@ ERR svgState::proc_set(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent) noexcept
       auto &value = Tag.Attribs[a].Value;
       if (value.empty()) continue;
 
-      set_anim_property(anim, Tag, strhash(Tag.Attribs[a].Name), value);
+      set_anim_property(anim, strhash(Tag.Attribs[a].Name), value);
    }
 
    anim.set_orig_value(*this);
@@ -3278,7 +3260,7 @@ ERR svgState::proc_animate_colour(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent) 
       auto &value = Tag.Attribs[a].Value;
       if (value.empty()) continue;
 
-      set_anim_property(anim, Tag, strhash(Tag.Attribs[a].Name), value);
+      set_anim_property(anim, strhash(Tag.Attribs[a].Name), value);
    }
 
    anim.set_orig_value(*this);
@@ -3341,11 +3323,11 @@ ERR svgState::proc_animate_motion(XTag &Tag, OBJECTPTR Parent) noexcept
 
          case SVF_keyPoints:
          case SVF_keyTimes:
-            if (set_anim_property(anim, Tag, hash, value) != ERR::Okay) invalid_keyframes = true;
+            if (set_anim_property(anim, hash, value) != ERR::Okay) invalid_keyframes = true;
             break;
 
          default:
-            set_anim_property(anim, Tag, hash, value);
+            set_anim_property(anim, hash, value);
             break;
       }
    }
@@ -3699,11 +3681,7 @@ ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const st
                return set_text_positions(*vt, Hash, origin, positions);
             }
 
-            case SVF_lengthAdjust: // Can be set to either 'spacing' or 'spacingAndGlyphs'
-               //if (iequals("spacingAndGlyphs", va_arg(list, STRING))) vt->VT.SpacingAndGlyphs = TRUE;
-               //else vt->VT.SpacingAndGlyphs = FALSE;
-               return ERR::NoSupport;
-
+            case SVF_lengthAdjust:
             case SVF_font_size_adjust: return ERR::NoSupport;
 
             case SVF_string: return vt->setString(StrValue);
@@ -3711,16 +3689,6 @@ ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const st
             case SVF_textLength:
                if (auto error = vt->setTextLength(SVGUnit(StrValue)); error != ERR::Okay) return error;
                return ERR::NoSupport; // Stored for compatibility; length adjustment is not implemented.
-            // TextPath only
-            //case SVF_startOffset: vt->set(FID_StartOffset, StrValue); return ERR::Okay;
-            //case SVF_method:      // The default is align.  For 'stretch' mode, set VMF::STRETCH in GuideFlags
-            //                      vt->set(FID_GuideFlags, StrValue); return ERR::Okay;
-            //case SVF_spacing:     vt->set(FID_Spacing, StrValue); return ERR::Okay;
-            //case SVF_xlink_href:  // Used for drawing text along a path.
-            //   return ERR::Okay;
-
-            //case SVF_pathLength:     vt->set(FID_PathLength, StrValue); return ERR::Okay;
-
          }
          break;
       }
@@ -4016,9 +3984,6 @@ ERR svgState::set_property(objVector *Vector, uint32_t Hash, XTag &Tag, const st
          if (StrValue IS "inherit") Vector->setMiterLimit(m_miter_limit.value_or(4.0));
          else Vector->setMiterLimit(svtonum<double>(StrValue));
          break;
-
-      //case SVF_stroke_miterlimit_theta: Vector->setMiterLimitTheta(svtonum<double>(StrValue)); break;
-      //case SVF_stroke_inner_miterlimit: Vector->setInnerMiterLimit(svtonum<double>(StrValue)); break;
 
       case SVF_stroke_dashoffset:
          if (StrValue IS "inherit") Vector->setDashOffset(m_dash_offset.value_or(0.0));

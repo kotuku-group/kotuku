@@ -452,7 +452,6 @@ static bool apply_anim_field(extSVG *SVG, Object *Target, const AnimTarget &Loc,
       }
 
       case AnimCodec::STRING:
-      case AnimCodec::HREF:
          return owner->set(field, text()) IS ERR::Okay;
 
       case AnimCodec::URL_REF: {
@@ -556,7 +555,6 @@ static bool read_anim_field(extSVG *SVG, Object *Target, const AnimTarget &Loc, 
       }
 
       case AnimCodec::STRING:
-      case AnimCodec::HREF:
       case AnimCodec::URL_REF: {
          std::string value;
          if (Target->get(Attr.field_hash, value) != ERR::Okay) return false;
@@ -954,7 +952,7 @@ static bool apply_font_size(extSVG *, Object *Target, const AnimTarget &, const 
       });
       return text.setFontSize(animation_number(size)) IS ERR::Okay;
    }
-   return text.setFontSize(animation_number(anim.get_dimension(text, 0))) IS ERR::Okay;
+   return text.setFontSize(animation_number(anim.sample_scalar(anim_leading_number))) IS ERR::Okay;
 }
 
 static bool read_font_size(extSVG *, Object *Target, const AnimTarget &, const AnimAttrDesc &,
@@ -1164,7 +1162,7 @@ static bool apply_group_offset(extSVG *, Object *Target, const AnimTarget &, con
       if (not parsed) return false;
       offset = *parsed;
    }
-   else offset = Sample.anim->get_dimension(vector, 0);
+   else offset = Sample.anim->sample_scalar(anim_leading_number);
 
    auto m = group_offset_matrix(vector, true);
    if (not m) return false;

@@ -1404,11 +1404,3 @@ static void prepare_styles(extSVG *Self, objXML::TAGS &Tags)
    cascade_styles(Self, Tags, sheets, root, {}, ancestors);
    for (const auto &sheet : sheets) katana_destroy_output(sheet.output);
 }
-
-//********************************************************************************************************************
-
-ERR svgState::proc_style(XTag &Tag)
-{
-   // Stylesheets have already been collected before any scene objects are created.
-   return ERR::Okay;
-}

@@ -1,99 +1,6 @@
 #include "../link/filter_list.h"
 #include "../link/painter_list.h"
 
-[[maybe_unused]] static HSV rgb_to_hsl(FRGB Colour);
-[[maybe_unused]] static FRGB hsl_to_rgb(HSV Colour);
-
-#if defined(DEBUG)
-[[maybe_unused]] static void debug_branch(CSTRING Header, OBJECTPTR Vector, int &Level)
-{
-   svg_log log(Header);
-
-   auto spacing = std::string(Level + 1, ' ');
-   Level++;
-
-   while (Vector) {
-      if (Vector->classID() IS CLASSID::VECTORSCENE) {
-         log.msg("Scene: %p", Vector);
-         if (((objVectorScene *)Vector)->Viewport) debug_branch(Header, ((objVectorScene *)Vector)->Viewport, Level);
-      }
-      else if (Vector->Class->BaseClassID IS CLASSID::VECTOR) {
-         objVector *shape = (objVector *)Vector;
-         log.msg("%p<-%p->%p Child %p %s%s", shape->Prev, shape, shape->Next, shape->Child, spacing.c_str(), shape->className());
-         if (shape->Child) debug_branch(Header, shape->Child, Level);
-         Vector = shape->Next;
-      }
-      else break;
-   }
-
-   Level--;
-}
-
-static void debug_tree(CSTRING Header, OBJECTPTR Vector)
-{
-   int level = 0;
-   while (Vector) {
-      debug_branch(Header, Vector, level);
-      if (Vector->Class->BaseClassID IS CLASSID::VECTOR) {
-         Vector = (((objVector *)Vector)->Next);
-      }
-      else break;
-   }
-}
-
-#endif
-
-//********************************************************************************************************************
-// HSV values are from 0 - 1.0
-
-static HSV rgb_to_hsl(FRGB Colour)
-{
-   double vmax = std::ranges::max({ Colour.Red, Colour.Green, Colour.Blue });
-   double vmin = std::ranges::min({ Colour.Red, Colour.Green, Colour.Blue });
-   double light = (vmax + vmin) * 0.5;
-
-   if (vmax IS vmin) return HSV { 0, 0, light };
-
-   double sat = light, hue = light;
-   double d = vmax - vmin;
-   sat = light > 0.5 ? d / (2 - vmax - vmin) : d / (vmax + vmin);
-   if (vmax IS Colour.Red)   hue = (Colour.Green - Colour.Blue) / d + (Colour.Green < Colour.Blue ? 6.0 : 0.0);
-   if (vmax IS Colour.Green) hue = (Colour.Blue  - Colour.Red) / d + 2.0;
-   if (vmax IS Colour.Blue)  hue = (Colour.Red   - Colour.Green) / d + 4.0;
-   hue /= 6.0;
-
-   return HSV { hue, sat, light, Colour.Alpha };
-}
-
-//********************************************************************************************************************
-// HSV values are from 0 - 1.0
-
-static FRGB hsl_to_rgb(HSV Colour)
-{
-   auto hueToRgb = [](float p, float q, float t) -> float {
-      if (t < 0) t++;
-      if (t > 1) t--;
-      if (t < 1.0/6.0) return p + (q - p) * 6.0 * t;
-      if (t < 1.0/2.0) return q;
-      if (t < 2.0/3.0) return p + (q - p) * (2.0/3.0 - t) * 6.0;
-      return p;
-   };
-
-   if (Colour.Saturation IS 0) {
-      return { float(Colour.Value), float(Colour.Value), float(Colour.Value), float(Colour.Alpha) };
-   }
-   else {
-      const double q = (Colour.Value < 0.5) ? Colour.Value * (1.0 + Colour.Saturation) : Colour.Value + Colour.Saturation - Colour.Value * Colour.Saturation;
-      const double p = 2.0 * Colour.Value - q;
-      return {
-         hueToRgb(p, q, Colour.Hue + 1.0/3.0),
-         hueToRgb(p, q, Colour.Hue),
-         hueToRgb(p, q, Colour.Hue - 1.0/3.0),
-         float(Colour.Alpha)
-      };
-   }
-}
-
 //********************************************************************************************************************
 // Support for the 'currentColor' colour value.  Finds the first parent with a defined fill colour and returns it.
 
@@ -2731,8 +2638,6 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
       else if (not Buffer.empty()) xml->setStatement(Buffer);
 
       if (!InitObject(xml)) {
-         Self->SVGVersion = 1.0;
-
          Self->XML = xml;
          Self->HasXvgNamespace = declares_kotuku_namespace(xml->Tags);
          if (Self->HasXvgNamespace) {
@@ -2858,17 +2763,6 @@ static ERR parse_svg(extSVG *Self, std::string_view Path, std::string_view Buffe
          }
          refresh_animated_paints(Self);
          prepare_animations(Self);
-
-         // Support for inheritance
-
-         for (auto &inherit : Self->Inherit) {
-            OBJECTPTR ref;
-            if (!Self->Scene->findDef(inherit.ID, &ref)) {
-               OBJECTPTR target;
-               if (auto field = FindField(inherit.Object, strhash("inherit"), &target)) target->set(field, ref);
-            }
-            else log.warning("Failed to resolve ID %s for inheritance.", inherit.ID.c_str());
-         }
 
          if (Self->IsEffect) {
             if (error = apply_effect(Self, effect_filters); error != ERR::Okay) {

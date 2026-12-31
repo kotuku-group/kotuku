@@ -8,12 +8,12 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include "anim_timeline.h"
 #include "anim_generated.h"
 
 static const double DEG2RAD = 0.01745329251994329576923690768489;  // Multiple any angle by this value to convert to radians
 static const double RAD2DEG = 57.295779513082320876798154814105;
-static const int MAX_VALUES = 8;
 
 //********************************************************************************************************************
 
@@ -23,10 +23,6 @@ enum class AT : char { // Transform Type
 
 enum class ADD : char { // Additive
    SUM = 0, REPLACE
-};
-
-enum class ATT : char { // Attribute Type
-   AUTO = 0, CSS, XML
 };
 
 enum class ART: char {
@@ -45,25 +41,11 @@ enum class CMODE : char { // Specifies the interpolation mode for the animation.
 
 //********************************************************************************************************************
 
-template <class T = double> double dist(const kt::POINT<T> &A, const kt::POINT<T> &B)
-{
-   if (A == B) return 0;
-   double a = std::abs(B.x - A.x);
-   double b = std::abs(B.y - A.y);
-   if (a > b) std::swap(a, b);
-   return b + 0.428 * a * a / b; // Error level of ~1.04%
-   //return std::sqrt((a * a) + (b * b)); // Full accuracy
-}
-
-//********************************************************************************************************************
-
 class anim_base : public anim_timeline {
 public:
    struct spline_point {
       kt::POINT<float> point;
-      float angle;
       float cos_angle = 0;
-      spline_point(kt::POINT<float> pPoint, float pAngle) : point(pPoint), angle(pAngle) { }
    };
 
    using DISTANCES = std::vector<double>;
@@ -72,7 +54,7 @@ public:
    class spline_path {
    public:
       SPLINE_POINTS points;
-      spline_path(SPLINE_POINTS pPoints) : points(pPoints) { }
+      spline_path(SPLINE_POINTS pPoints) : points(std::move(pPoints)) { }
    };
 
    // Variables
@@ -87,12 +69,10 @@ public:
    std::string target_attrib;       // Name of the target attribute affected by the From and To values.
    std::string target_attrib_orig;  // Original value of the target attribute, retained for restoration
    std::string target_ref;         // Explicit target to look up after the scene is built
-   std::vector< std::pair<kt::POINT<double>, kt::POINT<double> > > splines; // Key splines
    std::vector<spline_path> spline_paths;
    double total_dist = 0;      // Total distance between all value nodes
    OBJECTID target_vector = 0;
    CMODE  calc_mode    = CMODE::LINEAR;
-   ATT    attrib_type  = ATT::AUTO;
    ADD    additive     = ADD::REPLACE;
    bool   accumulate   = false;
    bool   non_interpolating = false; // True for <set>, which applies target values directly.
@@ -101,7 +81,6 @@ public:
 
    anim_base(extSVG *pSVG, OBJECTID pTarget) : svg(pSVG), target_vector(pTarget) { }
 
-   double get_dimension(objVector &, FIELD);
    template <class PARSE> double sample_scalar(PARSE &&, bool = true);
    double interpolate_numeric(double, double, double, double, double = 0) const;
    static double interval_seek(double, double, double) noexcept;
@@ -144,17 +123,6 @@ public:
    anim_transform(extSVG *pSVG, OBJECTID pTarget) : anim_base(pSVG, pTarget) { }
 
    void perform();
-
-   std::string type_name() {
-      switch (type) {
-         case AT::TRANSLATE: return "translate";
-         case AT::SCALE:     return "scale";
-         case AT::ROTATE:    return "rotate";
-         case AT::SKEW_X:    return "skewX";
-         case AT::SKEW_Y:    return "skewY";
-         default: return "?";
-      }
-   }
 };
 
 //********************************************************************************************************************
@@ -190,7 +158,7 @@ public:
    double get_total_dist();
    size_t distance_interval(double Fraction, double &Progress);
 
-   bool is_valid() {
+   bool is_valid() override {
       if (values.size() >= 2) return true;
       if (path.id) return true;
       if (mpath) return true;

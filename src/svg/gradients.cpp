@@ -55,7 +55,7 @@ static ERR parse_gradient_interpolation(objGradient *Gradient, std::string_view 
    return error;
 }
 
-static ERR gradient_defaults(extSVG *Self, objGradient *Gradient, uint32_t Attrib, const std::string &Value)
+static ERR gradient_defaults(objGradient *Gradient, uint32_t Attrib, const std::string &Value)
 {
    switch (Attrib) {
       case SVF_resolution:
@@ -352,7 +352,7 @@ ERR svgState::parse_gradient_href(const std::string &Value, objGradient *Gradien
             else if (attr.Value.empty()) continue;
             else if (hash IS SVF_gradientTransform) Gradient->setTransform(attr.Value);
             else if (hash IS SVF_spreadMethod) set_gradient_spread_method(Gradient, attr.Value);
-            else gradient_defaults(Self, Gradient, hash, attr.Value);
+            else gradient_defaults(Gradient, hash, attr.Value);
          }
          if (interpolation) {
             if (auto error = parse_gradient_interpolation(Gradient, *interpolation); error != ERR::Okay) return error;
@@ -406,7 +406,7 @@ void svgState::parse_gradient_defaults(svg_log &Log, const XTag &Tag, objGradien
          break;
 
       default:
-         if (gradient_defaults(Self, Gradient, Attrib, Value) != ERR::Okay) {
+         if (gradient_defaults(Gradient, Attrib, Value) != ERR::Okay) {
             warn_unknown_gradient_attribute(Self, Log, Tag, Name);
          }
          break;
