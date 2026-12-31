@@ -249,9 +249,13 @@ std::vector<svgGradientStop> svgState::parse_gradient_stops(const XTag &Tag) noe
             }
          }
       }
-      else if (scan.isTag() and not is_value_animation(svg_tag_hash(scan)) and
-          (svg_tag_hash(scan) != SVF_kotuku_param) and // Filter primitives can have both stops and parameter maps
-          not svg_tag_is(scan, SVF_animateTransform)) log.warning("Unknown element in gradient, '%s'", scan.name());
+      else if (scan.isTag()) {
+         const auto kind = svg_tag_hash(scan);
+         // Filter primitives can have both stops and parameter maps.
+         if (not is_definition_animation(kind) and (kind != SVF_kotuku_param)) {
+            log.warning("Unknown element in gradient, '%s'", scan.name());
+         }
+      }
    }
 
    return stops;
@@ -1156,7 +1160,7 @@ bool svgState::parse_diffusion_curve(const XTag &Curve, objGradientDiffusion *Gr
    for (const auto &child : Curve.Children) {
       if (not child.isTag()) continue;
       const auto kind = svg_tag_hash(child);
-      if (is_value_animation(kind) or (kind IS SVF_animateTransform)) continue;
+      if (is_definition_animation(kind)) continue;
       if (not passes_xvg_condition(Self, child, m_param_scope)) continue;
       if ((kind != SVF_left_stop) and (kind != SVF_right_stop) and (kind != SVF_blur_stop)) {
          log.warning("Unknown element <%s> in <curve> @ line %d", child.name(), child.LineNo);
@@ -1278,7 +1282,7 @@ ERR svgState::parse_diffusiongradient(const XTag &Tag, objGradientDiffusion *Gra
       for (const auto &child : Tag.Children) {
          if (not child.isTag()) continue;
          const auto kind = svg_tag_hash(child);
-         if (is_value_animation(kind) or (kind IS SVF_animateTransform)) continue;
+         if (is_definition_animation(kind)) continue;
          if (not passes_xvg_condition(Self, child, m_param_scope)) continue;
          if (kind != SVF_curve) {
             log.warning("Unknown element <%s> in <diffusionGradient> @ line %d", child.name(), child.LineNo);

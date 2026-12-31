@@ -23,6 +23,29 @@ function nearValue(Actual:num, Expected:num, Description:str)
    assert(math.abs(Actual - Expected) < 0.00001, f'{Description}: expected {Expected}, got {Actual}')
 end
 
+@Test global function ColourAnimationAliasesMatchAnimate()
+   local svg <close> = seekDocument([[
+      <rect id="colour_reference" width="1" height="1" fill="green">
+         <animate attributeName="fill" from="red" to="blue" dur="2s"/>
+      </rect>
+      <rect id="colour_child" width="1" height="1" fill="green">
+         <animateColor attributeName="fill" from="red" to="blue" dur="2s"/>
+      </rect>
+      <rect id="colour_external" width="1" height="1" fill="green"/>
+      <animateColour href="#colour_external" attributeName="fill" from="red" to="blue" dur="2s"/>
+   ]])
+   for time in values(array<double> { 0, 1, 2, 0.5 }) do
+      check svg.acSeek(time, SEEK_START)
+      local expected = obj.find('colour_reference').fillColour
+      for id in values(array<str> { 'colour_child', 'colour_external' }) do
+         local actual = obj.find(id).fillColour
+         for channel in values(array<str> { 'red', 'green', 'blue', 'alpha' }) do
+            nearValue(actual[channel], expected[channel], f'{id} {channel} at {time}')
+         end
+      end
+   end
+end
+
 @Test global function ToOnlyAnimationsComposeUnderlyingEffects()
    local svg <close> = seekDocument([[
       <rect id="composed_to" width="1" height="1" opacity="0.1" fill="green">

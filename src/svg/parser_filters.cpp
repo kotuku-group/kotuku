@@ -267,7 +267,7 @@ template<class FX> bool svgState::parse_kernel_unit_length(FX *Effect, std::stri
    // Standard primitives use numbers.  The extended effects also accept lengths and percentages.
    if constexpr (std::is_same_v<FX, objConvolveFX> or std::is_same_v<FX, objLightingFX>) {
       double x, y;
-      if (not read_positive_number_pair(Value, x, y)) return false;
+      if (not read_positive_pair(Value, x, y)) return false;
       const auto error = Effect->setUnitX(x);
       if (std::is_same_v<FX, objConvolveFX> and (error != ERR::Okay)) return false;
       return (Effect->setUnitY(y) IS ERR::Okay) and (error IS ERR::Okay);
@@ -833,7 +833,7 @@ ERR svgState::parse_fe_convolve_matrix(objVectorFilter *Filter, XTag &Tag) noexc
       switch (hash) {
          case SVF_order: {
             int ox = 0, oy = 0;
-            if (!read_positive_integer_pair(val, ox, oy)) return fail(ERR::InvalidValue);
+            if (!read_positive_pair(val, ox, oy)) return fail(ERR::InvalidValue);
             if (fx->setMatrixColumns(ox) != ERR::Okay) return fail(ERR::InvalidValue);
             if (fx->setMatrixRows(oy) != ERR::Okay) return fail(ERR::InvalidValue);
             break;
@@ -1868,7 +1868,7 @@ bool svgState::parse_fe_param_maps(objVectorFilter *Filter, Object *Target, cons
          specification += source;
       }
       else {
-         const auto producer = Self->Effects.find(std::string(source));
+         const auto producer = Self->Effects.find(source);
          if ((producer IS Self->Effects.end()) or (producer->second->Owner != Filter)) {
             log.warning("Unknown parameter map source '%.*s' at line %d.", int(source.size()), source.data(), map.Line);
             continue;
@@ -2374,14 +2374,14 @@ ERR svgState::parse_fe_halftone(objVectorFilter *Filter, XTag &Tag) noexcept
                { "lattice", "largestFirst", "smallestFirst" });
             break;
          case strhash("toneMap"): {
-            const auto input = Self->Effects.find(std::string(value));
+            const auto input = Self->Effects.find(value);
             valid = (input != Self->Effects.end()) and (input->second->Owner IS Filter) and
                (fx->setToneMap(input->second) IS ERR::Okay);
             break;
          }
          case SVF_in:
             if (value IS "none") valid = fx->setSourceType(VSF::NONE) IS ERR::Okay;
-            else parse_input_source(Self, fx, std::string(value));
+            else parse_input_source(Self, fx, value);
             break;
          default:
             if ((attrib.Name IS "outputMode") or (kotuku_attrib(Self, Tag, attrib.Name) IS "outputMode")) {
@@ -2458,7 +2458,7 @@ ERR svgState::parse_fe_scatter(objVectorFilter *Filter, XTag &Tag) noexcept
                valid = fx->setBkgdType(source) IS ERR::Okay;
             }
             else {
-               const auto input = Self->Effects.find(std::string(text));
+               const auto input = Self->Effects.find(text);
                valid = (input != Self->Effects.end()) and (fx->setBkgdFilter(input->second) IS ERR::Okay);
             }
             break;
@@ -2540,7 +2540,7 @@ ERR svgState::parse_fe_scatter(objVectorFilter *Filter, XTag &Tag) noexcept
          const auto text = kt::font_traits::trim(*in);
          particle.SourceType = effect_map_input(text);
          if (particle.SourceType IS VSF::REFERENCE) {
-            if (const auto input = Self->Effects.find(std::string(text)); input != Self->Effects.end()) {
+            if (const auto input = Self->Effects.find(text); input != Self->Effects.end()) {
                particle.EffectID = input->second->UID;
             }
             else {
@@ -2608,7 +2608,7 @@ void svgState::bind_direction_field(objFilterEffect *Effect, XTag &Tag, std::str
    const auto source = effect_map_input(Source);
 
    if (source IS VSF::REFERENCE) {
-      const auto input = Self->Effects.find(std::string(Source));
+      const auto input = Self->Effects.find(Source);
       const auto field = FindField(Effect, kt::fieldhash("FieldFilter"), nullptr);
       if (input IS Self->Effects.end()) error = ERR::Search;
       else if (not field) error = ERR::UnsupportedField;
@@ -2905,7 +2905,7 @@ ERR svgState::parse_fe_weave(objVectorFilter *Filter, XTag &Tag) noexcept
       };
 
       auto set_map = [&](std::string_view Field) {
-         const auto input = Self->Effects.find(std::string(value));
+         const auto input = Self->Effects.find(value);
          const auto field = find_field(Field);
          return (input != Self->Effects.end()) and field and (fx->set(field, (const void *)input->second) IS ERR::Okay);
       };
@@ -3856,7 +3856,7 @@ ERR svgState::parse_fe_refraction(objVectorFilter *Filter, XTag &Tag) noexcept
       const auto text = kt::font_traits::trim(Value);
       const auto source = effect_map_input(text);
       if (source != VSF::REFERENCE) return fx->setHeightMapType(source) IS ERR::Okay;
-      const auto input = Self->Effects.find(std::string(text));
+      const auto input = Self->Effects.find(text);
       return (input != Self->Effects.end()) and (fx->setHeightMap(input->second) IS ERR::Okay);
    };
 
@@ -3921,7 +3921,7 @@ ERR svgState::parse_fe_slopeblur(objVectorFilter *Filter, XTag &Tag) noexcept
       const auto text = kt::font_traits::trim(Value);
       const auto source = effect_map_input(text);
       if (source != VSF::REFERENCE) return fx->setSlopeMapType(source) IS ERR::Okay;
-      const auto input = Self->Effects.find(std::string(text));
+      const auto input = Self->Effects.find(text);
       return (input != Self->Effects.end()) and (fx->setSlopeMap(input->second) IS ERR::Okay);
    };
 
@@ -4485,7 +4485,7 @@ ERR svgState::parse_fe_transform(objVectorFilter *Filter, XTag &Tag) noexcept
          case strhash("originY"): valid = set_effect_unit(fx, text, &objTransformFX::setOriginY); break;
          case SVF_edgeMode:       valid = set_effect_edge(fx, text); break;
          case SVF_resampleMethod: valid = set_effect_resampling(fx, text); break;
-         case SVF_in:     if (not text.empty()) parse_input_source(Self, fx, std::string(text)); break;
+         case SVF_in:     if (not text.empty()) parse_input_source(Self, fx, text); break;
          case SVF_x:      valid = set_effect_unit(fx, text, &objFilterEffect::setX); break;
          case SVF_y:      valid = set_effect_unit(fx, text, &objFilterEffect::setY); break;
          case SVF_width:  valid = set_effect_unit(fx, text, &objFilterEffect::setWidth); break;
@@ -5256,14 +5256,6 @@ ERR svgState::parse_fe_source(objVectorFilter *Filter, XTag &Tag, std::string_vi
 }
 
 //********************************************************************************************************************
-// SVG 2 gives href precedence over xlink:href, including an explicitly empty href.
-
-static std::string_view image_reference(const XTag &Tag)
-{
-   if (auto href = Tag.attrib("href")) return *href;
-   if (auto href = Tag.attrib("xlink:href")) return *href;
-   return {};
-}
 
 static std::string filter_image_path(extSVG *Self, std::string_view Reference)
 {
@@ -5290,7 +5282,7 @@ struct filter_image_scope {
    {
       for (const auto child : Primitives) {
          if (svg_tag_hash(*child) != SVF_feImage) continue;
-         const auto ref = image_reference(*child);
+         const auto ref = svg_href_value(*child);
          if (ref.starts_with('#') or not filter_svg_file(ref.substr(0, filter_file_length(ref)))) continue;
          if (safe_filter_path(ref)) Last[ref] = child;
       }
@@ -5312,7 +5304,7 @@ struct filter_image_scope {
    }
 
    void finish(extSVG *Self, const XTag &Tag) {
-      const auto ref = image_reference(Tag);
+      const auto ref = svg_href_value(Tag);
       if (auto it = Last.find(ref); Release and (it != Last.end()) and (it->second IS &Tag)) {
          Filter->set(Release, filter_image_path(Self, ref));
       }
@@ -5498,7 +5490,7 @@ ERR svgState::configure_filter_image(const XTag &Tag, image_output &Output, std:
 
 ERR svgState::parse_fe_image(objVectorFilter *Filter, XTag &Tag) noexcept
 {
-   const auto reference = image_reference(Tag);
+   const auto reference = svg_href_value(Tag);
    if (reference.starts_with('#')) return parse_fe_source(Filter, Tag, reference);
    if (not reference.empty() and not safe_filter_path(reference)) {
       return svg_log(__FUNCTION__).warning(ERR::InvalidValue);

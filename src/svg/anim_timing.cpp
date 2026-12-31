@@ -50,7 +50,7 @@ static void prepare_filter_image_sources(extSVG *SVG)
    svgState state(SVG);
    for (const auto &record : SVG->Animations) {
       const auto anim = std::get_if<anim_value>(&record);
-      if (not anim or (anim->target_attrib != "href" and anim->target_attrib != "xlink:href")) continue;
+      if (not anim or not svg_href_attrib(anim->target_attrib)) continue;
 
       auto id = anim->target_vector;
       auto tag = anim->tag;

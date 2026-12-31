@@ -132,7 +132,7 @@ static const std::string * animation_href(const XTag &Tag)
 {
    const auto attribs = Tag.Attribs | std::views::drop(1) | std::views::reverse;
    const auto href = std::ranges::find_if(attribs, [](const XMLAttrib &Attrib) {
-      return (Attrib.Name IS "href") or (Attrib.Name IS "xlink:href");
+      return svg_href_attrib(Attrib.Name);
    });
    return href IS attribs.end() ? nullptr : &href->Value;
 }

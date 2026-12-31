@@ -274,7 +274,7 @@ class extSVG : public svg_render_source {
    std::map<OBJECTID, DropShadowEffects> DropShadows;
    std::map<OBJECTID, std::vector<OBJECTID>> ImageOutputs; // Additional targets of an animated feImage
    // Results visible while parsing a single filter.
-   ankerl::unordered_dense::map<std::string, objFilterEffect *> Effects;
+   SVGStringLookupMap<objFilterEffect *> Effects;
    SVGStringLookupMap<OBJECTID> CurveIDs; // Authored IDs of curve definitions in the filter being parsed
    int64_t AnimEpoch = 0; // Monotonic microseconds at the first frame, last seek or resume. Zero until started.
    double AnimPosition = 0; // Document seconds at AnimEpoch, or the exact frozen position while paused.
@@ -422,7 +422,7 @@ private:
 
 public:
    svgState(extSVG *);
-   std::string resolve_paint_server(const std::string &) noexcept;
+   std::optional<std::string> resolve_paint_server(std::string_view) noexcept;
    void applyTag(const XTag &, OBJECTID Target = 0) noexcept;
    ERR apply_text_properties(objVectorText *) const noexcept;
    std::vector<svgGradientStop> parse_gradient_stops(const XTag &) noexcept;
@@ -432,9 +432,11 @@ public:
 
    void process_children(XTag &, OBJECTPTR) noexcept;
    ERR  process_tag(XTag &, XTag &, OBJECTPTR, objVector * &, bool ConditionsChecked = false) noexcept;
-   ERR  set_property(objVector *, uint32_t, XTag &, const std::string) noexcept;
+   ERR  set_property(objVector *, uint32_t, XTag &, std::string_view) noexcept;
 
 private:
+   std::optional<ERR> set_class_property(objVector *, uint32_t, std::string_view) noexcept;
+   void apply_vector_paint(objVector *, uint32_t, std::string_view) noexcept;
    std::string resolve_paint_id(std::string_view) noexcept;
    ERR resolve_text_property(uint32_t, std::string_view, const svgState &) noexcept;
    ERR collect_text(XTag &, objVectorText *) noexcept;
@@ -442,14 +444,14 @@ private:
    FRGB resolve_stop_colour(const XTag &, double * = nullptr) noexcept;
    bool scan_stop_animations(XTag &, Object *, int) noexcept;
    void proc_svg(XTag &, OBJECTPTR, objVector *&) noexcept;
+   void apply_svg_attributes(XTag &, objVectorViewport *, const svgState &, bool) noexcept;
+   static void flush_pending_filters(const std::map<OBJECTID, PendingFilter> &);
 
    ERR  proc_defs(XTag &, OBJECTPTR) noexcept;
-   ERR  proc_set(XTag &, XTag &, OBJECTPTR) noexcept;
    ERR  proc_animate(XTag &, XTag &, OBJECTPTR) noexcept;
    void scan_definition_animations(XTag &, Object *, int = -1, std::string_view = {}, uint32_t = 0) noexcept;
    void scan_gradient_animations(XTag &, objGradient *) noexcept;
    void scan_effect_animations(XTag &, objFilterEffect *) noexcept;
-   ERR  proc_animate_colour(XTag &, XTag &, OBJECTPTR) noexcept;
    ERR  proc_animate_motion(XTag &, OBJECTPTR) noexcept;
    ERR  proc_animate_transform(XTag &, OBJECTPTR) noexcept;
    void proc_def_image(XTag &) noexcept;
@@ -459,7 +461,6 @@ private:
    void proc_group(XTag &, OBJECTPTR, objVector * &) noexcept;
    ERR  proc_image(XTag &, OBJECTPTR, objVector * &) noexcept;
    void proc_link(XTag &, OBJECTPTR, objVector * &Vector) noexcept;
-   void proc_mask(XTag &) noexcept;
    void proc_pathtransition(XTag &) noexcept;
    void proc_lighting(XTag &) noexcept;
    void proc_pattern(XTag &) noexcept;
@@ -469,7 +470,9 @@ private:
    void proc_switch(XTag &, OBJECTPTR, objVector * &) noexcept;
    void proc_animated_use(XTag &, OBJECTPTR, objVector * &, std::set<std::string> &) noexcept;
    void proc_use(XTag &, OBJECTPTR, OBJECTID * = nullptr) noexcept;
-   void proc_clippath(XTag &) noexcept;
+   void proc_use_symbol(XTag &, XTag &, OBJECTPTR, OBJECTID *) noexcept;
+   void proc_use_clone(XTag &, XTag &, OBJECTPTR, bool, bool) noexcept;
+   void create_clip_definition(XTag &, bool) noexcept;
    void proc_guide_path(XTag &Tag, OBJECTPTR Parent) noexcept;
    template<class Grad> ERR proc_gradient(XTag &, CSTRING) noexcept;
 

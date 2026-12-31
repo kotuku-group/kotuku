@@ -295,18 +295,12 @@ static bool font_descriptors(uint32_t Hash, std::string_view Value, std::string 
    Result.clear();
    if (iequals("inherit", Value)) return false;
 
-   auto format_number = [](double Number) {
-      char buffer[32];
-      auto end = std::to_chars(buffer, buffer + sizeof(buffer), Number).ptr;
-      return std::string(buffer, end);
-   };
-
    switch (Hash) {
       case SVF_font_stretch:
       case SVF_font_width: // CSS: <percentage> | normal | ultra-condensed ... ultra-expanded
          if (auto width = ft::parse_width(Value)) {
             if (*width <= 0) return false;
-            if (*width != 100) Result = "width=" + format_number(*width);
+            if (*width != 100) Result = "width=" + text_number(*width);
             return true;
          }
          break;
@@ -322,7 +316,7 @@ static bool font_descriptors(uint32_t Hash, std::string_view Value, std::string 
             if (degrees) angle.remove_suffix(3);
             if (auto number = ft::parse_number(angle)) {
                if ((not degrees and (*number != 0)) or (*number < -90) or (*number > 90)) return false;
-               if (*number != 0) Result = "slant=" + format_number(*number);
+               if (*number != 0) Result = "slant=" + text_number(*number);
                return true;
             }
          }
@@ -350,7 +344,7 @@ static bool font_descriptors(uint32_t Hash, std::string_view Value, std::string 
             }
             if (auto number = ft::parse_number(setting.substr(6))) {
                if (not Result.empty()) Result.push_back(';');
-               Result.append(setting.substr(1, 4)).append("=").append(format_number(*number));
+               Result.append(setting.substr(1, 4)).append("=").append(text_number(*number));
             }
             else return false;
             if ((end != std::string_view::npos) and ft::trim(list).empty()) return false;
@@ -850,7 +844,10 @@ static bool css_matches(const KatanaSelector *Selector, const CSSSelectorTarget 
             while (not list.empty()) {
                list = kt::font_traits::trim(list);
                auto end = list.find_first_of(" \t\r\n");
-               if (css_name_matches(list.substr(0, end), sel->data->value)) found = true;
+               if (css_name_matches(list.substr(0, end), sel->data->value)) {
+                  found = true;
+                  break;
+               }
                if (end IS std::string_view::npos) break;
                list.remove_prefix(end + 1);
             }
@@ -912,11 +909,6 @@ struct CSSCustomValue {
 
 using CSSCustomProps = std::map<std::string, CSSCustomValue, std::less<>>;
 
-// Called for each var() with the property name, the unsubstituted fallback (nullptr if none) and the output buffer.
-// Returns false if the reference makes the value invalid at computed-value time.
-
-using CSSVarRef = std::function<bool(std::string_view, const std::string_view *, std::string &)>;
-
 static constexpr size_t glCSSMaxSubstitution = 65536; // Caps exponential growth, e.g. '--b: var(--a) var(--a)' chains
 
 // Trims CSS white-space only.  The C0 characters of deferred references must survive.
@@ -936,8 +928,6 @@ static bool css_is_call(std::string_view Text, size_t Pos, std::string_view Func
    return (Pos + 4 <= Text.size()) and iequals(Text.substr(Pos, 4), Function) and
       ((Pos IS 0) or not css_name_char(Text[Pos-1]));
 }
-
-static bool css_is_var_call(std::string_view Text, size_t Pos) noexcept { return css_is_call(Text, Pos, "var("); }
 
 // True if the value contains var() or env(), which make a declaration valid at parse time.
 
@@ -985,42 +975,51 @@ static size_t css_call_args(std::string_view Text, size_t Pos, size_t &Comma) no
    return std::string_view::npos;
 }
 
-// Substitutes every var() in Text through Ref, appending the result to Output.  A fallback is only evaluated when it
-// is used.  Returns false if the value is invalid at computed-value time.
+// Quoted strings are opaque to both var() substitution and deferred env() processing.
 
-static bool css_substitute_vars(std::string_view Text, const CSSVarRef &Ref, std::string &Output)
+static bool css_rewrite_calls(std::string_view Text, std::string_view Function, std::string &Output,
+   const auto &Rewrite)
 {
-   size_t i = 0;
-   while (i < Text.size()) {
+   size_t start = 0;
+   for (size_t i = 0; i < Text.size();) {
       if ((Text[i] IS '"') or (Text[i] IS '\'')) {
-         const auto end = css_skip_string(Text, i);
-         Output.append(Text.substr(i, end - i));
-         i = end;
+         i = css_skip_string(Text, i);
+         continue;
       }
-      else if (css_is_var_call(Text, i)) {
-         size_t comma;
-         const auto j = css_call_args(Text, i, comma);
-         if (j IS std::string_view::npos) return false; // Unbalanced
-
-         auto name = css_trim(Text.substr(i + 4, std::min(comma, j) - (i + 4)));
-         if (not is_css_custom_property(name)) return false;
-
-         std::string_view fallback;
-         if (comma != std::string_view::npos) fallback = css_trim(Text.substr(comma + 1, j - comma - 1));
-         if (not Ref(name, (comma != std::string_view::npos) ? &fallback : nullptr, Output)) return false;
-
-         if (Output.size() > glCSSMaxSubstitution) return false;
-         i = j + 1;
+      if (not css_is_call(Text, i, Function)) {
+         ++i;
+         continue;
       }
-      else Output.push_back(Text[i++]);
+
+      Output.append(Text.substr(start, i - start));
+      size_t comma;
+      const auto close = css_call_args(Text, i, comma);
+      if (close IS Text.npos) return false;
+
+      const auto name = css_trim(Text.substr(i + 4, std::min(comma, close) - (i + 4)));
+      std::string_view fallback;
+      if (comma != Text.npos) fallback = css_trim(Text.substr(comma + 1, close - comma - 1));
+      if (not Rewrite(name, comma != Text.npos ? &fallback : nullptr)) return false;
+      start = i = close + 1;
    }
+   Output.append(Text.substr(start));
    return true;
+}
+
+// Pass the property name and optional unsubstituted fallback to Ref.  Only evaluate a fallback when it is used.
+
+static bool css_substitute_vars(std::string_view Text, const auto &Ref, std::string &Output)
+{
+   return css_rewrite_calls(Text, "var(", Output, [&](std::string_view Name, const std::string_view *Fallback) {
+      return is_css_custom_property(Name) and Ref(Ref, Name, Fallback, Output) and
+         (Output.size() <= glCSSMaxSubstitution);
+   });
 }
 
 // Appends a deferred custom property reference.  An unusable fallback is omitted, which has the same effect as none.
 
 static void css_append_cp_ref(std::string_view Name, int DeclID, const std::string *Value,
-   const std::string_view *Fallback, const CSSVarRef &Ref, std::string &Output)
+   const std::string_view *Fallback, const auto &Ref, std::string &Output)
 {
    Output.push_back(CP_REF_OPEN);
    Output.append(Name);
@@ -1044,7 +1043,7 @@ static void css_append_cp_ref(std::string_view Name, int DeclID, const std::stri
 // deferred references may still fail to resolve, so it is wrapped in a reference that carries the fallback.
 
 static bool css_ref_local(std::string_view Name, int TagID, const std::string *Value, const std::string_view *Fallback,
-   const CSSVarRef &Ref, std::string &Output)
+   const auto &Ref, std::string &Output)
 {
    if (Value) {
       if (Fallback and has_deferred_ref(*Value)) css_append_cp_ref(Name, TagID, Value, Fallback, Ref, Output);
@@ -1059,7 +1058,7 @@ static bool css_ref_local(std::string_view Name, int TagID, const std::string *V
 // instance may supply a different value.
 
 static bool css_ref_inherited(std::string_view Name, const CSSCustomValue *Entry, const std::string_view *Fallback,
-   const CSSVarRef &Ref, std::string &Output)
+   const auto &Ref, std::string &Output)
 {
    css_append_cp_ref(Name, Entry ? Entry->decl_id : 0, (Entry and Entry->valid) ? &Entry->value : nullptr, Fallback,
       Ref, Output);
@@ -1073,37 +1072,17 @@ static bool css_ref_inherited(std::string_view Name, const CSSCustomValue *Entry
 
 static bool css_defer_env(std::string_view Text, std::string &Output)
 {
-   size_t i = 0;
-   while (i < Text.size()) {
-      if ((Text[i] IS '"') or (Text[i] IS '\'')) {
-         const auto end = css_skip_string(Text, i);
-         Output.append(Text.substr(i, end - i));
-         i = end;
+   return css_rewrite_calls(Text, "env(", Output, [&](std::string_view Name, const std::string_view *Fallback) {
+      // An empty name represents an unknown variable.  An invalid fallback only matters if it is selected.
+      Output.push_back(PARAM_REF_OPEN);
+      if (is_css_custom_property(Name)) Output.append(Name.substr(sizeof(glCSSCustomPrefix) - 1));
+      if (Fallback) {
+         Output.push_back(PARAM_REF_FALLBACK);
+         if (not css_defer_env(*Fallback, Output)) return false;
       }
-      else if (css_is_call(Text, i, "env(")) {
-         size_t comma;
-         const auto close = css_call_args(Text, i, comma);
-         if (close IS std::string_view::npos) return false;
-
-         auto name = css_trim(Text.substr(i + 4, std::min(comma, close) - (i + 4)));
-         std::string_view fallback;
-         if (comma != std::string_view::npos) fallback = css_trim(Text.substr(comma + 1, close - comma - 1));
-
-         // An empty name represents an unknown environment variable.  Keep it deferred so an unusable nested
-         // fallback only invalidates the value when that fallback is selected.
-         Output.push_back(PARAM_REF_OPEN);
-         if (is_css_custom_property(name)) Output.append(name.substr(sizeof(glCSSCustomPrefix) - 1));
-         if (comma != std::string_view::npos) {
-            Output.push_back(PARAM_REF_FALLBACK);
-            if (not css_defer_env(fallback, Output)) return false;
-         }
-         Output.push_back(PARAM_REF_CLOSE);
-
-         i = close + 1;
-      }
-      else Output.push_back(Text[i++]);
-   }
-   return true;
+      Output.push_back(PARAM_REF_CLOSE);
+      return true;
+   });
 }
 
 // Computes the custom properties declared on a tag over the inherited values in Computed, following CSS Custom
@@ -1134,10 +1113,10 @@ static void css_compute_custom_props(const std::vector<CSSDeclaration> &Declarat
 
    // Collect every dependency, including references in unused fallbacks, before substituting any values.
    for (auto &[name, entry] : declared) {
-      CSSVarRef collect;
-      collect = [&](std::string_view Name, const std::string_view *Fallback, std::string &Output) -> bool {
+      auto collect = [&](const auto &Visit, std::string_view Name, const std::string_view *Fallback,
+                         std::string &Output) -> bool {
          if (declared.contains(Name)) entry.dependencies.push_back(Name);
-         if (Fallback) css_substitute_vars(*Fallback, collect, Output);
+         if (Fallback) css_substitute_vars(*Fallback, Visit, Output);
          return true;
       };
       std::string ignored;
@@ -1148,7 +1127,7 @@ static void css_compute_custom_props(const std::vector<CSSDeclaration> &Declarat
    // active recursion stack can miss members reached later through another fallback branch.
    int next_index = 0;
    std::vector<std::string_view> stack;
-   std::function<void(std::string_view)> find_cycles = [&](std::string_view Name) {
+   auto find_cycles = [&](auto &Visit, std::string_view Name) -> void {
       auto &entry = declared.find(Name)->second;
       entry.index = entry.low_link = next_index++;
       entry.on_stack = true;
@@ -1156,7 +1135,7 @@ static void css_compute_custom_props(const std::vector<CSSDeclaration> &Declarat
       for (auto dependency : entry.dependencies) {
          auto &other = declared.find(dependency)->second;
          if (other.index IS -1) {
-            find_cycles(dependency);
+            Visit(Visit, dependency);
             entry.low_link = std::min(entry.low_link, other.low_link);
          }
          else if (other.on_stack) entry.low_link = std::min(entry.low_link, other.index);
@@ -1175,18 +1154,17 @@ static void css_compute_custom_props(const std::vector<CSSDeclaration> &Declarat
       }
    };
    for (auto &[name, entry] : declared) {
-      if (entry.index IS -1) find_cycles(name);
+      if (entry.index IS -1) find_cycles(find_cycles, name);
    }
 
-   CSSVarRef ref;
-   std::function<const std::string *(std::string_view)> resolve = [&](std::string_view Name) -> const std::string * {
+   auto resolve = [&](const auto &Ref, std::string_view Name) -> const std::string * {
       auto &entry = declared.find(Name)->second;
       auto &slot = Computed[std::string(Name)];
       if (entry.state IS STATE::DONE) return &slot.value;
 
       if (entry.state IS STATE::PENDING) {
          std::string result, deferred;
-         if (css_substitute_vars(entry.raw, ref, result) and css_defer_env(result, deferred)) {
+         if (css_substitute_vars(entry.raw, Ref, result) and css_defer_env(result, deferred)) {
             entry.state = STATE::DONE;
             slot = { std::move(deferred), TagID, true };
             return &slot.value;
@@ -1198,13 +1176,14 @@ static void css_compute_custom_props(const std::vector<CSSDeclaration> &Declarat
       return nullptr;
    };
 
-   ref = [&](std::string_view Name, const std::string_view *Fallback, std::string &Output) -> bool {
-      if (declared.contains(Name)) return css_ref_local(Name, TagID, resolve(Name), Fallback, ref, Output);
+   auto ref = [&](const auto &Visit, std::string_view Name, const std::string_view *Fallback,
+                  std::string &Output) -> bool {
+      if (declared.contains(Name)) return css_ref_local(Name, TagID, resolve(Visit, Name), Fallback, Visit, Output);
       auto it = Computed.find(Name); // Inherited, so already computed
-      return css_ref_inherited(Name, (it IS Computed.end()) ? nullptr : &it->second, Fallback, ref, Output);
+      return css_ref_inherited(Name, (it IS Computed.end()) ? nullptr : &it->second, Fallback, Visit, Output);
    };
 
-   for (auto &[name, entry] : declared) resolve(name);
+   for (auto &[name, entry] : declared) resolve(ref, name);
 }
 
 //********************************************************************************************************************
@@ -1338,13 +1317,14 @@ static void cascade_styles(extSVG *Self, objXML::TAGS &Tags, const std::vector<C
                else i++;
             }
 
-            CSSVarRef ref = [&](std::string_view Name, const std::string_view *Fallback, std::string &Output) -> bool {
+            auto ref = [&](const auto &Visit, std::string_view Name, const std::string_view *Fallback,
+                           std::string &Output) -> bool {
                auto it = props->find(Name);
                if ((it != props->end()) and (it->second.decl_id IS tag.ID)) {
-                  return css_ref_local(Name, tag.ID, it->second.valid ? &it->second.value : nullptr, Fallback, ref,
+                  return css_ref_local(Name, tag.ID, it->second.valid ? &it->second.value : nullptr, Fallback, Visit,
                      Output);
                }
-               return css_ref_inherited(Name, (it IS props->end()) ? nullptr : &it->second, Fallback, ref, Output);
+               return css_ref_inherited(Name, (it IS props->end()) ? nullptr : &it->second, Fallback, Visit, Output);
             };
 
             std::string resolved, deferred;

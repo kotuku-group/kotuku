@@ -17,6 +17,7 @@ https://www.w3.org/Graphics/SVG/Test/Overview.html
 #define PRV_SVG
 #include "svg.h"
 
+#include <atomic>
 #include <bit>
 #include <filesystem>
 #include <format>
@@ -159,6 +160,9 @@ static ERR  animation_timer(extSVG *, int64_t, int64_t);
 static void collect_external_animations(extSVG *, XTag &);
 static std::optional<std::set<std::string>> href_choices(extSVG *, const XTag &);
 static bool is_value_animation(uint32_t);
+static bool is_definition_animation(uint32_t);
+static bool is_animation_tag(uint32_t);
+static bool svg_href_attrib(std::string_view);
 static void prepare_value_animations(extSVG *);
 static void clear_animation_input(extSVG *);
 static void prepare_animation_input(extSVG *);
@@ -257,7 +261,7 @@ static uint32_t svg_tag_hash(const XTag &Tag) noexcept
 
 //********************************************************************************************************************
 
-inline bool svg_tag_is(const XTag &Tag, uint32_t Hash) noexcept
+static bool svg_tag_is(const XTag &Tag, uint32_t Hash) noexcept
 {
    return svg_tag_hash(Tag) IS Hash;
 }

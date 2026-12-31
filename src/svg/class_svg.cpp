@@ -918,7 +918,7 @@ static ERR SVG_CheckParamResource(extSVG *Self, struct svg::CheckParamResource *
    }
    else if (param.Type IS "paint") {
       auto paint = trim_ws(Args->Value);
-      if (paint.find("url(#") != paint.npos) svgState(Self).resolve_paint_server(std::string(paint));
+      if (paint.find("url(#") != paint.npos) svgState(Self).resolve_paint_server(paint);
       return vec::CheckPainterList(Self->Scene, paint);
    }
    else return ERR::NoSupport;

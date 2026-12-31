@@ -61,7 +61,7 @@ static void apply_class_style(extSVG *SVG, OBJECTID ID, svgLiveStyle &Style, XTa
    for (const auto &attr : Tag.Attribs) {
       if (auto key = paint_property(strhash(attr.Name))) {
          Style.declarations[key] = ((key IS SVF_fill) or (key IS SVF_stroke)) ?
-            New.state.resolve_paint_server(attr.Value) : attr.Value;
+            New.state.resolve_paint_server(attr.Value).value_or(attr.Value) : attr.Value;
       }
    }
    if (Style.gradient) {

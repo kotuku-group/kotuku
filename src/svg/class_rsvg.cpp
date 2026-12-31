@@ -73,13 +73,10 @@ static ERR RSVG_Init(extRSVG *Self)
 
    std::string_view file, query; // SVG paths may carry a parameter query string, e.g. "button.svg?colour=red"
 
-   if (wildcmp("*.svg|*.svgz", path) or split_svg_query(path, file, query));
-   else if (!Self->getHeader(header)) {
-      if (strisearch("<svg", std::string_view((CSTRING)header.data(), header.size())) >= 0) {
-      }
-      else return ERR::NoSupport;
+   if (not wildcmp("*.svg|*.svgz", path) and not split_svg_query(path, file, query)) {
+      if (Self->getHeader(header) != ERR::Okay) return ERR::NoSupport;
+      if (strisearch("<svg", std::string_view((CSTRING)header.data(), header.size())) < 0) return ERR::NoSupport;
    }
-   else return ERR::NoSupport;
 
    log.trace("File \"%.*s\" is in SVG format.", int(path.size()), path.data());
 
@@ -111,12 +108,9 @@ static ERR RSVG_Query(extRSVG *Self)
 
    if (not Self->svg()) {
       std::string_view path;
-      if (!Self->getPath(path)) {
-         if ((Self->DerivedPtr = objSVG::create::local(fl::Path(path)))) {
-         }
-         else return log.warning(ERR::CreateObject);
-      }
-      else return log.warning(ERR::GetField);
+      if (Self->getPath(path) != ERR::Okay) return log.warning(ERR::GetField);
+      Self->DerivedPtr = objSVG::create::local(fl::Path(path));
+      if (not Self->DerivedPtr) return log.warning(ERR::CreateObject);
    }
 
    objVectorScene *scene;
