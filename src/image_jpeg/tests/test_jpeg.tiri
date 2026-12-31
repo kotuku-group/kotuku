@@ -1,0 +1,70 @@
+-- JPEG recognition, colour conversion and recovery from libjpeg errors.
+
+   include 'image'
+
+   module display as mGfx
+
+local glDataFolder
+
+@BeforeAll function setup(State)
+   glDataFolder = State.folder .. 'data/'
+end
+
+function assertColour(Bitmap:obj, Red:num, Green:num, Blue:num)
+   assert(Bitmap.width is 8 and Bitmap.height is 8, 'Expected an 8 by 8 bitmap')
+   for y in {0 to Bitmap.height} do
+      for x in {0 to Bitmap.width} do
+         local p = mGfx.ReadRGBPixel(Bitmap, x, y)
+         assert(math.abs(p.red - Red) <= 2 and math.abs(p.green - Green) <= 2 and math.abs(p.blue - Blue) <= 2,
+            f'Unexpected RGB at ({x},{y}) = {p.red},{p.green},{p.blue}')
+      end
+   end
+end
+
+@Test function IdentifiesJpegWithoutApplicationMarkers()
+   -- No extension or JFIF segment.  The first marker after SOI is a quantisation table.
+   local path = glDataFolder .. 'rgb_dqt'
+   local _, base, derived = check mSys.IdentifyFile(path, 0)
+   assert(base is 'Image'.hash() and derived is 'JPEG'.hash(), 'Failed to recognise the JPEG signature')
+   local pic <close> = obj.new('image', { path=path })
+   assertColour(pic.bitmap, 255, 0, 0)
+end
+
+@Test function ConvertsFourChannelJpegs()
+   -- The same colour encoded as Adobe YCCK and as straight CMYK with ink levels 0, 160, 192, 127.
+   for name in values(array<str> { 'adobe_ycck.jpg', 'straight_cmyk.jpg' }) do
+      local pic <close> = obj.new('image', { path=glDataFolder .. name, flags=PCF_LAZY })
+      check pic.acQuery()
+      check pic.acActivate()
+      assertColour(pic.bitmap, 128, 48, 32)
+      check pic.acActivate()
+   end
+end
+
+@Test function RejectsEmptyJpeg()
+   -- Just SOI and EOI.  Both eager loading and lazy header inspection must recover.
+   local path = glDataFolder .. 'empty.jpg'
+   try
+      obj.new('image', { path=path })
+   except e
+      assert(e.code is ERR_InvalidData, e.message)
+   success
+      raise 'Loaded an empty JPEG'
+   end
+
+   local pic <close> = obj.new('image', { path=path, flags=PCF_LAZY })
+   assert(pic.acQuery() is ERR_InvalidData, 'Query accepted an empty JPEG')
+   assert(pic.acActivate() is ERR_InvalidData, 'Activate accepted an empty JPEG')
+end
+
+@Test function RejectsMissingQuantisationTables()
+   -- Dimensions are readable, but decompression fails after the bitmap has been initialised.
+   -- Check both direct decoding and the temporary bitmap used for dithering.
+   for depth in values(array<int> { 24, 16 }) do
+      local pic <close> = obj.new('image', { path=glDataFolder .. 'missing_dqt.jpg', flags=PCF_LAZY })
+      pic.bitmap.bitsPerPixel = depth
+      check pic.acQuery()
+      assert(pic.acActivate() is ERR_Decompression, 'Accepted a JPEG without quantisation tables')
+      assert(pic.acActivate() is ERR_Decompression, 'An incomplete bitmap was treated as a successful decode')
+   end
+end

@@ -195,10 +195,10 @@
       <type>STRING</type>
       <description>
 <p>If a class supports file data, then the FileHeader field is used to identify the types of data that the class supports. This feature is used by routines that need to analyse files and determine which classes support them.</p>
-<p>For example, the JPEG class supports files that start with a 32-bit token to identify them as JPEG.  Declaring a FileHeader expression to match these tokens will allow the FileView feature to detect JPEG files and display an appropriate icon for each JPEG entry in the file list.</p>
+<p>For example, the JPEG class uses <code>[0:$ffd8ff]</code> to match the start-of-image marker and the first byte of the next marker.  This allows FileView to recognise JPEG files even when they have no JFIF or Exif segment.</p>
 <p>The expression format is <code>[Offset:Value]...</code></p>
 <p>The offset is an integer that identifies the byte position at which the given Value will be present.  The Value is expressed as a hexadecimal number if it is prefixed with a dollar sign $, otherwise the Value is treated as case-sensitive text.  Multiple expressions can be specified in sequence if there is more than one comparison to be made - so <code>[0:$ff][8:$fe]</code> would require $ff at offset 0 and $fe at offset 8 in order to generate a match.</p>
-<p>In some cases, a series of unrelated token sequences may need to be used to match against files.  This is true for the JPEG class, which supports three different tokens all at offset 0 for identification.  Each matching sequence must be separated with an OR symbol | as demonstrated in this example for the JPEG header: <code>[0:$ffd8ffe0]|[0:$ffd8ffe1]|[0:$ffd8fffe]</code>.</p>
+<p>Separate alternative sequences with the OR symbol |.  For example, the Task class uses <code>[0:$4d5a]|[0:$7f454c46]</code> to match either an MZ or an ELF header.</p>
       </description>
     </field>
 

@@ -16,3 +16,5 @@ if (NOT DISABLE_JPEG AND NOT DISABLE_IMAGE)
 else()
    target_link_libraries (${MOD} PRIVATE ${MATH_LINK})
 endif()
+
+flute_test (image_jpeg "tests/test_jpeg.tiri" LABELS suite_graphics)
