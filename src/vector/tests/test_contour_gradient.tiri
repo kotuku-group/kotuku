@@ -1,4 +1,5 @@
-   include 'vector'
+   include 'display', 'vector'
+   module display as mGfx
 
 @Test function FloorAndMultiplierFieldsRoundTrip()
    local scene = obj.new('VectorScene', { pageWidth=120, pageHeight=120 })
@@ -8,4 +9,41 @@
 
    assert(gradient.floor ≈ 0.25, 'Floor field should round-trip (got ' .. gradient.floor .. ')')
    assert(gradient.multiplier ≈ 1.5, 'Multiplier field should round-trip (got ' .. gradient.multiplier .. ')')
+end
+
+@Test function SpreadAcrossNonSquareContour()
+   local scene <close> = obj.new('VectorScene', { pageWidth=100, pageHeight=60 })
+   local bmp <close> = obj.new('bitmap', { width=100, height=60, bitsPerPixel=32, bkgd='0,0,0,255' })
+   scene.bitmap = bmp
+   local viewport = scene.new('VectorViewport', { width='100%', height='100%' })
+   local first = struct<GradientStop>
+   first.offset = 0
+   first.rgb.red = 1
+   first.rgb.alpha = 1
+   local last = struct<GradientStop>
+   last.offset = 1
+   last.rgb.blue = 1
+   last.rgb.alpha = 1
+   local gradient = scene.new('GradientContour', {
+      units=VUNIT_BOUNDING_BOX, multiplier=2, stops=array<struct<GradientStop>> { first, last }
+   })
+   check scene.mtAddDef('contour', gradient)
+   viewport.new('VectorRectangle', { x=10, y=10, width=80, height=40, fill='url(#contour)' })
+
+   -- The maximum distance is 20 pixels.  At 13 pixels from the top the second cycle is about 30% complete.
+   function sample(Spread)
+      gradient.spreadMethod = Spread
+      check bmp.acClear()
+      check scene.acDraw()
+      return struct.toTable(mGfx.ReadRGBPixel(bmp, 50, 23))
+   end
+
+   local padded = sample(VSPREAD_PAD)
+   local repeated = sample(VSPREAD_REPEAT)
+   local reflected = sample(VSPREAD_REFLECT)
+   local clipped = sample(VSPREAD_CLIP)
+   assert(padded.blue > 250, 'Pad should hold the final stop')
+   assert(repeated.red > repeated.blue and repeated.blue > 30, 'Repeat should restart from red')
+   assert(reflected.blue > reflected.red and reflected.red > 30, 'Reflect should return from blue')
+   assert(clipped.red is 0 and clipped.blue is 0, 'Clip should leave the background visible')
 end

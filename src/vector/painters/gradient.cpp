@@ -15,9 +15,6 @@ Gradient objects are definition objects and should normally be registered with a
 
 *********************************************************************************************************************/
 
-static ERR rebuild_gradient_colours(extGradient *);
-static void invalidate_gradient_tables(extGradient *);
-
 static ERR init_gradient_linear(void);
 static ERR init_gradient_radial(void);
 static ERR init_gradient_conic(void);
@@ -97,6 +94,13 @@ static void invalidate_gradient_tables(extGradient *Self)
    }
 }
 
+static void replace_gradient_colours(extGradient *Self, std::unique_ptr<GradientColours> Colours)
+{
+   delete Self->Colours;
+   Self->Colours = Colours.release();
+   invalidate_gradient_tables(Self);
+}
+
 static ERR rebuild_gradient_colours(extGradient *Self)
 {
    kt::Log log(__FUNCTION__);
@@ -116,10 +120,64 @@ static ERR rebuild_gradient_colours(extGradient *Self)
 
    if (not colours) return log.warning(ERR::AllocMemory);
 
-   if (Self->Colours) delete Self->Colours;
-   Self->Colours = colours.release();
-   invalidate_gradient_tables(Self);
+   replace_gradient_colours(Self, std::move(colours));
    return ERR::Okay;
+}
+
+template<class T>
+static ERR update_gradient_ramp_field(extGradient *Self, T &Field, T Value, bool Rebuild)
+{
+   if (Field IS Value) return ERR::Okay;
+
+   const auto previous = Field;
+   Field = Value;
+   if (Rebuild) {
+      if (auto error = rebuild_gradient_colours(Self); error != ERR::Okay) {
+         Field = previous;
+         return error;
+      }
+   }
+
+   if (Self->initialised()) Self->modified();
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+
+static ERR set_gradient_unit(extGradient *Self, Unit &Field, const Unit &Value)
+{
+   Field = Value;
+   if (Self->initialised()) Self->modified();
+   return ERR::Okay;
+}
+
+static ERR set_gradient_radius(extGradient *Self, Unit &Field, const Unit &Value)
+{
+   if (Value >= 0) return set_gradient_unit(Self, Field, Value);
+   return ERR::OutOfRange;
+}
+
+//********************************************************************************************************************
+// Gouraud, mesh and diffusion gradients supply their own colours.
+
+static ERR GRADIENT_UNSUPPORTED_Colour(extGradient *, const std::span<const float> &)
+{
+   return kt::Log().warning(ERR::UnsupportedField);
+}
+
+static ERR GRADIENT_UNSUPPORTED_ColourMap(extGradient *, const std::string_view &)
+{
+   return kt::Log().warning(ERR::UnsupportedField);
+}
+
+static ERR GRADIENT_UNSUPPORTED_SpreadMethod(extGradient *, VSPREAD)
+{
+   return kt::Log().warning(ERR::UnsupportedField);
+}
+
+static ERR GRADIENT_UNSUPPORTED_Stops(extGradient *, const std::span<const GradientStop> &)
+{
+   return kt::Log().warning(ERR::UnsupportedField);
 }
 
 //********************************************************************************************************************
@@ -186,11 +244,9 @@ static ERR GRADIENT_SET_ColourMap(extGradient *Self, const std::string_view &Val
          Self->Gamma, Self->Easing));
       if (not colours) return ERR::AllocMemory;
 
-      if (Self->Colours) delete Self->Colours;
-      Self->Colours = colours.release();
       Self->Stops.clear();
       Self->ColourMap = Value;
-      invalidate_gradient_tables(Self);
+      replace_gradient_colours(Self, std::move(colours));
       if (Self->initialised()) Self->modified();
       return ERR::Okay;
    }
@@ -222,19 +278,7 @@ default `GEZ::LINEAR` mode leaves the gradient unchanged.
 
 static ERR GRADIENT_SET_Easing(extGradient *Self, GEZ Value)
 {
-   const GEZ old_easing = Self->Easing;
-   if (old_easing IS Value) return ERR::Okay;
-
-   Self->Easing = Value;
-   if (Self->Colours) {
-      if (auto error = rebuild_gradient_colours(Self); error != ERR::Okay) {
-         Self->Easing = old_easing;
-         return error;
-      }
-   }
-
-   if (Self->initialised()) Self->modified();
-   return ERR::Okay;
+   return update_gradient_ramp_field(Self, Self->Easing, Value, Self->Colours != nullptr);
 }
 
 /*********************************************************************************************************************
@@ -256,19 +300,7 @@ diffusion gradients ignore it.
 static ERR GRADIENT_SET_HueMethod(extGradient *Self, GHM Value)
 {
    if ((Value < GHM::SHORTER) or (Value > GHM::DECREASING)) return ERR::OutOfRange;
-   const auto old_method = Self->HueMethod;
-   if (old_method IS Value) return ERR::Okay;
-
-   Self->HueMethod = Value;
-   if (not Self->Stops.empty()) {
-      if (auto error = rebuild_gradient_colours(Self); error != ERR::Okay) {
-         Self->HueMethod = old_method;
-         return error;
-      }
-   }
-
-   if (Self->initialised()) Self->modified();
-   return ERR::Okay;
+   return update_gradient_ramp_field(Self, Self->HueMethod, Value, not Self->Stops.empty());
 }
 
 /*********************************************************************************************************************
@@ -299,19 +331,7 @@ alpha in both modes.
 static ERR GRADIENT_SET_Interpolation(extGradient *Self, GCI Value)
 {
    if ((Value < GCI::DEFAULT) or (Value > GCI::PIGMENT)) return ERR::OutOfRange;
-   const auto old_interpolation = Self->Interpolation;
-   if (old_interpolation IS Value) return ERR::Okay;
-
-   Self->Interpolation = Value;
-   if (not Self->Stops.empty()) {
-      if (auto error = rebuild_gradient_colours(Self); error != ERR::Okay) {
-         Self->Interpolation = old_interpolation;
-         return error;
-      }
-   }
-
-   if (Self->initialised()) Self->modified();
-   return ERR::Okay;
+   return update_gradient_ramp_field(Self, Self->Interpolation, Value, not Self->Stops.empty());
 }
 
 /*********************************************************************************************************************
@@ -329,20 +349,7 @@ gradient unchanged.
 static ERR GRADIENT_SET_Gamma(extGradient *Self, double Value)
 {
    if ((not std::isfinite(Value)) or (Value <= 0)) return ERR::OutOfRange;
-
-   const double old_gamma = Self->Gamma;
-   if (old_gamma IS Value) return ERR::Okay;
-
-   Self->Gamma = Value;
-   if (Self->Colours) {
-      if (auto error = rebuild_gradient_colours(Self); error != ERR::Okay) {
-         Self->Gamma = old_gamma;
-         return error;
-      }
-   }
-
-   if (Self->initialised()) Self->modified();
-   return ERR::Okay;
+   return update_gradient_ramp_field(Self, Self->Gamma, Value, Self->Colours != nullptr);
 }
 
 /*********************************************************************************************************************
@@ -436,21 +443,7 @@ Resolution is at its maximum when this value is set to 1 (the default).
 static ERR GRADIENT_SET_Resolution(extGradient *Self, double Value)
 {
    if ((not std::isfinite(Value)) or (Value < 0) or (Value > 1.0)) return ERR::OutOfRange;
-
-   const double old_resolution = Self->Resolution;
-   if (old_resolution IS Value) return ERR::Okay;
-
-   Self->Resolution = Value;
-
-   if (Self->Colours) {
-      if (auto error = rebuild_gradient_colours(Self); error != ERR::Okay) {
-         Self->Resolution = old_resolution;
-         return error;
-      }
-   }
-
-   if (Self->initialised()) Self->modified();
-   return ERR::Okay;
+   return update_gradient_ramp_field(Self, Self->Resolution, Value, Self->Colours != nullptr);
 }
 
 /*********************************************************************************************************************
@@ -490,10 +483,8 @@ static ERR GRADIENT_SET_Stops(extGradient *Self, std::span<const GradientStop> *
       if (not colours) return ERR::AllocMemory;
 
       Self->Stops = std::move(stops);
-      if (Self->Colours) delete Self->Colours;
-      Self->Colours = colours.release();
       Self->ColourMap.clear();
-      invalidate_gradient_tables(Self);
+      replace_gradient_colours(Self, std::move(colours));
       Self->modified();
       return ERR::Okay;
    }

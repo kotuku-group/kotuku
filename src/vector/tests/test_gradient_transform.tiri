@@ -179,7 +179,7 @@ function newBoxScene(Class, Fields)
    viewport.new('VectorRectangle', {
       x=BOX.x, y=BOX.y, width=BOX.width, height=BOX.height, fill='url(#grad)'
    })
-   return scene
+   return scene, gradient
 end
 
 -- Returns 'red' or 'blue' for the dominant colour of a pixel in the box, which has no other colours
@@ -199,6 +199,23 @@ function assertColours(Scene, Expected, Label)
       assert(got is check_point.colour, f'{Label}: pixel {check_point.x},{check_point.y} is {got}, ' ..
          f'expected {check_point.colour}')
    end
+end
+
+@Test function BoundingBoxDiagonalTracksEndpointChanges()
+   local scene <close>, gradient = newBoxScene('GradientLinear', {
+      x1=0, y1=0, x2='100%', y2='100%', stops=rampStops()
+   })
+   local bmp <close> = newBitmap(100, 100)
+   drawScene(scene, bmp)
+
+   -- This point is three quarters along both axes of the non-square box.
+   local before = readPixel(bmp, 65, 40)
+   assert(math.abs(before.blue - 191) <= 5, 'Expected the diagonal ramp to reach three quarters')
+
+   gradient.{ x1='100%', x2=0 }
+   drawScene(scene, bmp)
+   local after = readPixel(bmp, 65, 40)
+   assert(math.abs(after.red - after.blue) <= 5, 'The reversed diagonal should bisect the box in normalised space')
 end
 
 @Test function BoundingBoxLinearTranslate()

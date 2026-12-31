@@ -31,38 +31,22 @@ static void invalidate_mesh(extGradientMesh *Self) noexcept
    if (Self->initialised()) Self->modified();
 }
 
-static ERR validate_mesh_dimensions(extGradientMesh *Self, int Rows, int Columns) noexcept
+static ERR set_mesh_dimension(extGradientMesh *Self, int Value, int MeshGradient::*Dimension,
+   int MeshGradient::*Other) noexcept
 {
-   if ((Rows < 0) or (Columns < 0)) return kt::Log().warning(ERR::InvalidValue);
+   if (Value <= 0) return kt::Log().warning(ERR::InvalidValue);
+   if (not Self->Mesh) Self->Mesh = std::make_unique<MeshGradient>();
 
-   if ((Self->Mesh) and (not Self->Mesh->patches.empty()) and (Rows > 0) and (Columns > 0)) {
-      if ((Rows * Columns) != int(Self->Mesh->patches.size())) return kt::Log().warning(ERR::InvalidValue);
+   auto &mesh = *Self->Mesh;
+   if (not mesh.patches.empty()) {
+      const int count = int(mesh.patches.size());
+      if ((count % Value) != 0) return kt::Log().warning(ERR::InvalidValue);
+      mesh.*Other = count / Value;
    }
 
+   mesh.*Dimension = Value;
+   invalidate_mesh(Self);
    return ERR::Okay;
-}
-
-//********************************************************************************************************************
-// Drop fields that are irrelevant to mesh gradients.
-
-static ERR GRADIENTMESH_SET_Colour(extGradientMesh *, const std::span<const float> &)
-{
-   return kt::Log().warning(ERR::UnsupportedField);
-}
-
-static ERR GRADIENTMESH_SET_ColourMap(extGradientMesh *, const std::string_view &)
-{
-   return kt::Log().warning(ERR::UnsupportedField);
-}
-
-static ERR GRADIENTMESH_SET_SpreadMethod(extGradientMesh *, VSPREAD)
-{
-   return kt::Log().warning(ERR::UnsupportedField);
-}
-
-static ERR GRADIENTMESH_SET_Stops(extGradientMesh *, const std::span<const GradientStop> &)
-{
-   return kt::Log().warning(ERR::UnsupportedField);
 }
 
 //********************************************************************************************************************
@@ -146,22 +130,7 @@ static ERR GRADIENTMESH_GET_Columns(extGradientMesh *Self, int &Value)
 
 static ERR GRADIENTMESH_SET_Columns(extGradientMesh *Self, int Value)
 {
-   if (Value <= 0) return kt::Log().warning(ERR::InvalidValue);
-
-   if (not Self->Mesh) Self->Mesh = std::make_unique<MeshGradient>();
-
-   int rows = Self->Mesh->rows;
-   if (not Self->Mesh->patches.empty()) {
-      if ((int(Self->Mesh->patches.size()) % Value) != 0) return kt::Log().warning(ERR::InvalidValue);
-      rows = int(Self->Mesh->patches.size()) / Value;
-   }
-
-   if (auto error = validate_mesh_dimensions(Self, rows, Value); error != ERR::Okay) return error;
-
-   Self->Mesh->rows = rows;
-   Self->Mesh->cols = Value;
-   invalidate_mesh(Self);
-   return ERR::Okay;
+   return set_mesh_dimension(Self, Value, &MeshGradient::cols, &MeshGradient::rows);
 }
 
 /*********************************************************************************************************************
@@ -260,22 +229,7 @@ static ERR GRADIENTMESH_GET_Rows(extGradientMesh *Self, int &Value)
 
 static ERR GRADIENTMESH_SET_Rows(extGradientMesh *Self, int Value)
 {
-   if (Value <= 0) return kt::Log().warning(ERR::InvalidValue);
-
-   if (not Self->Mesh) Self->Mesh = std::make_unique<MeshGradient>();
-
-   int columns = Self->Mesh->cols;
-   if (not Self->Mesh->patches.empty()) {
-      if ((int(Self->Mesh->patches.size()) % Value) != 0) return kt::Log().warning(ERR::InvalidValue);
-      columns = int(Self->Mesh->patches.size()) / Value;
-   }
-
-   if (auto error = validate_mesh_dimensions(Self, Value, columns); error != ERR::Okay) return error;
-
-   Self->Mesh->rows = Value;
-   Self->Mesh->cols = columns;
-   invalidate_mesh(Self);
-   return ERR::Okay;
+   return set_mesh_dimension(Self, Value, &MeshGradient::rows, &MeshGradient::cols);
 }
 
 /*********************************************************************************************************************
@@ -296,11 +250,8 @@ The setting is a rendering mode and is retained when #Patches is reassigned.
 
 static ERR GRADIENTMESH_SET_Mode(extGradientMesh *Self, GMT Value)
 {
-   if (not Self->Mesh) Self->Mesh = std::make_unique<MeshGradient>();
-
-   Self->Mode = Value;
-   if (Self->Mesh->mode != Value) {
-      Self->Mesh->mode = Value;
+   if (Self->Mode != Value) {
+      Self->Mode = Value;
       invalidate_mesh(Self);
    }
    return ERR::Okay;
@@ -324,15 +275,18 @@ static ERR GRADIENTMESH_GET_XMLDef(extGradientMesh *, std::string &Value)
 
 static const FieldArray clGradientMeshFields[] = {
    // Mark these fields as unsupported
-   { "Colour",       FDF_SYSTEM|FDF_VIRTUAL|FD_FLOAT|FDF_ARRAY|FD_RW|FDF_PURE, nullptr, GRADIENTMESH_SET_Colour },
-   { "ColourMap",    FDF_SYSTEM|FDF_VIRTUAL|FDF_CPPSTRING|FDF_W|FDF_PURE, nullptr, GRADIENTMESH_SET_ColourMap },
-   { "SpreadMethod", FDF_SYSTEM|FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, GRADIENTMESH_SET_SpreadMethod, &clGradientSpreadMethod },
-   { "Stops",        FDF_SYSTEM|FDF_VIRTUAL|FDF_ARRAY|FDF_STRUCT|FDF_RW|FDF_PURE, nullptr, GRADIENTMESH_SET_Stops, "GradientStop" },
+   { "Colour",       FDF_SYSTEM|FDF_VIRTUAL|FD_FLOAT|FDF_ARRAY|FD_RW|FDF_PURE, nullptr, GRADIENT_UNSUPPORTED_Colour },
+   { "ColourMap",    FDF_SYSTEM|FDF_VIRTUAL|FDF_CPPSTRING|FDF_W|FDF_PURE, nullptr, GRADIENT_UNSUPPORTED_ColourMap },
+   { "SpreadMethod", FDF_SYSTEM|FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW, nullptr,
+      GRADIENT_UNSUPPORTED_SpreadMethod, &clGradientSpreadMethod },
+   { "Stops",        FDF_SYSTEM|FDF_VIRTUAL|FDF_ARRAY|FDF_STRUCT|FDF_RW|FDF_PURE, nullptr,
+      GRADIENT_UNSUPPORTED_Stops, "GradientStop" },
    // Mesh fields
    { "Mode",         FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, GRADIENTMESH_SET_Mode, &clGradientMeshGMT },
    { "Rows",         FDF_VIRTUAL|FDF_INT|FDF_RW|FDF_PURE, GRADIENTMESH_GET_Rows, GRADIENTMESH_SET_Rows },
    { "Columns",      FDF_VIRTUAL|FDF_INT|FDF_RW|FDF_PURE, GRADIENTMESH_GET_Columns, GRADIENTMESH_SET_Columns },
-   { "Patches",      FDF_VIRTUAL|FDF_VECTOR|FDF_STRUCT|FDF_RW|FDF_PURE, GRADIENTMESH_GET_Patches, GRADIENTMESH_SET_Patches, "MeshPatchRecord" },
+   { "Patches",      FDF_VIRTUAL|FDF_VECTOR|FDF_STRUCT|FDF_RW|FDF_PURE, GRADIENTMESH_GET_Patches,
+      GRADIENTMESH_SET_Patches, "MeshPatchRecord" },
    { "XMLDef",       FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, GRADIENTMESH_GET_XMLDef },
    END_FIELD
 };

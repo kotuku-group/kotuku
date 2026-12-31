@@ -207,6 +207,17 @@ end
    assert(gradient.rows is 2, 'Expected row metadata to update after patch assignment')
    assert(gradient.columns is 2, 'Expected column metadata to be derived from the patch count')
    assert(#gradient.patches is 4, 'Expected flat patch access to remain available')
+
+   gradient.columns = 1
+   assert(gradient.rows is 4 and gradient.columns is 1, 'Changing columns should derive the row count')
+   try
+      gradient.columns = 3
+   except ex
+      assert(ex.code is ERR_InvalidValue, 'Expected an invalid column count to be rejected')
+   success
+      raise 'Accepted three columns for four patches'
+   end
+   assert(gradient.rows is 4 and gradient.columns is 1, 'Rejected dimensions should leave the grid intact')
 end
 
 @Test function PatchReplacementInvalidatesCache()
@@ -373,6 +384,17 @@ end
    seam_delta = bilinear_seam - bicubic_seam
    if seam_delta < 0 then seam_delta = -seam_delta end
    assert(seam_delta <= 6, 'Seam colour should match between modes (delta ' .. seam_delta .. ')')
+end
+
+@Test function BicubicModeBeforePatches()
+   local scene <close>, gradient = newPatchesScene({}, false)
+   gradient.mode = GMT_BICUBIC
+   assert(gradient.rows is 0 and gradient.columns is 0, 'Mode alone should leave the grid empty')
+
+   gradient.patches = { greyColumnPatch(0, 50, 0, 1), greyColumnPatch(50, 100, 1, 0) }
+   local reference <close> = newTwoPatchScene(true)
+   local bmp <close> = newBitmap(100, 100)
+   assert(drawHash(scene, bmp) is drawHash(reference, bmp), 'Bicubic rendering should be independent of field order')
 end
 
 @Test function BicubicToggleInvalidatesCache()

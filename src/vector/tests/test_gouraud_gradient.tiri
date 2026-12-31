@@ -519,8 +519,10 @@ function newTranslucentQuadScene()
                                    1, 3, 2 }  -- triangle B: TR, BR, BL
    check scene.mtAddDef('gouraud_translucent', gradient)
 
-   viewport.new('VectorRectangle', { x=0, y=0, width='100%', height='100%', fill='url(#gouraud_translucent)' })
-   return scene, gradient
+   local rect = viewport.new('VectorRectangle', {
+      x=0, y=0, width='100%', height='100%', fill='url(#gouraud_translucent)'
+   })
+   return scene, gradient, rect
 end
 
 -- Two translucent triangles with positive-area overlap.  They must retain ordered source-over compositing rather
@@ -567,6 +569,24 @@ end
       assert(c.red > 250, 'Red channel should remain saturated over a white background (got ' .. c.red .. ')')
    end
 end
+
+@if(exists='modules:filter')
+   include 'filter'
+
+@Test function TranslucentQuadHeightAcrossSharedEdge()
+   local scene <close>, _, rect = newTranslucentQuadScene()
+   local filter = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+      x=0, y=0, width=100, height=100 })
+   filter.new('SourceFX', { source=rect, outputMode=FOM_HEIGHT })
+   local samples = array<float, 10000>
+   check filter.mtEvaluate(100, 100, nil, samples)
+
+   for x in {45 into 55} do
+      local height = samples[50 * 100 + x]
+      assert(math.abs(height - 0.5) < 0.001, f'Expected half height across the shared edge, got {height} at x={x}')
+   end
+end
+@end
 
 @Test function TranslucentFillCompositesCorrectly()
    -- Away from any edge, 50% red over white must match the plain-fill source-over result on all channels

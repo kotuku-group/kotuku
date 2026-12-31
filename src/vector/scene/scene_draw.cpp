@@ -1570,7 +1570,7 @@ static void expand_distal_bounds(TClipRectangle<double> &Bounds, extVector &Shap
 
    const double width = Shape.Bounds.width();
    const double height = Shape.Bounds.height();
-   const double radius = distal->Radius.scaled() ? distal->Radius * std::max(width, height) : double(distal->Radius);
+   const double radius = resolve_span(distal->Radius, std::max(width, height));
    const double extent = distal_fill_extent(radius, gradient->SpreadMethod, Shape.Bounds, ViewWidth, ViewHeight);
 
    agg::trans_affine transform;

@@ -7,27 +7,37 @@
 
 namespace diffusion {
 
+// Geometry and blur keys fold the high bits after each FNV-1a step so paired sign changes cannot cancel.
+
+struct FieldFingerprint {
+   uint64_t value = 0xcbf29ce484222325ULL;
+
+   void mix(uint64_t Bits) noexcept {
+      value = (value ^ Bits) * 0x100000001b3ULL;
+      value ^= value >> 32;
+   }
+
+   void number(double Value) noexcept {
+      mix(std::bit_cast<uint64_t>(Value IS 0.0 ? 0.0 : Value));
+   }
+};
+
 template <typename Records>
 uint64_t blur_fingerprint(uint64_t Geometry, const Grid &Domain, const Records &Curves)
 {
    constexpr uint64_t version = 1;
-   uint64_t hash = Geometry;
-   auto mix = [&](uint64_t Value) {
-      hash = (hash ^ Value) * 0x100000001b3ULL;
-      hash ^= hash >> 32;
-   };
-   auto number = [&](double Value) { mix(std::bit_cast<uint64_t>(Value IS 0 ? 0.0 : Value)); };
-   mix(version);
-   mix(Domain.pad_x);
-   mix(Domain.pad_y);
-   number(Domain.scale_x);
-   number(Domain.scale_y);
-   number(Domain.cap);
+   FieldFingerprint hash { Geometry };
+   hash.mix(version);
+   hash.mix(Domain.pad_x);
+   hash.mix(Domain.pad_y);
+   hash.number(Domain.scale_x);
+   hash.number(Domain.scale_y);
+   hash.number(Domain.cap);
    for (const auto &curve : Curves) {
-      number(curve.blur_start);
-      number(curve.blur_end);
+      hash.number(curve.blur_start);
+      hash.number(curve.blur_end);
    }
-   return hash;
+   return hash.value;
 }
 
 // Use the zero-initialised RHS as coverage scratch.  Reset it before the Laplace solve.

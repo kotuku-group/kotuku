@@ -421,7 +421,6 @@ struct MeshGradient {
    int rows = 0;
    int cols = 0;
    std::vector<MeshPatch> patches;
-   GMT mode = GMT::LINEAR;
 };
 
 // One diffusion curve: a cubic Bezier carrying independent start/end colours on each side of the curve.  "Left" is
@@ -576,15 +575,8 @@ class extGradientLinear : public extGradient {
    using create = kt::Create<extGradientLinear>;
 
    Unit X1, Y1, X2, Y2;
-   double Angle;
-   double Length;
-   bool CalcAngle; // True if the Angle/Length values require recalculation.
 
-   extGradientLinear(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extGradient(ClassPtr, ObjectID) {
-      Angle = 0;
-      Length = 0;
-      CalcAngle = true;
-   }
+   extGradientLinear(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extGradient(ClassPtr, ObjectID) { }
 };
 
 class extGradientRadial : public extGradient {
@@ -1515,8 +1507,6 @@ class GradientColours {
       GradientColours(const kt::vector<GradientStop> &, VCS, GCI, GHM, double, double, double = 1.0, GEZ = GEZ::LINEAR);
       GradientColours(const std::array<FRGB, 256> &, double, double = 1.0, GEZ = GEZ::LINEAR);
       GRADIENT_TABLE table;
-
-      static double ease(GEZ Easing, double Value) { return gez_ease(Easing, Value); }
 };
 
 //********************************************************************************************************************

@@ -17,16 +17,6 @@
 
 #pragma once
 
-#include "agg_basics.h"
-#include "agg_trans_affine.h"
-#include "agg_path_storage.h"
-#include "agg_pixfmt_gray.h"
-#include "agg_conv_transform.h"
-#include "agg_conv_curve.h"
-#include "agg_bounding_rect.h"
-#include "agg_renderer_base.h"
-#include "agg_renderer_primitives.h"
-#include "agg_rasterizer_outline.h"
 #include "agg_span_gradient.h"
 #include "agg_span_gradient_distance.h"
 
@@ -46,16 +36,9 @@ namespace agg
 
    public:
       gradient_contour() : m_width(0), m_height(0), m_d1(0), m_d2(1.0) { build_lut(); }
-      gradient_contour(double d1, double d2) : m_width(0), m_height(0), m_d2(d2) {
-         m_d1 = (d1 > 254) ? 254 : d1;
-         build_lut();
-      }
 
       // Scale is the buffer resolution in pixels per path unit; sampling coordinates must be scaled to match.
       int8u* contour_create(path_storage &ps, double Scale = 1.0);
-
-      int    contour_width() { return m_width; }
-      int    contour_height() { return m_height; }
 
       void   d1(double d) { m_d1 = d; build_lut(); }
       void   d2(double d) { m_d2 = d; build_lut(); }
@@ -74,80 +57,12 @@ namespace agg
    };
 
    inline int8u * gradient_contour::contour_create(path_storage &ps, double Scale) {
-      // Flatten the curves once so that bounding rect computation and both rasterisation passes do not
-      // each repeat the curve subdivision.
-
-      agg::conv_curve<agg::path_storage> conv(ps);
-      agg::path_storage flat;
-      flat.concat_path(conv, 0);
-
-      double x1, y1, x2, y2;
-      if (!agg::bounding_rect_single(flat, 0, &x1, &y1, &x2, &y2)) return nullptr;
-
       if (not (Scale > 0)) Scale = 1.0;
-      const auto width  = int(ceil((x2 - x1) * Scale)) + 1;
-      const auto height = int(ceil((y2 - y1) * Scale)) + 1;
-      m_buffer.resize(width * height);
-      std::fill(m_buffer.begin(), m_buffer.end(), 255);
+      const auto field = outline_distances(ps, Scale, 0, m_buffer, false);
+      if (field.squared.empty()) return nullptr;
 
-      agg::rendering_buffer rb(m_buffer.data(), width, height, width);
-
-      agg::pixfmt_gray8 pf(rb);
-      agg::renderer_base<agg::pixfmt_gray8> renb(pf);
-      agg::renderer_primitives<agg::renderer_base<agg::pixfmt_gray8>> prim(renb);
-      agg::rasterizer_outline<renderer_primitives<agg::renderer_base<agg::pixfmt_gray8>>> ras(prim);
-
-      agg::trans_affine mtx;
-      mtx.translate(-x1, -y1);
-      mtx.scale(Scale);
-
-      agg::conv_transform<agg::path_storage> trans(flat, mtx);
-
-      // Render a filled version of the path to create a mask defined by 0x01
-
-      agg::renderer_scanline_aa_solid<agg::renderer_base<agg::pixfmt_gray8>> solid(renb);
-      agg::rasterizer_scanline_aa<> rasterizer;
-      agg::scanline32_p8 sl;
-      rasterizer.reset();
-      rasterizer.add_path(trans);
-      solid.color(agg::gray8(0x01, 0xff));
-      agg::render_scanlines(rasterizer, sl, solid);
-
-      // Render the path as a stroke with colour index 0x00
-
-      prim.line_color(agg::gray8(0x00, 0xff));
-      ras.add_path(trans);
-
-      // Distance Transform
-      // Create float buffer; 0 = POI, Infinity = Undefined
-
-      std::vector<float> image(width * height);
-
-      for (int l=0, total=width * height; l < total; l++) {
-         image[l] = (m_buffer[l] IS 0) ? 0.0f : float(infinity);
-      }
-
-      // The 2D transform is separable into 1D passes.  Each pass runs on contiguous rows; columns are
-      // handled by transposing, transforming and transposing back, which is far cheaper than strided access.
-
-      int length = width;
-      if (height > length) length = height;
-
-      std::vector<float> fq(length), spang(length + 1);
-      std::vector<int> spann(length);
-
-      // Transform along columns (rows of the transposed image)
-
-      std::vector<float> transposed(width * height);
-      transpose_image(image.data(), transposed.data(), width, height);
-
-      for (int x=0; x < width; x++) dt(transposed.data() + (x * height), height, fq.data(), spang.data(), spann.data());
-
-      transpose_image(transposed.data(), image.data(), height, width);
-
-      // Transform along rows
-
-      for (int y=0; y < height; y++) dt(image.data() + (y * width), width, fq.data(), spang.data(), spann.data());
+      const auto &image = field.squared;
+      const int width = field.width, height = field.height;
 
       // Find min & max of the squared distances; sqrt() is monotonic so the order is preserved and only
       // the two extremes need their root taken.  Pixel values only contribute to min/max if unmasked.

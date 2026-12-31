@@ -21,9 +21,7 @@ is set to `50%`.
 
 static ERR GRADIENTRADIAL_SET_CX(extGradientRadial *Self, Unit &Value)
 {
-   Self->CX = Value;
-   if (Self->initialised()) Self->modified();
-   return ERR::Okay;
+   return set_gradient_unit(Self, Self->CX, Value);
 }
 
 /*********************************************************************************************************************
@@ -37,9 +35,7 @@ is set to `50%`.
 
 static ERR GRADIENTRADIAL_SET_CY(extGradientRadial *Self, Unit &Value)
 {
-   Self->CY = Value;
-   if (Self->initialised()) Self->modified();
-   return ERR::Okay;
+   return set_gradient_unit(Self, Self->CY, Value);
 }
 
 /*********************************************************************************************************************
@@ -69,12 +65,7 @@ the focal area.  The default of zero ensures that the focal area matches that de
 
 static ERR GRADIENTRADIAL_SET_FocalRadius(extGradientRadial *Self, Unit &Value)
 {
-   if (Value >= 0) {
-      Self->FocalRadius = Value;
-      if (Self->initialised()) Self->modified();
-      return ERR::Okay;
-   }
-   else return ERR::OutOfRange;
+   return set_gradient_radius(Self, Self->FocalRadius, Value);
 }
 
 /*********************************************************************************************************************
@@ -88,9 +79,7 @@ will match the centre of the gradient.
 
 static ERR GRADIENTRADIAL_SET_FX(extGradientRadial *Self, Unit &Value)
 {
-   Self->FX = Value;
-   if (Self->initialised()) Self->modified();
-   return ERR::Okay;
+   return set_gradient_unit(Self, Self->FX, Value);
 }
 
 /*********************************************************************************************************************
@@ -104,9 +93,7 @@ will match the centre of the gradient.
 
 static ERR GRADIENTRADIAL_SET_FY(extGradientRadial *Self, Unit &Value)
 {
-   Self->FY = Value;
-   if (Self->initialised()) Self->modified();
-   return ERR::Okay;
+   return set_gradient_unit(Self, Self->FY, Value);
 }
 
 /*********************************************************************************************************************
@@ -122,12 +109,7 @@ The radius of the gradient can be defined as a fixed unit or scaled relative to 
 
 static ERR GRADIENTRADIAL_SET_Radius(extGradientRadial *Self, Unit &Value)
 {
-   if (Value >= 0) {
-      Self->Radius = Value;
-      if (Self->initialised()) Self->modified();
-      return ERR::Okay;
-   }
-   else return ERR::OutOfRange;
+   return set_gradient_radius(Self, Self->Radius, Value);
 }
 
 /*********************************************************************************************************************

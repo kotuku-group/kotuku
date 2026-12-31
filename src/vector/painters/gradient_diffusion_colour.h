@@ -8,6 +8,14 @@
 
 namespace diffusion {
 
+inline bool valid_curve(const MeshControl &Curve) noexcept
+{
+   return std::isfinite(Curve.StartX) and std::isfinite(Curve.StartY) and
+      std::isfinite(Curve.X1) and std::isfinite(Curve.Y1) and
+      std::isfinite(Curve.X2) and std::isfinite(Curve.Y2) and
+      std::isfinite(Curve.EndX) and std::isfinite(Curve.EndY);
+}
+
 inline bool valid_colour(const FRGB &Colour) noexcept
 {
    return std::isfinite(Colour.Red) and std::isfinite(Colour.Green) and

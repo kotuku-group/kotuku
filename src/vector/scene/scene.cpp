@@ -25,6 +25,7 @@ Vector definitions can be saved and loaded from permanent storage by using the @
 *********************************************************************************************************************/
 
 #include <bs_thread_pool.h>
+#include <iterator>
 #include "agg_rasterizer_outline_aa.h"
 #include "agg_image_accessors.h"
 #include "agg_renderer_base.h"
@@ -58,6 +59,11 @@ struct gradient_view {
 
    double coordinate_diagonal() const { return svg_diag(coordinate_width(), coordinate_height()); }
 };
+
+static double resolve_span(const Unit &Value, double Span)
+{
+   return Value.scaled() ? Span * Value : double(Value);
+}
 
 static void apply_gradient_transforms(const extGradient &, agg::trans_affine &, const TClipRectangle<double> &);
 static double field_scale(const agg::trans_affine &, double Width, double Height, double MaxPixels = 4096.0 * 4096.0);

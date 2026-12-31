@@ -249,13 +249,13 @@ static uint64_t gouraud_mesh_fingerprint(const GouraudMesh &Mesh)
 //********************************************************************************************************************
 // FNV-1a fingerprint of a mesh gradient's patch geometry and corner colours.
 
-static uint64_t mesh_gradient_fingerprint(const MeshGradient &Mesh, int Segments)
+static uint64_t mesh_gradient_fingerprint(const MeshGradient &Mesh, GMT Mode, int Segments)
 {
    uint64_t hash = 0xcbf29ce484222325ULL;
 
    hash = mix_fingerprint(hash, Mesh.rows);
    hash = mix_fingerprint(hash, Mesh.cols);
-   hash = mix_fingerprint(hash, int(Mesh.mode));
+   hash = mix_fingerprint(hash, int(Mode));
    hash = mix_fingerprint(hash, Segments);
    hash = mix_fingerprint(hash, Mesh.patches.size());
 
@@ -463,13 +463,29 @@ static bool gouraud_triangles_overlap(const std::vector<GouraudTriangle> &Triang
    return false;
 }
 
+struct PreparedVertex {
+   double x, y;
+   agg::rgba16 colour;
+};
+
+template<class Output>
+static void push_triangle(Output &Out, bool &Translucent, const PreparedVertex &A,
+   const PreparedVertex &B, const PreparedVertex &C)
+{
+   const double area = (B.x - A.x) * (C.y - A.y) - (C.x - A.x) * (B.y - A.y);
+   if (std::abs(area) < 1e-6) return;
+
+   *Out++ = GouraudTriangle { { A.x, B.x, C.x }, { A.y, B.y, C.y }, { A.colour, B.colour, C.colour } };
+   if ((gradient_byte(A.colour.a) < 255) or (gradient_byte(B.colour.a) < 255) or
+       (gradient_byte(C.colour.a) < 255)) Translucent = true;
+}
+
 static void rebuild_gouraud_cache(GouraudCache &Cache, const GouraudMesh &Mesh, const agg::trans_affine &Transform,
    double Opacity, VCS ColourSpace, uint64_t MeshHash)
 {
    const auto &verts = Mesh.Vertices;
    const bool linear = (ColourSpace IS VCS::LINEAR_RGB);
 
-   struct PreparedVertex { double x, y; agg::rgba16 colour; };
    std::vector<PreparedVertex> pv;
    pv.reserve(verts.size());
    for (auto &v : verts) {
@@ -493,24 +509,9 @@ static void rebuild_gouraud_cache(GouraudCache &Cache, const GouraudMesh &Mesh, 
       return pv[size_t(idx)];
    };
 
+   auto out = std::back_inserter(Cache.Triangles);
    for (size_t t=0; t < tri_count; t++) {
-      const auto &a = fetch(t, 0);
-      const auto &b = fetch(t, 1);
-      const auto &c = fetch(t, 2);
-
-      // Drop degenerate (near zero-area) triangles; the base span_gouraud dilates needle triangles, but a true
-      // zero-area triangle contributes nothing and would only waste a scanline pass.
-      const double area = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
-      if (std::abs(area) < 1e-6) continue;
-
-      GouraudTriangle tri;
-      tri.x[0] = a.x; tri.y[0] = a.y; tri.colour[0] = a.colour;
-      tri.x[1] = b.x; tri.y[1] = b.y; tri.colour[1] = b.colour;
-      tri.x[2] = c.x; tri.y[2] = c.y; tri.colour[2] = c.colour;
-      Cache.Triangles.push_back(tri);
-
-      if ((gradient_byte(a.colour.a) < 255) or (gradient_byte(b.colour.a) < 255) or
-          (gradient_byte(c.colour.a) < 255)) Cache.Translucent = true;
+      push_triangle(out, Cache.Translucent, fetch(t, 0), fetch(t, 1), fetch(t, 2));
    }
 
    Cache.Overlapping = Cache.Translucent and gouraud_triangles_overlap(Cache.Triangles);
@@ -558,20 +559,21 @@ private:
    unsigned steps;
 };
 
-template<class SpanGen> class GouraudStyleHandler {
+template<class SpanGen, class Sample = agg::rgba8> class GouraudStyleHandler {
 public:
-   GouraudStyleHandler(const std::vector<GouraudTriangle> &Triangles, int Levels) {
+   template<class... Args>
+   explicit GouraudStyleHandler(const std::vector<GouraudTriangle> &Triangles, Args... Options) {
       generators.reserve(Triangles.size());
       for (auto &tri : Triangles) {
-         generators.emplace_back(tri, 0.0, Levels);
+         generators.emplace_back(tri, 0.0, Options...);
          generators.back().prepare();
       }
    }
 
    bool is_solid(unsigned) const { return false; }
-   agg::rgba8 color(unsigned) const { return agg::rgba8(0, 0, 0, 0); }
+   Sample color(unsigned) const { return Sample::no_color(); }
 
-   void generate_span(agg::rgba8 *Span, int X, int Y, unsigned Len, unsigned Style) {
+   void generate_span(Sample *Span, int X, int Y, unsigned Len, unsigned Style) {
       generators[Style].generate(Span, X, Y, Len);
    }
 
@@ -839,9 +841,9 @@ static void render_gouraud_triangles(const GouraudCache &Cache, double Resolutio
 }
 
 //********************************************************************************************************************
-// Only bounding-box meshes need a mapping from normalised coordinates to the target path.
+// Only bounding-box gradients need a mapping from normalised coordinates to the target path.
 
-static agg::trans_affine mesh_transform(const extGradient &Gradient, const TClipRectangle<double> &Bounds,
+static agg::trans_affine gradient_to_device_transform(const extGradient &Gradient, const TClipRectangle<double> &Bounds,
    const agg::trans_affine &Transform)
 {
    agg::trans_affine transform;
@@ -862,7 +864,7 @@ static const GouraudCache * prepare_gouraud_cache(extGradientGouraud &Gradient, 
    const auto &mesh = *Gradient.Gouraud;
    if (not gouraud_indices_valid(mesh)) return nullptr;
 
-   const auto transform = mesh_transform(Gradient, Bounds, Transform);
+   const auto transform = gradient_to_device_transform(Gradient, Bounds, Transform);
 
    // The transformed triangle list depends only on the mesh data, the final placement transform, the opacity and
    // the colour space.  Reuse the cached result while those inputs are unchanged; otherwise rebuild it.
@@ -1056,23 +1058,6 @@ static agg::rgba16 mesh_colour_eval_bicubic(const MeshColourGrid &Grid, int Row,
    return triangle_colour(colour, Opacity);
 }
 
-struct MeshPreparedVertex {
-   double x, y;
-   agg::rgba16 colour;
-};
-
-static void mesh_push_triangle(GouraudTriangle *&Out, bool &Translucent, const MeshPreparedVertex &A,
-   const MeshPreparedVertex &B, const MeshPreparedVertex &C)
-{
-   const double area = (B.x - A.x) * (C.y - A.y) - (C.x - A.x) * (B.y - A.y);
-   if (std::abs(area) < 1e-6) return;
-
-   *Out = { { A.x, B.x, C.x }, { A.y, B.y, C.y }, { A.colour, B.colour, C.colour } };
-   Out++;
-   if ((gradient_byte(A.colour.a) < 255) or (gradient_byte(B.colour.a) < 255) or
-       (gradient_byte(C.colour.a) < 255)) Translucent = true;
-}
-
 // The maximum second difference bounds cubic chord error by 3/4 of that difference divided by n squared.
 // Limit screen-space step length as well: even straight edges can bound a twisting Coons patch.
 
@@ -1127,21 +1112,24 @@ static void mesh_strip_segments(const MeshGradient &Mesh, const MeshColourGrid &
    }
 }
 
-static void rebuild_mesh_cache(GouraudCache &Cache, const MeshGradient &Mesh, const agg::trans_affine &Transform,
-   double Opacity, VCS ColourSpace, uint64_t MeshHash, int Segments)
+static void rebuild_mesh_cache(extGradientMesh &Gradient, const agg::trans_affine &Transform, double Opacity,
+   uint64_t MeshHash, int Segments)
 {
-   const bool linear = (ColourSpace IS VCS::LINEAR_RGB);
+   auto &cache = Gradient.MeshTriangles;
+   const auto &mesh = *Gradient.Mesh;
+   const auto colour_space = Gradient.ColourSpace;
+   const bool linear = (colour_space IS VCS::LINEAR_RGB);
 
    // Bicubic colour interpolation requires valid row/column metadata to locate each patch's neighbours.  Without
    // it, each patch would smooth in isolation, which is exactly the bilinear result - so fall back to bilinear.
 
    MeshColourGrid colour_grid;
-   const bool bicubic = (Mesh.mode IS GMT::BICUBIC) and (build_mesh_colour_grid(Mesh, linear, colour_grid));
+   const bool bicubic = (Gradient.Mode IS GMT::BICUBIC) and (build_mesh_colour_grid(mesh, linear, colour_grid));
 
-   const bool grid = (Mesh.rows > 0) and (Mesh.cols > 0) and
-      (size_t(Mesh.rows) * size_t(Mesh.cols) IS Mesh.patches.size());
-   std::vector<int> columns(grid ? Mesh.cols : 1, 1), rows(grid ? Mesh.rows : 1, 1);
-   if (grid) mesh_strip_segments(Mesh, colour_grid, Transform, Segments, columns, rows);
+   const bool grid = (mesh.rows > 0) and (mesh.cols > 0) and
+      (size_t(mesh.rows) * size_t(mesh.cols) IS mesh.patches.size());
+   std::vector<int> columns(grid ? mesh.cols : 1, 1), rows(grid ? mesh.rows : 1, 1);
+   if (grid) mesh_strip_segments(mesh, colour_grid, Transform, Segments, columns, rows);
    else columns[0] = rows[0] = Segments;
 
    std::vector<std::vector<MeshBasis>> basis(Segments + 1);
@@ -1155,19 +1143,19 @@ static void rebuild_mesh_cache(GouraudCache &Cache, const MeshGradient &Mesh, co
 
    // Assign each patch a disjoint interval. Compact only if degenerate cells were dropped.
    struct PatchRange { size_t start, count; bool translucent = false; };
-   std::vector<PatchRange> ranges(Mesh.patches.size());
+   std::vector<PatchRange> ranges(mesh.patches.size());
    size_t total = 0;
    for (size_t p = 0; p < ranges.size(); p++) {
       ranges[p].start = total;
-      total += 2 * columns[grid ? p % Mesh.cols : 0] * rows[grid ? p / Mesh.cols : 0];
+      total += 2 * columns[grid ? p % mesh.cols : 0] * rows[grid ? p / mesh.cols : 0];
    }
-   Cache.Triangles.resize(total);
+   cache.Triangles.resize(total);
    auto build = [&](size_t Start, size_t End) {
-      std::vector<MeshPreparedVertex> vertices;
+      std::vector<PreparedVertex> vertices;
       std::vector<agg::point_d> top, bottom, left, right;
       for (size_t p = Start; p < End; p++) {
-         const auto &patch = Mesh.patches[p];
-         const int patch_row = grid ? int(p / Mesh.cols) : 0, patch_col = grid ? int(p % Mesh.cols) : 0;
+         const auto &patch = mesh.patches[p];
+         const int patch_row = grid ? int(p / mesh.cols) : 0, patch_col = grid ? int(p % mesh.cols) : 0;
          const int nu = columns[patch_col], nv = rows[patch_row], stride = nu + 1;
          const auto &u = basis[nu], &v = basis[nv];
          top.resize(nu + 1);
@@ -1198,7 +1186,7 @@ static void rebuild_mesh_cache(GouraudCache &Cache, const MeshGradient &Mesh, co
          }
 
          auto &range = ranges[p];
-         auto out = Cache.Triangles.data() + range.start;
+         auto out = cache.Triangles.data() + range.start;
          for (int y=0; y < nv; y++) {
             for (int x=0; x < nu; x++) {
                const auto &p00 = vertices[size_t(y * stride + x)];
@@ -1206,34 +1194,34 @@ static void rebuild_mesh_cache(GouraudCache &Cache, const MeshGradient &Mesh, co
                const auto &p01 = vertices[size_t((y + 1) * stride + x)];
                const auto &p11 = vertices[size_t((y + 1) * stride + x + 1)];
 
-               mesh_push_triangle(out, range.translucent, p00, p10, p11);
-               mesh_push_triangle(out, range.translucent, p00, p11, p01);
+               push_triangle(out, range.translucent, p00, p10, p11);
+               push_triangle(out, range.translucent, p00, p11, p01);
             }
          }
-         range.count = size_t(out - (Cache.Triangles.data() + range.start));
+         range.count = size_t(out - (cache.Triangles.data() + range.start));
       }
    };
    auto pool = ((total >= 8192) and (ranges.size() > 1)) ? gouraud_pool() : nullptr;
    if (pool and (BS::this_thread::get_pool() != pool)) pool->submit_blocks(size_t(0), ranges.size(), build).wait();
    else build(0, ranges.size());
-   Cache.Translucent = false;
+   cache.Translucent = false;
    size_t used = 0;
    for (const auto &range : ranges) {
       if (range.start != used) {
-         std::memmove(Cache.Triangles.data() + used, Cache.Triangles.data() + range.start,
+         std::memmove(cache.Triangles.data() + used, cache.Triangles.data() + range.start,
             range.count * sizeof(GouraudTriangle));
       }
-      Cache.Translucent |= range.translucent;
+      cache.Translucent |= range.translucent;
       used += range.count;
    }
-   Cache.Triangles.resize(used);
-   Cache.Overlapping = Cache.Translucent and gouraud_triangles_overlap(Cache.Triangles);
+   cache.Triangles.resize(used);
+   cache.Overlapping = cache.Translucent and gouraud_triangles_overlap(cache.Triangles);
 
-   Cache.Transform   = Transform;
-   Cache.MeshHash    = MeshHash;
-   Cache.Opacity     = Opacity;
-   Cache.ColourSpace = ColourSpace;
-   Cache.Valid       = true;
+   cache.Transform   = Transform;
+   cache.MeshHash    = MeshHash;
+   cache.Opacity     = Opacity;
+   cache.ColourSpace = colour_space;
+   cache.Valid       = true;
 }
 
 //********************************************************************************************************************
@@ -1242,7 +1230,7 @@ static const GouraudCache * prepare_mesh_cache(extGradientMesh &Gradient, const 
    const agg::trans_affine &Transform, double Opacity)
 {
    if (not Gradient.Mesh or Gradient.Mesh->patches.empty()) return nullptr;
-   const auto transform = mesh_transform(Gradient, Bounds, Transform);
+   const auto transform = gradient_to_device_transform(Gradient, Bounds, Transform);
 
    const double resolution = std::clamp(Gradient.Resolution, 0.0, 1.0);
    int segments = int(std::clamp(std::round(4.0 + (resolution * 28.0)), 1.0, 64.0));
@@ -1268,9 +1256,9 @@ static const GouraudCache * prepare_mesh_cache(extGradientMesh &Gradient, const 
    }
 
    const VCS colour_space = Gradient.ColourSpace;
-   const uint64_t mesh_hash = mesh_gradient_fingerprint(*Gradient.Mesh, segments);
+   const uint64_t mesh_hash = mesh_gradient_fingerprint(*Gradient.Mesh, Gradient.Mode, segments);
    if (not Gradient.MeshTriangles.matches(mesh_hash, transform, Opacity, colour_space)) {
-      rebuild_mesh_cache(Gradient.MeshTriangles, *Gradient.Mesh, transform, Opacity, colour_space, mesh_hash, segments);
+      rebuild_mesh_cache(Gradient, transform, Opacity, mesh_hash, segments);
    }
 
    return &Gradient.MeshTriangles;
@@ -1298,6 +1286,8 @@ static const GouraudCache * prepare_triangles(extGradient &Gradient, const TClip
 struct height_alpha_sample {
    float a = 0.0f;
 
+   static height_alpha_sample no_color() { return {}; }
+
    void add(const height_alpha_sample &C, unsigned Cover) {
       a += C.a * (float(Cover) * (1.0f / 255.0f));
       if (a > 1.0f) a = 1.0f;
@@ -1316,27 +1306,6 @@ public:
             return height_alpha_sample { float(Alpha) * (1.0f / 65535.0f) };
          });
    }
-};
-
-class GouraudHeightStyleHandler {
-public:
-   explicit GouraudHeightStyleHandler(const std::vector<GouraudTriangle> &Triangles) {
-      generators.reserve(Triangles.size());
-      for (auto &tri : Triangles) {
-         generators.emplace_back(tri, 0.0);
-         generators.back().prepare();
-      }
-   }
-
-   bool is_solid(unsigned) const { return false; }
-   height_alpha_sample color(unsigned) const { return { 0.0f }; }
-
-   void generate_span(height_alpha_sample *Span, int X, int Y, unsigned Len, unsigned Style) {
-      generators[Style].generate(Span, X, Y, Len);
-   }
-
-private:
-   std::vector<GouraudHeightSpan> generators;
 };
 
 struct height_gouraud_renderer {
@@ -1456,7 +1425,7 @@ static void render_height_gouraud_triangles(const GouraudCache &Cache, height_ta
       (Cache.Triangles.size() <= GOURAUD_COMPOUND_STYLE_LIMIT);
 
    if (compound) {
-      GouraudHeightStyleHandler handler(Cache.Triangles);
+      GouraudStyleHandler<GouraudHeightSpan, height_alpha_sample> handler(Cache.Triangles);
 
       agg::rasterizer_compound_aa<> compound_raster;
       populate_compound_raster(compound_raster, Clip, Cache);
@@ -1543,13 +1512,7 @@ static void fill_diffusion(const TClipRectangle<double> &Bounds, const TClipRect
        (not std::isfinite(Bounds.right)) or (not std::isfinite(Bounds.bottom)) or (not Bounds.valid())) return;
 
    TClipRectangle<double> base_rect { 0.0, 0.0, 1.0, 1.0 };
-   agg::trans_affine grad_to_device;
-   if (Gradient.Units IS VUNIT::BOUNDING_BOX) {
-      grad_to_device.scale(Bounds.width(), Bounds.height());
-      grad_to_device.translate(Bounds.left, Bounds.top);
-   }
-   apply_gradient_transforms(Gradient, grad_to_device, Bounds);
-   grad_to_device *= Transform;
+   const auto grad_to_device = gradient_to_device_transform(Gradient, Bounds, Transform);
 
    // Compare the determinant with the product of the axis lengths.  A large viewBox can make both axes tiny
    // without making them nearly parallel.  AGG also needs a finite reciprocal for inversion.
@@ -1723,19 +1686,15 @@ static bool prepare_analytic_gradient(const TClipRectangle<double> &Bounds, cons
    const double x_offset = user_space ? 0 : Bounds.left;
    const double y_offset = user_space ? 0 : Bounds.top;
 
-   auto resolve_unit = [](Unit &Value, double Offset, double Span) {
-      return Value.scaled() ? Offset + (Span * Value) : Offset + Value;
-   };
-
-   auto resolve_span = [](Unit &Value, double Span) {
-      return Value.scaled() ? Span * Value : double(Value);
+   auto resolve_unit = [](const Unit &Value, double Offset, double Span) {
+      return Offset + resolve_span(Value, Span);
    };
 
    agg::trans_affine transform;
    const auto id = Gradient.classID();
 
    if (id IS CLASSID::GRADIENTLINEAR) {
-      auto &linear = (extGradientLinear &)Gradient;
+      const auto &linear = (const extGradientLinear &)Gradient;
 
       // An undefined coordinate (NaN) leaves the gradient geometry incomplete, so there is nothing to render.
       if (std::isnan(linear.X1) or std::isnan(linear.Y1) or std::isnan(linear.X2) or std::isnan(linear.Y2)) {
@@ -1751,16 +1710,9 @@ static bool prepare_analytic_gradient(const TClipRectangle<double> &Bounds, cons
          const double x = x_offset + (c_width * linear.X1);
          const double y = y_offset + (c_height * linear.Y1);
 
-         if (linear.CalcAngle) {
-            const double dx = linear.X2 - linear.X1;
-            const double dy = linear.Y2 - linear.Y1;
-            linear.Angle     = atan2(dy, dx);
-            linear.Length    = sqrt((dx * dx) + (dy * dy));
-            linear.CalcAngle = false;
-         }
-
-         transform.scale(linear.Length);
-         transform.rotate(linear.Angle);
+         const double dx = linear.X2 - linear.X1;
+         const double dy = linear.Y2 - linear.Y1;
+         transform = agg::trans_affine(dx, dy, -dy, dx, 0.0, 0.0);
          transform.scale(c_width / span, c_height / span);
          transform.translate(x, y);
       }
@@ -2302,8 +2254,20 @@ static void fill_gradient(const TClipRectangle<double> &Bounds, agg::path_storag
       });
    };
 
-   auto resolve_span = [](Unit &Value, double Span) {
-      return Value.scaled() ? Span * Value : double(Value);
+   auto render_spread = [&]<class GradientFunc>(GradientFunc &Func, double Span) {
+      if (Gradient.SpreadMethod IS VSPREAD::REFLECT) {
+         agg::gradient_reflect_adaptor<GradientFunc> spread_method(Func);
+         render_gradient(spread_method, 0, Span);
+      }
+      else if (Gradient.SpreadMethod IS VSPREAD::REPEAT) {
+         agg::gradient_repeat_adaptor<GradientFunc> spread_method(Func);
+         render_gradient(spread_method, 0, Span);
+      }
+      else if (Gradient.SpreadMethod IS VSPREAD::CLIP) {
+         agg::gradient_clip_adaptor<GradientFunc> spread_method(Func);
+         render_gradient(spread_method, 0, Span);
+      }
+      else render_gradient(Func, 0, Span);
    };
 
    const auto id = Gradient.classID();
@@ -2314,37 +2278,21 @@ static void fill_gradient(const TClipRectangle<double> &Bounds, agg::path_storag
 
       transform = setup.Transform;
 
-      auto render_spread = [&]<class GradientFunc>(GradientFunc &Func) {
-         if (Gradient.SpreadMethod IS VSPREAD::REFLECT) {
-            agg::gradient_reflect_adaptor<GradientFunc> spread_method(Func);
-            render_gradient(spread_method, 0, setup.Span);
-         }
-         else if (Gradient.SpreadMethod IS VSPREAD::REPEAT) {
-            agg::gradient_repeat_adaptor<GradientFunc> spread_method(Func);
-            render_gradient(spread_method, 0, setup.Span);
-         }
-         else if (Gradient.SpreadMethod IS VSPREAD::CLIP) {
-            agg::gradient_clip_adaptor<GradientFunc> spread_method(Func);
-            render_gradient(spread_method, 0, setup.Span);
-         }
-         else render_gradient(Func, 0, setup.Span);
-      };
-
       if (setup.Kind IS analytic_gradient_kind::LINEAR) {
          agg::gradient_x gradient_func;
-         render_spread(gradient_func);
+         render_spread(gradient_func, setup.Span);
       }
       else if (setup.Kind IS analytic_gradient_kind::RADIAL) {
          agg::gradient_radial gradient_func;
-         render_spread(gradient_func);
+         render_spread(gradient_func, setup.Span);
       }
       else if (setup.Kind IS analytic_gradient_kind::RADIAL_FOCUS) {
          agg::gradient_radial_focus gradient_func(setup.FocalRadius, setup.FocusX, setup.FocusY);
-         render_spread(gradient_func);
+         render_spread(gradient_func, setup.Span);
       }
       else if (setup.Kind IS analytic_gradient_kind::DIAMOND) {
          agg::gradient_diamond gradient_func;
-         render_spread(gradient_func);
+         render_spread(gradient_func, setup.Span);
       }
       else if (setup.Kind IS analytic_gradient_kind::CONIC) {
          agg::gradient_conic gradient_func;
@@ -2404,23 +2352,7 @@ static void fill_gradient(const TClipRectangle<double> &Bounds, agg::path_storag
       transform.premultiply(agg::trans_affine_scaling(1.0 / pixel_scale));
       transform.invert();
 
-      // Regarding repeatable spread methods, bear in mind that the nature of the contour gradient
-      // means that it is always masked by the target path.  To achieve repetition, the client can
-      // use an x2 value > 1.0 to specify the number of colour cycles.
-
-      if (Gradient.SpreadMethod IS VSPREAD::REFLECT) {
-         agg::gradient_reflect_adaptor<agg::gradient_contour> spread_method(gradient_func);
-         render_gradient(spread_method, 0, 256.0);
-      }
-      else if (Gradient.SpreadMethod IS VSPREAD::REPEAT) {
-         agg::gradient_repeat_adaptor<agg::gradient_contour> spread_method(gradient_func);
-         render_gradient(spread_method, 0, 256.0);
-      }
-      else if (Gradient.SpreadMethod IS VSPREAD::CLIP) {
-         agg::gradient_clip_adaptor<agg::gradient_contour> spread_method(gradient_func);
-         render_gradient(spread_method, 0, 256.0);
-      }
-      else render_gradient(gradient_func, 0, 256.0);
+      render_spread(gradient_func, 256.0);
    }
    else if (Gradient.classID() IS CLASSID::GRADIENTDISTAL) {
       auto &distal = (extGradientDistal &)Gradient;

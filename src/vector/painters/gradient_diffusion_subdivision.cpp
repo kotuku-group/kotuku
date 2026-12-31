@@ -379,14 +379,6 @@ bool valid_mode(VCS Space, GCI Interpolation)
       ((Interpolation IS GCI::DEFAULT) or (Interpolation IS GCI::OKLAB));
 }
 
-bool valid_curve(const MeshControl &Curve)
-{
-   return std::isfinite(Curve.StartX) and std::isfinite(Curve.StartY) and
-      std::isfinite(Curve.X1) and std::isfinite(Curve.Y1) and
-      std::isfinite(Curve.X2) and std::isfinite(Curve.Y2) and
-      std::isfinite(Curve.EndX) and std::isfinite(Curve.EndY);
-}
-
 } // namespace
 
 //********************************************************************************************************************
