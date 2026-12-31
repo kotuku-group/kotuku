@@ -95,7 +95,11 @@ where large glyphs were oriented around sharp corners.  The process would look s
 
 const int DEFAULT_WEIGHT = 400;
 
-objConfig *glFontConfig = nullptr;
+//********************************************************************************************************************
+
+struct SelectionRange {
+   int row, column, end_row, end_column;
+};
 
 //********************************************************************************************************************
 
@@ -127,31 +131,11 @@ public:
 
    inline void resetFlash() { flash = 0; }
 
-   void selectedArea(extVectorText *Self, int *Row, int *Column, int *EndRow, int *EndColumn) const {
-      if (selectRow < mRow) {
-         *Row       = selectRow;
-         *EndRow    = mRow;
-         *Column    = selectColumn;
-         *EndColumn = mColumn;
+   SelectionRange selected_range() const {
+      if ((selectRow < mRow) or ((selectRow IS mRow) and (selectColumn < mColumn))) {
+         return { selectRow, selectColumn, mRow, mColumn };
       }
-      else if (selectRow IS mRow) {
-         *Row       = selectRow;
-         *EndRow    = mRow;
-         if (selectColumn < mColumn) {
-            *Column    = selectColumn;
-            *EndColumn = mColumn;
-         }
-         else {
-            *Column    = mColumn;
-            *EndColumn = selectColumn;
-         }
-      }
-      else {
-         *Row       = mRow;
-         *EndRow    = selectRow;
-         *Column    = mColumn;
-         *EndColumn = selectColumn;
-      }
+      return { mRow, mColumn, selectRow, selectColumn };
    }
 
    void move(extVectorText *, int, int, bool ValidateWidth = false);
@@ -191,6 +175,10 @@ public:
    void invalidate_text() {
       classesValid = false;
       shaping.invalidate();
+      clear_layout();
+   }
+
+   void clear_layout() {
       chars.clear(); // Retain layout storage for the next generation.
       advances.clear();
       wrapOffsets.clear();
@@ -217,7 +205,7 @@ static bool replace_selection(class extVectorText *, std::string_view);
 static void insert_char(class extVectorText *, int);
 static void generate_text(class extVectorText *, agg::path_storage &Path);
 static void raster_text_to_bitmap(class extVectorText *);
-static bool key_event(evKey *, int, class extVectorText *);
+static bool key_event(const evKey *, class extVectorText *);
 static ERR routed_text_key(const evKey *, APTR);
 static ERR reset_font(class extVectorText *, bool = false);
 static ERR update_text_effects(class extVectorText *);
@@ -293,6 +281,9 @@ class extVectorText : public extVectorTextBase {
    VTXF  txFlags;
    bool txPositionWarning = false;
 // bool txSpacingAndGlyphs:1;
+
+   double resolved_x() const { return unit_to_fixed(txX, get_parent_width(this)); }
+   double resolved_y() const { return unit_to_fixed(txY, get_parent_height(this)); }
 
    bool has_positions() const {
       return not (txCharX.empty() and txCharY.empty() and txDX.empty() and txDY.empty() and txRotate.empty());
@@ -411,11 +402,14 @@ class extVectorText : public extVectorTextBase {
       DisableHitTesting = true;
    }
 
-   ~extVectorText() {
-      if (txHandle) {
-         // TODO: This would be a good opportunity to garbage-collect stale glyphs
-      }
+   void release_text_effects() {
+      if (not txEffects) return;
+      if (Filter IS (extVectorFilter *)txEffects) assign_filters(this, {});
+      FreeResource(txEffects);
+      txEffects = nullptr;
+   }
 
+   ~extVectorText() {
       auto parent_view = ((extVector *)this)->ParentView;
       if ((parent_view) and (not parent_view->terminating()) and (parent_view->Scene) and
             (parent_view->Scene->SurfaceID)) {
@@ -423,10 +417,7 @@ class extVectorText : public extVectorTextBase {
       }
 
       if (txDragTimer) UpdateTimer(txDragTimer, 0);
-      if (txEffects) {
-         if (Filter IS (extVectorFilter *)txEffects) assign_filters(this, {});
-         FreeResource(txEffects);
-      }
+      release_text_effects();
       if (txSelection) FreeResource(txSelection);
       if (txBitmapImage)  FreeResource(txBitmapImage);
       if (txAlphaBitmap)  FreeResource(txAlphaBitmap);
@@ -492,8 +483,31 @@ public:
 
 //********************************************************************************************************************
 
-freetype_font::~freetype_font() {
-   if (face) { FT_Done_Face(face); face = nullptr; }
+static void invoke_text_callback(extVectorText *Self, FUNCTION &Callback)
+{
+   if (Callback.stale()) release_callback(Callback);
+   else if (Callback.isC()) {
+      auto routine = (void (*)(extVectorText *))Callback.Routine;
+      kt::SwitchContext context(Callback.Context);
+      routine(Self);
+   }
+   else if (Callback.isScript()) {
+      sc::Call(Callback, std::to_array<ScriptArg>({
+         { "VectorText", Self, FD_OBJECTPTR }
+      }));
+   }
+}
+
+//********************************************************************************************************************
+
+static ERR set_text_callback(FUNCTION &Callback, const FUNCTION *Value)
+{
+   release_callback(Callback);
+   if (Value) {
+      Callback = *Value;
+      if (Callback.defined()) Callback.pin();
+   }
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
@@ -501,17 +515,7 @@ freetype_font::~freetype_font() {
 inline void report_change(extVectorText *Self)
 {
    Self->txCursorChanged = true;
-   if (Self->txOnChange.stale()) release_callback(Self->txOnChange);
-   else if (Self->txOnChange.isC()) {
-      auto routine = (void (*)(extVectorText *))Self->txOnChange.Routine;
-      kt::SwitchContext context(Self->txOnChange.Context);
-      routine(Self);
-   }
-   else if (Self->txOnChange.isScript()) {
-      sc::Call(Self->txOnChange, std::to_array<ScriptArg>({
-         { "VectorText", Self, FD_OBJECTPTR }
-      }));
-   }
+   invoke_text_callback(Self, Self->txOnChange);
 }
 
 //********************************************************************************************************************
@@ -1403,9 +1407,6 @@ static ERR TEXT_SET_Font(extVectorText *Self, OBJECTPTR Value)
       Self->txAlias.clear();
       Self->change_font_size(std::max(1.0, std::round(other->Point * (96.0 / 72.0))));
       Self->txFontStyle      = other->Style.empty() ? "Regular" : other->Style;
-
-      if (Self->initialised()) return reset_font(Self);
-      else return ERR::Okay;
    }
    else if (Value->classID() IS CLASSID::VECTORTEXT) {
       auto other = (extVectorText *)Value;
@@ -1414,11 +1415,9 @@ static ERR TEXT_SET_Font(extVectorText *Self, OBJECTPTR Value)
       Self->txAlias          = other->txAlias;
       Self->change_font_size(other->txFontSize);
       Self->txFontStyle      = other->txFontStyle;
-
-      if (Self->initialised()) return reset_font(Self);
-      else return ERR::Okay;
    }
    else return ERR::NoSupport;
+   return ERR::Okay;
 }
 
 /*********************************************************************************************************************
@@ -1457,8 +1456,9 @@ static ERR TEXT_GET_FontSize(extVectorText *Self, std::string_view &Value)
 
 static ERR TEXT_SET_FontSize(extVectorText *Self, const std::string_view &Value)
 {
-   CSTRING val = Value.data();
-   auto size = read_unit(val);
+   auto value = Value;
+   double size;
+   if (not read_unit(value, size) or not std::isfinite(size)) return ERR::OutOfRange;
 
    // TODO: With respect to supporting sub-pixel point sizes and being cache-friendly, we could try caching fonts
    // at pre-determined point sizes (4,6,8,10,12,14,20,30,40,50,60,...) and then use scaling to cater to other
@@ -1948,12 +1948,7 @@ static ERR TEXT_GET_OnChange(extVectorText *Self, FUNCTION * &Value)
 
 static ERR TEXT_SET_OnChange(extVectorText *Self, FUNCTION *Value)
 {
-   release_callback(Self->txOnChange);
-   if (Value) {
-      Self->txOnChange = *Value;
-      if (Self->txOnChange.defined()) Self->txOnChange.pin();
-   }
-   return ERR::Okay;
+   return set_text_callback(Self->txOnChange, Value);
 }
 
 /*********************************************************************************************************************
@@ -1986,12 +1981,7 @@ static ERR TEXT_GET_OnCursorMove(extVectorText *Self, FUNCTION * &Value)
 
 static ERR TEXT_SET_OnCursorMove(extVectorText *Self, FUNCTION *Value)
 {
-   release_callback(Self->txOnCursorMove);
-   if (Value) {
-      Self->txOnCursorMove = *Value;
-      if (Self->txOnCursorMove.defined()) Self->txOnCursorMove.pin();
-   }
-   return ERR::Okay;
+   return set_text_callback(Self->txOnCursorMove, Value);
 }
 
 /*********************************************************************************************************************
@@ -2257,7 +2247,7 @@ static ERR TEXT_SET_WrapMode(extVectorText *Self, VTW Value)
 -FIELD-
 X: The x coordinate of the text.
 
-The x-axis coordinate of the text is specified here as a fixed value.  Scaled coordinates are not supported.
+A fixed value sets the horizontal position in user units.  A scaled value is relative to the parent viewport width.
 
 *********************************************************************************************************************/
 
@@ -2276,11 +2266,9 @@ static ERR TEXT_SET_X(extVectorText *Self, Unit &Value)
 
 /*********************************************************************************************************************
 -FIELD-
-Y: The base-line y coordinate of the text.
+Y: The vertical position of the first baseline.
 
-The Y-axis coordinate of the text is specified here as a fixed value.  Scaled coordinates are not supported.
-
-Unlike other vector shapes, the Y coordinate positions the text from its base line rather than the top of the shape.
+A fixed value sets the baseline in user units.  A scaled value is relative to the parent viewport height.
 
 *********************************************************************************************************************/
 
@@ -2843,10 +2831,8 @@ static void align_text_rows(extVectorText *Vector, std::vector<TextRow> &Rows, d
 
 extern void set_text_final_xy(extVectorText *Vector)
 {
-   Unit x = Vector->txX, y = Vector->txY;
-
-   if (x.scaled()) x = Unit(x * get_parent_width(Vector));
-   if (y.scaled()) y = Unit(y * get_parent_height(Vector));
+   double x = Vector->resolved_x();
+   double y = Vector->resolved_y();
 
    // Positioned chunks have already been anchored independently in the generated path.
    if (not Vector->positioned_text()) {
@@ -2981,11 +2967,7 @@ static ERR update_text_effects(extVectorText *Self)
 
    Self->txEffectsPending = false;
 
-   if (Self->txEffects) {
-      if (Self->Filter IS (extVectorFilter *)Self->txEffects) assign_filters(Self, {});
-      FreeResource(Self->txEffects);
-      Self->txEffects = nullptr;
-   }
+   Self->release_text_effects();
 
    auto &def = Self->txDefinition;
    auto shadows = def.shadow ? decode_shadow(*def.shadow) : std::vector<font_shadow_layer>();
@@ -3059,8 +3041,7 @@ static ERR update_text_effects(extVectorText *Self)
    }
 
    if (not built) {
-      FreeResource(filter);
-      Self->txEffects = nullptr;
+      Self->release_text_effects();
       return log.warning(ERR::CreateObject);
    }
 
@@ -3520,10 +3501,9 @@ static bool navigate_text(extVectorText *Self, const evKey *Event)
 
    if (not shift and ((Event->Code IS KEY::LEFT) or (Event->Code IS KEY::RIGHT)) and
        ((Self->txFlags & VTXF::AREA_SELECTED) != VTXF::NIL)) {
-      int row, column, end_row, end_column;
-      cursor.selectedArea(Self, &row, &column, &end_row, &end_column);
-      if (Event->Code IS KEY::LEFT) cursor.move(Self, row, column);
-      else cursor.move(Self, end_row, end_column);
+      const auto range = cursor.selected_range();
+      if (Event->Code IS KEY::LEFT) cursor.move(Self, range.row, range.column);
+      else cursor.move(Self, range.end_row, range.end_column);
       return true;
    }
 
@@ -3578,8 +3558,7 @@ static ERR routed_text_key(const evKey *Event, APTR Meta)
    // default handler.  A key that the text acts upon is consumed so that it does not also reach the ancestors, e.g. a
    // list view whose row contains the text.
 
-   auto event = *Event;
-   if (key_event(&event, sizeof(event), (extVectorText *)Meta)) return ERR(int(KRES::HANDLED));
+   if (key_event(Event, (extVectorText *)Meta)) return ERR(int(KRES::HANDLED));
    return ERR::Okay;
 }
 
@@ -3588,7 +3567,7 @@ static ERR routed_text_key(const evKey *Event, APTR Meta)
 // Returns true if the text acted upon the key.  Unused keys, such as Tab, Escape and function keys, are left to the
 // ancestors of the focused vector.
 
-static bool key_event(evKey *Event, int Size, extVectorText *Self)
+static bool key_event(const evKey *Event, extVectorText *Self)
 {
    CursorUpdate update(Self);
 
@@ -3706,18 +3685,10 @@ static bool key_event(evKey *Event, int Size, extVectorText *Self)
 
 //********************************************************************************************************************
 
-struct SelectionRange {
-   int row, column, end_row, end_column;
-};
-
-//********************************************************************************************************************
-
 static std::optional<SelectionRange> selection_range(extVectorText *Self)
 {
    if (((Self->txFlags & VTXF::AREA_SELECTED) IS VTXF::NIL) or Self->txLines.empty()) return std::nullopt;
-   SelectionRange range;
-   Self->txCursor.selectedArea(Self, &range.row, &range.column, &range.end_row, &range.end_column);
-   return range;
+   return Self->txCursor.selected_range();
 }
 
 //********************************************************************************************************************
@@ -3994,17 +3965,7 @@ static void report_cursor_move(extVectorText *Self)
    gen_vector_tree(Self);
    Self->txReportingCursor = true;
 
-   if (Self->txOnCursorMove.stale()) release_callback(Self->txOnCursorMove);
-   else if (Self->txOnCursorMove.isC()) {
-      auto routine = (void (*)(extVectorText *))Self->txOnCursorMove.Routine;
-      kt::SwitchContext context(Self->txOnCursorMove.Context);
-      routine(Self);
-   }
-   else if (Self->txOnCursorMove.isScript()) {
-      sc::Call(Self->txOnCursorMove, std::to_array<ScriptArg>({
-         { "VectorText", Self, FD_OBJECTPTR }
-      }));
-   }
+   invoke_text_callback(Self, Self->txOnCursorMove);
 
    Self->txReportingCursor = false;
    remember_position();
@@ -4202,17 +4163,14 @@ void TextCursor::reset_vector(extVectorText *Vector) const
             mark_dirty(Vector->txCursor.vector, RC::TRANSFORM);
          }
 
-         Unit x = Vector->txX, y = Vector->txY;
-
-         if (x.scaled()) x = Unit(x * get_parent_width(Vector));
-         if (y.scaled()) y = Unit(y * get_parent_height(Vector));
-
          // If the cursor X,Y lies outside of the parent viewport, offset the text so that it remains visible to
          // the user.  The text is positioned in the parent's coordinate space, which is its view box if it has one,
          // so a scaled viewport is measured in view box units rather than its displayed size.
 
          if ((not Vector->GuidePath) and Vector->ParentView and
              ((Vector->txFlags & VTXF::NO_AUTO_OFFSET) IS VTXF::NIL)) {
+            const double x = Vector->resolved_x();
+            const double y = Vector->resolved_y();
             auto p_width = viewport_coordinate_width(Vector->ParentView);
             double xo = 0;
             const double CURSOR_MARGIN = Vector->txFontSize * 0.5;

@@ -676,18 +676,17 @@ font size in points.  <code>none</code> uses the value of the named style or fon
       <access read="G" write="S">Get/Set</access>
       <type>UNIT</type>
       <description>
-<p>The x-axis coordinate of the text is specified here as a fixed value.  Scaled coordinates are not supported.</p>
+<p>A fixed value sets the horizontal position in user units.  A scaled value is relative to the parent viewport width.</p>
       </description>
     </field>
 
     <field>
       <name>Y</name>
-      <comment>The base-line y coordinate of the text.</comment>
+      <comment>The vertical position of the first baseline.</comment>
       <access read="G" write="S">Get/Set</access>
       <type>UNIT</type>
       <description>
-<p>The Y-axis coordinate of the text is specified here as a fixed value.  Scaled coordinates are not supported.</p>
-<p>Unlike other vector shapes, the Y coordinate positions the text from its base line rather than the top of the shape.</p>
+<p>A fixed value sets the baseline in user units.  A scaled value is relative to the parent viewport height.</p>
       </description>
     </field>
 

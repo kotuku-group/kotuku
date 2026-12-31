@@ -204,11 +204,9 @@ then the dimension is calculated relative to the bounding box or viewport applyi
 #Units setting.
 
 -FIELD-
-Inherit: Inherit attributes from a VectorPattern referenced here.
+Inherit: Stores a reference to another @VectorPattern for SVG inheritance.
 
-Attributes can be inherited from another pattern by referencing it in this field.  This feature is provided
-primarily for the purpose of simplifying SVG compatibility and its use may result in an unnecessary performance
-penalty.
+Setting this field records the reference.  The renderer uses the attributes and content of the current pattern.
 
 *********************************************************************************************************************/
 
@@ -228,9 +226,8 @@ static ERR VECTORPATTERN_SET_Inherit(extVectorPattern *Self, extVectorPattern *V
 -FIELD-
 Matrices: Applies one or more transforms to a pattern.
 
-A transform can be applied to a pattern via one or more matrices.  These will influence how pattern fills are
-rendered within their vector space.  Each matrix is represented by a !VectorMatrix structure, and the matrices are
-linked in the order in which they should be applied.
+Supply an array of !VectorMatrix structures in the order in which the transforms should be applied.  Setting
+#Transform replaces the array with a single matrix.
 
 !VectorMatrix
 
@@ -262,8 +259,7 @@ managing the vectors that will be rendered.
 -FIELD-
 SpreadMethod: The behaviour to use when the pattern bounds do not match the vector path.
 
-Indicates what happens if the pattern starts or ends inside the bounds of the target vector.  The default value is
-`VSPREAD::PAD`.
+The default setting is `REPEAT`, which tiles the pattern across the target vector.
 
 *********************************************************************************************************************/
 

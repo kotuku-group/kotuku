@@ -33,7 +33,10 @@ The `(X2, Y2)` field values define the end coordinate for mapping linear gradien
 expressed as units that are scaled to the target space.
 
 -FIELD-
-XMLDef: Returns an SVG compliant XML string that describes the effect.
+XMLDef: Returns the `linearGradient` element name with its start and end coordinates.
+
+The string omits angle brackets, common gradient attributes and child elements.
+
 -END-
 *********************************************************************************************************************/
 

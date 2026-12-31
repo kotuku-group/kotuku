@@ -26,9 +26,7 @@ static void raster_text_to_bitmap(extVectorText *Vector)
 
    if ((not Vector->txInlineSize) and (not Vector->needs_caret_geometry())) { // No wrapping or selection
       for (auto &line : Vector->txLines) {
-         line.chars.clear();
-         line.advances.clear();
-         line.wrapOffsets.clear();
+         line.clear_layout();
          int line_width = fnt::StringWidth(Vector->txBitmapFont, line, -1);
          if (line_width > longest_line_width) longest_line_width = line_width;
          if (record_rows) {
@@ -57,9 +55,7 @@ static void raster_text_to_bitmap(extVectorText *Vector)
    else {
       const auto wrap_mode = Vector->effective_wrap_mode();
       for (auto &line : Vector->txLines) {
-         line.chars.clear();
-         line.advances.clear();
-         line.wrapOffsets.clear();
+         line.clear_layout();
          bool in_word = false;
          bool char_break = false; // ANYWHERE mode: break between characters until segment_end is reached
          const char *segment_end = nullptr; // End of the current wrapping segment

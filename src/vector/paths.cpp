@@ -190,9 +190,7 @@ void gen_vector_path(extVector *Vector)
 
       Vector->Transform.reset();
 
-      for (auto t=Vector->matrices(); t; t=t->Next) {
-         Vector->Transform.multiply(t->ScaleX, t->ShearY, t->ShearX, t->ScaleY, t->TranslateX, t->TranslateY);
-      }
+      apply_transforms(*Vector, Vector->Transform);
 
       Vector->Transform.tx += Vector->FinalX;
       Vector->Transform.ty += Vector->FinalY;
@@ -259,9 +257,7 @@ void gen_vector_path(extVector *Vector)
                agg::trans_affine trans;
                trans.tx += Vector->AppendPath->FinalX;
                trans.ty += Vector->AppendPath->FinalY;
-               for (auto t=&Vector->AppendPath->Matrices.front(); t; t=t->Next) {
-                  trans.multiply(t->ScaleX, t->ShearY, t->ShearX, t->ScaleY, t->TranslateX, t->TranslateY);
-               }
+               apply_transforms(*Vector->AppendPath, trans);
 
                agg::conv_transform<agg::path_storage, agg::trans_affine> tp(Vector->AppendPath->BasePath, trans);
                if ((Vector->Flags & VF::JOIN_PATHS) != VF::NIL) Vector->BasePath.join_path(tp);
@@ -453,9 +449,7 @@ void apply_parent_transforms(extVector *Start, agg::trans_affine &AGGTransform)
             else AGGTransform.scale(view->vpXScale, view->vpYScale);
          }
 
-         for (auto t=node->matrices(); t; t=t->Next) {
-            AGGTransform.multiply(t->ScaleX, t->ShearY, t->ShearX, t->ScaleY, t->TranslateX, t->TranslateY);
-         }
+         apply_transforms(*node, AGGTransform);
 
          // Children of viewports are affected by the VP's alignment values.
          AGGTransform.tx += view->FinalX + view->vpAlignX;
@@ -466,9 +460,7 @@ void apply_parent_transforms(extVector *Start, agg::trans_affine &AGGTransform)
 
          AGGTransform.tx += node->FinalX;
          AGGTransform.ty += node->FinalY;
-         for (auto t=node->matrices(); t; t=t->Next) {
-            AGGTransform.multiply(t->ScaleX, t->ShearY, t->ShearX, t->ScaleY, t->TranslateX, t->TranslateY);
-         }
+         apply_transforms(*node, AGGTransform);
       }
    }
 }

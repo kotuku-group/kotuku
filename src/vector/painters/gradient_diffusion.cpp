@@ -130,7 +130,10 @@ static ERR GRADIENTDIFFUSION_SET_Interpolation(extGradientDiffusion *Self, GCI V
 
 /*********************************************************************************************************************
 -FIELD-
-XMLDef: Returns an SVG compliant XML string that describes the effect.
+XMLDef: Returns the `diffusionGradient` element name without attributes.
+
+The string omits angle brackets, common gradient attributes and child elements.
+
 -END-
 *********************************************************************************************************************/
 

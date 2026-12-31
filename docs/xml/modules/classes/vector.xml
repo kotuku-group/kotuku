@@ -13,7 +13,7 @@
     <category>Graphics</category>
     <copyright>Paul Manias © 2010-2026</copyright>
     <description>
-<p>Vector is an abstract class that is used as a blueprint for other vector classes that provide specific functionality for a vector scene.  At this time the classes are <class name="VectorClip">VectorClip</class>, <class name="VectorEllipse">VectorEllipse</class>, <class name="VectorGroup">VectorGroup</class>, <class name="VectorPath">VectorPath</class>, <class name="VectorPolygon">VectorPolygon</class>, <class name="VectorRectangle">VectorRectangle</class>, <class name="VectorSpiral">VectorSpiral</class>, <class name="VectorText">VectorText</class>, <class name="VectorViewport">VectorViewport</class> and <class name="VectorWave">VectorWave</class>.</p>
+<p>Vector provides the common fields and methods for objects in a <class name="VectorScene">VectorScene</class>.  Its subclasses include <class name="VectorEllipse">VectorEllipse</class>, <class name="VectorGroup">VectorGroup</class>, <class name="VectorPath">VectorPath</class>, <class name="VectorPolygon">VectorPolygon</class>, <class name="VectorRectangle">VectorRectangle</class>, <class name="VectorShape">VectorShape</class>, <class name="VectorSpiral">VectorSpiral</class>, <class name="VectorText">VectorText</class>, <class name="VectorViewport">VectorViewport</class> and <class name="VectorWave">VectorWave</class>.</p>
 <p>The majority of derived classes support all of the functionality provided by Vector.  The general exception is that graphics functions will not be supported by non-graphical classes, for instance <class name="VectorGroup">VectorGroup</class> and <class name="VectorViewport">VectorViewport</class> do not produce a vector path and therefore cannot be rendered.</p>
 <p>To simplify the creation of complex vector graphics and maximise compatibility, we have designed the vector management code to use data structures that closely match SVG definitions.  For this reason we do not provide exhaustive documentation on the properties that can be applied to each vector type.  Instead, please refer to the SVG reference manuals from the W3C.  In cases where we are missing support for an SVG feature, assume that future support is intended unless otherwise documented.</p></description>
     <source>
@@ -284,7 +284,6 @@ the <code>Focus</code> action.</type>
         <error code="FieldNotSet">The VectorScene has no reference to a Surface.</error>
         <error code="AllocMemory">Failed to create a new memory block</error>
         <error code="NullArgs">Function call missing argument value(s)</error>
-        <error code="Function">A call to <function module="Display">SubscribeInput</function> failed.</error>
       </result>
       <tags>mutates-object, callback-held</tags>
     </method>
@@ -299,16 +298,16 @@ the <code>Focus</code> action.</type>
       </input>
       <description>
 <p>The SubscribeKeyboard() method provides a callback mechanism for handling keyboard events.  Events are reported when the vector or one of its children has the user focus.  It is a pre-requisite that the associated <class name="VectorScene">VectorScene</class> has been linked to a <class name="Surface">Surface</class>.</p>
-<p>The prototype for the callback is as follows, whereby <code>Qualifers</code> are <code>KQ</code> flags and the Code is a <code>K</code> constant representing the raw key value.  The <code>Unicode</code> value is the resulting character when the qualifier and code are translated through the user's keymap.</p>
-<p><code>ERR callback(*Viewport, INT Qualifiers, INT Code, INT Unicode);</code></p>
+<p>The callback receives the vector, the <code>KQ</code> qualifier flags, the raw <code>KEY</code> code and the character produced by the user's keymap.  C callbacks also receive the subscription's metadata.</p>
+<p><code>ERR callback(*Vector, KQ Qualifiers, KEY Code, INT Unicode, APTR Meta);</code></p>
 <p>If the callback returns <code>ERR::Terminate</code> then the subscription will be ended.  Returning <code>KRES::HANDLED</code> consumes the key and stops delivery to remaining callbacks, ancestors and surface shortcuts.  Zero and all other results continue delivery.  Keyboard delivery follows the focused vector towards its ancestors, independently of tab order. Focus-scoped reservations take precedence over these callbacks.</p>
       </description>
       <result>
         <error code="Okay">Operation successful.</error>
+        <error code="Args"><function module="Display">SubscribeKeyboard</function> rejected the surface identifier.</error>
         <error code="FieldNotSet">The <class name="VectorScene" field="Surface">VectorScene.Surface</class> field has not been defined.</error>
         <error code="AllocMemory">Failed to create a new memory block</error>
         <error code="NullArgs">Function call missing argument value(s)</error>
-        <error code="Function">A call to <function module="Display">SubscribeInput</function> failed.</error>
       </result>
       <tags>mutates-object, callback-held</tags>
     </method>
@@ -744,20 +743,8 @@ hatch pattern over a solid fill.  This format is a Kōtuku extension and is not 
       <access read="G">Get</access>
       <type>STRING</type>
       <description>
-<p>The Sequence is a string of points and instructions that define the path.  It is based on the SVG standard for the path element <code>d</code> attribute, but also provides some additional features that are present in the vector engine.  Commands are case insensitive.</p>
-<p>The following commands are supported:</p>
-<pre>M: Move To
-L: Line To
-V: Vertical Line To
-H: Horizontal Line To
-Q: Quadratic Curve To
-T: Quadratic Smooth Curve To
-C: Curve To
-S: Smooth Curve To
-A: Arc
-Z: Close Path
-</pre>
-<p>The use of lower case characters will indicate that the provided coordinates are relative (based on the coordinate of the previous command).</p>
+<p>The sequence uses the SVG path element's <code>d</code> syntax.  Uppercase commands use absolute coordinates and lowercase commands use coordinates relative to the current point.</p>
+<p>The generated path uses <code>M</code> to move, <code>L</code> for straight lines, <code>q</code> for quadratic curves, <code>c</code> for cubic curves and <code>Z</code> to close a subpath.  See <class name="VectorPath" field="Sequence">VectorPath.Sequence</class> for the full set of commands accepted as input.</p>
       </description>
       <tags>caller-owns-result</tags>
     </field>

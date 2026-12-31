@@ -193,7 +193,10 @@ static ERR GRADIENTMESH_SET_Mode(extGradientMesh *Self, GMT Value)
 
 /*********************************************************************************************************************
 -FIELD-
-XMLDef: Returns an SVG compliant XML string that describes the effect.
+XMLDef: Returns the `meshgradient` element name without attributes.
+
+The string omits angle brackets, common gradient attributes and child elements.
+
 -END-
 *********************************************************************************************************************/
 

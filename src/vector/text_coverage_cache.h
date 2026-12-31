@@ -88,9 +88,6 @@ public:
       lru.clear();
       used = 0;
    }
-
-   size_t bytes() const { return used; }
-   size_t size() const { return entries.size(); }
 };
 
 extern text_coverage_cache glTextCoverageCache;

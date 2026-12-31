@@ -116,7 +116,7 @@ The SID field is provided for SVG support.  Use the existing object name and UID
 circumstances.
 
 -FIELD-
-Units: Defines the coordinate system for fields X, Y, Width and Height.
+Units: Defines the coordinate system for shapes in the clipping #Viewport.
 
 With `BOUNDING_BOX`, the clipping region is relative to the vector that references it.  With `USERSPACE` (the
 default), relative dimensions such as percentages and offsets from the far edges resolve against the referencing

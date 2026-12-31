@@ -46,7 +46,10 @@ The Multiplier value acts as a multiplier for contour gradient colour values.  A
 than Multiplier.
 
 -FIELD-
-XMLDef: Returns an SVG compliant XML string that describes the effect.
+XMLDef: Returns the `contourGradient` element name with its floor and multiplier.
+
+The string omits angle brackets, common gradient attributes and child elements.
+
 -END-
 *********************************************************************************************************************/
 

@@ -41,9 +41,12 @@
 
     <field>
       <name>XMLDef</name>
-      <comment>Returns an SVG compliant XML string that describes the effect.</comment>
+      <comment>Returns the <code>diffusionGradient</code> element name without attributes.</comment>
       <access read="G">Get</access>
       <type>STRING</type>
+      <description>
+<p>The string omits angle brackets, common gradient attributes and child elements.</p>
+      </description>
       <tags>caller-owns-result</tags>
     </field>
 

@@ -273,8 +273,6 @@ static void notify_def_free(OBJECTPTR Object, ACTIONID ActionID, ERR Result, APT
 {
    auto Self = (extVectorScene *)CurrentContext();
 
-   if (!Self->Defs.size()) return; // Necessary when dealing with poor quality mapping libs
-
    for (auto it = Self->Defs.begin(); it != Self->Defs.end(); ) {
       if (it->second IS Object) {
          it = Self->Defs.erase(it);
@@ -1464,8 +1462,8 @@ void apply_focus(extVectorScene *Scene, extVector *Vector)
 
    // Report lost focus events, starting from the foreground.
 
-   if (!glVectorFocusList.empty()) { // Check required to avoid crashing on empty std::vector :-/
-      auto copy = glVectorFocusList; // Take a copy of the list in case it gets modified on feedback.
+   if (!glVectorFocusList.empty()) {
+      auto copy = glVectorFocusList; // Feedback callbacks can change the focus list.
       for (auto const fv : copy) {
          if (std::find(focus_gained.begin(), focus_gained.end(), fv) IS focus_gained.end()) {
             kt::ScopedObjectLock<extVector> vec(fv, 1000);

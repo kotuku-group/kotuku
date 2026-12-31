@@ -703,7 +703,10 @@ class pattern_rgb {
             if (Bitmap.ColourFormat->BluePos IS 0) pixel = &pixel24<pxBGR>;
             else pixel = &pixel24<pxRGB>;
          }
-         else kt::Log().warning("pattern_rgb: Unsupported bitmap format %dbpp", Bitmap.BitsPerPixel);
+         else {
+            kt::Log().warning("pattern_rgb: Unsupported bitmap format %dbpp", Bitmap.BitsPerPixel);
+            return;
+         }
 
          if (Height != (double)mBitmap->Height) {
             ipixel = pixel;
@@ -736,10 +739,10 @@ class pattern_rgb {
          return pix1.gradient(pix2, src_y - y1);
       }
 
-      agg::rgba8 (*pixel)(const pattern_rgb &, int x, int y);
+      agg::rgba8 (*pixel)(const pattern_rgb &, int x, int y) = nullptr;
 
    private:
-      agg::rgba8 (*ipixel)(const pattern_rgb &, int x, int y);
+      agg::rgba8 (*ipixel)(const pattern_rgb &, int x, int y) = nullptr;
       objBitmap *mBitmap;
       double mScale;
       double mHeight;
@@ -750,9 +753,12 @@ class pattern_rgb {
 static void stroke_brush(const extVectorImage &Image, agg::renderer_base<agg::pixfmt_psl> &RenderBase,
    agg::conv_transform<agg::path_storage, agg::trans_affine> &Path, double StrokeWidth)
 {
+   if (not Image.Bitmap) return;
+   pattern_rgb src(*Image.Bitmap, StrokeWidth);
+   if (not src.pixel) return;
+
    typedef agg::pattern_filter_bilinear_rgba8 FILTER_TYPE;
    FILTER_TYPE filter;
-   pattern_rgb src(*Image.Bitmap, StrokeWidth);
 
    const double scale = StrokeWidth / double(Image.Bitmap->Height);
 

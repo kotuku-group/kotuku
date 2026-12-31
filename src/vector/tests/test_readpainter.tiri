@@ -38,6 +38,17 @@ end
    assert(checkRGB(painter, 0, 0, 0, 0.75), 'Failed rgba()')
 end
 
+@Test function AlphaPercentagesPreserveFollowingPainter()
+   local painter = struct.new('VectorPainter')
+   for _, sample in {
+      { 'rgba(255,0,0,125%)', 1 }, { 'rgb(255 0 0 / -25%)', 0 }, { 'hsla(0,100%,50%,25 %)', 0.25 }
+   } do
+      local _, rest = check mVec.ReadPainter(nil, sample[0] .. ';blue', painter)
+      assert(checkRGB(painter, 1, 0, 0, sample[1]), f'Unexpected alpha for {sample[0]}')
+      assert(rest is ';blue', f'Unexpected remainder after {sample[0]}')
+   end
+end
+
 @Test function ReadRGBPercentage()
    painter = struct.new('VectorPainter')
    check mVec.ReadPainter(nil, "rgb(100%,50%,0%)", painter)

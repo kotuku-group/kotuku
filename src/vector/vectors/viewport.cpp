@@ -571,6 +571,7 @@ static ERR VIEW_SET_Overflow(extVectorViewport *Self, VOF Value)
 {
    Self->vpOverflowX = Value;
    Self->vpOverflowY = Value;
+   mark_buffers_for_refresh(Self);
    return ERR::Okay;
 }
 

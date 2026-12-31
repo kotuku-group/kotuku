@@ -25,7 +25,10 @@ The radius of the diamond gradient can be defined as a fixed unit or scaled rela
 radius of 50% applies if this field is not set.
 
 -FIELD-
-XMLDef: Returns an SVG compliant XML string that describes the effect.
+XMLDef: Returns the `diamondGradient` element name with its centre and radius.
+
+The string omits angle brackets, common gradient attributes and child elements.
+
 -END-
 *********************************************************************************************************************/
 

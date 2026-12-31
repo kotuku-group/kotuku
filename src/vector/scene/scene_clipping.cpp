@@ -76,9 +76,9 @@ void SceneRenderer::ClipBuffer::store_cached_mask(const agg::trans_affine &Trans
 
 //********************************************************************************************************************
 
-static agg::gray8 luminance_gray8(const FRGB &Colour, double Opacity, bool ClampChannels = false)
+static agg::gray8 luminance_gray8(const FRGB &Colour, double Opacity)
 {
-   auto channel = [ClampChannels](float Value) { return ClampChannels ? std::clamp(Value, 0.0f, 1.0f) : Value; };
+   auto channel = [](float Value) { return std::clamp(Value, 0.0f, 1.0f); };
    const double value = (channel(Colour.Red) * 0.2126) + (channel(Colour.Green) * 0.7152) +
       (channel(Colour.Blue) * 0.0722);
    return agg::gray8((value * Opacity) * 0xff, 0xff);
@@ -173,7 +173,7 @@ void SceneRenderer::ClipBuffer::draw_clips(SceneRenderer &Render, extVector *Sha
                   }
                   else if ((stage IS PAINT_STAGE::STROKE) and ((m_clip->Flags & VCLF::APPLY_STROKES) != VCLF::NIL)) {
                      if (node->Stroked) {
-                        solid.color(luminance_gray8(node->Stroke.Colour, opacity * node->StrokeOpacity, true));
+                        solid.color(luminance_gray8(node->Stroke.Colour, opacity * node->StrokeOpacity));
 
                         // The clip rule applies to the shape's interior.  Stroke outlines can overlap themselves,
                         // e.g. where a dash crosses the start of a closed path, and even-odd would punch holes in

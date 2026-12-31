@@ -31,84 +31,44 @@ Transitions are most effective when used in conjunction with the @Vector.GuidePa
 
 *********************************************************************************************************************/
 
+#include <cmath>
 #include <format>
 #include <sstream>
 
-// Applies the correct transform when given a relative Index position between 0.0 and 1.0
+//********************************************************************************************************************
+// At a repeated interior offset the last matching stop starts the next interval.
 
-void apply_transition(extVectorTransition *Self, double Index, agg::trans_affine &Transform)
+static agg::trans_affine interpolate_transition(const extVectorTransition &Transition, double Index)
 {
-   if (Index <= Self->Stops[0].Offset) {
-      Transform.multiply(*Self->Stops[0].AGGTransform);
-   }
-   else if (Index >= Self->Stops[Self->Stops.size()-1].Offset) {
-      Transform.multiply(*Self->Stops[Self->Stops.size()-1].AGGTransform);
-   }
-   else {
-      // Interpolate between transforms.
+   const auto &stops = Transition.Stops;
+   if (Index <= stops.front().Offset) return *stops.front().AGGTransform;
+   if (Index >= stops.back().Offset) return *stops.back().AGGTransform;
 
-      int left, right;
-      for (left=std::ssize(Self->Stops)-1; (left > 0) and (Index < Self->Stops[left].Offset); left--);
-      for (right=left+1; (right < std::ssize(Self->Stops)) and (Self->Stops[right].Offset < Index); right++);
+   const auto right = std::ranges::upper_bound(stops, Index, {}, &TransitionStop::Offset);
+   if ((right IS stops.begin()) or (right IS stops.end())) return {};
 
-      if ((left < right) and (right < std::ssize(Self->Stops))) {
-         agg::trans_affine interp;
+   const auto &left = *(right - 1);
+   const double scale = (Index - left.Offset) / (right->Offset - left.Offset);
+   const auto &a = *left.AGGTransform;
+   const auto &b = *right->AGGTransform;
+   auto mix = [scale](double A, double B) { return A + (B - A) * scale; };
 
-         // Normalise the index
-         double scale = (Index - Self->Stops[left].Offset) / (Self->Stops[right].Offset - Self->Stops[left].Offset);
-
-         interp.sx  = Self->Stops[left].AGGTransform->sx  + ((Self->Stops[right].AGGTransform->sx  - Self->Stops[left].AGGTransform->sx) * scale);
-         interp.sy  = Self->Stops[left].AGGTransform->sy  + ((Self->Stops[right].AGGTransform->sy  - Self->Stops[left].AGGTransform->sy) * scale);
-         interp.shx = Self->Stops[left].AGGTransform->shx + ((Self->Stops[right].AGGTransform->shx - Self->Stops[left].AGGTransform->shx) * scale);
-         interp.shy = Self->Stops[left].AGGTransform->shy + ((Self->Stops[right].AGGTransform->shy - Self->Stops[left].AGGTransform->shy) * scale);
-         interp.tx  = Self->Stops[left].AGGTransform->tx  + ((Self->Stops[right].AGGTransform->tx  - Self->Stops[left].AGGTransform->tx) * scale);
-         interp.ty  = Self->Stops[left].AGGTransform->ty  + ((Self->Stops[right].AGGTransform->ty  - Self->Stops[left].AGGTransform->ty) * scale);
-
-         Transform.multiply(interp);
-
-         //log.trace("Index: %.2f, Scale: %.2f, Left: %d, Right: %d, TotalStops: %d", Index, scale, left, right, Self->Stops.size());
-      }
-      else {
-         kt::Log log(__FUNCTION__);
-         log.warning("Invalid transition.  Index: %.2f, Left: %d, Right: %d, TotalStops: %d", Index, left, right, int(Self->Stops.size()));
-      }
-   }
+   return { mix(a.sx, b.sx), mix(a.shy, b.shy), mix(a.shx, b.shx),
+      mix(a.sy, b.sy), mix(a.tx, b.tx), mix(a.ty, b.ty) };
 }
 
 //********************************************************************************************************************
-// Accurately interpolate the transform for Index and apply it to the coordinate (X,Y).
+
+void apply_transition(extVectorTransition *Self, double Index, agg::trans_affine &Transform)
+{
+   Transform.multiply(interpolate_transition(*Self, Index));
+}
+
+//********************************************************************************************************************
 
 void apply_transition_xy(extVectorTransition *Self, double Index, double *X, double *Y)
 {
-   if (Index <= Self->Stops[0].Offset) {
-      Self->Stops[0].AGGTransform->transform(X, Y);
-   }
-   else if (Index >= Self->Stops[Self->Stops.size()-1].Offset) {
-      Self->Stops[Self->Stops.size()-1].AGGTransform->transform(X, Y);
-   }
-   else {
-      // Interpolate between transforms.
-
-      int left, right;
-      for (left=Self->Stops.size()-1; (left > 0) and (Index < Self->Stops[left].Offset); left--);
-      for (right=left+1; (right < std::ssize(Self->Stops)) and (Self->Stops[right].Offset < Index); right++);
-
-      if ((left < right) and (right < std::ssize(Self->Stops))) {
-         agg::trans_affine interp;
-
-         // Normalise the index
-         double scale = (Index - Self->Stops[left].Offset) / (Self->Stops[right].Offset - Self->Stops[left].Offset);
-
-         interp.sx  = Self->Stops[left].AGGTransform->sx  + ((Self->Stops[right].AGGTransform->sx  - Self->Stops[left].AGGTransform->sx) * scale);
-         interp.sy  = Self->Stops[left].AGGTransform->sy  + ((Self->Stops[right].AGGTransform->sy  - Self->Stops[left].AGGTransform->sy) * scale);
-         interp.shx = Self->Stops[left].AGGTransform->shx + ((Self->Stops[right].AGGTransform->shx - Self->Stops[left].AGGTransform->shx) * scale);
-         interp.shy = Self->Stops[left].AGGTransform->shy + ((Self->Stops[right].AGGTransform->shy - Self->Stops[left].AGGTransform->shy) * scale);
-         interp.tx  = Self->Stops[left].AGGTransform->tx  + ((Self->Stops[right].AGGTransform->tx  - Self->Stops[left].AGGTransform->tx) * scale);
-         interp.ty  = Self->Stops[left].AGGTransform->ty  + ((Self->Stops[right].AGGTransform->ty  - Self->Stops[left].AGGTransform->ty) * scale);
-
-         interp.transform(X, Y);
-      }
-   }
+   interpolate_transition(*Self, Index).transform(X, Y);
 }
 
 //********************************************************************************************************************
@@ -207,19 +167,19 @@ static ERR TRANSITION_SET_Stops(extVectorTransition *Self, std::span<const Trans
 
       double last_offset = 0;
       for (auto i=0; i < elements; i++) {
-         if (Value[i].Offset < last_offset) return log.warning(ERR::InvalidValue); // Offsets must be in incrementing order.
-         if ((Value[i].Offset < 0.0) or (Value[i].Offset > 1.0)) return log.warning(ERR::OutOfRange);
+         const double offset = Value[i].Offset;
+         if (not std::isfinite(offset) or (offset > 1.0)) return log.warning(ERR::OutOfRange);
+         if (offset < last_offset) return log.warning(ERR::InvalidValue);
 
          TransitionStop stop;
-         stop.Offset = Value[i].Offset;
+         stop.Offset = offset;
          if (const auto error = set_stop_transform(&stop, Value[i].Transform); error != ERR::Okay) return error;
 
          stops.emplace_back(std::move(stop));
-         last_offset = Value[i].Offset;
+         last_offset = offset;
       }
 
       Self->Stops = std::move(stops);
-      Self->Dirty = true;
       Self->modified();
       return ERR::Okay;
    }

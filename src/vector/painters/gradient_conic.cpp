@@ -51,7 +51,10 @@ static ERR GRADIENTCONIC_SET_Span(extGradientConic *Self, double Value)
 
 /*********************************************************************************************************************
 -FIELD-
-XMLDef: Returns an SVG compliant XML string that describes the effect.
+XMLDef: Returns the `conicGradient` element name with its centre, radius and optional span.
+
+The string omits angle brackets, common gradient attributes and child elements.
+
 -END-
 *********************************************************************************************************************/
 

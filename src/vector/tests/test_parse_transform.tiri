@@ -62,6 +62,15 @@ end
    assertMatrix(matrix, 1, 2, 3, 4, 5, 6, 'matrix()')
 end
 
+@Test function MultiplyMatrixByItself()
+   local matrix = parseTransform('matrix(1,2,3,4,5,6)')
+   matrix.tag = 42
+   check mVec.MultiplyMatrix(matrix, matrix)
+   assertMatrix(matrix, 7, 10, 15, 22, 28, 40, 'self multiplication')
+   check mVec.ResetMatrix(matrix)
+   assert(isIdentity(matrix) and matrix.tag is 42, 'Reset must preserve the matrix tag')
+end
+
 @Test function TranslateTransform()
    matrix = parseTransform('translate(10 20)')
    assertMatrix(matrix, 1, 0, 0, 1, 10, 20, 'translate()')
