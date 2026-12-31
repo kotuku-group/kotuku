@@ -5,7 +5,6 @@
 // and read them with NormaliseTextStyle() and ReadTextStyle().
 
 #include "font_style.h"
-#include <map>
 #include <optional>
 #include <string>
 #include <string_view>

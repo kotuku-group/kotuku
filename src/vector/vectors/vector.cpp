@@ -8,9 +8,9 @@ that is distributed with this package.  Please refer to it for further informati
 -CLASS-
 Vector: An abstract class for supporting vector graphics objects and functionality.
 
-Vector is an abstract class that is used as a blueprint for other vector classes that provide specific functionality
-for a vector scene.  At this time the classes are @VectorClip, @VectorEllipse, @VectorGroup, @VectorPath,
-@VectorPolygon, @VectorRectangle, @VectorSpiral, @VectorText, @VectorViewport and @VectorWave.
+Vector provides the common fields and methods for objects in a @VectorScene.  Its subclasses include @VectorEllipse,
+@VectorGroup, @VectorPath, @VectorPolygon, @VectorRectangle, @VectorShape, @VectorSpiral, @VectorText,
+@VectorViewport and @VectorWave.
 
 The majority of derived classes support all of the functionality provided by Vector.  The general exception is that
 graphics functions will not be supported by non-graphical classes, for instance @VectorGroup and @VectorViewport do not
@@ -916,7 +916,6 @@ Okay:
 NullArgs:
 FieldNotSet: The VectorScene has no reference to a Surface.
 AllocMemory:
-Function: A call to ~Display.SubscribeInput() failed.
 
 -TAGS-
 mutates-object, callback-held
@@ -989,11 +988,10 @@ The SubscribeKeyboard() method provides a callback mechanism for handling keyboa
 vector or one of its children has the user focus.  It is a pre-requisite that the associated @VectorScene has been
 linked to a @Surface.
 
-The prototype for the callback is as follows, whereby `Qualifers` are `KQ` flags and the Code is a `K` constant
-representing the raw key value.  The `Unicode` value is the resulting character when the qualifier and code are
-translated through the user's keymap.
+The callback receives the vector, the `KQ` qualifier flags, the raw `KEY` code and the character produced by the
+user's keymap.  C callbacks also receive the subscription's metadata.
 
-`ERR callback(*Viewport, INT Qualifiers, INT Code, INT Unicode);`
+`ERR callback(*Vector, KQ Qualifiers, KEY Code, INT Unicode, APTR Meta);`
 
 If the callback returns `ERR::Terminate` then the subscription will be ended.  Returning `KRES::HANDLED` consumes the
 key and stops delivery to remaining callbacks, ancestors and surface shortcuts.  Zero and all other results continue
@@ -1008,7 +1006,7 @@ Okay:
 NullArgs:
 FieldNotSet: The @VectorScene.Surface field has not been defined.
 AllocMemory:
-Function: A call to ~Display.SubscribeInput() failed.
+Args: ~Display.SubscribeKeyboard() rejected the surface identifier.
 
 -TAGS-
 mutates-object, callback-held
@@ -1153,7 +1151,6 @@ static ERR VECTOR_Trace(extVector *Self, struct vec::Trace *Args)
          { "X",       double(0) },
          { "Y",       double(0) }
       }};
-      args[0].Int = Self->UID;
 
       ERR result;
       do {
@@ -1861,8 +1858,7 @@ static ERR VECTOR_SET_Mask(extVector *Self, extVectorClip *Value)
    if ((not Value) and (not Self->ClipMask)) return ERR::Okay;
 
    auto error = set_weak_vector_ref(Self->ClipMask, Value);
-   if (error != ERR::InvalidObject) Self->ClipCache.reset();
-   if ((error IS ERR::Okay) and Value) mark_buffers_for_refresh(Self);
+   if (error IS ERR::Okay) mark_buffers_for_refresh(Self);
    return error;
 }
 
@@ -2245,27 +2241,11 @@ on initialisation and a reference to the top-level @VectorScene is recorded in t
 -FIELD-
 Sequence: Convert the vector's path to the equivalent SVG path string.
 
-The Sequence is a string of points and instructions that define the path.  It is based on the SVG standard for the path
-element `d` attribute, but also provides some additional features that are present in the vector engine.  Commands are
-case insensitive.
+The sequence uses the SVG path element's `d` syntax.  Uppercase commands use absolute coordinates and lowercase
+commands use coordinates relative to the current point.
 
-The following commands are supported:
-
-<pre>
-M: Move To
-L: Line To
-V: Vertical Line To
-H: Horizontal Line To
-Q: Quadratic Curve To
-T: Quadratic Smooth Curve To
-C: Curve To
-S: Smooth Curve To
-A: Arc
-Z: Close Path
-</pre>
-
-The use of lower case characters will indicate that the provided coordinates are relative (based on the coordinate
-of the previous command).
+The generated path uses `M` to move, `L` for straight lines, `q` for quadratic curves, `c` for cubic curves and
+`Z` to close a subpath.  See @VectorPath.Sequence for the full set of commands accepted as input.
 
 *********************************************************************************************************************/
 
@@ -2277,25 +2257,23 @@ static ERR VECTOR_GET_Sequence(extVector *Self, std::string &Value)
 
    gen_vector_tree(Self);
 
-   if (not Self->BasePath.total_vertices()) return ERR::NoData;
+   const auto &base = Self->BasePath;
+   const auto total = base.total_vertices();
+   if (not total) return ERR::NoData;
 
    std::ostringstream seq;
 
    // See agg_path_storage.h for vertex traversal
    // All vertex coordinates are stored in absolute format.
 
-   agg::path_storage &base = Self->BasePath;
-
    double x, y, x2, y2, x3, y3, last_x = 0, last_y = 0;
-   for (uint32_t i=0; i < base.total_vertices(); i++) {
-      auto cmd = base.command(i);
-      //int cmd_flags = cmd & (~agg::path_cmd_mask);
-      cmd &= agg::path_cmd_mask;
+   for (unsigned i=0; i < total; i++) {
+      const auto cmd = base.command(i) & agg::path_cmd_mask;
 
       // NB: A Z closes the path by drawing a line to the start of the first point.  A 'dead stop' is defined by
       // leaving out the Z.
 
-      switch(cmd) {
+      switch (cmd) {
          case agg::path_cmd_stop: // PE::ClosePath
             seq << 'Z';
             break;
@@ -2315,6 +2293,7 @@ static ERR VECTOR_GET_Sequence(extVector *Self, std::string &Value)
             break;
 
          case agg::path_cmd_curve3: // PE::QuadCurve
+            if ((total - i < 2) or (not agg::is_curve3(base.command(i+1)))) return ERR::InvalidData;
             base.vertex(i, &x, &y);
             base.vertex(i+1, &x2, &y2); // End of line
             seq << "q" << x - last_x << ',' << y - last_y << ',' << x2 - last_x << ',' << y2 - last_y;
@@ -2324,10 +2303,13 @@ static ERR VECTOR_GET_Sequence(extVector *Self, std::string &Value)
             break;
 
          case agg::path_cmd_curve4: // PE::Curve
+            if ((total - i < 3) or (not agg::is_curve4(base.command(i+1))) or
+                (not agg::is_curve4(base.command(i+2)))) return ERR::InvalidData;
             base.vertex(i, &x, &y);
             base.vertex(i+1, &x2, &y2);
             base.vertex(i+2, &x3, &y3); // End of line
-            seq << 'c' << x - last_x << ',' << y - last_y << ',' << x2 - last_x << ',' << y2 - last_y << ',' << x3 - last_x << ',' << y3 - last_y;
+            seq << 'c' << x - last_x << ',' << y - last_y << ',' << x2 - last_x << ',' << y2 - last_y
+               << ',' << x3 - last_x << ',' << y3 - last_y;
             last_x = x3;
             last_y = y3;
             i += 2;
@@ -2583,7 +2565,6 @@ void send_feedback(extVector *Vector, FM Event, OBJECTPTR EventObject)
             result = callback(Vector, Event, EventObject, sub.Callback.Meta);
          }
          else if (sub.Callback.isScript()) {
-            // In this implementation the script function will receive all the events chained via the Next field
             sc::Call(sub.Callback, std::to_array<ScriptArg>({
                { "Vector", Vector, FDF_OBJECT },
                { "Event",  int(Event) },

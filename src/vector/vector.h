@@ -129,12 +129,11 @@ struct ColourMapHash {
 using ColourMapTable = ankerl::unordered_dense::map<std::string, std::array<FRGB, 256>, ColourMapHash, std::equal_to<>>;
 
 extern ColourMapTable glColourMaps;
-extern objConfig *glFontConfig;
 
 class PIXEL_ORDER {
 public:
    PIXEL_ORDER() = default;
-   PIXEL_ORDER(uint8_t r, uint8_t g, uint8_t b, uint8_t a) : Red(r), Green(g), Blue(b), Alpha(a) {}
+   constexpr PIXEL_ORDER(uint8_t R, uint8_t G, uint8_t B, uint8_t A) : Red(R), Green(G), Blue(B), Alpha(A) {}
    uint8_t Red, Green, Blue, Alpha;
 };
 
@@ -189,7 +188,7 @@ template<class T = double> struct TClipRectangle {
       path.line_to(right, bottom);
       path.line_to(left, bottom);
       path.close_polygon();
-      return std::move(path);
+      return path;
    }
 
    // Return the boundary as a path, with a transform already applied.
@@ -201,7 +200,7 @@ template<class T = double> struct TClipRectangle {
       path.line_to(Transform.transform({ right, bottom }));
       path.line_to(Transform.transform({ left, bottom }));
       path.close_polygon();
-      return std::move(path);
+      return path;
    }
 
    inline bool valid() const { return (left < right) and (top < bottom); }
@@ -505,7 +504,6 @@ struct TransitionStop { // Passed to the Stops field.
 class extVectorTransition : public objVectorTransition, public SceneDef {
    public:
    std::vector<TransitionStop> Stops;
-   bool Dirty:1 = true;
 
    extVectorTransition(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept :
       objVectorTransition(ClassPtr, ObjectID) { }
@@ -1066,9 +1064,7 @@ class extVector : public objVector {
    uint32_t FilterSourceRefs = 0;  // SourceFX instances using this branch.
    uint16_t  TabOrder;
    uint16_t  InputDispatchDepth = 0; // Active send_input_events() calls on this vector, including nested calls
-   uint16_t  Isolated:1;
    uint16_t  DisableFillColour:1;  // Bitmap fonts set this to true in order to disable colour fills
-   uint16_t  ButtonLock:1;
    uint16_t  DisableHitTesting:1;
    uint16_t  ResizeSubscription:1;
    uint16_t  Stroked:1;
@@ -1489,9 +1485,8 @@ inline void validate_clip_mask(extVector *Vector)
 
 extern CSTRING get_name(OBJECTPTR);
 extern ERR read_numseq(std::string_view &, std::initializer_list<double *>);
-extern double read_unit(CSTRING &);
 extern void next_value(std::string_view &);
-extern bool read_transform_unit(std::string_view &, double &);
+extern bool read_unit(std::string_view &, double &);
 extern ERR init_colour(void);
 extern ERR init_gradient(void);
 extern ERR init_image(void);
@@ -1762,15 +1757,7 @@ inline static void reset_final_path(objVector *Vector)
 template <class T>
 inline static void apply_transforms(const T &Vector, agg::trans_affine &AGGTransform)
 {
-   // extVector-derived shapes store their transforms in a std::list (Matrices); gradients and patterns use a
-   // contiguous kt::vector (Matrices).  Both are range-iterable, so the storage is selected at compile time.
-
-   auto &store = [&]() -> auto & {
-      if constexpr (requires { Vector.Matrices; }) return Vector.Matrices;
-      else return Vector.Matrices;
-   }();
-
-   for (auto &t : store) {
+   for (const auto &t : Vector.Matrices) {
       AGGTransform.multiply(t.ScaleX, t.ShearY, t.ShearX, t.ScaleY, t.TranslateX, t.TranslateY);
    }
 }

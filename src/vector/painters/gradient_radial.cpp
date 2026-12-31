@@ -63,7 +63,10 @@ The radius of the gradient can be defined as a fixed unit or scaled relative to 
 50% applies if this field is not set.
 
 -FIELD-
-XMLDef: Returns an SVG compliant XML string that describes the effect.
+XMLDef: Returns the `radialGradient` element name with its centre, focal point, radius and optional focal mode.
+
+The string omits angle brackets, common gradient attributes and child elements.
+
 -END-
 *********************************************************************************************************************/
 

@@ -12,7 +12,6 @@ the FreeType home page at www.freetype.org.
 //#include "font.h"
 #include "idl.h"
 #include "text_coverage_cache.h"
-#include "font_style.h"
 #include <kotuku/modules/compression.h>
 
 JUMPTABLE_DISPLAY
@@ -247,11 +246,17 @@ static ModHeader::STRUCTS glStructures = {
    { "VectorPoint",  { sizeof(VectorPoint),  alignof(VectorPoint)  } }
 };
 
+#ifdef UNIT_TESTS
+#include "tests/unit_geometry.cpp"
+#endif
+
 static void MODTest(std::string_view Options, int *Passed, int *Total)
 {
 #ifdef UNIT_TESTS
    extern void vector_input_unit_tests(std::string_view, int &, int &);
-   vector_input_unit_tests(Options, *Passed, *Total);
+   if (Options IS "path-sequence") path_sequence_unit_tests(*Passed, *Total);
+   else if (Options IS "polygon-endpoints") polygon_endpoint_unit_tests(*Passed, *Total);
+   else vector_input_unit_tests(Options, *Passed, *Total);
 #endif
 }
 

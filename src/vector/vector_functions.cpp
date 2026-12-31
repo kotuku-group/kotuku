@@ -131,21 +131,14 @@ inline void mark_matrix_dirty(VectorMatrix *Matrix)
 static void multiply_values(VectorMatrix &Matrix, double ScaleX, double ShearY, double ShearX, double ScaleY,
    double TranslateX, double TranslateY)
 {
-   double t0       = (Matrix.ScaleX * ScaleX) + (Matrix.ShearY * ShearX);
-   double t2       = (Matrix.ShearX * ScaleX) + (Matrix.ScaleY * ShearX);
-   double t4       = (Matrix.TranslateX * ScaleX) + (Matrix.TranslateY * ShearX) + TranslateX;
-   Matrix.ShearY     = (Matrix.ScaleX * ShearY) + (Matrix.ShearY * ScaleY);
-   Matrix.ScaleY     = (Matrix.ShearX * ShearY) + (Matrix.ScaleY * ScaleY);
-   Matrix.TranslateY = (Matrix.TranslateX * ShearY) + (Matrix.TranslateY * ScaleY) + TranslateY;
-   Matrix.ScaleX     = t0;
-   Matrix.ShearX     = t2;
-   Matrix.TranslateX = t4;
-}
-
-inline void multiply_matrix(VectorMatrix &Target, const VectorMatrix &Source)
-{
-   multiply_values(Target, Source.ScaleX, Source.ShearY, Source.ShearX, Source.ScaleY,
-      Source.TranslateX, Source.TranslateY);
+   VectorMatrix source;
+   source.ScaleX     = ScaleX;
+   source.ShearY     = ShearY;
+   source.ShearX     = ShearX;
+   source.ScaleY     = ScaleY;
+   source.TranslateX = TranslateX;
+   source.TranslateY = TranslateY;
+   Matrix *= source;
 }
 
 inline void scale_matrix(VectorMatrix &Matrix, double X, double Y)
@@ -184,14 +177,14 @@ static ERR skew_matrix(VectorMatrix &Matrix, double X, double Y)
    if ((X > -90) and (X < 90)) {
       VectorMatrix skew;
       skew.ShearX = tan(X * DEG2RAD);
-      multiply_matrix(Matrix, skew);
+      Matrix *= skew;
    }
    else return ERR::OutOfRange;
 
    if ((Y > -90) and (Y < 90)) {
       VectorMatrix skew;
       skew.ShearY = tan(Y * DEG2RAD);
-      multiply_matrix(Matrix, skew);
+      Matrix *= skew;
    }
    else return ERR::OutOfRange;
 
@@ -1296,7 +1289,7 @@ ERR GetFontFeatures(APTR Handle, std::string *Result)
 
    std::vector<std::string> names;
    for (auto tag : tags) {
-      std::string name = { char(tag>>24), char((tag>>16) & 0xff), char((tag>>8) & 0xff), char(tag & 0xff) };
+      auto name = axis_tag_name(tag);
       if (std::ranges::find(names, name) IS names.end()) names.push_back(std::move(name));
    }
    std::ranges::sort(names);
@@ -1437,7 +1430,6 @@ ERR TracePath(APTR Path, FUNCTION *Callback, double Scale)
          { "X",       double(0) },
          { "Y",       double(0) }
       }};
-      args[0].Address = Path;
 
       ERR result;
       do {
@@ -1561,7 +1553,8 @@ ERR MultiplyMatrix(VectorMatrix *Target, VectorMatrix *Source)
 {
    if ((not Target) or (not Source)) return kt::Log(__FUNCTION__).warning(ERR::NullArgs);
 
-   multiply_matrix(*Target, *Source);
+   // The source coefficients must remain stable when a matrix is multiplied by itself.
+   *Target *= VectorMatrix(*Source);
    mark_matrix_dirty(Target);
    return ERR::Okay;
 }
@@ -1623,9 +1616,9 @@ ERR ParseTransform(VectorMatrix *Matrix, const std::string_view &Transform)
             cmd m(M_TRANSLATE);
             str.remove_prefix(9);
             next_value(str);
-            read_transform_unit(str, m.tx);
+            read_unit(str, m.tx);
             next_value(str);
-            read_transform_unit(str, m.ty);
+            read_unit(str, m.ty);
             list.push_back(std::move(m));
          }
          else if (str.starts_with("rotate")) {
@@ -1662,12 +1655,7 @@ ERR ParseTransform(VectorMatrix *Matrix, const std::string_view &Transform)
       else str.remove_prefix(1);
    }
 
-   Matrix->ScaleX = 1.0;
-   Matrix->ShearY = 0;
-   Matrix->ShearX = 0;
-   Matrix->ScaleY = 1.0;
-   Matrix->TranslateX = 0;
-   Matrix->TranslateY = 0;
+   reset_matrix(*Matrix);
 
    for (auto it = list.rbegin(); it != list.rend(); it++) {
       const auto &m = *it;
@@ -1722,14 +1710,8 @@ ERR ResetMatrix(VectorMatrix *Matrix)
 {
    if (not Matrix) return kt::Log(__FUNCTION__).warning(ERR::NullArgs);
 
-   Matrix->ScaleX     = 1.0;
-   Matrix->ScaleY     = 1.0;
-   Matrix->ShearX     = 0;
-   Matrix->ShearY     = 0;
-   Matrix->TranslateX = 0;
-   Matrix->TranslateY = 0;
-
-   if (Matrix->Vector) mark_dirty(Matrix->Vector, RC::TRANSFORM);
+   reset_matrix(*Matrix);
+   mark_matrix_dirty(Matrix);
    return ERR::Okay;
 }
 

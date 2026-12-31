@@ -7,8 +7,6 @@
 #include <cstring>
 #include "../link/simd.h"
 
-//#define SKIP_ALPHA_ZERO 1 // Enables skipping translucent pixels when compositing.
-
 // The per-pixel blenders are small but are instantiated in many span loops; GCC declines to inline the gamma blender
 // without a hint, which leaves a call per pixel in the hottest loops.
 
@@ -73,12 +71,12 @@ struct translucent_table {
 
 extern const translucent_table glTranslucent;
 
-static PIXEL_ORDER pxBGRA(2, 1, 0, 3);
-static PIXEL_ORDER pxRGBA(0, 1, 2, 3);
-static PIXEL_ORDER pxARGB(1, 2, 3, 0);
-static PIXEL_ORDER pxAGBR(3, 1, 2, 0);
-static PIXEL_ORDER pxBGR(2, 1, 0, 0);
-static PIXEL_ORDER pxRGB(0, 1, 2, 0);
+static constexpr PIXEL_ORDER pxBGRA(2, 1, 0, 3);
+static constexpr PIXEL_ORDER pxRGBA(0, 1, 2, 3);
+static constexpr PIXEL_ORDER pxARGB(1, 2, 3, 0);
+static constexpr PIXEL_ORDER pxAGBR(3, 1, 2, 0);
+static constexpr PIXEL_ORDER pxBGR(2, 1, 0, 0);
+static constexpr PIXEL_ORDER pxRGB(0, 1, 2, 0);
 
 //********************************************************************************************************************
 
@@ -242,175 +240,6 @@ PIX_INLINE void cover32(uint8_t *p, uint8_t Red, uint8_t Green, uint8_t Blue, ui
 }
 
 //********************************************************************************************************************
-// sRGB blend operations
-
-static PIX_INLINE void srgb32BGRA(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha) noexcept {
-   blend32<2,1,0,3,srgb_blend32>(p, cr, cg, cb, alpha);
-}
-
-static PIX_INLINE void srgb32RGBA(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha) noexcept {
-   blend32<0,1,2,3,srgb_blend32>(p,cr,cg,cb,alpha);
-}
-
-static PIX_INLINE void srgb32AGBR(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha) noexcept {
-   blend32<3,1,2,0,srgb_blend32>(p,cr,cg,cb,alpha);
-}
-
-static PIX_INLINE void srgb32ARGB(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha) noexcept {
-   blend32<1,2,3,0,srgb_blend32>(p,cr,cg,cb,alpha);
-}
-
-// Gamma correct blend operations
-
-static PIX_INLINE void gamma32BGRA(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha) noexcept {
-   blend32<2,1,0,3,srgb_blend32_gamma>(p, cr, cg, cb, alpha);
-}
-
-static PIX_INLINE void gamma32RGBA(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha) noexcept {
-   blend32<0,1,2,3,srgb_blend32_gamma>(p,cr,cg,cb,alpha);
-}
-
-static PIX_INLINE void gamma32AGBR(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha) noexcept {
-   blend32<3,1,2,0,srgb_blend32_gamma>(p,cr,cg,cb,alpha);
-}
-
-static PIX_INLINE void gamma32ARGB(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha) noexcept {
-   blend32<1,2,3,0,srgb_blend32_gamma>(p,cr,cg,cb,alpha);
-}
-
-// Linear version of the blend operations
-
-static PIX_INLINE void linear32BGRA(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha) noexcept {
-   blend32<2,1,0,3,linear_blend32>(p,cr,cg,cb,alpha);
-}
-
-static PIX_INLINE void linear32RGBA(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha) noexcept {
-   blend32<0,1,2,3,linear_blend32>(p,cr,cg,cb,alpha);
-}
-
-static PIX_INLINE void linear32AGBR(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha) noexcept {
-   blend32<3,1,2,0,linear_blend32>(p,cr,cg,cb,alpha);
-}
-
-static PIX_INLINE void linear32ARGB(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha) noexcept {
-   blend32<1,2,3,0,linear_blend32>(p,cr,cg,cb,alpha);
-}
-
-//********************************************************************************************************************
-// sRGB copy and cover operations
-
-static PIX_INLINE void srgbCopy32BGRA(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha) noexcept {
-   copy32<2,1,0,3,srgb_blend32>(p,cr,cg,cb,alpha);
-}
-
-static PIX_INLINE void srgbCover32BGRA(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha,
-   uint32_t cover) noexcept {
-   cover32<2,1,0,3,srgb_blend32>(p,cr,cg,cb,alpha,cover);
-}
-
-static PIX_INLINE void srgbCopy32RGBA(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha) noexcept {
-   copy32<0,1,2,3,srgb_blend32>(p,cr,cg,cb,alpha);
-}
-
-static PIX_INLINE void srgbCover32RGBA(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha,
-   uint32_t cover) noexcept {
-   cover32<0,1,2,3,srgb_blend32>(p,cr,cg,cb,alpha,cover);
-}
-
-static PIX_INLINE void srgbCopy32AGBR(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha) noexcept {
-   copy32<3,1,2,0,srgb_blend32>(p,cr,cg,cb,alpha);
-}
-
-static PIX_INLINE void srgbCover32AGBR(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha,
-   uint32_t cover) noexcept {
-   cover32<3,1,2,0,srgb_blend32>(p,cr,cg,cb,alpha,cover);
-}
-
-static PIX_INLINE void srgbCopy32ARGB(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha) noexcept {
-   copy32<1,2,3,0,srgb_blend32>(p,cr,cg,cb,alpha);
-}
-
-static PIX_INLINE void srgbCover32ARGB(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha,
-   uint32_t cover) noexcept {
-   cover32<1,2,3,0,srgb_blend32>(p,cr,cg,cb,alpha,cover);
-}
-
-// Gamma correct copy and cover operations
-
-static PIX_INLINE void gammaCopy32BGRA(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha) noexcept {
-   copy32<2,1,0,3,srgb_blend32_gamma>(p,cr,cg,cb,alpha);
-}
-
-static PIX_INLINE void gammaCover32BGRA(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha,
-   uint32_t cover) noexcept {
-   cover32<2,1,0,3,srgb_blend32_gamma>(p,cr,cg,cb,alpha,cover);
-}
-
-static PIX_INLINE void gammaCopy32RGBA(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha) noexcept {
-   copy32<0,1,2,3,srgb_blend32_gamma>(p,cr,cg,cb,alpha);
-}
-
-static PIX_INLINE void gammaCover32RGBA(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha,
-   uint32_t cover) noexcept {
-   cover32<0,1,2,3,srgb_blend32_gamma>(p,cr,cg,cb,alpha,cover);
-}
-
-static PIX_INLINE void gammaCopy32AGBR(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha) noexcept {
-   copy32<3,1,2,0,srgb_blend32_gamma>(p,cr,cg,cb,alpha);
-}
-
-static PIX_INLINE void gammaCover32AGBR(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha,
-   uint32_t cover) noexcept {
-   cover32<3,1,2,0,srgb_blend32_gamma>(p,cr,cg,cb,alpha,cover);
-}
-
-static PIX_INLINE void gammaCopy32ARGB(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha) noexcept {
-   copy32<1,2,3,0,srgb_blend32_gamma>(p,cr,cg,cb,alpha);
-}
-
-static PIX_INLINE void gammaCover32ARGB(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha,
-   uint32_t cover) noexcept {
-   cover32<1,2,3,0,srgb_blend32_gamma>(p,cr,cg,cb,alpha,cover);
-}
-
-// Linear copy and cover operations
-
-static PIX_INLINE void linearCopy32BGRA(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha) noexcept {
-   copy32<2,1,0,3,linear_blend32>(p,cr,cg,cb,alpha);
-}
-
-static PIX_INLINE void linearCover32BGRA(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha,
-   uint32_t cover) noexcept {
-   cover32<2,1,0,3,linear_blend32>(p,cr,cg,cb,alpha,cover);
-}
-
-static PIX_INLINE void linearCopy32RGBA(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha) noexcept {
-   copy32<0,1,2,3,linear_blend32>(p,cr,cg,cb,alpha);
-}
-
-static PIX_INLINE void linearCover32RGBA(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha,
-   uint32_t cover) noexcept {
-   cover32<0,1,2,3,linear_blend32>(p,cr,cg,cb,alpha,cover);
-}
-
-static PIX_INLINE void linearCopy32AGBR(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha) noexcept {
-   copy32<3,1,2,0,linear_blend32>(p,cr,cg,cb,alpha);
-}
-
-static PIX_INLINE void linearCover32AGBR(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha,
-   uint32_t cover) noexcept {
-   cover32<3,1,2,0,linear_blend32>(p,cr,cg,cb,alpha,cover);
-}
-
-static PIX_INLINE void linearCopy32ARGB(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha) noexcept {
-   copy32<1,2,3,0,linear_blend32>(p,cr,cg,cb,alpha);
-}
-
-static PIX_INLINE void linearCover32ARGB(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha,
-   uint32_t cover) noexcept {
-   cover32<1,2,3,0,linear_blend32>(p,cr,cg,cb,alpha,cover);
-}
-
 // Copy operations for BLM::NONE.  The source is never blended with its own alpha: all four channels, including
 // alpha, are interpolated towards the source by coverage and written directly at full coverage.
 
@@ -434,42 +263,6 @@ inline void none_cover32(uint8_t *p, uint8_t Red, uint8_t Green, uint8_t Blue, u
       p[oB] = ((p[oB] * cover_inv) + (Blue * Cover) + 0xff)>>8;
       p[oA] = ((p[oA] * cover_inv) + (Alpha * Cover) + 0xff)>>8;
    }
-}
-
-static PIX_INLINE void noneCopy32BGRA(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha) noexcept {
-   none_copy32<2,1,0,3>(p,cr,cg,cb,alpha);
-}
-
-static PIX_INLINE void noneCover32BGRA(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha,
-   uint32_t cover) noexcept {
-   none_cover32<2,1,0,3>(p,cr,cg,cb,alpha,cover);
-}
-
-static PIX_INLINE void noneCopy32RGBA(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha) noexcept {
-   none_copy32<0,1,2,3>(p,cr,cg,cb,alpha);
-}
-
-static PIX_INLINE void noneCover32RGBA(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha,
-   uint32_t cover) noexcept {
-   none_cover32<0,1,2,3>(p,cr,cg,cb,alpha,cover);
-}
-
-static PIX_INLINE void noneCopy32AGBR(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha) noexcept {
-   none_copy32<3,1,2,0>(p,cr,cg,cb,alpha);
-}
-
-static PIX_INLINE void noneCover32AGBR(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha,
-   uint32_t cover) noexcept {
-   none_cover32<3,1,2,0>(p,cr,cg,cb,alpha,cover);
-}
-
-static PIX_INLINE void noneCopy32ARGB(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha) noexcept {
-   none_copy32<1,2,3,0>(p,cr,cg,cb,alpha);
-}
-
-static PIX_INLINE void noneCover32ARGB(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha,
-   uint32_t cover) noexcept {
-   none_cover32<1,2,3,0>(p,cr,cg,cb,alpha,cover);
 }
 
 //********************************************************************************************************************
@@ -497,7 +290,7 @@ public:
    void setBlendMode(BLM BlendMode) noexcept;
    inline BLM blendMode() const noexcept { return mBlendMode; }
 
-   // The setBitmap() code in scene_draw.cpp defines the following functions.
+   // bind_ops() in pixfmt.cpp selects the pixel and span operations for the current bitmap and blend mode.
    void (*fBlendPix)(uint8_t *, uint8_t, uint8_t, uint8_t, uint8_t) noexcept;
    void (*fCopyPix)(uint8_t *, uint8_t, uint8_t, uint8_t, uint8_t) noexcept;
    void (*fCoverPix)(uint8_t *, uint8_t, uint8_t, uint8_t, uint8_t, uint32_t) noexcept;
@@ -516,8 +309,6 @@ public:
    int mWidth, mHeight, mStride;
    uint8_t mBytesPerPixel;
    PIXEL_ORDER mPixelOrder;
-
-   friend struct pixfmt_test; // src/vector/tests/test_pixfmt.cpp compares the SIMD kernels with the scalar ones
 
 private:
    // Results of gamma-blending one colour and alpha over each value of an opaque destination channel, filled on
@@ -569,11 +360,6 @@ private:
          std::memset(mGammaLUT.Value, 0, sizeof(mGammaLUT.Value));
       }
       return &mGammaLUT;
-   }
-
-   void pixel_order(PIXEL_ORDER PixelOrder)
-   {
-      mPixelOrder = PixelOrder;
    }
 
    inline static void fill32(uint8_t *Buffer, unsigned Length, uint32_t Value) noexcept
@@ -1023,9 +809,6 @@ private:
       const __m128i amask = alphaLaneMask16<oA>();
       const __m128i one16 = _mm_set1_epi16(1);
       const __m128i cv16  = _mm_set1_epi16(short(cover));
-#ifdef SKIP_ALPHA_ZERO
-      const __m128i v255  = _mm_set1_epi16(255);
-#endif
 
       while (len >= 4) {
          if (translucentDest4<oA>(_mm_loadu_si128((const __m128i *)p))) {
@@ -1037,9 +820,7 @@ private:
             continue;
          }
 
-#ifndef SKIP_ALPHA_ZERO
          const __m128i d8 = _mm_loadu_si128((const __m128i *)p);
-#endif
          const __m128i s8 = _mm_loadu_si128((const __m128i *)colors);
 
          // Unpack four source pixels to 16-bit lanes and permute rgba into the destination order.
@@ -1072,33 +853,9 @@ private:
          const __m128i a_lo = _mm_srli_epi16(_mm_mullo_epi16(sa_lo, _mm_add_epi16(cv_lo, one16)), 8);
          const __m128i a_hi = _mm_srli_epi16(_mm_mullo_epi16(sa_hi, _mm_add_epi16(cv_hi, one16)), 8);
 
-#ifdef SKIP_ALPHA_ZERO
-         // Group early-outs.  All four scaled alphas zero: the destination is untouched, so skip
-         // the load and store entirely (avoids dirtying unchanged cache lines).  All four
-         // saturated: a direct write of the permuted source; a saturated scaled alpha implies a
-         // saturated source alpha, so the alpha lanes of s_lo/s_hi are already correct.
-
-         if (_mm_movemask_epi8(_mm_cmpeq_epi16(_mm_or_si128(a_lo, a_hi), zero)) IS 0xffff) {
-            p += 16;
-            colors += 4;
-            len -= 4;
-            continue;
-         }
-
-         if (_mm_movemask_epi8(_mm_cmpeq_epi16(_mm_and_si128(a_lo, a_hi), v255)) IS 0xffff) {
-            _mm_storeu_si128((__m128i *)p, _mm_packus_epi16(s_lo, s_hi));
-         }
-         else {
-            const __m128i d8 = _mm_loadu_si128((const __m128i *)p);
-            const __m128i r_lo = srgbCoverPair16<oA>(_mm_unpacklo_epi8(d8, zero), a_lo, _mm_andnot_si128(amask, s_lo), amask);
-            const __m128i r_hi = srgbCoverPair16<oA>(_mm_unpackhi_epi8(d8, zero), a_hi, _mm_andnot_si128(amask, s_hi), amask);
-            _mm_storeu_si128((__m128i *)p, _mm_packus_epi16(r_lo, r_hi));
-         }
-#else
          const __m128i r_lo = srgbCoverPair16<oA>(_mm_unpacklo_epi8(d8, zero), a_lo, _mm_andnot_si128(amask, s_lo), amask);
          const __m128i r_hi = srgbCoverPair16<oA>(_mm_unpackhi_epi8(d8, zero), a_hi, _mm_andnot_si128(amask, s_hi), amask);
          _mm_storeu_si128((__m128i *)p, _mm_packus_epi16(r_lo, r_hi));
-#endif
          p += 16;
          colors += 4;
          len -= 4;
@@ -1119,100 +876,46 @@ private:
    template <uint8_t oR, uint8_t oG, uint8_t oB, uint8_t oA>
    void bind_avx2() noexcept;
 
-   // Binds the full set of 32-bit operations for a pixel order and blend mode in one step.
-   // BlendPix/CopyPix/CoverPix must match the order given by oR/oG/oB/oA.
+   template <PIXEL_ORDER Order>
+   void dispatch_order32() noexcept;
 
-   template <uint8_t oR, uint8_t oG, uint8_t oB, uint8_t oA, auto BlendPix, auto CopyPix, auto CoverPix, bool SRGB = false,
-      auto Encode = &srgb_blend32::encode>
-   void set_ops32(const PIXEL_ORDER &Order) noexcept
+   template <uint8_t oR, uint8_t oG, uint8_t oB, uint8_t oA, typename DrawPixel>
+   void set_ops32() noexcept;
+
+   // Convert solid colours once per span, including spans with varying coverage.
+
+   static uint8_t rgb_to_grey8(uint8_t Red, uint8_t Green, uint8_t Blue) noexcept
    {
-      pixel_order(Order);
-      fBlendPix        = BlendPix;
-      fCopyPix         = CopyPix;
-      fCoverPix        = CoverPix;
-#ifdef KOTUKU_SSE2
-      if constexpr (SRGB) {
-         fBlendHLine      = &srgbBlendHLine32S<oR,oG,oB,oA>;
-         fBlendSolidHSpan = &srgbBlendSolidHSpan32S<oR,oG,oB,oA>;
-         fBlendColorHSpan = &srgbBlendColorHSpan32S<oR,oG,oB,oA>;
-         bind_avx2<oR,oG,oB,oA>();
-      }
+      return uint8_t((Red * 0.2126) + (Green * 0.7152) + (Blue * 0.0722));
+   }
+
+   static void blend_grey8(uint8_t *Pixel, uint8_t Grey, uint8_t Alpha) noexcept
+   {
+      if (Alpha IS 0xff) *Pixel = Grey;
+      else *Pixel = ((*Pixel * (0xff - Alpha)) + (Grey * Alpha) + 0xff) >> 8;
+   }
+
+   static void blendHLine8(agg::pixfmt_psl *Self, int X, int Y, unsigned Length, const agg::rgba8 &Colour,
+      int8u Cover) noexcept
+   {
+      if (not Colour.a) return;
+      auto pixel = Self->mData + (Y * Self->mStride) + X;
+      const auto grey = rgb_to_grey8(Colour.r, Colour.g, Colour.b);
+      const uint8_t alpha = (Colour.a * (Cover + 1)) >> 8;
+      if (alpha IS 0xff) std::memset(pixel, grey, Length);
       else {
-         fBlendHLine      = &blendHLine32T<oR,oG,oB,oA,BlendPix,Encode>;
-         fBlendSolidHSpan = &blendSolidHSpan32T<oR,oG,oB,oA,BlendPix,Encode>;
-         fBlendColorHSpan = &blendColorHSpan32T<CopyPix,CoverPix>;
-      }
-#else
-      fBlendHLine      = &blendHLine32T<oR,oG,oB,oA,BlendPix,Encode>;
-      fBlendSolidHSpan = &blendSolidHSpan32T<oR,oG,oB,oA,BlendPix,Encode>;
-      fBlendColorHSpan = &blendColorHSpan32T<CopyPix,CoverPix>;
-#endif
-      fCopyColorHSpan  = &copyColorHSpan32T<oR,oG,oB,oA,Encode>;
-   }
-
-   // BLM::NONE binds the copy operations for every entry point; fBlendPix receives coverage-scaled alpha from
-   // external callers, so it writes directly like fCopyPix.
-
-   template <uint8_t oR, uint8_t oG, uint8_t oB, uint8_t oA, auto CopyPix, auto CoverPix>
-   void set_none_ops32(const PIXEL_ORDER &Order) noexcept
-   {
-      pixel_order(Order);
-      fBlendPix        = CopyPix;
-      fCopyPix         = CopyPix;
-      fCoverPix        = CoverPix;
-      fBlendHLine      = &noneHLine32T<oR,oG,oB,oA>;
-      fBlendSolidHSpan = &noneSolidHSpan32T<oR,oG,oB,oA>;
-      fBlendColorHSpan = &blendColorHSpan32T<CopyPix,CoverPix>;
-      fCopyColorHSpan  = &copyColorHSpan32T<oR,oG,oB,oA,&srgb_blend32::encode>;
-   }
-
-   // BLM::GAMMA uses the generic operations with dedicated solid-colour spans.
-
-   template <uint8_t oR, uint8_t oG, uint8_t oB, uint8_t oA, auto BlendPix, auto CopyPix, auto CoverPix>
-   void set_gamma_ops32(const PIXEL_ORDER &Order) noexcept
-   {
-      set_ops32<oR,oG,oB,oA,BlendPix,CopyPix,CoverPix>(Order);
-      fBlendHLine      = &gammaHLine32T<oR,oG,oB,oA>;
-      fBlendSolidHSpan = &gammaSolidHSpan32T<oR,oG,oB,oA>;
-      bind_avx2<oR,oG,oB,oA>();
-   }
-
-   // Generic 8-bit grey-scale routines.  8-bit targets always use blend8/copy8/cover8, so these
-   // call them directly rather than through the per-pixel function pointers.
-
-   static void blendHLine8(agg::pixfmt_psl *Self, int x, int y, unsigned len, const agg::rgba8 &c, int8u cover) noexcept
-   {
-      if (c.a) {
-         uint8_t grey = int((c.r * 0.2126) + (c.g * 0.7152) + (c.b * 0.0722));
-         uint8_t *p = Self->mData + (y * Self->mStride) + x;
-         uint32_t alpha = (uint32_t(c.a) * (cover + 1)) >> 8;
-         if (alpha IS 0xff) {
-            do {
-               *p = grey;
-               p++;
-            } while(--len);
-         }
-         else {
-            do {
-               blend8(p, c.r, c.g, c.b, alpha);
-               p++;
-            } while(--len);
-         }
+         for (unsigned i=0; i < Length; i++) blend_grey8(pixel + i, grey, alpha);
       }
    }
 
-   static void blendSolidHSpan8(agg::pixfmt_psl *Self, int x, int y, uint32_t len, const agg::rgba8 &c, const uint8_t *covers) noexcept
+   static void blendSolidHSpan8(agg::pixfmt_psl *Self, int X, int Y, uint32_t Length, const agg::rgba8 &Colour,
+      const uint8_t *Covers) noexcept
    {
-      if (c.a) {
-         uint8_t grey = int((c.r * 0.2126) + (c.g * 0.7152) + (c.b * 0.0722));
-         uint8_t *p = Self->mData + (y * Self->mStride) + x;
-         do {
-            uint32_t alpha = (uint32_t(c.a) * (uint32_t(*covers) + 1)) >> 8;
-            if (alpha IS 0xff) p[0] = grey;
-            else blend8(p, c.r, c.g, c.b, alpha);
-            p++;
-            ++covers;
-         } while(--len);
+      if (not Colour.a) return;
+      auto pixel = Self->mData + (Y * Self->mStride) + X;
+      const auto grey = rgb_to_grey8(Colour.r, Colour.g, Colour.b);
+      for (uint32_t i=0; i < Length; i++) {
+         blend_grey8(pixel + i, grey, (Colour.a * (Covers[i] + 1)) >> 8);
       }
    }
 
@@ -1242,48 +945,28 @@ private:
       }
    }
 
-   static void copyColorHSpan8(agg::pixfmt_psl *Self, int x, int y, uint32_t len, const agg::rgba8 *colors) noexcept
+   static void copyColorHSpan8(agg::pixfmt_psl *Self, int X, int Y, uint32_t Length, const agg::rgba8 *Colours) noexcept
    {
-      uint8_t *p = Self->mData + (y * Self->mStride) + x;
-      do {
-          p[0] = int((colors->r * 0.2126) + (colors->g * 0.7152) + (colors->b * 0.0722));
-          ++colors;
-          p++;
-      } while(--len);
-   }
-
-   // Standard 8-bit routines
-
-   static void blend8(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha) noexcept
-   {
-      uint8_t grey = int((cr * 0.2126) + (cg * 0.7152) + (cb * 0.0722));
-      p[0] = ((p[0] * (0xff-alpha)) + (grey * alpha) + 0xff)>>8;
-   }
-
-   inline static void copy8(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha) noexcept
-   {
-      if (alpha) {
-         uint8_t grey = int((cr * 0.2126) + (cg * 0.7152) + (cb * 0.0722));
-         if (alpha == 0xff) p[0] = grey;
-         else p[0] = ((p[0] * (0xff-alpha)) + (grey * alpha) + 0xff)>>8;
+      auto pixel = Self->mData + (Y * Self->mStride) + X;
+      for (uint32_t i=0; i < Length; i++) {
+         pixel[i] = rgb_to_grey8(Colours[i].r, Colours[i].g, Colours[i].b);
       }
    }
 
-   static void cover8(uint8_t *p, uint8_t cr, uint8_t cg, uint8_t cb, uint8_t alpha, uint32_t cover) noexcept
+   static void blend8(uint8_t *Pixel, uint8_t Red, uint8_t Green, uint8_t Blue, uint8_t Alpha) noexcept
    {
-      if (cover == 255) {
-         if (alpha) {
-            uint8_t grey = int((cr * 0.2126) + (cg * 0.7152) + (cb * 0.0722));
-            if (alpha == 0xff) p[0] = grey;
-            else p[0] = ((p[0] * (0xff-alpha)) + (grey * alpha) + 0xff)>>8;
-         }
-      }
-      else if (alpha) {
-         uint8_t grey = int((cr * 0.2126) + (cg * 0.7152) + (cb * 0.0722));
-         alpha = (alpha * (cover + 1)) >> 8;
-         if (alpha == 0xff) p[0] = grey;
-         else p[0] = ((p[0] * (0xff-alpha)) + (grey * alpha) + 0xff)>>8;
-      }
+      blend_grey8(Pixel, rgb_to_grey8(Red, Green, Blue), Alpha);
+   }
+
+   static void copy8(uint8_t *Pixel, uint8_t Red, uint8_t Green, uint8_t Blue, uint8_t Alpha) noexcept
+   {
+      if (Alpha) blend8(Pixel, Red, Green, Blue, Alpha);
+   }
+
+   static void cover8(uint8_t *Pixel, uint8_t Red, uint8_t Green, uint8_t Blue, uint8_t Alpha, uint32_t Cover) noexcept
+   {
+      if (Cover IS 255) copy8(Pixel, Red, Green, Blue, Alpha);
+      else if (Alpha) blend8(Pixel, Red, Green, Blue, (Alpha * (Cover + 1)) >> 8);
    }
 
 public:

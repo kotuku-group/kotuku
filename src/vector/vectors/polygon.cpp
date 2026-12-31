@@ -79,27 +79,25 @@ static void generate_polygon(extVectorPolygon *Vector, agg::path_storage &Path)
 
 static ERR read_points(extVectorPolygon *Self, std::string_view Value)
 {
-   Self->Points.clear();
+   std::vector<VectorPoint> points;
 
    double x = 0, y = 0;
    bool expect_x = true;
    while (not Value.empty()) {
-      if (std::isdigit(Value.front()) or (Value.front() == '-')) {
+      if (std::isdigit(Value.front()) or (Value.front() IS '-')) {
          auto [ptr, error] = std::from_chars(Value.data(), Value.data() + Value.size(), expect_x ? x : y);
          if (error != std::errc()) break;
          Value.remove_prefix(ptr - Value.data());
 
-         if (not expect_x) Self->Points.emplace_back(VectorPoint{x, y});
+         if (not expect_x) points.emplace_back(VectorPoint{x, y});
 
          expect_x = !expect_x;
       }
       else Value.remove_prefix(1);
    }
 
-   if (Self->Points.size() < 2) {
-      Self->Points.clear();
-      return kt::Log(__FUNCTION__).warning(ERR::InvalidValue);
-   }
+   if (points.size() < 2) return kt::Log(__FUNCTION__).warning(ERR::InvalidValue);
+   Self->Points = std::move(points);
    return ERR::Okay;
 }
 
@@ -299,12 +297,14 @@ a percentage.
 
 static ERR POLY_GET_X1(extVectorPolygon *Self, Unit &Value)
 {
+   if (Self->Points.size() < 2) return ERR::NoData;
    Value = Self->Points[0].X;
    return ERR::Okay;
 }
 
 static ERR POLY_SET_X1(extVectorPolygon *Self, Unit &Value)
 {
+   if (Self->Points.size() < 2) return ERR::NoData;
    Self->Points[0].XScaled = Value.scaled();
    Self->Points[0].X = Value;
    reset_path(Self);
@@ -326,12 +326,14 @@ a percentage.
 
 static ERR POLY_GET_X2(extVectorPolygon *Self, Unit &Value)
 {
+   if (Self->Points.size() < 2) return ERR::NoData;
    Value = Self->Points[1].X;
    return ERR::Okay;
 }
 
 static ERR POLY_SET_X2(extVectorPolygon *Self, Unit &Value)
 {
+   if (Self->Points.size() < 2) return ERR::NoData;
    Self->Points[1].XScaled = Value.scaled();
    Self->Points[1].X = Value;
    reset_path(Self);
@@ -353,12 +355,14 @@ a percentage.
 
 static ERR POLY_GET_Y1(extVectorPolygon *Self, Unit &Value)
 {
+   if (Self->Points.size() < 2) return ERR::NoData;
    Value = Self->Points[0].Y;
    return ERR::Okay;
 }
 
 static ERR POLY_SET_Y1(extVectorPolygon *Self, Unit &Value)
 {
+   if (Self->Points.size() < 2) return ERR::NoData;
    Self->Points[0].YScaled = Value.scaled();
    Self->Points[0].Y = Value;
    reset_path(Self);
@@ -381,12 +385,14 @@ a percentage.
 
 static ERR POLY_GET_Y2(extVectorPolygon *Self, Unit &Value)
 {
+   if (Self->Points.size() < 2) return ERR::NoData;
    Value = Self->Points[1].Y;
    return ERR::Okay;
 }
 
 static ERR POLY_SET_Y2(extVectorPolygon *Self, Unit &Value)
 {
+   if (Self->Points.size() < 2) return ERR::NoData;
    Self->Points[1].YScaled = Value.scaled();
    Self->Points[1].Y = Value;
    reset_path(Self);

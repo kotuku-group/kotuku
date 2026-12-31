@@ -66,9 +66,12 @@
 
     <field>
       <name>XMLDef</name>
-      <comment>Returns an SVG compliant XML string that describes the effect.</comment>
+      <comment>Returns the <code>conicGradient</code> element name with its centre, radius and optional span.</comment>
       <access read="G">Get</access>
       <type>STRING</type>
+      <description>
+<p>The string omits angle brackets, common gradient attributes and child elements.</p>
+      </description>
       <tags>caller-owns-result</tags>
     </field>
 

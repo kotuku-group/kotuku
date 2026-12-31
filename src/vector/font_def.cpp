@@ -9,6 +9,7 @@
 #include <charconv>
 #include <cmath>
 #include <limits>
+#include <map>
 
 namespace ft = kt::font_traits;
 
@@ -395,6 +396,25 @@ ERR parse_font_def(kt::Log &Log, std::string_view String, font_def &Def)
 
 //********************************************************************************************************************
 
+static void append_style(const font_style_spec &Style, auto Append)
+{
+   if (Style.weight) Append("weight", number_text(*Style.weight));
+   if (Style.width) Append("width", number_text(*Style.width) + "%");
+   if (Style.italic) Append("italic", *Style.italic ? "yes" : "no");
+   if (Style.slant) Append("slant", number_text(*Style.slant));
+   if (Style.opsz_set) {
+      if (Style.opsz_mode IS font_style_spec::OPSZ::AUTO) Append("opsz", "auto");
+      else if (Style.opsz_mode IS font_style_spec::OPSZ::NONE) Append("opsz", "none");
+      else Append("opsz", number_text(Style.opsz));
+   }
+
+   std::map<std::string, double> tags;
+   for (auto & [ tag, value ] : Style.tags) tags[axis_tag_name(tag)] = value;
+   for (auto & [ tag, value ] : tags) Append(tag, number_text(value));
+}
+
+//********************************************************************************************************************
+
 std::vector<std::pair<std::string, std::string>> font_def::entries() const
 {
    std::vector<std::pair<std::string, std::string>> list;
@@ -407,19 +427,7 @@ std::vector<std::pair<std::string, std::string>> font_def::entries() const
    length("size", size);
 
    if (not style.named.empty()) list.emplace_back("style", style.named);
-   if (style.weight) list.emplace_back("weight", number_text(*style.weight));
-   if (style.width) list.emplace_back("width", number_text(*style.width) + "%");
-   if (style.italic) list.emplace_back("italic", *style.italic ? "yes" : "no");
-   if (style.slant) list.emplace_back("slant", number_text(*style.slant));
-   if (style.opsz_set) {
-      if (style.opsz_mode IS font_style_spec::OPSZ::AUTO) list.emplace_back("opsz", "auto");
-      else if (style.opsz_mode IS font_style_spec::OPSZ::NONE) list.emplace_back("opsz", "none");
-      else list.emplace_back("opsz", number_text(style.opsz));
-   }
-
-   std::map<std::string, double> tags;
-   for (auto & [ tag, value ] : style.tags) tags[axis_tag_name(tag)] = value;
-   for (auto & [ tag, value ] : tags) list.emplace_back(tag, number_text(value));
+   append_style(style, [&](auto Key, auto Value) { list.emplace_back(Key, std::move(Value)); });
 
    text("features", features);
    length("lineHeight", line_height);
@@ -452,15 +460,11 @@ std::string font_def::serialise() const
 
 std::string font_def::style_string() const
 {
-   font_def part;
-   part.style = style;
-   part.style.named.clear();
-
    std::string result(style.named);
-   for (auto & [ key, value ] : part.entries()) {
+   append_style(style, [&](std::string_view Key, std::string_view Value) {
       if (not result.empty()) result.push_back(';');
-      result.append(key).append("=").append(value);
-   }
+      result.append(Key).append("=").append(Value);
+   });
    return result;
 }
 

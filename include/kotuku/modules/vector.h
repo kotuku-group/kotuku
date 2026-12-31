@@ -2146,7 +2146,7 @@ class objVectorImage : public Object {
 
    Unit    X;               // Apply a horizontal offset to the image, the origin of which is determined by the Units value.
    Unit    Y;               // Apply a vertical offset to the image, the origin of which is determined by the Units value.
-   objImage * Image;        // Refers to a Image from which the source Bitmap is acquired.
+   objImage * Image;        // Supplies the source Bitmap from an Image object.
    objBitmap * Bitmap;      // Reference to a source bitmap for the rendering algorithm.
    VUNIT   Units;           // Declares the coordinate system to use for the X and Y values.
    VSPREAD SpreadMethod;    // Defines image tiling behaviour, if desired.
@@ -2273,7 +2273,7 @@ class objVectorPattern : public Object {
    double  Opacity;                      // The opacity of the pattern.
    objVectorScene * Scene;               // Refers to the internal VectorScene that will contain the rendered pattern.
    objVectorViewport * Viewport;         // Refers to the viewport that contains the pattern.
-   objVectorPattern * Inherit;           // Inherit attributes from a VectorPattern referenced here.
+   objVectorPattern * Inherit;           // Stores a reference to another VectorPattern for SVG inheritance.
    VSPREAD SpreadMethod;                 // The behaviour to use when the pattern bounds do not match the vector path.
    VUNIT   Units;                        // Defines the coordinate system for fields X, Y, Width and Height.
    VUNIT   ContentUnits;                 // Defines the coordinate system for the content of the pattern.
@@ -2448,7 +2448,7 @@ class objVectorClip : public Object {
 
    objVectorViewport * Viewport;    // This viewport hosts the Vector objects that will contribute to the clip path.
    std::string SID;                 // String identifier for a vector.
-   VUNIT Units;                     // Defines the coordinate system for fields X, Y, Width and Height.
+   VUNIT Units;                     // Defines the coordinate system for shapes in the clipping Viewport.
    VCLF  Flags;                     // Optional flags.
 
    // Action stubs

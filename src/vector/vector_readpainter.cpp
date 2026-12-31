@@ -79,6 +79,17 @@ inline double parse_css_value(std::string_view &IRI, double PercentScale = 0.01)
    return value;
 }
 
+static float parse_alpha_value(std::string_view &IRI, bool AllowSpace = false)
+{
+   float alpha = (float)parse_number(IRI);
+   if (AllowSpace) skip_whitespace(IRI);
+   if (IRI.starts_with('%')) {
+      alpha *= 0.01f;
+      IRI.remove_prefix(1);
+   }
+   return std::clamp(alpha, 0.0f, 1.0f);
+}
+
 // Parse optional CSS alpha after '/' separator.  Returns the parsed alpha value, or 1.0 if absent.
 
 static float parse_css_alpha(std::string_view &IRI)
@@ -86,9 +97,7 @@ static float parse_css_alpha(std::string_view &IRI)
    skip_whitespace(IRI);
    if (IRI.starts_with('/')) {
       IRI.remove_prefix(1);
-      float alpha = (float)parse_number(IRI);
-      if (IRI.starts_with('%')) { alpha *= 0.01f; IRI.remove_prefix(1); }
-      return std::clamp(alpha, 0.0f, 1.0f);
+      return parse_alpha_value(IRI);
    }
    return 1.0f;
 }
@@ -259,9 +268,7 @@ static ERR parse_rgb(std::string_view IRI, VectorPainter *Painter, std::string_v
    if (legacy) {
       if (IRI.starts_with(',')) {
          IRI.remove_prefix(1);
-         rgb.Alpha = (float)parse_number(IRI);
-         if (IRI.starts_with('%')) { rgb.Alpha *= 0.01f; IRI.remove_prefix(1); }
-         rgb.Alpha = std::clamp(rgb.Alpha, 0.0f, 1.0f);
+         rgb.Alpha = parse_alpha_value(IRI);
       }
       else rgb.Alpha = 1.0;
    }
@@ -480,17 +487,6 @@ static double parse_hsx_percent(std::string_view &IRI)
    return std::clamp(value * 0.01, 0.0, 1.0);
 }
 
-static float parse_hsx_alpha(std::string_view &IRI)
-{
-   float alpha = (float)parse_number(IRI);
-   skip_whitespace(IRI);
-   if (IRI.starts_with('%')) {
-      alpha *= 0.01f;
-      IRI.remove_prefix(1);
-   }
-   return std::clamp(alpha, 0.0f, 1.0f);
-}
-
 // Supports both the legacy comma-separated format: hsl(H,S,L) / hsla(H,S,L,A)
 // and the modern CSS space-separated format: hsl(H S L) / hsl(H S L / A)
 // The hue accepts the CSS angle units and wraps to the range 0 - 360 degrees.
@@ -525,7 +521,7 @@ static ERR parse_hsx(std::string_view &IRI, double &Hue, double &Sat, double &Th
    if (legacy) {
       if (IRI.starts_with(',')) {
          IRI.remove_prefix(1);
-         Alpha = parse_hsx_alpha(IRI);
+         Alpha = parse_alpha_value(IRI, true);
       }
       else Alpha = 1.0f;
    }

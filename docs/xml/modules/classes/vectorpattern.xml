@@ -77,11 +77,11 @@
 
     <field>
       <name>Inherit</name>
-      <comment>Inherit attributes from a VectorPattern referenced here.</comment>
+      <comment>Stores a reference to another <class name="VectorPattern">VectorPattern</class> for SVG inheritance.</comment>
       <access read="R" write="S">Read/Set</access>
       <type class="VectorPattern">*VectorPattern</type>
       <description>
-<p>Attributes can be inherited from another pattern by referencing it in this field.  This feature is provided primarily for the purpose of simplifying SVG compatibility and its use may result in an unnecessary performance penalty.</p>
+<p>Setting this field records the reference.  The renderer uses the attributes and content of the current pattern.</p>
       </description>
     </field>
 
@@ -91,7 +91,7 @@
       <access read="R" write="S">Read/Set</access>
       <type>kt::vector&lt;VectorMatrix&gt;</type>
       <description>
-<p>A transform can be applied to a pattern via one or more matrices.  These will influence how pattern fills are rendered within their vector space.  Each matrix is represented by a <st>VectorMatrix</st> structure, and the matrices are linked in the order in which they should be applied.</p>
+<p>Supply an array of <st>VectorMatrix</st> structures in the order in which the transforms should be applied.  Setting <fl>Transform</fl> replaces the array with a single matrix.</p>
 <struct lookup="VectorMatrix"/>
       </description>
     </field>
@@ -123,7 +123,7 @@
       <access read="R" write="S">Read/Set</access>
       <type lookup="VSPREAD">VSPREAD</type>
       <description>
-<p>Indicates what happens if the pattern starts or ends inside the bounds of the target vector.  The default value is <code>VSPREAD::PAD</code>.</p>
+<p>The default setting is <code>REPEAT</code>, which tiles the pattern across the target vector.</p>
 <types lookup="VSPREAD"/>
       </description>
     </field>

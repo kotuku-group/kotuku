@@ -85,12 +85,13 @@ set (vector_sources
    "${CMAKE_CURRENT_SOURCE_DIR}/mark_positioning.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/gsub.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/text_shaping.cpp"
+   "${CMAKE_CURRENT_SOURCE_DIR}/font.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/font_style.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/font_def.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/scene/scene.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/scene/lighting.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/painters/painters.cpp"
-   "${CMAKE_CURRENT_SOURCE_DIR}/transformers/transformers.cpp")
+   "${CMAKE_CURRENT_SOURCE_DIR}/transformers/transition.cpp")
 
 set (vector_agg_sources
    "${CMAKE_CURRENT_SOURCE_DIR}/agg/src/agg_bezier_arc.cpp"

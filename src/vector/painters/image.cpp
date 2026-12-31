@@ -55,8 +55,8 @@ static ERR VECTORIMAGE_SET_AspectRatio(extVectorImage *Self, ARF Value)
 -FIELD-
 Bitmap: Reference to a source bitmap for the rendering algorithm.
 
-This field must be set prior to initialisation.  It will refer to a source bitmap that will be used by the rendering
-algorithm.  The source bitmap must be in a 32-bit graphics format.
+Supply a 32-bit @Bitmap directly or set #Image before initialisation.  Assigning a bitmap clears the #Image
+reference.  The initialisation check also accepts an existing 24-bit bitmap, but both setters require 32-bit input.
 
 *********************************************************************************************************************/
 
@@ -96,12 +96,9 @@ static ERR VECTORIMAGE_SET_Flags(extVectorImage *Self, VIF Value)
 /*********************************************************************************************************************
 
 -FIELD-
-Image: Refers to a @Image from which the source #Bitmap is acquired.
+Image: Supplies the source #Bitmap from an @Image object.
 
-If an image bitmap is sourced from a @Image then this field may be used to refer to the @Image object.  The image
-will not be used directly by the VectorImage, as only the bitmap is of interest.
-
-The image bitmap must be in a 32-bit graphics format.
+Assigning an image sets #Bitmap to its 32-bit bitmap.  Clearing this field clears both references.
 
 *********************************************************************************************************************/
 
@@ -121,7 +118,7 @@ static ERR VECTORIMAGE_SET_Image(extVectorImage *Self, objImage *Value)
    }
 
    Self->Image = Value;
-   if (Value) Self->Bitmap = Value->Bitmap;
+   Self->Bitmap = Value->Bitmap;
    return ERR::Okay;
 }
 
@@ -175,7 +172,7 @@ static const FieldArray clImageFields[] = {
 
 //********************************************************************************************************************
 
-ERR init_image(void) // The gradient is a definition type for creating gradients and not drawing.
+ERR init_image(void)
 {
    clVectorImage = objMetaClass::create::global(
       fl::BaseClassID(CLASSID::VECTORIMAGE),

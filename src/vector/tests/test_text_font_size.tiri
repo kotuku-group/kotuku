@@ -82,3 +82,22 @@ end
       assert(fx.operator is entry[1], f'Text blend {entry[0]} produced operator {fx.operator}')
    end
 end
+
+@Test function InvalidAliasMetricsPreserveFamilySettings()
+   local cfg = obj.find('cfgSystemFonts')
+   local alias = 'Flute Invalid Metrics'
+   defer cfg.mtDeleteGroup(alias) end
+   check cfg.mtWriteValue(alias, 'Name', alias)
+   check cfg.mtWriteValue(alias, 'Alias', 'Noto Sans')
+   check cfg.mtWriteValue(alias, 'LineSpacing', 'invalid')
+   check cfg.mtWriteValue(alias, 'Ascent', '1e999')
+   check cfg.mtWriteValue(alias, 'Descent', 'nan')
+
+   local scene <close> = obj.new('VectorScene', { pageWidth=400, pageHeight=200 })
+   local view = scene.new('VectorViewport')
+   local plain = view.new('VectorText', { face='Noto Sans', fontSize=40, string='Test' })
+   local text = view.new('VectorText', { face=alias, fontSize=40, string='Test' })
+   assert(text.lineSpacing is plain.lineSpacing, 'Invalid line spacing must preserve the family setting')
+   assert(text.descent is plain.descent, 'Invalid descent must preserve the family setting')
+   assert(text.displayHeight is plain.displayHeight, 'Invalid ascent must preserve the family setting')
+end

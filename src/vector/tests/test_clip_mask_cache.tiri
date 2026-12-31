@@ -48,6 +48,35 @@ end
    assert(first_hash != 0, 'Masked render should produce a non-zero bitmap hash')
 end
 
+@Test function SolidMaskClampsEachColourChannel()
+   local scene <close>, viewport, clip, shape = newClipScene(VUNIT_USERSPACE)
+   viewport.new('VectorRectangle', { x=10, y=10, width=40, height=40, fill='red', mask=clip })
+   local bmp <close> = newBitmap(120, 80)
+   shape.fillColour = struct<FRGB> { red=1, green=0, blue=0.5, alpha=1 }
+   drawScene(scene, bmp)
+   local expected = mGfx.ReadRGBPixel(bmp, 20, 20).red
+   assert(expected > 0 and expected < 255, 'The reference mask must be partially opaque')
+
+   shape.fillColour = struct<FRGB> { red=2, green=-0.25, blue=0.5, alpha=1 }
+   drawScene(scene, bmp)
+   assert(mGfx.ReadRGBPixel(bmp, 20, 20).red is expected, 'Clamp channels before computing mask luminance')
+end
+
+@Test function ClearingMaskRefreshesBufferedViewport()
+   local scene <close> = obj.new('VectorScene', { pageWidth=120, pageHeight=80 })
+   local viewport = scene.new('VectorViewport', { width=120, height=80, buffered=true })
+   local clip = scene.new('VectorClip', { units=VUNIT_USERSPACE })
+   clip.viewport.new('VectorRectangle', { width=50, height=60 })
+   local target = viewport.new('VectorRectangle', { width=100, height=60, fill='red', mask=clip })
+   local bmp <close> = newBitmap(120, 80)
+   drawScene(scene, bmp)
+   assert(mGfx.ReadRGBPixel(bmp, 20, 20).red is 255, 'The mask must initially reveal the left side')
+   assert(mGfx.ReadRGBPixel(bmp, 70, 20).red is 0, 'The mask must initially hide the right side')
+   target.mask = nil
+   drawScene(scene, bmp)
+   assert(mGfx.ReadRGBPixel(bmp, 70, 20).red is 255, 'Clearing the mask must reveal the whole rectangle')
+end
+
 @Test function FreeingClipViewportEmptiesMask()
    for buffered in values({ false, true }) do
       local scene <close> = obj.new('VectorScene', { pageWidth=40, pageHeight=40 })

@@ -202,6 +202,21 @@ end
    assert(x ≈ 4 and y ≈ 8 and width ≈ 12 and height ≈ 4, 'The original polygon should be centred at (10, 10)')
 end
 
+@Test function RejectedPolygonPointsPreserveEndpoints()
+   local scene <close>, root = newScene()
+   local polygon = root.new('VectorPolygon', { points='1,2 3,4' })
+   try
+      polygon.points = '8,9'
+   except e when ERR_InvalidValue
+   success
+      raise 'A single point cannot define a polygon'
+   end
+   assert(polygon.x1 is 1 and polygon.y1 is 2, 'The first endpoint changed')
+   assert(polygon.x2 is 3 and polygon.y2 is 4, 'The second endpoint changed')
+   polygon.x1, polygon.y1, polygon.x2, polygon.y2 = 5, 6, 7, 8
+   assert(polygon.x1 is 5 and polygon.y1 is 6 and polygon.x2 is 7 and polygon.y2 is 8, 'Endpoints must stay writable')
+end
+
 @Test function PolygonResizePreservesUnspecifiedAxes()
    local scene <close>, root = newScene()
    local polygon = root.new('VectorPolygon', { points='0,0 8,0 8,6 0,6' })

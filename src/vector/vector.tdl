@@ -300,8 +300,6 @@ struct KeyValue;
     int Descent      # Height from the baseline to the bottom of the font (gutter)
   ]])
 
-  -- Use SET_VECTOR_COLOUR() to configure the RGB values in VectorColour
-
   klass("VectorColour", {
     src="painters/colour.cpp",
     comment="VectorColour is a basic stub class that is used for the DrawPath() routine when filling or stroking solid colour values"
@@ -416,7 +414,7 @@ struct KeyValue;
     double Opacity                # Level of opacity from 0 - 1.0
     obj(VectorScene) Scene        # Internal scene
     obj(VectorViewport) Viewport  # Internal viewport
-    obj(VectorPattern) Inherit    # Reference to another pattern from which to inherit attributes
+    obj(VectorPattern) Inherit    # Reference to another pattern for SVG inheritance
     int(VSPREAD) SpreadMethod     # Behaviour to use when pattern bounds do not match the vector path.
     int(VUNIT) Units              # VUNIT constant
     int(VUNIT) ContentUnits       # VUNIT constant

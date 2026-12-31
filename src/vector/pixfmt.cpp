@@ -242,9 +242,6 @@ struct pixfmt_psl::avx2_ops {
       const __m256i amask = _mm256_broadcastsi128_si256(alphaLaneMask16<oA>());
       const __m256i one16 = _mm256_set1_epi16(1);
       const __m256i cv16  = _mm256_set1_epi16(short(cover));
-#ifdef SKIP_ALPHA_ZERO
-      const __m256i v255  = _mm256_set1_epi16(255);
-#endif
 
       while (len >= 8) {
          if (translucentDest8<oA>(_mm256_load_si256((const __m256i *)p))) {
@@ -283,36 +280,12 @@ struct pixfmt_psl::avx2_ops {
          const __m256i a_lo = _mm256_srli_epi16(_mm256_mullo_epi16(sa_lo, _mm256_add_epi16(cv_lo, one16)), 8);
          const __m256i a_hi = _mm256_srli_epi16(_mm256_mullo_epi16(sa_hi, _mm256_add_epi16(cv_hi, one16)), 8);
 
-#ifdef SKIP_ALPHA_ZERO
-         // Group early-outs, mirroring the SSE2 kernel: all eight scaled alphas zero skips the
-         // store entirely; all eight saturated allows a direct write of the permuted source.
-
-         if (uint32_t(_mm256_movemask_epi8(_mm256_cmpeq_epi16(_mm256_or_si256(a_lo, a_hi), zero))) IS 0xffffffffu) {
-            p += 32;
-            colors += 8;
-            len -= 8;
-            continue;
-         }
-
-         if (uint32_t(_mm256_movemask_epi8(_mm256_cmpeq_epi16(_mm256_and_si256(a_lo, a_hi), v255))) IS 0xffffffffu) {
-            _mm256_store_si256((__m256i *)p, _mm256_packus_epi16(s_lo, s_hi));
-         }
-         else {
-            const __m256i d8 = _mm256_load_si256((const __m256i *)p);
-            const __m256i r_lo = srgbCoverQuad16<oA>(_mm256_unpacklo_epi8(d8, zero), a_lo,
-               _mm256_andnot_si256(amask, s_lo), amask);
-            const __m256i r_hi = srgbCoverQuad16<oA>(_mm256_unpackhi_epi8(d8, zero), a_hi,
-               _mm256_andnot_si256(amask, s_hi), amask);
-            _mm256_store_si256((__m256i *)p, _mm256_packus_epi16(r_lo, r_hi));
-         }
-#else
          const __m256i d8 = _mm256_load_si256((const __m256i *)p);
          const __m256i r_lo = srgbCoverQuad16<oA>(_mm256_unpacklo_epi8(d8, zero), a_lo,
             _mm256_andnot_si256(amask, s_lo), amask);
          const __m256i r_hi = srgbCoverQuad16<oA>(_mm256_unpackhi_epi8(d8, zero), a_hi,
             _mm256_andnot_si256(amask, s_hi), amask);
          _mm256_store_si256((__m256i *)p, _mm256_packus_epi16(r_lo, r_hi));
-#endif
          p += 32;
          colors += 8;
          len -= 8;
@@ -478,60 +451,75 @@ void pixfmt_psl::bind_avx2() noexcept
 #endif
 }
 
+// Bind the same channel order and colour conversion to individual pixels and whole spans.
+
+template <uint8_t oR, uint8_t oG, uint8_t oB, uint8_t oA, typename DrawPixel>
+void pixfmt_psl::set_ops32() noexcept
+{
+   constexpr auto blend = &blend32<oR,oG,oB,oA,DrawPixel>;
+   constexpr auto copy = &copy32<oR,oG,oB,oA,DrawPixel>;
+   constexpr auto cover = &cover32<oR,oG,oB,oA,DrawPixel>;
+   constexpr auto encode = &DrawPixel::encode;
+
+   fBlendPix       = blend;
+   fCopyPix        = copy;
+   fCoverPix       = cover;
+   fCopyColorHSpan = &copyColorHSpan32T<oR,oG,oB,oA,encode>;
+
+#ifdef KOTUKU_SSE2
+   if constexpr (std::is_same_v<DrawPixel, srgb_blend32>) {
+      fBlendHLine      = &srgbBlendHLine32S<oR,oG,oB,oA>;
+      fBlendSolidHSpan = &srgbBlendSolidHSpan32S<oR,oG,oB,oA>;
+      fBlendColorHSpan = &srgbBlendColorHSpan32S<oR,oG,oB,oA>;
+      bind_avx2<oR,oG,oB,oA>();
+      return;
+   }
+#endif
+
+   fBlendColorHSpan = &blendColorHSpan32T<copy,cover>;
+   if constexpr (std::is_same_v<DrawPixel, srgb_blend32_gamma>) {
+      fBlendHLine      = &gammaHLine32T<oR,oG,oB,oA>;
+      fBlendSolidHSpan = &gammaSolidHSpan32T<oR,oG,oB,oA>;
+      bind_avx2<oR,oG,oB,oA>();
+   }
+   else {
+      fBlendHLine      = &blendHLine32T<oR,oG,oB,oA,blend,encode>;
+      fBlendSolidHSpan = &blendSolidHSpan32T<oR,oG,oB,oA,blend,encode>;
+   }
+}
+
+template <PIXEL_ORDER Order>
+void pixfmt_psl::dispatch_order32() noexcept
+{
+   constexpr auto r = Order.Red, g = Order.Green, b = Order.Blue, a = Order.Alpha;
+   mPixelOrder = Order;
+
+   if (mBlendMode IS BLM::LINEAR) set_ops32<r,g,b,a,linear_blend32>();
+   else if (mBlendMode IS BLM::SRGB) set_ops32<r,g,b,a,srgb_blend32>();
+   else if (mBlendMode IS BLM::NONE) {
+      // With blending disabled, full coverage replaces all four channels, including alpha.
+      constexpr auto copy = &none_copy32<r,g,b,a>;
+      constexpr auto cover = &none_cover32<r,g,b,a>;
+      fBlendPix        = copy;
+      fCopyPix         = copy;
+      fCoverPix        = cover;
+      fBlendHLine      = &noneHLine32T<r,g,b,a>;
+      fBlendSolidHSpan = &noneSolidHSpan32T<r,g,b,a>;
+      fBlendColorHSpan = &blendColorHSpan32T<copy,cover>;
+      fCopyColorHSpan  = &copyColorHSpan32T<r,g,b,a,&srgb_blend32::encode>;
+   }
+   else set_ops32<r,g,b,a,srgb_blend32_gamma>();
+}
+
 void pixfmt_psl::bind_ops() noexcept
 {
    if (mBitsPerPixel IS 32) {
-      // Each branch binds the per-pixel and span operations for a <pixel order, blend mode> pair.
-      // The span operations are template instantiations with the per-pixel work inlined, so the
-      // function pointer indirection is paid once per span rather than once per pixel.
-
-      if (mBlendMode IS BLM::LINEAR) {
-         // Source colours are decoded to linear on every write path, including opaque fills and copies.
-         constexpr auto encode = &linear_blend32::encode;
-         if (mColourFormat.AlphaPos IS 24) {
-            if (mColourFormat.BluePos IS 0) {
-               set_ops32<2,1,0,3, &linear32BGRA, &linearCopy32BGRA, &linearCover32BGRA, false, encode>(pxBGRA);
-            }
-            else set_ops32<0,1,2,3, &linear32RGBA, &linearCopy32RGBA, &linearCover32RGBA, false, encode>(pxRGBA);
-         }
-         else if (mColourFormat.RedPos IS 24) {
-            set_ops32<3,1,2,0, &linear32AGBR, &linearCopy32AGBR, &linearCover32AGBR, false, encode>(pxAGBR);
-         }
-         else set_ops32<1,2,3,0, &linear32ARGB, &linearCopy32ARGB, &linearCover32ARGB, false, encode>(pxARGB);
+      if (mColourFormat.AlphaPos IS 24) {
+         if (mColourFormat.BluePos IS 0) dispatch_order32<pxBGRA>();
+         else dispatch_order32<pxRGBA>();
       }
-      else if (mBlendMode IS BLM::NONE) {
-         if (mColourFormat.AlphaPos IS 24) {
-            if (mColourFormat.BluePos IS 0) set_none_ops32<2,1,0,3, &noneCopy32BGRA, &noneCover32BGRA>(pxBGRA);
-            else set_none_ops32<0,1,2,3, &noneCopy32RGBA, &noneCover32RGBA>(pxRGBA);
-         }
-         else if (mColourFormat.RedPos IS 24) set_none_ops32<3,1,2,0, &noneCopy32AGBR, &noneCover32AGBR>(pxAGBR);
-         else set_none_ops32<1,2,3,0, &noneCopy32ARGB, &noneCover32ARGB>(pxARGB);
-      }
-      else if (mBlendMode IS BLM::SRGB) {
-         // The trailing 'true' selects the SSE2 solid-span kernels where available.
-         if (mColourFormat.AlphaPos IS 24) {
-            if (mColourFormat.BluePos IS 0) {
-               set_ops32<2,1,0,3, &srgb32BGRA, &srgbCopy32BGRA, &srgbCover32BGRA, true>(pxBGRA);
-            }
-            else set_ops32<0,1,2,3, &srgb32RGBA, &srgbCopy32RGBA, &srgbCover32RGBA, true>(pxRGBA);
-         }
-         else if (mColourFormat.RedPos IS 24) {
-            set_ops32<3,1,2,0, &srgb32AGBR, &srgbCopy32AGBR, &srgbCover32AGBR, true>(pxAGBR);
-         }
-         else set_ops32<1,2,3,0, &srgb32ARGB, &srgbCopy32ARGB, &srgbCover32ARGB, true>(pxARGB);
-      }
-      else { // BLM::GAMMA
-         if (mColourFormat.AlphaPos IS 24) {
-            if (mColourFormat.BluePos IS 0) {
-               set_gamma_ops32<2,1,0,3, &gamma32BGRA, &gammaCopy32BGRA, &gammaCover32BGRA>(pxBGRA);
-            }
-            else set_gamma_ops32<0,1,2,3, &gamma32RGBA, &gammaCopy32RGBA, &gammaCover32RGBA>(pxRGBA);
-         }
-         else if (mColourFormat.RedPos IS 24) {
-            set_gamma_ops32<3,1,2,0, &gamma32AGBR, &gammaCopy32AGBR, &gammaCover32AGBR>(pxAGBR);
-         }
-         else set_gamma_ops32<1,2,3,0, &gamma32ARGB, &gammaCopy32ARGB, &gammaCover32ARGB>(pxARGB);
-      }
+      else if (mColourFormat.RedPos IS 24) dispatch_order32<pxAGBR>();
+      else dispatch_order32<pxARGB>();
    }
    else if (mBitsPerPixel IS 24) {
       kt::Log log;

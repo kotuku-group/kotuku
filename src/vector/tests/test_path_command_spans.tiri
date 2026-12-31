@@ -20,6 +20,14 @@ function assertCommand(Path, Index, Type, X, Y)
    assert(command.x ≈ X and command.y ≈ Y, f'Command {Index} has the wrong coordinates.')
 end
 
+@Test function HorizontalLineCommandTypes()
+   local scene, viewport, path = newPath('M10 20 H30 h5 -2 l4 0')
+   assertCommand(path, 1, PE_HLine, 30, 0)
+   assertCommand(path, 2, PE_HLineRel, 5, 0)
+   assertCommand(path, 3, PE_HLineRel, -2, 0)
+   assertCommand(path, 4, PE_LineRel, 4, 0)
+end
+
 @Test function LargeCompoundPath()
    local scene, viewport, path = newPath('M0 0' .. string.rep('L1 1L2 2', 5000) .. 'ZM3 4L5 6Z')
    assert(path.totalCommands is 10005, 'Keep all subpaths beyond 8192 commands in one winding group.')

@@ -62,6 +62,20 @@ end
    end
 end
 
+@Test function ChangingOverflowRefreshesBufferedParent()
+   local scene <close>, page = newScene(true, 1, 0, 0)
+   local child = page.new('VectorViewport', { width=10, height=10, overflow=VOF_VISIBLE })
+   child.new('VectorRectangle', { width=25, height=25, fill='black' })
+   local before <close> = render(scene)
+   assert(mGfx.ReadRGBPixel(before, 15, 5).red is 0, 'The child must initially overflow horizontally')
+   assert(mGfx.ReadRGBPixel(before, 5, 15).red is 0, 'The child must initially overflow vertically')
+
+   child.overflow = VOF_HIDDEN
+   local after <close> = render(scene)
+   assert(mGfx.ReadRGBPixel(after, 15, 5).red is 255, 'Overflow must refresh horizontal clipping')
+   assert(mGfx.ReadRGBPixel(after, 5, 15).red is 255, 'Overflow must refresh vertical clipping')
+end
+
 @Test function FractionalPositionMatchesUnbuffered()
    for scale in values(array<double> { 1, 0.97 }) do
       local expected = extentOf(false, scale, 20.4, 10.7)

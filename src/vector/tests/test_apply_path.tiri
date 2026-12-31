@@ -221,6 +221,22 @@ end
    checkPackedBrush(2, 0, 255)
 end
 
+@Test function DrawPathSkipsUnsupportedBrushDepth()
+   local bitmap <close> = obj.new('Bitmap', { width=64, height=32, bitsPerPixel=32, bkgd='32,64,96,255' })
+   local source <close> = obj.new('Bitmap', { width=8, height=8, bitsPerPixel=32, bkgd='255,255,255,255' })
+   local image <close> = obj.new('VectorImage', { bitmap=source })
+   local _, path = check mVec.GeneratePath('M4 16 H60')
+   check source.acResize(8, 8, 16)
+   assert(image.bitmap.bitsPerPixel is 16, 'The attached brush must have changed depth')
+   check source.acClear()
+   check bitmap.acClear()
+   local before = mSys.GenCRC32(0, bitmap.data, bitmap.size)
+   for width in values({ 8, 4 }) do
+      check mVec.DrawPath(bitmap, path, width, image, nil)
+      assert(mSys.GenCRC32(0, bitmap.data, bitmap.size) is before, f'Unsupported brush drew at width {width}')
+   end
+end
+
 @Test function PathWidthHeightFixed()
    scene, viewport, path = newTargetPath()
    path.sequence = 'M 10 20 L 40 20 L 40 50 L 10 50 Z'
@@ -700,6 +716,52 @@ end
    local _, _, _, _, full = check wave.mtGetBoundary(VBF_NO_TRANSFORM)
    assert(full > clipped, 'Increasing the miter limit must extend the peaks of a thick triangle wave')
    assertNear(full, 60 + 2 * math.sqrt(13), 'The outline uses the wave thickness independently of the stroke width')
+end
+
+@Test function TransitionRejectsNonFiniteOffsets()
+   local scene <close> = obj.new('VectorScene', { pageWidth=200, pageHeight=100 })
+   local first = struct<Transition> { offset=0, transform='translate(5 0)' }
+   local last = struct<Transition> { offset=1, transform='translate(50 0)' }
+   local transition = scene.new('VectorTransition', { stops={ first, last } })
+   local original = transition.xmlDef
+
+   for _, offset in array<double> { 0/0, 1/0, -1/0 } do
+      local invalid = struct<Transition> { offset=offset, transform='translate(20 0)' }
+      try
+         transition.stops = { first, invalid, last }
+      except e when ERR_OutOfRange
+      success
+         raise f'Expected transition offset {offset} to be rejected'
+      end
+      assert(transition.xmlDef is original, 'Rejected offsets must leave the existing stops unchanged')
+   end
+end
+
+@Test function WaveTransitionInterpolatesFromLastMatchingStop()
+   local scene <close> = obj.new('VectorScene', { pageWidth=200, pageHeight=100 })
+   local view = scene.new('VectorViewport', { width=200, height=100 })
+   function stop(Offset, Translation)
+      local entry = struct.new('Transition')
+      entry.offset = Offset
+      entry.transform = f'translate({Translation} 0)'
+      return entry
+   end
+
+   local transition = scene.new('VectorTransition', { stops={
+      stop(0, 5), stop(0.25, 10), stop(0.25, 20), stop(1, 50)
+   } })
+   local wave = view.new('VectorWave', { length=80, amplitude=40, type='triangle', frequency=1,
+      transition=transition })
+   local xs = array<double>
+   check wave.mtTrace(function(Vector, Index, Command, X, Y)
+      xs.push(X)
+      return ERR_Okay
+   end, 1.0, false)
+
+   assertNear(xs[0], 5, 'The first vertex uses the first stop')
+   assertNear(xs[1], 40, 'The first peak uses the last stop at 25%')
+   assertNear(xs[2], 100, 'The second peak interpolates two thirds of the way from 25% to 100%')
+   assertNear(xs[3], 130, 'The final vertex uses the last stop')
 end
 
 @Test function ViewportTraceAppliesTransformsOnce()
