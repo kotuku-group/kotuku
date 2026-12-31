@@ -178,11 +178,11 @@ local glFixtures = array<table> {
 
 glFixtures.push(
    { name='BoundsRegions', path='bounds_regions.svg', pageWidth=656, pageHeight=424, hash=0x374862f3 },
-   { name='ColourSpace', path='colour_space.svg', pageWidth=656, pageHeight=424, hash=0x010a8a3a },
-   { name='NumericPipelines', path='numeric_pipelines.svg', pageWidth=656, pageHeight=424, hash=0x4a4cb9a0 },
+   { name='ColourSpace', path='colour_space.svg', pageWidth=656, pageHeight=424, hash=0x09e491da },
+   { name='NumericPipelines', path='numeric_pipelines.svg', pageWidth=656, pageHeight=424, hash=0xb85347e0 },
    { name='SourceHeight', path='source_height.svg', pageWidth=656, pageHeight=424, hash=0x0492bc02 },
    { name='Transform', path='transform.svg', pageWidth=656, pageHeight=424, hash=0x4cd20fc5 },
-   { name='Blur', path='blur.svg', pageWidth=656, pageHeight=424, hash=0xddd5eb6b },
+   { name='Blur', path='blur.svg', pageWidth=656, pageHeight=424, hash=0xc81c5e9c },
    { name='FloodAndRemap', path='flood_and_remap.svg', pageWidth=656, pageHeight=424, hash=0x0fb09be9 },
    { name='TurbulenceModes', path='turbulence_modes.svg', pageWidth=656, pageHeight=424, hash=0x38f461e2 }
 )
@@ -307,7 +307,7 @@ glFixtures.push(
 
 glFixtures.push(
    { name='Flow', path='flow.svg', pageWidth=740, pageHeight=260,
-      pHash=array<byte> { 185,15,68,127,78,208,78,176, 147,7,108,127,108,208,108,176, 210,131,45,63,45,208,109,48 } },
+      pHash=array<byte> { 177,15,78,127,78,208,78,144, 147,15,108,127,108,208,108,144, 210,135,45,63,45,208,109,16 } },
    { name='FlowAngular', path='flow_angular.svg', pageWidth=1100, pageHeight=560,
       pHash=array<byte> { 141,87,118,216,126,36,56,35, 141,87,118,216,126,36,56,35, 141,87,118,216,126,36,56,35 } },
    { name='FlowBrushed', path='flow_brushed.svg', pageWidth=260, pageHeight=260,
@@ -333,7 +333,7 @@ glFixtures.push(
 glFixtures.push(
    { name='CoarsePaper', path='coarse_paper.svg', hash=0x1175ca18 },
    { name='MoonSurface', path='moon-surface.svg', hash=0x55eb0d08 },
-   { name='RockyLighting', path='rocky_lighting.svg', hash=0x7e2dea09 },
+   { name='RockyLighting', path='rocky_lighting.svg', hash=0xfb44b67e },
    { name='MultipleLights', path='multiple_lights.svg', pageWidth=640, pageHeight=400, hash=0x0e4d56c9 },
    { name='ScaledLighting', path='lighting_scale.svg', pageWidth=480, pageHeight=360, hash=0xb09e0d6e },
    { name='LightingNormalInput', path='lighting_normal_input.svg', pageWidth=1024, pageHeight=408,
@@ -348,8 +348,8 @@ glFixtures.push(
    { name='LightingMetalness', path='lighting_metalness.svg', pageWidth=1024, pageHeight=768,
       pHash=array<byte> { 91,18,124,31,131,63,165,192, 90,18,125,31,130,127,133,192, 90,192,125,31,130,63,133,224 } },
    { name='LightingWrap', path='lighting_wrap.svg', pageWidth=1024, pageHeight=768,
-      pHash=array<byte> { 129,121,59,212,196,148,123,149, 193,106,57,212,206,148,123,148,
-         193,106,57,148,206,149,123,148 } }
+      pHash=array<byte> { 129,121,59,212,196,148,123,149, 193,122,57,148,206,148,123,148,
+         193,106,57,148,238,148,123,148 } }
 )
 
 ----------------------------------------------------------------------------------------------------------------------

@@ -2,6 +2,7 @@
 
    include 'svg'
    include 'vector'
+   module display as mGfx
 
 local glSVGFolder
 local glFiles = array<str>
@@ -33,7 +34,7 @@ function assertChannel(Actual: num, Expected: num, Message: str)
    assert(absValue(Actual - Expected) < 0.01, Message .. ' expected ' .. Expected .. ', got ' .. Actual)
 end
 
-function malformedDocument(PathValue: str): str
+function curveDocument(PathValue: str): str
    return [[
 <?xml version="1.0" standalone="no"?>
 <svg width="120" height="120" viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
@@ -111,15 +112,15 @@ function assertCurvesMatch(Actual: obj, Expected: obj, Label: str)
       assert(actual_curves[i].blurEnd is expected_curves[i].blurEnd, f"{Label} curve {i} blur-end changed")
       for c in {0 to #coords} do
          local field = coords[c]
-         assertNear(actual_curves[i].curve[field], expected_curves[i].curve[field],
-            Label .. '.curve' .. i .. '.' .. field)
+         assert(actual_curves[i].curve[field] is expected_curves[i].curve[field],
+            f"{Label} curve {i} {field} changed")
       end
       for c in {0 to #colours} do
          local side = colours[c]
          for ch in {0 to #channels} do
             local channel = channels[ch]
-            assertChannel(actual_curves[i][side][channel], expected_curves[i][side][channel],
-               Label .. '.curve' .. i .. '.' .. side .. '.' .. channel)
+            assert(actual_curves[i][side][channel] is expected_curves[i][side][channel],
+               f"{Label} curve {i} {side}.{channel} changed")
          end
       end
    end
@@ -208,11 +209,99 @@ end
    end
 end
 
+function assertPathGeometry(PathValue: str, Expected: table)
+   local path = f"temp:diffusiongradient_path_{#glFiles}.svg"
+   io.writeAll(path, curveDocument(PathValue))
+   glFiles.push(path)
+   local scene, gradient = loadDiffusion(path)
+   local curves = gradient.curves
+   assert(#curves is #Expected, f"Unexpected segment count for '{PathValue}'")
+   local fields = array<str> { 'startX', 'startY', 'x1', 'y1', 'x2', 'y2', 'endX', 'endY' }
+   for i in {0 to #Expected} do
+      for j, field in fields do
+         assertNear(curves[i].curve[field], Expected[i][j], f"'{PathValue}' segment {i} {field}")
+      end
+   end
+end
+
+@Test function MultiSegmentLines()
+   local expected = {
+      { 10, 10, 10 + 10/3, 10 + 10/3, 10 + 20/3, 10 + 20/3, 20, 20 },
+      { 20, 20, 20 + 10/3, 20 + 10/3, 20 + 20/3, 20 + 20/3, 30, 30 }
+   }
+   assertPathGeometry('M 10,10 L 20,20 L 30,30', expected)
+   assertPathGeometry('M10 10 20 20 30 30', expected)
+   assertPathGeometry('m10,10 10,10 10,10', expected)
+   assertPathGeometry('  m+1e1+10 l10,10, 1E+1 10  ', expected)
+   assertPathGeometry('M.5.25L3.5-2.75 6.5.25', {
+      { 0.5, 0.25, 1.5, -0.75, 2.5, -1.75, 3.5, -2.75 },
+      { 3.5, -2.75, 4.5, -1.75, 5.5, -0.75, 6.5, 0.25 }
+   })
+end
+
+@Test function CubicAndSmoothRepeats()
+   local expected = {
+      { 10, 10, 15, 15, 20, 25, 30, 30 },
+      { 30, 30, 35, 25, 40, 20, 45, 30 },
+      { 45, 30, 50, 40, 55, 35, 60, 30 },
+      { 60, 30, 65, 25, 70, 20, 75, 30 }
+   }
+   assertPathGeometry('M10 10C15 15 20 25 30 30 35 25 40 20 45 30S55 35 60 30 70 20 75 30', expected)
+   assertPathGeometry('m10 10c5 5 10 15 20 20 5-5 10-10 15 0s10 5 15 0 10-10 15 0', expected)
+
+   -- A preceding move or line supplies no control point to reflect.
+   assertPathGeometry('M10 20S20 25 30 30l3-6s5 4 12 6', {
+      { 10, 20, 10, 20, 20, 25, 30, 30 },
+      { 30, 30, 31, 28, 32, 26, 33, 24 },
+      { 33, 24, 33, 24, 38, 28, 45, 30 }
+   })
+end
+
+@Test function CompactAttributesSpanWholePath()
+   local path = 'temp:diffusiongradient_compact.svg'
+   io.writeAll(path, [[
+<svg width="120" height="120" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <diffusionGradient id="dg" gradientUnits="userSpaceOnUse" color-interpolation="sRGB">
+      <curve d="M0 0l30 0L100 0" left-start="black" left-end="red" right-start="blue" right-end="black"
+         blur-start="1" blur-end="11"/>
+      <curve d="M0 10L100 10" left-start="white"/>
+    </diffusionGradient>
+  </defs>
+  <rect width="120" height="120" fill="url(#dg)"/>
+</svg>]])
+   glFiles.push(path)
+   local scene, gradient = loadDiffusion(path)
+   local curves = gradient.curves
+   assert(#curves is 3, 'Expected the two path segments followed by the separate line')
+   assertNear(curves[0].leftEnd.red, 0.3, 'Left ramp at the 30% join')
+   assertNear(curves[0].rightEnd.blue, 0.7, 'Right ramp at the 30% join')
+   assertNear(curves[0].blurEnd, 4, 'Blur at the 30% join')
+   assert(curves[1].leftStart.red is curves[0].leftEnd.red, 'Left colour should join exactly')
+   assert(curves[1].rightStart.blue is curves[0].rightEnd.blue, 'Right colour should join exactly')
+   assert(curves[1].blurStart is curves[0].blurEnd, 'Blur should join exactly')
+   assert(curves[1].blurEnd is 11 and curves[2].blurStart is 0, 'Separate curves should keep their own blur')
+   assertNear(curves[2].curve.startY, 10, 'Separate curve start')
+
+   local output = 'temp:diffusiongradient_compact_saved.svg'
+   saveScene(scene, output)
+   local reparsed_scene, reparsed = loadDiffusion(output)
+   assertCurvesMatch(reparsed, gradient, 'compact path round-trip')
+end
+
 @Test function MalformedCurvesDiscardGradient()
-   local cases = { 'Q 10 0 20 0', 'M 10,10 C 1 2 3 4', 'M 10,10', 'C 1 2 3 4 5 6', 'M 10,10 L 20,20 L 30,30' }
+   local cases = {
+      '', '  ', 'Q 10 0 20 0', 'C 1 2 3 4 5 6', 'L 1 2', '10 20 L30 40', 'M', 'M 10,10', 'm0,0', 'M0L1 2',
+      'M0 0 1', 'M0 0L', 'M0 0L1 2 3', 'M 10,10 C 1 2 3 4', 'M0 0c1 2 3 4 5 6 7', 'M0 0S1 2 3', 'M0 0s1 2 3 4 5',
+      'M0 0 L1 2 M3 4 L5 6', 'm0 0l1 2m3 4l5 6', 'M0 0L1 2 garbage', 'M0 0L1 2!', 'M0 0L(1 2)', 'M0 0L~1 2',
+      ',M0 0L1 2', 'M,0 0L1 2', 'M0,,0L1 2', 'M0 0,L1 2', 'M0 0L,1 2', 'M0 0L1 2,', 'M0 0L1 2, ,3 4',
+      'M0 0L+ 2', 'M0 0L- 2', 'M0 0L+-1 2', 'M0 0L1 2e', 'M0 0LNaN 1', 'M0 0L1 inf', 'M0 0L1 1e999',
+      'M1e308 0l1e308 0', 'M0 0L1 2H3', 'M0 0h1', 'M0 0V3', 'M0 0v1', 'M0 0Q1 2 3 4', 'M0 0q1 2 3 4',
+      'M0 0T1 2', 'M0 0t1 2', 'M0 0A1 2 0 0 1 3 4', 'M0 0a1 2 0 0 1 3 4', 'M0 0L1 2Z', 'M0 0L1 2z'
+   }
    for i in {0 to #cases} do
       local path = f"temp:diffusiongradient_malformed_{i}.svg"
-      io.writeAll(path, malformedDocument(cases[i]))
+      io.writeAll(path, curveDocument(cases[i]))
       glFiles.push(path)
 
       local scene, gradient = loadDiffusion(path)
@@ -294,7 +383,7 @@ end
 @Test function InvalidInterpolationDiscardsDiffusionPaint()
    for i, mode in array<str> { 'oklch', 'oklch longer hue', 'pigment', 'unknown', 'oklab hue' } do
       local path = f"temp:diffusiongradient_bad_space_{i}.svg"
-      local source = malformedDocument('M 50,0 L 50,100')
+      local source = curveDocument('M 50,0 L 50,100')
       io.writeAll(path, source.replace('id="dg"', 'color-interpolation="' .. mode .. '" id="dg"'))
       glFiles.push(path)
       local scene, gradient = loadDiffusion(path)
@@ -324,4 +413,371 @@ end
       local scene, gradient = loadDiffusion(path)
       assert(#gradient.curves is 0, 'Invalid interpolation must discard both local and inherited curves')
    end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
+function diffusionDefs(Definitions: str):<obj, obj, obj>
+   local scene = obj.new('VectorScene', { pageWidth=120, pageHeight=120 })
+   local viewport = scene.new('VectorViewport', { x=0, y=0, width='100%', height='100%' })
+   local svg = obj.new('svg', { target=scene, statement=[[
+<svg width="120" height="120" xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg">
+  <defs>]] .. Definitions .. [[</defs>
+  <rect width="120" height="120" fill="url(#dg)"/>
+</svg>]] })
+   local _, gradient = check scene.mtFindDef('dg')
+   return scene, gradient, svg
+end
+
+function renderDiffusion(Scene: obj): obj
+   local bitmap = obj.new('Bitmap', {
+      width=120, height=120, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL, bkgd='0,0,0,0'
+   })
+   check bitmap.acClear()
+   Scene.bitmap = bitmap
+   check Scene.acDraw()
+   return bitmap
+end
+
+@Test function RichCurvesRoundTrip()
+   for mode in values(array<str> { 'sRGB', 'linearRGB', 'oklab' }) do
+      local scene, gradient = diffusionDefs([[
+    <diffusionGradient id="dg" gradientUnits="userSpaceOnUse" resolution="0.75"
+       gradientTransform="matrix(0.95 0.02 -0.03 0.96 3.25 1.5)" color-interpolation="]] .. mode .. [[">
+      <curve d="M55 0 C20 25 85 60 60 85 L55 120">
+        <left-stop offset="0" colour="rgb(0.00000123456789 218 12 / 0)"/>
+        <left-stop offset="35%" colour="#fa3789" opacity="0.812345678"/>
+        <left-stop offset="1" colour="#ffd329"/>
+        <right-stop offset="0" colour="#42ccff"/>
+        <right-stop offset="80%" colour="#2458df"/>
+        <right-stop offset="1" colour="#981bcc" opacity="0.00000123456789"/>
+        <blur-stop offset="0" value="0"/>
+        <blur-stop offset="55%" value="4.123456789"/>
+        <blur-stop offset="1" value="0"/>
+      </curve>
+    </diffusionGradient>]])
+      local curves = gradient.curves
+      assert(#curves is 5, 'Expected two segments and three interior cuts')
+      assert(curves[0].leftStart.red > 0 and curves[0].leftStart.alpha is 0, 'Expected a tiny channel at zero alpha')
+      assert(curves[4].rightEnd.alpha > 0 and curves[4].rightEnd.alpha < 0.00001, 'Expected a tiny positive alpha')
+      local original <close> = renderDiffusion(scene)
+      local a = struct.toTable(mGfx.ReadRGBPixel(original, 20, 60))
+      local b = mGfx.ReadRGBPixel(original, 100, 60)
+      assert(a.alpha > 0 and b.alpha > 0 and a.red != b.red, f"{mode} should paint distinct sides")
+
+      local path = f"temp:diffusiongradient_rich_{mode}.svg"
+      local saved = saveScene(scene, path)
+      assert(saved.count('<curve ') is #curves and saved.count('d="M ') is #curves and saved.count(' C ') is #curves,
+         f"{mode} should save one cubic per record")
+      assert(not ('-stop' in saved), f"{mode} should flatten child stops")
+      for name in values(array<str> { 'left-start', 'left-end', 'right-start', 'right-end' }) do
+         assert(saved.count(name .. '=') is #curves, f"{mode} should save every {name}")
+      end
+      assert(saved.count('blur-start=') is 4 and saved.count('blur-end=') is 4, 'Only positive blur should be saved')
+      assert(f'color-interpolation="{mode}"' in saved, f"Missing {mode} interpolation")
+
+      local loaded, restored = loadDiffusion(path)
+      assert(restored.units is VUNIT_USERSPACE and restored.resolution is 0.75, f"{mode} units or resolution changed")
+      assert(restored.colourSpace is gradient.colourSpace and restored.interpolation is gradient.interpolation,
+         f"{mode} interpolation changed")
+      local before, after = gradient.matrices[0], restored.matrices[0]
+      for field in values(array<str> { 'scaleX', 'shearY', 'shearX', 'scaleY', 'translateX', 'translateY' }) do
+         assert(after[field] is before[field], f"{mode} transform {field} changed")
+      end
+      assertCurvesMatch(restored, gradient, mode)
+      local rendered <close> = renderDiffusion(loaded)
+      assert(rendered.data is original.data, f"{mode} pixels changed after reloading the flat curves")
+   end
+end
+
+@Test function IndependentStopsAcrossSegments()
+   local scene, gradient = diffusionDefs([[
+    <diffusionGradient id="dg" gradientUnits="userSpaceOnUse" color-interpolation="sRGB">
+      <curve d="M0 0L30 0 100 0">
+        <left-stop offset="75%" colour="blue"/>
+        <left-stop offset="0.25" colour="red"/>
+        <left-stop offset="25%" color="lime"/>
+        <right-stop offset="1" colour="white"/>
+        <right-stop offset="0%" color="black"/>
+        <blur-stop offset="100%" value="2"/>
+        <blur-stop offset="50%" value="9"/>
+        <blur-stop offset=".5" value="6"/>
+        <blur-stop offset="0" value="0"/>
+      </curve>
+    </diffusionGradient>]])
+   local curves = gradient.curves
+   assert(#curves is 5, 'Expected three cuts and the original join')
+   for i, x in array<int> { 25, 30, 50, 75, 100 } do
+      assertNear(curves[i].curve.endX, x, f"Cut {i} position")
+      assertNear(curves[i].rightEnd.red, x / 100, f"Right ramp at {x}%")
+   end
+   assertNear(curves[0].leftStart.green, 1, 'Last declaration extends to the start')
+   assertNear(curves[2].leftEnd.green, 0.5, 'Left ramp at the blur cut')
+   assertNear(curves[2].leftEnd.blue, 0.5, 'Left ramp at the blur cut')
+   assertNear(curves[4].leftEnd.blue, 1, 'Final colour extends to the end')
+   assertNear(curves[1].blurEnd, 3.6, 'Blur at the original join')
+   assertNear(curves[2].blurEnd, 6, 'Last duplicate blur wins')
+   assertNear(curves[3].blurEnd, 4, 'Blur at the last colour cut')
+end
+
+@Test function CompactCurrentColour()
+   local scene, gradient = diffusionDefs([[
+    <diffusionGradient id="dg" color="lime">
+      <curve d="M0 0L40 0" left-start="currentColor" right-start="red" right-end="currentColour"/>
+      <curve d="M0 10L20 10 40 10" left-start="currentColour" right-start="currentColor"/>
+      <curve d="M0 20L20 20 40 20" left-start="currentColor" right-start="currentColour" blur-stops="0"/>
+    </diffusionGradient>]])
+   local curves = gradient.curves
+   assert(#curves is 5, 'Expected one line followed by two pairs of lines')
+   assert(curves[0].rightStart.red is 1, 'Explicit compact colours should be preserved')
+   for i in {0 to #curves} do
+      assert(curves[i].leftStart.green is 1 and curves[i].leftEnd.green is 1, f'Left colour on segment {i}')
+      assert(curves[i].rightEnd.green is 1, f'Right colour on segment {i}')
+   end
+end
+
+@Test function MixedChannelsAndCurrentColour()
+   local scene, gradient = diffusionDefs([[
+    <diffusionGradient id="dg" color="#4080ff">
+      <curve d="M0 0C0 0 0 0 100 0" right-start="red" blur-end="8">
+        <left-stop offset=".5" colour="currentColor" opacity="0.25"/>
+      </curve>
+      <curve d="M0 10L100 10" left-start="white" left-end="blue">
+        <right-stop offset="0" color="currentColour"/>
+        <right-stop offset="1" colour="rgb(255 0 0 / 0.5)" stop-opacity=".5"/>
+      </curve>
+      <curve d="M0 20L100 20" left-start="red" right-start="blue">
+        <blur-stop offset="40%" value="3"/>
+      </curve>
+    </diffusionGradient>]])
+   local curves = gradient.curves
+   assert(#curves is 5, 'Expected two split curves and one unsplit curve')
+   assertNear(curves[0].curve.endX, 50, 'Clustered cubic should split at half its length')
+   assertNear(curves[0].blurEnd, 4, 'Compact blur should follow arc length')
+   assertNear(curves[0].leftEnd.red, 64 / 255, 'currentColor red')
+   assertNear(curves[0].leftEnd.alpha, 0.25, 'Colour opacity')
+   assertNear(curves[1].rightEnd.red, 1, 'Omitted compact end inherits start')
+   assertNear(curves[2].rightStart.green, 128 / 255, 'currentColour green')
+   assertNear(curves[2].rightEnd.alpha, 0.25, 'stop-opacity multiplies source alpha')
+   assertNear(curves[2].leftEnd.red, 0, 'Explicit compact end')
+   assert(curves[2].blurStart is 0 and curves[2].blurEnd is 0, 'Missing blur defaults to zero')
+   assertNear(curves[3].curve.endX, 40, 'Blur-only cut')
+   assert(curves[3].blurStart is 3 and curves[4].blurEnd is 3, 'Single blur extends to both ends')
+end
+
+@Test function ConditionsSelectCurveMode()
+   local scene, gradient = diffusionDefs([[
+    <diffusionGradient id="dg">
+      <curve xvg:if="false()" d="bad"/>
+      <curve d="M0 0L100 0" left-start="red">
+        <left-stop xvg:if="false()"/>
+        <blur-stop xvg:if="false()" offset="0.3" value="5"/>
+      </curve>
+      <curve xvg:if="true()" d="M0 10L100 10" right-start="white">
+        <left-stop xvg:if="true()" offset="0.5" colour="blue"/>
+        <right-stop xvg:if="false()" offset="0" color="lime"/>
+      </curve>
+    </diffusionGradient>]])
+   local curves = gradient.curves
+   assert(#curves is 3, 'Only enabled stops should select rich mode and split geometry')
+   assert(curves[0].rightStart.red is 0 and curves[0].rightStart.alpha is 1, 'Compact mode defaults to black')
+   assertNear(curves[1].leftEnd.blue, 1, 'Enabled stop')
+   assertNear(curves[2].rightEnd.blue, 1, 'Disabled stop should not conflict with compact colour')
+end
+
+@Test function RichCurveInheritance()
+   local scene, gradient = diffusionDefs([[
+    <diffusionGradient id="base" color="lime" color-interpolation="oklab">
+      <curve d="M0 0L100 0" right-start="red">
+        <left-stop offset="25%" color="currentColor"/>
+      </curve>
+    </diffusionGradient>
+    <diffusionGradient id="dg" href="#base" gradientUnits="userSpaceOnUse" gradientTransform="translate(3 4)"
+       color-interpolation="linearRGB" resolution="0.75">
+      <curve d="bad" xvg:if="false()"/>
+    </diffusionGradient>]])
+   local _, base = check scene.mtFindDef('base')
+   assert(#gradient.curves is 2, 'No active local curve should retain the expanded base')
+   assertCurvesMatch(gradient, base, 'Inherited curves')
+   assert(gradient.units is VUNIT_USERSPACE and gradient.colourSpace is VCS_LINEAR_RGB, 'Expected local overrides')
+   assertNear(gradient.resolution, 0.75, 'Local resolution')
+   local matrix = gradient.matrices[0]
+   assert(matrix.vector is nil, 'A gradient matrix has no owning vector')
+   assertNear(matrix.translateX, 3, 'Local gradient transform')
+   assertNear(matrix.translateY, 4, 'Local gradient transform')
+end
+
+@Test function RichCurveInterpolation()
+   local cases = {
+      { base='oklab', localAttr='', red=0.82519, green=0.66279 },
+      { base='linearRGB', localAttr='', red=0.73536, green=0.73536 },
+      { base='oklab', localAttr='color-interpolation="inherit"', red=0.5, green=0.5 },
+      { base='linearRGB', localAttr='color-interpolation="sRGB" style="color-interpolation:oklab"',
+         red=0.82519, green=0.66279 }
+   }
+   for i in {0 to #cases} do
+      local sample = cases[i]
+      local scene, gradient = diffusionDefs([[
+    <diffusionGradient id="base" color-interpolation="]] .. sample.base .. [[">
+      <curve d="M0 20L100 20"/>
+    </diffusionGradient>
+    <diffusionGradient id="dg" href="#base" ]] .. sample.localAttr .. [[>
+      <curve d="M0 0L100 0" right-start="black">
+        <left-stop offset="0" colour="red"/>
+        <left-stop offset="1" colour="cyan"/>
+        <blur-stop offset="0.5" value="1"/>
+      </curve>
+    </diffusionGradient>]])
+      local curves = gradient.curves
+      assert(#curves is 2 and curves[0].curve.startY is 0, 'Local curves replace inherited curves')
+      assertNear(curves[0].leftEnd.red, sample.red, f"Red midpoint for case {i}")
+      assertNear(curves[0].leftEnd.green, sample.green, f"Green midpoint for case {i}")
+   end
+end
+
+function rejectRichCurve(Attributes: str, Stops: str)
+   local scene, gradient = diffusionDefs([[
+    <diffusionGradient id="base">
+      <curve d="M0 0L100 0" left-start="red" right-start="blue"/>
+    </diffusionGradient>
+    <diffusionGradient id="dg" href="#base">
+      <curve d="M0 10L100 10"/>
+      <curve d="M0 20L100 20" ]] .. Attributes .. [[>]] .. Stops .. [[</curve>
+    </diffusionGradient>]])
+   assert(#gradient.curves is 0, f"Expected {Attributes} {Stops} to discard all local and inherited curves")
+end
+
+@Test function InvalidStopAttributes()
+   local right = 'right-start="blue"'
+   local both = 'left-start="red" right-start="blue"'
+   rejectRichCurve(right, '<left-stop colour="red"/>')
+   rejectRichCurve(right, '<left-stop offset=".5"/>')
+   rejectRichCurve(both, '<blur-stop offset=".5"/>')
+   rejectRichCurve(both, '<blur-stop value="1"/>')
+
+   for offset in values(array<str> { '', '-0.01', '1.01', '-1%', '101%', 'NaN', 'inf', '0.5px', '2%%' }) do
+      rejectRichCurve(right, f'<left-stop offset="{offset}" colour="red"/>')
+      rejectRichCurve(both, f'<blur-stop offset="{offset}" value="1"/>')
+   end
+   for colour in values(array<str> { '', 'none', 'url(#base)', 'garbage', '#ff0000xyz', 'red,blue', 'rgb(1 2)' }) do
+      rejectRichCurve(right, f'<left-stop offset="0" colour="{colour}"/>')
+   end
+   for opacity in values(array<str> { '', '-0.1', '1.1', 'NaN', 'inf', '50%', '0.5px' }) do
+      rejectRichCurve(right, f'<left-stop offset="0" colour="red" opacity="{opacity}"/>')
+   end
+   rejectRichCurve('left-start="red"', '<right-stop offset="1" color="blue" stop-opacity="2"/>')
+   for blur in values(array<str> { '', '-1', 'NaN', 'inf', '3px', '50%' }) do
+      rejectRichCurve(both, f'<blur-stop offset="0" value="{blur}"/>')
+   end
+end
+
+@Test function MissingOrConflictingChannels()
+   local left = '<left-stop offset="0" colour="red"/>'
+   local right = '<right-stop offset="0" colour="blue"/>'
+   local blur = '<blur-stop offset="0" value="0"/>'
+   rejectRichCurve('', left)
+   rejectRichCurve('', right)
+   rejectRichCurve('', blur)
+   rejectRichCurve('right-end="blue"', left)
+   rejectRichCurve('left-end="red"', right)
+   rejectRichCurve('left-start="garbage"', right)
+   rejectRichCurve('left-start="red"', left .. right)
+   rejectRichCurve('left-end="red"', left .. right)
+   rejectRichCurve('right-start="blue"', left .. right)
+   rejectRichCurve('right-end="blue"', left .. right)
+   rejectRichCurve('blur-start="0"', left .. right .. blur)
+   rejectRichCurve('blur-end="0"', left .. right .. blur)
+end
+
+-- A stop list must give the same curves as the matching child elements.
+
+@Test function StopListsMatchChildStops()
+   local scene, gradient = diffusionDefs([[
+    <diffusionGradient id="base" color="#4080ff" color-interpolation="oklab">
+      <curve d="M0 0L30 0 100 0">
+        <left-stop offset="0" colour="red"/>
+        <left-stop offset="35%" colour="rgb(10,200,30)"/>
+        <left-stop offset=".6" colour="currentColor"/>
+        <left-stop offset="1" colour="rgb(255 0 0 / 0.5)"/>
+        <right-stop offset="0" colour="white"/>
+        <blur-stop offset="0" value="0"/>
+        <blur-stop offset="0.45" value="8.5"/>
+        <blur-stop offset="1" value="2"/>
+      </curve>
+    </diffusionGradient>
+    <diffusionGradient id="dg" color="#4080ff" color-interpolation="oklab">
+      <curve d="M0 0L30 0 100 0" right-stops="white" blur-stops="0,8.5 .45,2"
+        left-stops=" red, rgb(10,200,30) 35% ,currentColor .6, rgb(255 0 0 / 0.5) "/>
+    </diffusionGradient>]])
+   local _, base = check scene.mtFindDef('base')
+   assert(#base.curves is 5, 'Expected three cuts and the original join')
+   assertCurvesMatch(gradient, base, 'Stop lists')
+end
+
+@Test function StopListOffsetsFillGaps()
+   local scene, gradient = diffusionDefs([[
+    <diffusionGradient id="dg" color-interpolation="sRGB">
+      <curve d="M0 0L100 0" left-stops="black, red, lime 60%, blue, white" right-start="black"/>
+      <curve d="M0 10L100 10" left-stops="black .25, white 75%" right-stops="blue" blur-end="4"/>
+    </diffusionGradient>]])
+   local curves = gradient.curves
+   assert(#curves is 7, f'Expected four and three cubics, got {#curves}')
+   for i, x in array<int> { 30, 60, 80, 100, 25, 75, 100 } do
+      assertNear(curves[i].curve.endX, x, f'Cut {i} position')
+   end
+   assertNear(curves[0].leftEnd.red, 1, 'Evenly spaced stop before a declared offset')
+   assertNear(curves[2].leftEnd.blue, 1, 'Evenly spaced stop after a declared offset')
+   assertNear(curves[4].leftStart.red, 0, 'The first colour extends to the start')
+   assertNear(curves[6].leftEnd.red, 1, 'The last colour extends to the end')
+   assertNear(curves[6].blurEnd, 4, 'Blur attributes can accompany a colour list')
+end
+
+@Test function ImplicitStopsAtSegmentJoins()
+   local scene, gradient = diffusionDefs([[
+    <diffusionGradient id="dg">
+      <curve d="M0 0L30 0 60 0 90 0" left-stops="red, lime, blue, white" right-start="black"/>
+      <curve d="M0 10L15 10 100 10" left-start="red" right-start="blue" blur-stops="0 3%, 8, 0 27%"/>
+    </diffusionGradient>]])
+   local curves = gradient.curves
+   assert(#curves is 7, f'Stops at existing joins should not add segments, got {#curves}')
+   for i, x in array<int> { 30, 60, 90, 3, 15, 27, 100 } do
+      assertNear(curves[i].curve.endX, x, f'Segment {i} end')
+   end
+   assert(curves[0].leftEnd.green is 1 and curves[1].leftEnd.blue is 1, 'Keep the colours at both joins')
+   assert(curves[4].blurEnd is 8 and curves[5].blurStart is 8, 'Keep the blur stop at the 15% join')
+end
+
+@Test function InvalidStopLists()
+   local right = 'right-start="blue" '
+   for list in values(array<str> { '', ' ', ',', 'red,', ',red', 'red,,blue', 'red -1%', 'red 101%', 'red 1.01',
+         'red 5px', 'red .2 .4', '.5', 'none', 'url(#base)', 'red blue', 'rgb(1,2', 'rgb(1 2) 50%' }) do
+      rejectRichCurve(right .. f'left-stops="{list}"', '')
+   end
+   for list in values(array<str> { '', '1,', '-1', '3px', '50%', '1 2', 'NaN', '1 .5 .6' }) do
+      rejectRichCurve(f'left-start="red" {right}blur-stops="{list}"', '')
+   end
+
+   rejectRichCurve('left-stops="red"', '')
+   rejectRichCurve(right .. 'left-stops="red" left-start="red"', '')
+   rejectRichCurve(right .. 'left-stops="red" left-end="red"', '')
+   rejectRichCurve(right .. 'left-stops="red"', '<left-stop offset="0" colour="red"/>')
+   rejectRichCurve(right .. 'left-stops="red" right-stops="red"', '')
+   rejectRichCurve(right .. 'left-stops="red" blur-stops="1" blur-start="1"', '')
+   rejectRichCurve(right .. 'left-stops="red" blur-stops="1"', '<blur-stop offset="0" value="1"/>')
+end
+
+@Test function UnknownStopMarkupWarns()
+   local scene, gradient, svg = diffusionDefs([[
+    <diffusionGradient id="dg">
+      <curve d="M0 0L100 0" right-start="blue">
+        <left-stop offset="0" colour="red" extra="1" xvg:if="true()"/>
+        <unknown-stop/>
+        <animate attributeName="opacity" from="0" to="1" dur="1s"/>
+      </curve>
+    </diffusionGradient>]])
+   assert(#gradient.curves is 1, 'Unknown markup should leave valid stops intact')
+   local warnings = array<str>
+   for warning in values(svg.errors) do warnings.push(warning) end
+   local text = warnings.concat(' ')
+   assert(#warnings is 2 and ('extra' in text) and ('unknown-stop' in text), f"Unexpected warnings: {text}")
 end

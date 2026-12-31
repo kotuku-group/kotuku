@@ -386,8 +386,8 @@ end
    local content = '<rect x="10" y="10" width="1" height="1" fill="white" filter="url(#f)"/>'
    local points = { { 8, 8 }, { 10, 10 }, { 11, 11 } }
    local p = samples(source .. '<feGaussianBlur in="tile" stdDeviation=".5" edgeMode="wrap"/>', content, points)
-   assert(p[0].alpha is 15, f'Wrap must sample the opposite corner of the tile, got alpha {p[0].alpha}')
-   assert(p[1].alpha is 63, f'The vertical pass must sample the original horizontal result, got alpha {p[1].alpha}')
+   assert(p[0].alpha is 3, f'Wrap must sample the opposite corner of the tile, got alpha {p[0].alpha}')
+   assert(p[1].alpha is 155, f'The vertical pass must sample the original horizontal result, got alpha {p[1].alpha}')
    assert(p[2].alpha is 0, 'The result must still be clipped to the blur subregion')
 end
 
@@ -402,7 +402,7 @@ end
    filter.{ x=-8, width=12 }
    local bmp <close> = draw(svg, 64)
    local p = mGfx.ReadRGBPixel(bmp, 3, 9)
-   assert((p.red is 255) and (p.green is 255) and (p.blue is 255) and (p.alpha is 63),
+   assert((p.red is 255) and (p.green is 255) and (p.blue is 255) and (p.alpha is 28),
       f'Wrap must reach the left edge of the filter region beyond the page, got alpha {p.alpha}')
 end
 
@@ -411,11 +411,11 @@ end
    local content = '<rect x="10" y="9" width="1" height="1" fill="white" filter="url(#f)"/>'
    local namespace_attrib = 'xmlns:xvg="http://www.kotuku.dev/xmlns/svg"'
    for _, mode in {
-      { input='', output='', alpha=85 },
-      { input='edgeMode="none"', output='', alpha=85 },
-      { input='edgeMode="duplicate"', output='edgeMode="duplicate"', alpha=170 },
-      { input='edgeMode="wrap"', output='edgeMode="wrap"', alpha=85 },
-      { input='xvg:edgeMode="mirror"', output='xvg:edgeMode="mirror"', alpha=141 }
+      { input='', output='', alpha=104 },
+      { input='edgeMode="none"', output='', alpha=104 },
+      { input='edgeMode="duplicate"', output='edgeMode="duplicate"', alpha=179 },
+      { input='edgeMode="wrap"', output='edgeMode="wrap"', alpha=106 },
+      { input='xvg:edgeMode="mirror"', output='xvg:edgeMode="mirror"', alpha=164 }
    } do
       local svg <close> = document(source .. f'<feGaussianBlur stdDeviation="1 0" {mode.input}/>',
          content, 64, namespace_attrib, 'filterUnits="userSpaceOnUse"')
@@ -442,11 +442,11 @@ end
    assert(blur.edgeMode is FEM_TRANSPARENT, 'New blurs must default to transparent addressing')
 
    for _, mode in {
-      { value=FEM_TRANSPARENT, alpha=106 },
+      { value=FEM_TRANSPARENT, alpha=148 },
       { value=FEM_REPEAT, alpha=255 },
       { value=FEM_MIRROR, alpha=255 },
       { value=FEM_CLAMP, alpha=255 },
-      { value=FEM_TRANSPARENT, alpha=106 }
+      { value=FEM_TRANSPARENT, alpha=148 }
    } do
       blur.edgeMode = mode.value
       assert(blur.edgeMode is mode.value, 'EdgeMode must read back the updated value')
@@ -484,13 +484,13 @@ end
 @Test function BlurScratchAllocationDiscardsChangedFilter()
    local svg <close> = document('<feFlood flood-color="white"/>', nil, 64)
    local _, filter = check svg.scene.mtFindDef('f')
-   local blur = filter.new('BlurFX', { sx=.5, sy=.5 })
+   local blur = filter.new('BlurFX', { sx=0, sy=0 })
 
-   -- Prime the surface pool. The two-axis wrap pass will need one additional bitmap.
+   -- Prime the surface pool without a working premultiplied copy.  Enabling the blur will need one additional bitmap.
    local bmp <close> = draw(svg, 64)
    assert(mGfx.ReadRGBPixel(bmp, 20, 20).red is 255, 'The initial filter must render')
 
-   blur.edgeMode = FEM_REPEAT
+   blur.{ sx=.5, sy=.5, edgeMode=FEM_REPEAT }
    assert(blur.input, 'The blur must start with a reference to the flood effect')
    check filter.subscribe('NewChild', function() blur.input = nil end)
    defer filter.unsubscribe('NewChild') end

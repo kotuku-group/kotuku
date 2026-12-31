@@ -13,28 +13,6 @@
     "SMOOTHSTEP: Smoothstep fall-off - S-curve; brightest, holds the inner half.",
     "CLEAR:      Disables the gradient.")
 
-  flags('VGF', { comment='Gradient flags' },
-    'SCALED_X1: X1 is scaled',
-    'SCALED_Y1: Y1 is scaled',
-    'SCALED_X2: X2 is scaled',
-    'SCALED_Y2: Y2 is scaled',
-    'SCALED_CX: CX is scaled',
-    'SCALED_CY: CY is scaled',
-    'SCALED_FX: FX is scaled',
-    'SCALED_FY: FY is scaled',
-    'SCALED_RADIUS: Radius is scaled',
-    'SCALED_FOCAL_RADIUS: Focal radius is scaled',
-    'FIXED_X1: X1 is fixed',
-    'FIXED_Y1: Y1 is fixed',
-    'FIXED_X2: X2 is fixed',
-    'FIXED_Y2: Y2 is fixed',
-    'FIXED_CX: CX is fixed',
-    'FIXED_CY: CY is fixed',
-    'FIXED_FX: FX is fixed',
-    'FIXED_FY: FY is fixed',
-    'FIXED_RADIUS: Radius is fixed',
-    'FIXED_FOCAL_RADIUS: Focal radius is fixed')
-
   structdef('GouraudVertex', { comment='Describes a coloured vertex for the GradientGouraud Vertices field.' }, [[
     double X             # The X coordinate of the vertex.
     double Y             # The Y coordinate of the vertex.
@@ -94,7 +72,7 @@
   ]],
   [[
    class GradientColours *Colours;
-   RGB8   ColourRGB; // A cached conversion of the FRGB value
+   uint32_t Pad; // Preserve the ABI of derived gradient fields after removing the cached colour.
   ]],
   [[
    objGradient(objMetaClass *pClass, OBJECTID pUID) noexcept : Object(pClass, pUID) {

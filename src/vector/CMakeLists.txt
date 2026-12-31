@@ -55,6 +55,15 @@ if (UNIT_TESTS)
    target_compile_definitions (vector_common PRIVATE UNIT_TESTS) # Keeps the vector.h layout identical to the modules
 endif ()
 
+# SVG and the subdivision tests only need the header-only colour transfers, without AGG or module globals.
+add_library (diffusion_subdivision STATIC "painters/gradient_diffusion_subdivision.cpp")
+set_target_properties (diffusion_subdivision PROPERTIES
+   CXX_STANDARD 20
+   CXX_STANDARD_REQUIRED ON
+   POSITION_INDEPENDENT_CODE ON)
+target_include_directories (diffusion_subdivision PRIVATE "${PROJECT_SOURCE_DIR}/include" "${PROJECT_BINARY_DIR}")
+add_generated_header_dependencies (diffusion_subdivision display_defs image_defs vector_defs)
+
 add_library (${MOD})
 
 set_module_defaults (${MOD} "Vec")
@@ -119,8 +128,8 @@ if (NOT DISABLE_FONT)
 endif()
 
 if (UNIT_TESTS)
-   add_executable (vector_diffusion_subdivision_unit "tests/unit_diffusion_subdivision.cpp"
-      "painters/gradient_diffusion_subdivision.cpp")
+   add_executable (vector_diffusion_subdivision_unit "tests/unit_diffusion_subdivision.cpp")
+   target_link_libraries (vector_diffusion_subdivision_unit PRIVATE diffusion_subdivision)
    set_target_properties (vector_diffusion_subdivision_unit PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
    target_include_directories (vector_diffusion_subdivision_unit PRIVATE
       "${PROJECT_SOURCE_DIR}/include" "${PROJECT_BINARY_DIR}")

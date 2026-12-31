@@ -392,12 +392,16 @@ end
 
 ----------------------------------------------------------------------------------------------------------------------
 -- Text files are shown in a read-only Scintilla editor with syntax highlighting chosen from the file extension.
+-- Compressed SVG files are expanded first and highlighted as XML.
 -- Options.palette provides the colours; without it the editor keeps its default colours.
 
 function newTextViewer(Target:obj!, Path:str!, Options:table):table
    @if(exists='modules:scintilla')
    do -- The block lets the return precede the raise below
-      do
+      local source:str -- The text of a compressed file
+      if vpf.isCompressed(Path) then
+         source = vpf.readCompressed(Path, MAX_TEXT_SIZE)
+      else
          local file <close> = obj.new('file', { path=Path, flags=FL_READ })
          if file.size >= MAX_TEXT_SIZE then
             raise ERR_BufferOverflow, string.format('The file size of %.1fMB exceeds the 10MB limit.',
@@ -431,13 +435,15 @@ function newTextViewer(Target:obj!, Path:str!, Options:table):table
       end
 
       editor = Target.new('Scintilla', {
-         path           = Path,
-         flags          = SCIF_DETECT_LEXER,
+         path           = source is nil ? Path : nil,
+         flags          = source is nil ? SCIF_DETECT_LEXER : 0,
+         lexer          = source is nil ? nil : SCLEX_XML,
          fontStyle      = f'face=Source Code Pro; size={math.round(14 * (Options.dpi ?? 96) / 96)}px',
          lineNumbers    = true,
          foldingMarkers = true,
          themeXML       = theme
       })
+      if source != nil then editor.string = source end
 
       return {
          kind   = 'text',

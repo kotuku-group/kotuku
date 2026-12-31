@@ -1,4 +1,5 @@
-// Expand independent stops on one cubic.  Offsets are local Bezier parameters in [0, 1].
+// Expand independent stops into diffusion records.  At equal offsets the last declaration wins.
+// Both functions replace Records only on success.
 
 #pragma once
 
@@ -18,9 +19,16 @@ struct BlurStop {
    size_t order;
 };
 
-// Replace Records only on success.  At equal offsets the last declaration wins.
+// Offsets are local Bezier parameters in [0, 1].
 
 ERR expand_cubic(const MeshControl &Curve, std::span<const ColourStop> Left, std::span<const ColourStop> Right,
-   std::span<const BlurStop> Blur, VCS Space, std::vector<DiffusionCurveRecord> &Records);
+   std::span<const BlurStop> Blur, VCS Space, std::vector<DiffusionCurveRecord> &Records,
+   GCI Interpolation = GCI::DEFAULT);
+
+// Offsets are fractions of the total arc length of a chain of cubics.  An empty blur ramp means zero blur.
+
+ERR expand_path(std::span<const MeshControl> Segments, std::span<const ColourStop> Left,
+   std::span<const ColourStop> Right, std::span<const BlurStop> Blur, VCS Space, GCI Interpolation,
+   std::vector<DiffusionCurveRecord> &Records);
 
 } // namespace diffusion

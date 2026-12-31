@@ -1,3 +1,5 @@
+#include "../vector/painters/gradient_diffusion_subdivision.h"
+
 // Kōtuku SVG extensions:
 //   It is possible to reference in-built colourmaps via 'href'
 //   The fx,fy values can be placed outside of the radial gradient if 'focal="unbound"' is used
@@ -330,7 +332,8 @@ ERR svgState::parse_gradient_href(const std::string &Value, objGradient *Gradien
          parse_meshgradient(*other, (objGradientMesh *)Gradient, dummy);
       }
       else if ((tag IS SVF_diffusionGradient) and (type IS CLASSID::GRADIENTDIFFUSION)) {
-         return parse_diffusiongradient(*other, (objGradientDiffusion *)Gradient, dummy);
+         auto state = *this;
+         return state.parse_diffusiongradient(*other, (objGradientDiffusion *)Gradient, dummy);
       }
       else if ((tag IS SVF_radialGradient) or (tag IS SVF_linearGradient) or (tag IS SVF_diamondGradient) or
                (tag IS SVF_contourGradient) or (tag IS SVF_distalGradient) or (tag IS SVF_conicGradient)) {
@@ -870,70 +873,408 @@ ERR svgState::proc_meshgradient(XTag &Tag) noexcept
 }
 
 //********************************************************************************************************************
-// Diffusion gradient parsing.  <diffusionGradient> is a Kotuku extension (there is no W3C element for diffusion
-// curves).  Each <curve> child carries a single-segment path in 'd' ("M x,y C x1,y1 x2,y2 x,y" or "M x,y L x,y")
-// plus per-side colours in 'left-start', 'left-end', 'right-start' and 'right-end'.
+// Diffusion curves accept a single open subpath using M/m, L/l, C/c and S/s with complete operand tuples.
+// Parse directly into cubic MeshControl segments in one pass without invoking vec::ParsePath().
 
-static const char * parse_diffusion_curve_path(const std::string &Path, MeshControl &Curve) noexcept
+static const char * parse_diffusion_curve_path(std::string_view Path, std::vector<MeshControl> &Segments) noexcept
 {
-   std::string_view scan(Path);
-   auto skip_separators = [](std::string_view &Scan) noexcept {
-      while ((not Scan.empty()) and ((Scan.front() <= 0x20) or (Scan.front() IS ','))) Scan.remove_prefix(1);
+   Segments.clear();
+   auto scan = Path;
+   auto skip_space = [&scan]() {
+      scan.remove_prefix(std::min(scan.find_first_not_of(" \t\r\n"), scan.size()));
    };
 
-   auto read_numbers = [&](int Count, double *Out) noexcept -> bool {
-      for (int i=0; i < Count; i++) {
-         skip_separators(scan);
-         if (scan.empty()) return false;
-         char *end = nullptr;
-         const double value = std::strtod(scan.data(), &end);
-         if ((end IS scan.data()) or (not std::isfinite(value))) return false;
-         Out[i] = value;
-         scan.remove_prefix(size_t(end - scan.data()));
+   skip_space();
+   if ((not scan.starts_with('M')) and (not scan.starts_with('m'))) return "curve path must start with M or m";
+   char cmd = scan.front();
+   scan.remove_prefix(1);
+
+   size_t arity = 2;
+   size_t count = 0;
+   double vals[6];
+   double cur_x = 0.0, cur_y = 0.0;
+   double ctrl_x = 0.0, ctrl_y = 0.0;
+   bool prev_curve = false;
+
+   constexpr size_t MAX_DIFFUSION_PATH_COMMANDS = 1000000;
+
+   auto emit_tuple = [&]() -> const char * {
+      if ((cmd != 'M') and (cmd != 'm') and (Segments.size() + 1 >= MAX_DIFFUSION_PATH_COMMANDS)) {
+         Segments.clear();
+         return "curve path exceeds maximum command limit";
       }
+
+      switch (cmd) {
+         case 'M': case 'm': {
+            cur_x = vals[0];
+            cur_y = vals[1];
+            prev_curve = false;
+            cmd = (cmd IS 'M') ? 'L' : 'l';
+            return nullptr;
+         }
+         case 'L': case 'l': {
+            const double nx = (cmd IS 'l') ? cur_x + vals[0] : vals[0];
+            const double ny = (cmd IS 'l') ? cur_y + vals[1] : vals[1];
+            if ((not std::isfinite(nx)) or (not std::isfinite(ny))) return "expected a finite curve coordinate";
+            const double dx = nx - cur_x;
+            const double dy = ny - cur_y;
+            Segments.push_back({ cur_x, cur_y, nx, ny, cur_x + dx / 3.0, cur_y + dy / 3.0,
+               cur_x + dx * 2.0 / 3.0, cur_y + dy * 2.0 / 3.0 });
+            cur_x = nx;
+            cur_y = ny;
+            prev_curve = false;
+            return nullptr;
+         }
+         case 'C': case 'c': {
+            const bool rel = (cmd IS 'c');
+            const double x1 = rel ? cur_x + vals[0] : vals[0];
+            const double y1 = rel ? cur_y + vals[1] : vals[1];
+            const double x2 = rel ? cur_x + vals[2] : vals[2];
+            const double y2 = rel ? cur_y + vals[3] : vals[3];
+            const double nx = rel ? cur_x + vals[4] : vals[4];
+            const double ny = rel ? cur_y + vals[5] : vals[5];
+            if ((not std::isfinite(x1)) or (not std::isfinite(y1)) or
+                (not std::isfinite(x2)) or (not std::isfinite(y2)) or
+                (not std::isfinite(nx)) or (not std::isfinite(ny))) return "expected a finite curve coordinate";
+            Segments.push_back({ cur_x, cur_y, nx, ny, x1, y1, x2, y2 });
+            ctrl_x = x2;
+            ctrl_y = y2;
+            cur_x = nx;
+            cur_y = ny;
+            prev_curve = true;
+            return nullptr;
+         }
+         case 'S': case 's': {
+            const bool rel = (cmd IS 's');
+            const double x1 = prev_curve ? (2.0 * cur_x - ctrl_x) : cur_x;
+            const double y1 = prev_curve ? (2.0 * cur_y - ctrl_y) : cur_y;
+            const double x2 = rel ? cur_x + vals[0] : vals[0];
+            const double y2 = rel ? cur_y + vals[1] : vals[1];
+            const double nx = rel ? cur_x + vals[2] : vals[2];
+            const double ny = rel ? cur_y + vals[3] : vals[3];
+            if ((not std::isfinite(x1)) or (not std::isfinite(y1)) or
+                (not std::isfinite(x2)) or (not std::isfinite(y2)) or
+                (not std::isfinite(nx)) or (not std::isfinite(ny))) return "expected a finite curve coordinate";
+            Segments.push_back({ cur_x, cur_y, nx, ny, x1, y1, x2, y2 });
+            ctrl_x = x2;
+            ctrl_y = y2;
+            cur_x = nx;
+            cur_y = ny;
+            prev_curve = true;
+            return nullptr;
+         }
+         default:
+            return "unsupported curve path command";
+      }
+   };
+
+   for (;;) {
+      skip_space();
+      if (scan.starts_with('+')) {
+         scan.remove_prefix(1);
+         if (scan.starts_with('-')) return "invalid sign in curve path";
+      }
+
+      double value;
+      const auto [next, error] = std::from_chars(scan.data(), scan.data() + scan.size(), value);
+      if ((error != std::errc()) or (not std::isfinite(value))) return "expected a finite curve coordinate";
+      scan.remove_prefix(next - scan.data());
+      vals[count++] = value;
+      if (count IS arity) {
+         if (auto fault = emit_tuple()) return fault;
+         count = 0;
+      }
+
+      skip_space();
+      if (scan.starts_with(',')) {
+         scan.remove_prefix(1);
+         continue; // A comma always requires another number, even at a tuple boundary.
+      }
+      if ((not scan.empty()) and (not std::isalpha(uint8_t(scan.front())))) continue;
+      if (count != 0) return "incomplete curve path command";
+      if (scan.empty()) break;
+
+      cmd = scan.front();
+      switch (cmd) {
+         case 'L': case 'l': arity = 2; break;
+         case 'C': case 'c': arity = 6; break;
+         case 'S': case 's': arity = 4; break;
+         case 'M': case 'm': return "curve path must have a single subpath";
+         default: return "unsupported curve path command";
+      }
+      scan.remove_prefix(1);
+   }
+
+   if (Segments.empty()) return "curve path requires a move and at least one segment";
+   return nullptr;
+}
+
+//********************************************************************************************************************
+
+static std::string_view resolve_diffusion_colour(std::string_view Value, std::string_view CurrentColour) noexcept
+{
+   Value = trim_ws(Value);
+   if (iequals(Value, "currentColor") or iequals(Value, "currentColour")) return trim_ws(CurrentColour);
+   return Value;
+}
+
+// Rich curves require one complete colour per stop.  ReadPainter alone accepts trailing painters and incomplete
+// function arguments.  Use the strict function grammar and omit the scene so URLs cannot register paint servers.
+
+static bool read_diffusion_colour(std::string_view Value, std::string_view CurrentColour, FRGB &Colour) noexcept
+{
+   Value = resolve_diffusion_colour(Value, CurrentColour);
+   if (Value.empty() or iequals(Value, "none") or Value.starts_with(',') or Value.starts_with(';')) return false;
+   if ((Value.find('(') != Value.npos) and (vec::CheckPainterList(nullptr, Value) != ERR::Okay)) return false;
+
+   VectorPainter painter;
+   std::string_view tail;
+   if ((vec::ReadPainter(nullptr, Value, &painter, &tail) != ERR::Okay) or (not tail.empty()) or
+       painter.Gradient or painter.Image or painter.Pattern) return false;
+   Colour = painter.Colour;
+   return true;
+}
+
+//********************************************************************************************************************
+
+struct SVGDiffusionStops {
+   std::vector<diffusion::ColourStop> left, right;
+   std::vector<diffusion::BlurStop> blur;
+
+   void clear() noexcept {
+      left.clear();
+      right.clear();
+      blur.clear();
+   }
+};
+
+struct SVGDiffusionScratch {
+   std::vector<MeshControl> segments;
+   SVGDiffusionStops stops;
+};
+
+static std::optional<double> read_stop_offset(std::string_view Value) noexcept
+{
+   bool percent;
+   auto offset = kt::font_traits::parse_number(Value, &percent);
+   if ((not offset) or (*offset < 0.0) or (*offset > (percent ? 100.0 : 1.0))) return std::nullopt;
+   if (percent) *offset /= 100.0;
+   return offset;
+}
+
+static const char * add_diffusion_stop(uint32_t Kind, double Offset, std::string_view Value, double Opacity,
+   std::string_view CurrentColour, SVGDiffusionStops &Stops) noexcept
+{
+   if (Kind IS SVF_blur_stop) {
+      const auto number = kt::font_traits::parse_number(Value);
+      if ((not number) or (*number < 0.0)) return "missing or invalid blur stop value";
+      Stops.blur.push_back({ Offset, *number, Stops.blur.size() });
+   }
+   else {
+      FRGB colour;
+      if (not read_diffusion_colour(Value, CurrentColour, colour)) return "missing or invalid stop colour";
+      colour.Alpha = float(colour.Alpha * Opacity);
+      auto &side = (Kind IS SVF_left_stop) ? Stops.left : Stops.right;
+      side.push_back({ Offset, colour, side.size() });
+   }
+   return nullptr;
+}
+
+static const char * parse_diffusion_stop(svg_log &Log, const XTag &Tag, uint32_t Kind,
+   std::string_view CurrentColour, SVGDiffusionStops &Stops) noexcept
+{
+   const bool blur = Kind IS SVF_blur_stop;
+   std::optional<double> offset;
+   std::string_view value;
+   double opacity = 1.0;
+   for (size_t i=1; i < Tag.Attribs.size(); i++) {
+      const auto &attr = Tag.Attribs[i];
+      const auto hash = strhash(attr.Name);
+      if (hash IS SVF_offset) {
+         offset = read_stop_offset(attr.Value);
+         if (not offset) return "invalid stop offset";
+      }
+      else if (blur and (hash IS SVF_value)) value = attr.Value;
+      else if ((not blur) and ((hash IS SVF_colour) or (hash IS SVF_color))) value = attr.Value;
+      else if ((not blur) and ((hash IS SVF_opacity) or (hash IS SVF_stop_opacity))) {
+         const auto number = kt::font_traits::parse_number(attr.Value);
+         if ((not number) or (*number < 0.0) or (*number > 1.0)) return "invalid stop opacity";
+         opacity = *number;
+      }
+      else if (not is_conditional_attrib(attr.Name)) {
+         Log.warning("Unknown <%s> attribute '%s' @ line %d", Tag.name(), attr.Name.c_str(), Tag.LineNo);
+      }
+   }
+
+   if (not offset) return "missing stop offset";
+   return add_diffusion_stop(Kind, *offset, value, opacity, CurrentColour, Stops);
+}
+
+//********************************************************************************************************************
+// Parse a comma-separated list of stops, each written as a colour or blur value followed by an optional offset.  As
+// in a CSS gradient, a missing offset is 0 for the first stop, 1 for the last stop, and otherwise divides the distance
+// between the nearest declared offsets evenly.
+
+static const char * parse_diffusion_stop_list(std::string_view List, uint32_t Kind, std::string_view CurrentColour,
+   SVGDiffusionStops &Stops) noexcept
+{
+   struct list_entry {
+      std::string_view value;
+      std::optional<double> offset;
+   };
+
+   std::vector<list_entry> entries;
+   size_t start = 0;
+   int depth = 0;
+   for (size_t i=0; i <= List.size(); i++) {
+      if (i < List.size()) {
+         if (List[i] IS '(') depth++;
+         else if (List[i] IS ')') depth--;
+         if ((List[i] != ',') or (depth > 0)) continue; // Colour functions can contain commas
+      }
+
+      list_entry entry = { .value = trim_ws(List.substr(start, i - start)), .offset = std::nullopt };
+      start = i + 1;
+      if (const auto split = entry.value.find_last_of(" \t\r\n"); split != entry.value.npos) {
+         const auto tail = entry.value.substr(split + 1);
+         bool percent;
+         if (kt::font_traits::parse_number(tail, &percent)) {
+            entry.offset = read_stop_offset(tail);
+            if (not entry.offset) return "invalid stop offset";
+            entry.value = trim_ws(entry.value.substr(0, split));
+         }
+      }
+      entries.push_back(entry);
+   }
+
+   if (not entries.front().offset) entries.front().offset = 0.0;
+   if (not entries.back().offset) entries.back().offset = 1.0;
+
+   // Fill each gap from its two anchors so rounding at one stop cannot shift subsequent stops.
+   size_t first = 0;
+   for (size_t last=1; last < entries.size(); last++) {
+      if (not entries[last].offset) continue;
+      for (size_t i=first+1; i < last; i++) {
+         const double fraction = double(i - first) / double(last - first);
+         entries[i].offset = std::lerp(*entries[first].offset, *entries[last].offset, fraction);
+      }
+      first = last;
+   }
+
+   for (const auto &entry : entries) {
+      if (auto fault = add_diffusion_stop(Kind, *entry.offset, entry.value, 1.0, CurrentColour, Stops)) return fault;
+   }
+   return nullptr;
+}
+
+//********************************************************************************************************************
+// Evaluate conditions before deciding whether a curve uses compact defaults or requires explicit colours on both sides.
+
+bool svgState::parse_diffusion_curve(const XTag &Curve, objGradientDiffusion *Gradient,
+   std::vector<DiffusionCurveRecord> &Records, SVGDiffusionScratch &Scratch) noexcept
+{
+   svg_log log(__FUNCTION__);
+   auto invalid = [&](const XTag &Tag, CSTRING Fault) {
+      log.warning("Discarding <diffusionGradient> @ line %d: %s", Tag.LineNo, Fault);
+      return false;
+   };
+
+   const auto path = Curve.attrib("d");
+   if ((not path) or path->empty()) return invalid(Curve, "missing or empty 'd' attribute");
+   auto &segments = Scratch.segments;
+   if (auto fault = parse_diffusion_curve_path(*path, segments)) return invalid(Curve, fault);
+
+   auto &stops = Scratch.stops;
+   stops.clear();
+   for (const auto &child : Curve.Children) {
+      if (not child.isTag()) continue;
+      const auto kind = svg_tag_hash(child);
+      if (is_value_animation(kind) or (kind IS SVF_animateTransform)) continue;
+      if (not passes_xvg_condition(Self, child, m_param_scope)) continue;
+      if ((kind != SVF_left_stop) and (kind != SVF_right_stop) and (kind != SVF_blur_stop)) {
+         log.warning("Unknown element <%s> in <curve> @ line %d", child.name(), child.LineNo);
+         continue;
+      }
+
+      svg_error_tag error_tag(Self, child);
+      if (auto fault = parse_diffusion_stop(log, child, kind, m_colour, stops)) return invalid(child, fault);
+   }
+
+   auto read_list = [&](CSTRING Name, uint32_t Kind, bool Vacant) -> const char * {
+      const auto list = Curve.attrib(Name);
+      if (not list) return nullptr;
+      if (not Vacant) return "conflicting stop list and stop elements";
+      return parse_diffusion_stop_list(*list, Kind, m_colour, stops);
+   };
+
+   if (auto fault = read_list("left-stops", SVF_left_stop, stops.left.empty())) return invalid(Curve, fault);
+   if (auto fault = read_list("right-stops", SVF_right_stop, stops.right.empty())) return invalid(Curve, fault);
+   if (auto fault = read_list("blur-stops", SVF_blur_stop, stops.blur.empty())) return invalid(Curve, fault);
+
+   const bool rich = (not stops.left.empty()) or (not stops.right.empty()) or (not stops.blur.empty());
+   const bool expand = rich or (segments.size() > 1);
+   DiffusionCurveRecord record = {};
+
+   auto read_colour = [&](const std::string &Value, FRGB &Colour) {
+      if (rich) return read_diffusion_colour(Value, m_colour, Colour);
+
+      VectorPainter painter;
+      const auto value = resolve_diffusion_colour(Value, m_colour);
+      if (vec::ReadPainter(Self->Scene, value, &painter, nullptr) IS ERR::Okay) Colour = painter.Colour;
+      else log.warning("Ignoring invalid diffusion curve colour '%s'.", Value.c_str());
       return true;
    };
 
-   skip_separators(scan);
-   if ((scan.empty()) or (scan.front() != 'M')) return "curve path must start with 'M'";
-   scan.remove_prefix(1);
+   auto read_side = [&](std::vector<diffusion::ColourStop> &Side, CSTRING Start, CSTRING End, FRGB &From, FRGB &To) {
+      const auto start = Curve.attrib(Start);
+      const auto end = Curve.attrib(End);
+      if (not Side.empty()) return (not start) and (not end);
+      if (rich and (not start)) return false;
 
-   double start[2];
-   if (not read_numbers(2, start)) return "unreadable start point";
-   Curve.StartX = start[0];
-   Curve.StartY = start[1];
+      From = FRGB(0, 0, 0, 1);
+      if (start and (not read_colour(*start, From))) return false;
+      To = From;
+      if (end and (not read_colour(*end, To))) return false;
+      if (expand) Side = { { 0, From, 0 }, { 1, To, 1 } };
+      return true;
+   };
 
-   skip_separators(scan);
-   if (scan.empty()) return "curve path requires a 'C' or 'L' segment";
-
-   const char cmd = scan.front();
-   scan.remove_prefix(1);
-
-   if (cmd IS 'C') {
-      double numbers[6];
-      if (not read_numbers(6, numbers)) return "curve commands require six numbers";
-      Curve.X1 = numbers[0];   Curve.Y1 = numbers[1];
-      Curve.X2 = numbers[2];   Curve.Y2 = numbers[3];
-      Curve.EndX = numbers[4]; Curve.EndY = numbers[5];
+   if (not read_side(stops.left, "left-start", "left-end", record.LeftStart, record.LeftEnd)) {
+      return invalid(Curve, "missing, invalid or conflicting left colours");
    }
-   else if (cmd IS 'L') {
-      double numbers[2];
-      if (not read_numbers(2, numbers)) return "line commands require two numbers";
-      const double dx = numbers[0] - Curve.StartX;
-      const double dy = numbers[1] - Curve.StartY;
-      Curve.X1 = Curve.StartX + (dx / 3.0);
-      Curve.Y1 = Curve.StartY + (dy / 3.0);
-      Curve.X2 = Curve.StartX + (dx * 2.0 / 3.0);
-      Curve.Y2 = Curve.StartY + (dy * 2.0 / 3.0);
-      Curve.EndX = numbers[0];
-      Curve.EndY = numbers[1];
+   if (not read_side(stops.right, "right-start", "right-end", record.RightStart, record.RightEnd)) {
+      return invalid(Curve, "missing, invalid or conflicting right colours");
    }
-   else return "unsupported curve path command";
 
-   skip_separators(scan);
-   if (not scan.empty()) return "multi-segment curve paths are not supported";
-   return nullptr;
+   const auto blur_start = Curve.attrib("blur-start");
+   const auto blur_end = Curve.attrib("blur-end");
+   if (blur_start or blur_end) {
+      if (not stops.blur.empty()) return invalid(Curve, "conflicting blur attributes and stops");
+      const auto start = blur_start ? kt::font_traits::parse_number(*blur_start) : std::optional(0.0);
+      const auto end = blur_end ? kt::font_traits::parse_number(*blur_end) : std::optional(0.0);
+      if ((not start) or (*start < 0.0)) return invalid(Curve, "invalid 'blur-start' attribute");
+      if ((not end) or (*end < 0.0)) return invalid(Curve, "invalid 'blur-end' attribute");
+      record.BlurStart = *start;
+      record.BlurEnd = *end;
+      if (expand) stops.blur = { { 0, *start, 0 }, { 1, *end, 1 } };
+   }
+
+   if (not expand) {
+      record.Curve = segments.front();
+      Records.push_back(record);
+      return true;
+   }
+
+   std::vector<DiffusionCurveRecord> expanded;
+   const auto space = (Gradient->ColourSpace IS VCS::INHERIT) ? VCS::SRGB : Gradient->ColourSpace;
+   if (diffusion::expand_path(segments, stops.left, stops.right, stops.blur, space, Gradient->Interpolation,
+       expanded) != ERR::Okay) return invalid(Curve, "invalid curve data");
+
+   Records.insert(Records.end(), expanded.begin(), expanded.end());
+   return true;
 }
+
+//********************************************************************************************************************
 
 ERR svgState::parse_diffusiongradient(const XTag &Tag, objGradientDiffusion *Gradient, std::string &ID) noexcept
 {
@@ -941,6 +1282,9 @@ ERR svgState::parse_diffusiongradient(const XTag &Tag, objGradientDiffusion *Gra
 
    bool process_stops = false;
    auto error = parse_gradient_hrefs(Tag, Gradient, process_stops);
+
+   // Resolve currentColor independently for each gradient, after the referenced curves have been expanded.
+   applyTag(Tag);
    set_gradient_units(Tag, Gradient);
 
    // Inline styles follow presentation attributes.  Validate only the winning declaration on this element,
@@ -961,73 +1305,27 @@ ERR svgState::parse_diffusiongradient(const XTag &Tag, objGradientDiffusion *Gra
       return error;
    }
 
-   auto read_colour = [&](const XTag &Curve, CSTRING Name, FRGB &Colour) noexcept -> bool {
-      for (int a=1; a < std::ssize(Curve.Attribs); a++) {
-         if (iequals(Name, Curve.Attribs[a].Name)) {
-            VectorPainter painter;
-            if (vec::ReadPainter(Self->Scene, Curve.Attribs[a].Value, &painter, nullptr) != ERR::Okay) {
-               log.warning("Ignoring invalid diffusion curve colour '%s'.", Curve.Attribs[a].Value.c_str());
-               return false;
-            }
-            Colour = painter.Colour;
-            return true;
-         }
-      }
-      return false;
-   };
-
    std::vector<DiffusionCurveRecord> records;
-   const char *fault = nullptr;
-
-   for (auto &child : Tag.Children) {
-      if (svg_tag_hash(child) != kt::strhash("curve")) continue;
-
-      DiffusionCurveRecord record = {};
-
-      const std::string *path = nullptr;
-      for (int a=1; a < std::ssize(child.Attribs); a++) {
-         const auto &attr = child.Attribs[a];
-         if (iequals("d", attr.Name)) {
-            path = &attr.Value;
+   records.reserve(Tag.Children.size());
+   {
+      SVGDiffusionScratch scratch;
+      for (const auto &child : Tag.Children) {
+         if (not child.isTag()) continue;
+         const auto kind = svg_tag_hash(child);
+         if (is_value_animation(kind) or (kind IS SVF_animateTransform)) continue;
+         if (not passes_xvg_condition(Self, child, m_param_scope)) continue;
+         if (kind != SVF_curve) {
+            log.warning("Unknown element <%s> in <diffusionGradient> @ line %d", child.name(), child.LineNo);
             continue;
          }
 
-         const bool start = iequals("blur-start", attr.Name);
-         if ((not start) and (not iequals("blur-end", attr.Name))) continue;
-
-         const auto blur = kt::font_traits::parse_number(attr.Value);
-         if ((not blur) or (*blur < 0.0)) {
-            fault = start ? "invalid 'blur-start' attribute" : "invalid 'blur-end' attribute";
-            break;
+         svg_error_tag error_tag(Self, child);
+         if (not parse_diffusion_curve(child, Gradient, records, scratch)) {
+            // A malformed curve invalidates the entire paint server, including any curves inherited via href.
+            Gradient->setCurves(std::span<const DiffusionCurveRecord>());
+            return ERR::Okay;
          }
-         if (start) record.BlurStart = *blur;
-         else record.BlurEnd = *blur;
       }
-
-      if (not fault) {
-         if ((not path) or path->empty()) fault = "missing or empty 'd' attribute";
-         else fault = parse_diffusion_curve_path(*path, record.Curve);
-      }
-
-      if (fault) {
-         log.warning("Discarding <diffusionGradient> @ line %d: %s", child.LineNo, fault);
-         break;
-      }
-
-      // A missing end colour inherits the matching start colour; a missing start colour defaults to opaque black.
-
-      if (not read_colour(child, "left-start", record.LeftStart)) record.LeftStart = FRGB(0, 0, 0, 1);
-      if (not read_colour(child, "left-end", record.LeftEnd)) record.LeftEnd = record.LeftStart;
-      if (not read_colour(child, "right-start", record.RightStart)) record.RightStart = FRGB(0, 0, 0, 1);
-      if (not read_colour(child, "right-end", record.RightEnd)) record.RightEnd = record.RightStart;
-
-      records.push_back(record);
-   }
-
-   if (fault) {
-      // A malformed curve invalidates the whole gradient, matching SVG's in-error paint server behaviour.
-      Gradient->setCurves(std::span<const DiffusionCurveRecord>());
-      return ERR::Okay;
    }
 
    if (not records.empty()) return Gradient->setCurves(records);
@@ -1042,7 +1340,6 @@ ERR svgState::proc_diffusiongradient(XTag &Tag) noexcept
    std::string id;
 
    auto state = *this;
-   state.applyTag(Tag);
 
    if (!NewObject(CLASSID::GRADIENTDIFFUSION, &gradient)) {
       SetOwner(gradient, Self->Scene);

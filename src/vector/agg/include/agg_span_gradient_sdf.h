@@ -11,12 +11,6 @@
 
 #pragma once
 
-// Exterior glow colour mode (see span_gradient_sdf below).  Uncomment to make the exterior walk the upper half of
-// the colour ramp (edge -> last stop) while still fading in alpha.  Left commented, the exterior holds the outline
-// colour (ramp midpoint) and fades only in alpha — the classic glow/halo look.
-
-#define SDF_GLOW_RAMP_COLOUR
-
 // Alpha fall-off curve.  The coverage 'a' runs 1.0 at the path outline to 0.0 at the fade boundary (the padding edge
 // for the exterior, or InnerRadius for the interior); the selected curve reshapes how quickly the alpha fades over
 // that distance.  A curve that drops faster near the outline (quadratic/cubic) produces a tighter, less bright fade;
@@ -118,14 +112,6 @@ namespace agg
          build_lut();
       }
 
-      gradient_sdf(double d1, double d2) : m_width(0), m_height(0), m_origin_x(0), m_origin_y(0), m_path_x(0),
-         m_path_y(0), m_padding(0),
-         m_inner_radius(0), m_inner_fall(sdf_falloff_curve::smoothstep), m_outer_fall(sdf_falloff_curve::smoothstep),
-         m_spread(sdf_spread::pad), m_fill_extent(0), m_resolution(1.0), m_d2(d2) {
-         m_d1 = (d1 > 254) ? 254 : d1;
-         build_lut();
-      }
-
       // Scale is the buffer resolution in pixels per path unit; sampling coordinates must be scaled to match.  The
       // padding, inner radius and fill extent remain in path units and are converted internally.
       int8u* sdf_create(path_storage &ps, double Scale = 1.0);
@@ -143,45 +129,24 @@ namespace agg
       double sdf_path_y() { return m_path_y; }
 
       void   padding(double Value) { m_padding = (Value < 0) ? 0 : Value; }
-      double padding() const { return m_padding; }
       void   inner_radius(double Value) { m_inner_radius = (Value < 0) ? 0 : Value; }
-      double inner_radius() const { return m_inner_radius; }
 
       void inner_fall(sdf_falloff_curve Value) { m_inner_fall = Value; }
       void outer_fall(sdf_falloff_curve Value) { m_outer_fall = Value; }
-      sdf_falloff_curve inner_fall() const { return m_inner_fall; }
-      sdf_falloff_curve outer_fall() const { return m_outer_fall; }
 
       void   spread(sdf_spread Value) { m_spread = Value; }
-      sdf_spread spread() const { return m_spread; }
 
       // The exterior extent (path units) the repeat/reflect cycle should tile across.  For pad this is ignored; for
       // repeat/reflect it is clamped up to at least the padding so a single cycle always fits.
       void   fill_extent(double Value) { m_fill_extent = (Value < 0) ? 0 : Value; }
-      double fill_extent() const { return m_fill_extent; }
 
       void   resolution(double Value) { m_resolution = Value; }
-      double resolution() const { return m_resolution; }
 
       void   d1(double d) { m_d1 = d; build_lut(); }
       void   d2(double d) { m_d2 = d; build_lut(); }
 
-      int calculate(int x, int y, int d) const {
-         if (!m_buffer.empty()) {
-            int px = (x >> agg::gradient_subpixel_shift) % m_width;
-            int py = (y >> agg::gradient_subpixel_shift) % m_height;
-
-            if (px < 0) px += m_width;
-            if (py < 0) py += m_height;
-            return m_lut[m_buffer[(py * m_width) + px]];
-         }
-         else return 0;
-      }
-
-      // Returns the raw signed-distance byte at a pixel coordinate (x,y are in gradient subpixel units, as passed
-      // to calculate()).  127/128 is the outline (signed zero); < 128 is interior, > 128 is exterior.  Used by the
-      // glow span generator to derive both the colour index and the distance-based alpha falloff.
-
+      // Sample the signed distance in gradient subpixel coordinates.  Values 127 and 128 straddle the outline,
+      // with lower values inside the path and higher values outside.
       int8u raw(int x, int y) const {
          if (m_buffer.empty()) return 128;
          int px = (x >> agg::gradient_subpixel_shift) % m_width;
@@ -191,9 +156,7 @@ namespace agg
          return m_buffer[(py * m_width) + px];
       }
 
-      // Returns the LUT (gradient ramp index) value for a raw signed-distance byte.  Lets the glow span generator
-      // map a specific distance to a colour index without going through a pixel coordinate (used to hold the
-      // outline colour across the exterior).
+      // Map a signed-distance byte to the colour ramp using the current d1 and d2 settings.
       int lut_at(int Byte) const { return m_lut[Byte & 0xff]; }
 
       // Returns the alpha coverage at a pixel coordinate (gradient subpixel units), with the per-side fall-off curve
@@ -207,8 +170,6 @@ namespace agg
          if (py < 0) py += m_height;
          return m_alpha[(py * m_width) + px];
       }
-
-      bool empty() const { return m_buffer.empty(); }
    };
 
    // Match the Gradient Resolution field for SDF alpha ramps.  Colour resolution is baked into the 256-entry
@@ -232,13 +193,8 @@ namespace agg
       return int8u(stepped);
    }
 
-   // Span generator for SDF glow fills.  Unlike the stock span_gradient, it modulates per-pixel alpha by a
-   // distance-based falloff so the exterior half of the field fades smoothly to transparent over the padding
-   // distance, and contributes nothing once alpha reaches zero.  Two exterior colour modes are selectable at
-   // compile time via SDF_GLOW_RAMP_COLOUR:
-   //   - undefined (default): the exterior holds the outline colour (ramp midpoint), fading only in alpha.
-   //   - defined: the exterior walks the upper half of the colour ramp and also fades in alpha.
-   // The interior half is always rendered at full opacity through the colour ramp, exactly as a normal SDF fill.
+   // The interior uses the lower half of the colour ramp and the exterior uses the upper half.  Both sides
+   // modulate the ramp alpha by the coverage computed in sdf_create().
 
    template<class ColorT, class Interpolator, class ColorF>
    class span_gradient_sdf {
@@ -284,17 +240,7 @@ namespace agg
                *Span++ = color_type(0, 0, 0, 0);
             }
             else {
-               // The colour index is derived through the gradient's own LUT (which applies d1/d2), then scaled into
-               // the colour table exactly as the stock span_gradient does.  In outline-hold mode the exterior is
-               // forced to the ramp midpoint by clamping the sampled distance to the outline value.
-
-#ifdef SDF_GLOW_RAMP_COLOUR
-                  const int lut_value = m_gradient->lut_at(raw); // Exterior walks the upper ramp half
-#else
-                  // Exterior holds the outline colour (ramp midpoint); interior uses its true distance.
-                  const int lut_value = m_gradient->lut_at((raw > 128) ? 128 : raw);
-#endif
-
+               const int lut_value = m_gradient->lut_at(raw);
                int d = int((int64_t(lut_value - m_d1) * scale) >> reciprocal_shift);
                if (d < 0) d = 0;
                if (d >= colour_count) d = colour_count - 1;

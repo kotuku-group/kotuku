@@ -15,10 +15,6 @@ Gradient objects are definition objects and should normally be registered with a
 
 *********************************************************************************************************************/
 
-#include <numeric>
-
-static ERR GRADIENT_SET_Stops(extGradient *, std::span<const GradientStop> *);
-
 static ERR rebuild_gradient_colours(extGradient *);
 static void invalidate_gradient_tables(extGradient *);
 
@@ -158,14 +154,7 @@ the initial bounds of the gradient.  Setting any other colour value will otherwi
 
 static ERR GRADIENT_SET_Colour(extGradient *Self, FRGB *Value)
 {
-   if (Value) {
-      Self->Colour = *Value;
-
-      Self->ColourRGB.Red   = std::clamp<uint8_t>(Self->Colour.Red * 255.0, 0, 255);
-      Self->ColourRGB.Green = std::clamp<uint8_t>(Self->Colour.Green * 255.0, 0, 255);
-      Self->ColourRGB.Blue  = std::clamp<uint8_t>(Self->Colour.Blue * 255.0, 0, 255);
-      Self->ColourRGB.Alpha = std::clamp<uint8_t>(Self->Colour.Alpha * 255.0, 0, 255);
-   }
+   if (Value) Self->Colour = *Value;
    else Self->Colour.Alpha = 0;
 
    if (Self->initialised()) Self->modified();

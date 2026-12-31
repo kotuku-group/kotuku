@@ -568,34 +568,6 @@ enum class GFALL : int {
    CLEAR = 6,
 };
 
-// Gradient flags
-
-enum class VGF : uint32_t {
-   NIL = 0,
-   SCALED_X1 = 0x00000001,
-   SCALED_Y1 = 0x00000002,
-   SCALED_X2 = 0x00000004,
-   SCALED_Y2 = 0x00000008,
-   SCALED_CX = 0x00000010,
-   SCALED_CY = 0x00000020,
-   SCALED_FX = 0x00000040,
-   SCALED_FY = 0x00000080,
-   SCALED_RADIUS = 0x00000100,
-   SCALED_FOCAL_RADIUS = 0x00000200,
-   FIXED_X1 = 0x00000400,
-   FIXED_Y1 = 0x00000800,
-   FIXED_X2 = 0x00001000,
-   FIXED_Y2 = 0x00002000,
-   FIXED_CX = 0x00004000,
-   FIXED_CY = 0x00008000,
-   FIXED_FX = 0x00010000,
-   FIXED_FY = 0x00020000,
-   FIXED_RADIUS = 0x00040000,
-   FIXED_FOCAL_RADIUS = 0x00080000,
-};
-
-DEFINE_ENUM_FLAG_OPERATORS(VGF)
-
 struct KeyValue;
 
 struct GradientStop {
@@ -883,7 +855,7 @@ class objGradient : public Object {
 
 #ifdef PRV_GRADIENT
    class GradientColours *Colours;
-   RGB8   ColourRGB; // A cached conversion of the FRGB value
+   uint32_t Pad; // Preserve the ABI of derived gradient fields after removing the cached colour.
 #endif
    public:
    objGradient(objMetaClass *pClass, OBJECTID pUID) noexcept : Object(pClass, pUID) {

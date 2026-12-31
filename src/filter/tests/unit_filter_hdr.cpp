@@ -927,6 +927,58 @@ bool test_scene_backdrop(kt::Log &Log)
    return true;
 }
 
+// Simulate a nearly full surface pool without requiring a large image or a particular CPU count.
+
+bool test_blur_scratch_budget(kt::Log &Log)
+{
+   lookup_scene scene;
+   CHECK(scene.ready(), "Create blur scene");
+   auto filter = scene.Filter;
+   auto source = objMathFX::create::local(scene.owner());
+   auto blur = objBlurFX::create::local(scene.owner());
+   CHECK(source and blur and (blur->setOutputMode(FOM::HEIGHT) IS ERR::Okay) and
+      (blur->setSX(1) IS ERR::Okay) and (blur->setSY(1) IS ERR::Okay), "Prepare height blur");
+
+   constexpr int width = 64, height = 256;
+   std::vector<float> samples(width * height, 1.0f);
+   filter_render_context render = {};
+   render.VectorClip = { 0, 0, width, height };
+   render.PrimitiveUnits = VUNIT::USERSPACE;
+   render.Revision = filter->GraphRevision;
+   filter_step producer = { .Effect = (extFilterEffect *)source, .Format = SCALAR_F32,
+      .Result = { .Data = (const uint8_t *)samples.data(), .Width = width, .Height = height,
+         .Stride = width * sizeof(float), .Valid = render.VectorClip, .Format = SCALAR_F32 } };
+   const filter_input input = { VSF::REFERENCE, filter_input_role::INPUT, 0, &producer, {} };
+   filter_step step = { .Effect = (extFilterEffect *)blur, .Inputs = { &input, 1 }, .Format = SCALAR_F32 };
+   render.ActiveStep = &step;
+   filter->Render = &render;
+   auto release = kt::Defer([&]() {
+      release_filter_surfaces(filter, render.WorkingSurfaces);
+      release_filter_surface(filter, step.Surface);
+      filter->Render = nullptr;
+   });
+   CHECK(acquire_float_target(filter, SCALAR_F32, step.Surface, step.Result) IS ERR::Okay, "Allocate blur target");
+
+   // Allow the horizontal image and one column strip.  The row buffers must be returned before the strip fits.
+   render.LiveBytes = MAX_FILTER_SURFACE_BYTES - samples.size() * sizeof(float) - 33 * 1024;
+   CHECK(blur->draw() IS ERR::Okay, "Reduce parallelism to fit the remaining scratch budget");
+   const auto out = (const float *)step.Result.Data;
+   CHECK((out[0] > 0) and (out[0] < 1) and (out[width * 128 + 32] IS 1) and
+      (out[width * height - 1] IS out[0]), "Process the full image with one strip worker");
+
+   // Below one 8-lane strip (33.4 KB), HEIGHT and NATIVE vertical passes must fall back to single-column buffers.
+   for (auto mode : { FOM::HEIGHT, FOM::NATIVE }) {
+      release_filter_surfaces(filter, render.WorkingSurfaces);
+      CHECK(blur->setOutputMode(mode) IS ERR::Okay, "Switch blur output mode");
+      render.Revision = filter->GraphRevision;
+      render.LiveBytes = MAX_FILTER_SURFACE_BYTES - samples.size() * sizeof(float) - 6 * 1024;
+      CHECK(blur->draw() IS ERR::Okay, "Fall back to single-column scratch for mode %d", int(mode));
+      CHECK((out[0] > 0) and (out[0] < 1) and (out[width * 128 + 32] IS 1) and
+         (out[width * height - 1] IS out[0]), "Single-column fallback output for mode %d", int(mode));
+   }
+   return true;
+}
+
 bool test_sdr_identity(kt::Log &Log)
 {
    lookup_scene scene;
@@ -1122,8 +1174,8 @@ void filter_hdr_unit_tests(int &Passed, int &Total)
    for (auto test : { test_samples, test_resampling, test_pipeline, test_shared_conversion, test_round_trip,
       test_normal_plan, test_math_fusion, test_bloom_energy, test_hdr_cache, test_scene_composition,
       test_scene_layers, test_scene_backdrop, test_svg_capture, test_image_svg, test_image_modes, test_image_sdr,
-      test_sdr_identity, test_fragment_capture, test_fragment_detection, test_shared_fragment_plans,
-      test_fragment_cycles, test_standard_material, test_lighting_tiles }) {
+      test_blur_scratch_budget, test_sdr_identity, test_fragment_capture, test_fragment_detection,
+      test_shared_fragment_plans, test_fragment_cycles, test_standard_material, test_lighting_tiles }) {
       ++Total;
       if (test(log)) ++Passed;
    }

@@ -360,8 +360,8 @@ glFiles.push(
    { name='W3Filters', path='filters/w3-filters.svg', hash=0xe95708f3 },
    { name='W3Filters2', path='filters/w3-filters2.svg',
       pHash=array<byte> { 110,102,38,102,102,102,54,50 }, maxDistance=6, stable=true },
-   { name='W3Gauss1', path='filters/w3-filters-gauss-01-b.svg', hash=0x4c7b5e50 },
-   { name='W3Gauss2', path='filters/w3-filters-gauss-02-f.svg', hash=0x6cfe6032 },
+   { name='W3Gauss1', path='filters/w3-filters-gauss-01-b.svg', hash=0x8ed987ce },
+   { name='W3Gauss2', path='filters/w3-filters-gauss-02-f.svg', hash=0xb12e1c60 },
    { name='W3Gauss3', path='filters/w3-filters-gauss-03-f.svg', hash=0xd4cc8f68 },
    { name='W3Image', path='filters/w3-image.svg', hash=0x39cfd334 },
    { name='W3Morphology', path='filters/w3-morphology.svg', hash=0xee875086 },
@@ -414,9 +414,9 @@ glFiles.push(
 glFiles.push(
    -- Examples from the W3C SVG Parameters Primer.  Object <param> values are passed as query strings.
 
-   { name='W3ParamButton', path='params/w3-param-button.svg', hash=0xfbd68bda },
-   { name='W3ParamButtonStop', path='params/w3-param-button.svg?color=red&label=stop', hash=0x8cbadd65 },
-   { name='W3ParamButtonFnord', path='params/w3-param-button.svg?color=cornflowerblue&label=fnord', hash=0x03020f9b },
+   { name='W3ParamButton', path='params/w3-param-button.svg', hash=0x7519bc46 },
+   { name='W3ParamButtonStop', path='params/w3-param-button.svg?color=red&label=stop', hash=0x2ad9bea0 },
+   { name='W3ParamButtonFnord', path='params/w3-param-button.svg?color=cornflowerblue&label=fnord', hash=0x57698631 },
    { name='W3ParamMapA', path='params/w3-param-map.svg?x=255&y=172', hash=0xd9fa867f },
    { name='W3ParamMapB', path='params/w3-param-map.svg?y=167&x=655', hash=0xfbad5678 },
    { name='W3ParamFlowers', path='params/w3-param-flowers.svg', hash=0x607e24cc },
@@ -432,7 +432,7 @@ glFiles.push(
    { name='W3ParamYearChart',
       path='params/w3-param-year-chart.svg?jan=10&feb=30&mar=30&apr=100&may=80&jun=20&jul=55&aug=71&sep=6' ..
          '&oct=89&nov=45&dec=8',
-      hash=0x56ab9433 }
+      hash=0xd60c5e69 }
 )
 
 glFiles.push(
@@ -464,7 +464,7 @@ glFiles.push(
 
 glFiles.push(
    { name='BottleTree', path='images/bottletree.svg', hash=0xad0b2562 },
-   { name='Button', path='images/button.svg', hash=0x04349718 },
+   { name='Button', path='images/button.svg', hash=0x97f2bdd0 },
    { name='Clock', path='images/clock.svg', hash=0x734070c3 },
    { name='IceCube', path='images/icecube.svg', hash=0x944c6678 },
    { name='Tiger', path='images/tiger.svg', hash=0x91002efa },

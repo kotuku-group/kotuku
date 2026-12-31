@@ -592,7 +592,10 @@ static ERR value_to_cpp_vector(lua_State *Lua, int StackIndex, const struct_fiel
          if (type & FD_CPP) lua_pushstring(Lua, ((std::string *)address)[0]);
          else lua_pushstring(Lua, ((STRING *)address)[0]);
       }
-      else if (type & FD_OBJECT) push_object(Lua, (OBJECTPTR)((APTR *)address)[0]);
+      else if (type & FD_OBJECT) {
+         if (auto object = load_scalar<OBJECTPTR>(address)) push_object(Lua, object);
+         else lua_pushnil(Lua);
+      }
       else if (type & FD_POINTER) {
          if (((APTR *)address)[0]) lua_pushlightuserdata(Lua, ((APTR *)address)[0]);
          else lua_pushnil(Lua);

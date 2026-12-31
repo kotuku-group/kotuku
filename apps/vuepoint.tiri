@@ -37,7 +37,8 @@ glIntroduction = [[
 <p indent="1em">[FORMATS]</p>
 
 <p>Use Save As to save the current image or SVG document in any of the image formats listed above.  The format is
-chosen from the file extension, and PNG is used if there is none.  SVG documents are saved at their own size.</p>
+chosen from the file extension, and PNG is used if there is none.  SVG documents are saved at their own size.
+Compressed SVG files (SVGZ) work in the same way as plain ones throughout the application.</p>
 
 <h2>Zoom and Rotate</h2>
 
@@ -79,8 +80,9 @@ another part of the file.</p>
 <h2>Information and Copying</h2>
 
 <p>The status bar at the bottom of the window shows the size, file size and format of the open file, and the zoom
-level.  Info lists further details, such as the bit depth of an image or the view box, parameters and animation of
-an SVG document.</p>
+level.  For images and SVG documents it also shows the time taken to load the file and draw it for the first time.
+Zooming and other redraws do not change the time, but reloading the file measures it again.  Info lists further
+details, such as the bit depth of an image or the view box, parameters and animation of an SVG document.</p>
 
 <p>Copy, or Ctrl + C, places the image on the clipboard.  SVG documents are copied at their own size, and RIPL
 documents as they are shown.  In a text file, Copy places the selected text on the clipboard.</p>
@@ -93,7 +95,7 @@ remembered.</p>
 
 <p>Source, or F4, switches SVG and RIPL files between the rendered view and their source text.  Each view keeps its
 position when you switch back, and the source view stays on while you browse to other SVG and RIPL files.  It is also
-available when a file fails to load, to help find the error.</p>
+available when a file fails to load, to help find the error.  The source of an SVGZ file is shown uncompressed.</p>
 
 <p>Animated SVG documents show a bar under the viewer with Play, Pause, Stop and Repeat buttons, the playback
 position and the time.  Drag or click the slider to move to another point in the animation, which pauses it.  Pause
@@ -498,6 +500,16 @@ function updateTitle(Path:str)
 end
 
 ----------------------------------------------------------------------------------------------------------------------
+-- Called after each redraw of the window.  The first one after an image or SVG is loaded completes its load time.  The
+-- status bar is updated afterwards, because the scene cannot be changed while it is being drawn.
+
+function windowDrawn()
+   if (glViewer?.loadTime is nil) or glViewer.renderTime then return end
+   glViewer.renderTime = glWindow.scene.renderTime
+   processing.delayedCall(updateStatus)
+end
+
+----------------------------------------------------------------------------------------------------------------------
 
 -- Settings are saved whenever the recent files or the background change, and when the window closes.  The window
 -- size and browser width are not taken while in full screen.
@@ -590,7 +602,8 @@ function displayFile(Path:str, Browse:bool, Reload:bool)
    else
       try
          setViewer(function():table
-            return vpv.create(kind, glViewArea, Path, {
+            local start = mSys.PreciseTime()
+            local viewer = vpv.create(kind, glViewArea, Path, {
                animate   = glPlaying,
                frameRate = glFrameRate,
                loop      = glRepeat,
@@ -611,6 +624,8 @@ function displayFile(Path:str, Browse:bool, Reload:bool)
                   if glViewer?.transform is Transform then updateTitle(glViewer.path) end
                end
             })
+            if viewer.transform then viewer.loadTime = mSys.PreciseTime() - start end -- See windowDrawn()
+            return viewer
          end)
          loaded = true
          vpv.restoreState(glViewer, state)
@@ -1346,6 +1361,11 @@ end
    })
 
    glViewport = glWindow.clientViewport({ aspectRatio = ARF_MEET })
+
+   -- The scene's own draw callback is already registered, so windowDrawn() runs after the scene is rendered.
+
+   glWindow.scene.flags = glWindow.scene.flags | VPF_RENDER_TIME
+   glWindow.surface.mtAddCallback(windowDrawn)
 
    -- The status bar spans the full width of the window at the bottom, ignoring the margins.  The file view and the
    -- viewer sit above it.

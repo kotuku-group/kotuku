@@ -71,6 +71,7 @@ target_include_directories (${MOD} PRIVATE
 
 target_link_libraries (${MOD} PUBLIC linear_rgb)
 target_link_libraries (${MOD} PUBLIC base64 unicode)
+target_link_libraries (${MOD} PRIVATE diffusion_subdivision)
 
 target_link_libraries (${MOD} PRIVATE ${MATH_LINK})
 

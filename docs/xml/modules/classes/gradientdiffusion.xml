@@ -6,14 +6,13 @@
     <name>GradientDiffusion</name>
     <type>class</type>
     <module>Vector</module>
-    <comment>Diffusion curves paint server [BETA].</comment>
+    <comment>Diffusion curves paint server.</comment>
     <version>1</version>
     <id>1e4b184d</id>
     <idstring>GRADIENTDIFFUSION</idstring>
     <category>Graphics</category>
     <copyright>Paul Manias © 2010-2026</copyright>
     <description>
-<p>This class is in beta and is not yet fully supported.  It is available for experimentation and feedback.</p>
 <p>GradientDiffusion implements diffusion curves, a vector representation for smooth-shaded images (Orzan et al., SIGGRAPH 2008).  The client supplies a sparse set of cubic Bezier curves through <fl>Curves</fl>, with an independent colour assigned to each side of every curve.  The colours diffuse outward from the curves until they meet, producing smooth, organic shading across the fill region; each curve acts simultaneously as a colour source and as a barrier that prevents the colours of other curves from bleeding across it.</p>
 <p>&quot;Left&quot; and &quot;right&quot; are relative to the direction of travel from the curve's start point to its end point, i.e. the left side is the side pointed to by the normal <code>(-dy, dx)</code>.  Colours are interpolated linearly along the length of each curve from its start colour to its end colour.  Multi-segment curves are expressed as consecutive records that share endpoints and colours.</p>
 <p>The diffusion is evaluated by solving a Poisson equation over a cached raster grid using a residual multigrid solver. The grid is re-solved only when the curve set or solve parameters change, so static gradients render at full speed after the first frame.  The <class name="Gradient" field="Resolution">Gradient.Resolution</class> field scales the solve grid's density relative to the rendered pixel footprint (from 0.25 texels/px at <code>0.0</code> to 1.0 texel/px at <code>1.0</code>, clamped to 128–2048 texels on the longest axis).</p>

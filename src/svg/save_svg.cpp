@@ -589,11 +589,11 @@ static void save_mesh_patch(objXML *XML, int RowIndex, int ColIndex, int Parent,
 
 static void save_diffusion_curve_colour(XTag *Tag, CSTRING Name, const FRGB &Colour)
 {
-   std::stringstream buffer;
-   buffer << "rgb(" << Colour.Red * 255.0 << "," << Colour.Green * 255.0 << "," << Colour.Blue * 255.0;
-   if (Colour.Alpha != 1.0) buffer << "," << Colour.Alpha;
-   buffer << ")";
-   xml::NewAttrib(Tag, Name, buffer.str());
+   // Scale in double precision and keep nine significant digits to recover the original float channels.
+   auto rgb = std::format("rgb({:.9g},{:.9g},{:.9g}", Colour.Red * 255.0, Colour.Green * 255.0, Colour.Blue * 255.0);
+   if (Colour.Alpha != 1.0f) rgb += std::format(",{}", Colour.Alpha);
+   rgb += ')';
+   xml::NewAttrib(Tag, Name, rgb);
 }
 
 static void save_diffusion_gradient(objXML *XML, XTag *Tag, objGradientDiffusion *Gradient)

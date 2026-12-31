@@ -162,9 +162,21 @@ end
 ----------------------------------------------------------------------------------------------------------------------
 
 @Doc(text=[[
+@desc Return the time taken by an operation as text, e.g. `4.2 ms`, `180 ms` or `2.35 s`.
+]])
+vpi.formatElapsed = function(Microseconds:num!):str
+   local ms = Microseconds / 1000
+   if ms < 9.95 then return string.format('%.1f ms', ms) end
+   if ms < 999.5 then return string.format('%.0f ms', ms) end
+   return string.format('%.2f s', ms / 1000)
+end
+
+@Doc(text=[[
 @desc Return the status bar fields for a viewer as a table of strings: `dimensions` (e.g. `640 x 480`, the line
-count for text, or the duration for audio), `size` (the file size), `format` and `zoom` (e.g. `100%`, for viewers with a transform).  Fields that
-do not apply are nil, and the table is empty for the introduction and error pages.
+count for text, or the duration for audio), `size` (the file size), `format`, `elapsed` (the time taken to load and
+first render an image or SVG, once the application has set the viewer's `loadTime` and `renderTime` in microseconds)
+and `zoom` (e.g. `100%`, for viewers with a transform).  Fields that do not apply are nil, and the table is empty for
+the introduction and error pages.
 ]])
 vpi.status = function(Viewer:table!):table
    local result = { }
@@ -182,6 +194,9 @@ vpi.status = function(Viewer:table!):table
    file = details(Viewer)
    if file.size then result.size = vpi.formatSize(file.size) end
    result.format = vpi.formatName(Viewer)
+   if Viewer.loadTime and Viewer.renderTime then
+      result.elapsed = vpi.formatElapsed(Viewer.loadTime + Viewer.renderTime)
+   end
    if Viewer.transform then result.zoom = vpi.zoomText(Viewer.transform.scale) end
    return result
 end
