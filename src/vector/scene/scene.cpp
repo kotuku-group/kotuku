@@ -776,10 +776,14 @@ static ERR VECTORSCENE_Draw(extVectorScene *Self, struct acDraw *Args)
          // dependent vectors using the current dimensions rather than values retained from the previous frame.
 
          render_scene_from_viewport(Self, Self->Bitmap, Self->Viewport);
+         const int64_t first_pass = ((Self->Flags & VPF::RENDER_TIME) != VPF::NIL) ? Self->RenderTime : 0;
 
          if (process_resize_msgs(Self) and (Self->Bitmap or float_capture)) {
             // Resize callbacks may have dirtied vectors, so redraw the backing bitmap before it is exposed.
+            // If a callback disabled timing, the redraw leaves the first pass time in RenderTime.
+
             render_scene_from_viewport(Self, Self->Bitmap, Self->Viewport);
+            if ((Self->Flags & VPF::RENDER_TIME) != VPF::NIL) Self->RenderTime += first_pass;
          }
 
          send_dummy_input_event(Self);
@@ -1312,6 +1316,10 @@ RenderTime: Returns the rendering time of the last scene.
 RenderTime returns the rendering time of the last scene that was drawn, measured in microseconds.  This value can also
 be used to compute frames-per-second with `1000000 / RenderTime`.
 
+The value includes the time taken to render any patterns and other nested scenes that the drawing operation had to
+refresh.  If callbacks to @Vector.ResizeEvent subscribers cause the scene to be rendered a second time in the same
+operation, the value is the total for both passes.  Time spent in the callbacks is not included.
+
 The `RENDER_TIME` flag must be set before fetching this value, as it is required to enable the timing feature.  If
 `RENDER_TIME` is not set, it will be set automatically so that subsequent calls return a correct value.
 
@@ -1504,7 +1512,6 @@ static bool process_resize_msgs(extVectorScene *Self)
          auto height = (source.Height > 0) ? source.Height : view->vpFixedHeight;
 
          for (auto &record : list) {
-            ERR result;
             auto vector = record.first;
             FUNCTION &sub = record.second;
 
@@ -1535,7 +1542,7 @@ static bool process_resize_msgs(extVectorScene *Self)
             if (sub.isC()) {
                kt::SwitchContext ctx(sub.Context);
                auto callback = (ERR (*)(extVectorViewport *, objVector *, double, double, double, double, APTR))sub.Routine;
-               result = callback(view, vector, view->FinalX, view->FinalY, width, height, sub.Meta);
+               callback(view, vector, view->FinalX, view->FinalY, width, height, sub.Meta);
             }
             else if (sub.isScript()) {
                sc::Call(sub, std::to_array<ScriptArg>({

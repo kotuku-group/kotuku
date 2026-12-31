@@ -75,28 +75,6 @@ void debug_tree(extVector *Vector, int &Level)
 }
 
 //********************************************************************************************************************
-
-[[maybe_unused]] static void validate_tree(extVector *Vector);
-static void validate_tree(extVector *Vector)
-{
-   kt::Log log(__FUNCTION__);
-
-   for (auto v=Vector; v; v=(extVector *)v->Next) {
-      if ((v->Next) and (v->Next->Prev != v)) {
-         log.warning("Invalid coupling between %d -> %d (%p); Parent: %d", v->UID, v->Next->UID, v->Next->Prev, v->Parent->UID);
-      }
-
-      if ((v->Prev) and (v->Prev->Next != v)) {
-         log.warning("Invalid coupling between %d (%p) <- %d; Parent: %d", v->Prev->UID, v->Prev->Next, v->UID, v->Parent->UID);
-      }
-
-      if ((v->Class->BaseClassID IS CLASSID::VECTOR) and (v->Child)) {
-         validate_tree((extVector *)v->Child);
-      }
-   }
-}
-
-//********************************************************************************************************************
 // Subscribe once per definition, even when several passes share it.  Free notifications already remove their
 // own subscription, so do not unsubscribe the object that is being destroyed.
 
@@ -281,19 +259,6 @@ static ERR VECTOR_Draw(extVector *Self, struct acDraw *Args)
 {
    if ((Self->Scene) and (Self->Scene->SurfaceID)) {
       gen_vector_tree(Self);
-
-#if 0
-      // Retrieve bounding box, post-transformations.
-      // TODO: Would need to account for client defined brush stroke widths and stroke scaling.
-
-      const auto stroke_width = Self->fixed_stroke_width() + 1;
-      const int bx1 = int(Self->BX1 - stroke_width);
-      const int by1 = int(Self->BY1 - stroke_width);
-      const int bx2 = int(Self->BX2 + stroke_width);
-      const int by2 = int(Self->BY2 + stroke_width);
-
-      struct drwScheduleRedraw area = { .X = bx1, .Y = by1, .Width = bx2 - bx1, .Height = by2 - by1 };
-#endif
 
       if (kt::ScopedObjectLock<objSurface> surface(Self->Scene->SurfaceID); surface.granted()) {
          surface->scheduleRedraw(0);

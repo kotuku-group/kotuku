@@ -121,11 +121,7 @@ target_link_libraries (${MOD} PUBLIC unicode)
 target_link_libraries (${MOD} PUBLIC linear_rgb)
 target_link_libraries (${MOD} PRIVATE vector_common)
 target_link_libraries (${MOD} PRIVATE ${MATH_LINK})
-
-# Only link freetype if font support is enabled
-if (NOT DISABLE_FONT)
-   target_link_libraries (${MOD} PRIVATE freetype)
-endif()
+target_link_libraries (${MOD} PRIVATE freetype)
 
 if (UNIT_TESTS)
    add_executable (vector_diffusion_subdivision_unit "tests/unit_diffusion_subdivision.cpp")

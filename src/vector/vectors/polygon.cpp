@@ -21,8 +21,6 @@ TODO: Add a SetPoint(DOUBLE X, DOUBLE Y) method for modifying existing points.
 
 *********************************************************************************************************************/
 
-constexpr int MAX_POINTS = 1024 * 16; // Maximum of 16k points per polygon object.
-
 static kt::POINT<double> polygon_point(const VectorPoint &Point, double ViewWidth, double ViewHeight)
 {
    return { Point.XScaled ? Point.X * ViewWidth : Point.X, Point.YScaled ? Point.Y * ViewHeight : Point.Y };

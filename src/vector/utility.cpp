@@ -1,58 +1,4 @@
-
-double glDisplayHDPI = 96, glDisplayVDPI = 96, glDisplayDPI = 96;
-
-[[maybe_unused]] static HSV rgb_to_hsl(FRGB Colour);
-[[maybe_unused]] static FRGB hsl_to_rgb(HSV Colour);
 static bool read_transform_number(std::string_view &Value, double &Result);
-
-//********************************************************************************************************************
-
-static HSV rgb_to_hsl(FRGB Colour)
-{
-   double vmax = std::ranges::max({ Colour.Red, Colour.Green, Colour.Blue });
-   double vmin = std::ranges::min({ Colour.Red, Colour.Green, Colour.Blue });
-   double light = (vmax + vmin) * 0.5;
-
-   if (vmax IS vmin) return HSV { 0, 0, light };
-
-   double sat = light, hue = light;
-   double d = vmax - vmin;
-   sat = light > 0.5 ? d / (2 - vmax - vmin) : d / (vmax + vmin);
-   if (vmax IS Colour.Red)   hue = (Colour.Green - Colour.Blue) / d + (Colour.Green < Colour.Blue ? 6.0 : 0.0);
-   if (vmax IS Colour.Green) hue = (Colour.Blue  - Colour.Red) / d + 2.0;
-   if (vmax IS Colour.Blue)  hue = (Colour.Red   - Colour.Green) / d + 4.0;
-   hue /= 6.0;
-
-   return HSV { hue, sat, light, Colour.Alpha };
-}
-
-//********************************************************************************************************************
-
-static FRGB hsl_to_rgb(HSV Colour)
-{
-   auto hueToRgb = [](float p, float q, float t) -> float {
-      if (t < 0) t += 1;
-      if (t > 1) t -= 1;
-      if (t < 1.0 / 6.0) return p + (q - p) * 6.0 * t;
-      if (t < 1.0 / 2.0) return q;
-      if (t < 2.0 / 3.0) return p + (q - p) * (2.0/3.0 - t) * 6.0;
-      return p;
-   };
-
-   if (Colour.Saturation == 0) {
-      return { float(Colour.Value), float(Colour.Value), float(Colour.Value), float(Colour.Alpha) };
-   }
-   else {
-      const double q = (Colour.Value < 0.5) ? Colour.Value * (1.0 + Colour.Saturation) : Colour.Value + Colour.Saturation - Colour.Value * Colour.Saturation;
-      const double p = 2.0 * Colour.Value - q;
-      return {
-         hueToRgb(p, q, Colour.Hue + 1.0/3.0),
-         hueToRgb(p, q, Colour.Hue),
-         hueToRgb(p, q, Colour.Hue - 1.0/3.0),
-         float(Colour.Alpha)
-      };
-   }
-}
 
 //********************************************************************************************************************
 
@@ -86,29 +32,6 @@ CSTRING get_name(OBJECTPTR Vector)
    if (Vector->baseClassID() IS CLASSID::GRADIENT) return "Gradient";
 
    return "Unknown";
-}
-
-//********************************************************************************************************************
-// Records the density of the display.  Vector units, including font sizes and font metrics, are converted at the fixed
-// DISPLAY_DPI so that rendering is independent of the display.  These values must not be used to scale font metrics,
-// because the glyph outlines do not account for the display density.
-
-static void update_dpi(void)
-{
-   static int64_t last_update = -0x7fffffff;
-   int64_t current_time = PreciseTime();
-
-   if (current_time - last_update > 3000000LL) {
-      DisplayInfo *display;
-      if (!gfx::GetDisplayInfo(0, &display)) {
-         last_update = PreciseTime();
-         if ((display->VDensity >= 72) and (display->HDensity >= 72)) {
-            glDisplayVDPI = display->VDensity;
-            glDisplayHDPI = display->HDensity;
-            glDisplayDPI = (glDisplayVDPI + glDisplayHDPI) * 0.5;
-         }
-      }
-   }
 }
 
 //********************************************************************************************************************
@@ -479,10 +402,8 @@ void calc_local_boundary(extVector *Vector, TClipRectangle<double> &Bounds)
 //********************************************************************************************************************
 // Designed for reading unit values such as '50%' and '6px'.  The returned value is scaled to pixels.
 
-double read_unit(CSTRING &Value, bool &Percent)
+double read_unit(CSTRING &Value)
 {
-   Percent = false;
-
    while ((*Value) and (*Value <= 0x20)) Value++;
 
    CSTRING str = Value;
@@ -502,7 +423,6 @@ double read_unit(CSTRING &Value, bool &Percent)
       double dpi = DISPLAY_DPI;
 
       if (*str IS '%') {
-         Percent = true;
          multiplier = 0.01;
          str++;
       }
@@ -914,29 +834,7 @@ ERR get_font(kt::Log &Log, std::string_view Family, std::string_view Style, int 
 }
 
 //********************************************************************************************************************
-// The parser will break once the string value terminates, or an invalid character is encountered.
-//
-// There are two variants - the first aborts if an unparseable value is encountered.  The second will set all
-// unparseable result values to zero.
-//
-// Parsed characters include: 0 - 9 , ( ) - + SPACE
-
-ERR read_numseq(CSTRING &String, std::initializer_list<double *> Value)
-{
-   for (double *v : Value) {
-      STRING next = nullptr;
-      next_value(String);
-      double num = strtod(String, &next);
-      if ((!num) and ((!next) or (String IS next))) {  // Invalid character or end-of-stream check.
-         String = next;
-         return ERR::Syntax;
-      }
-      String = next;
-      *v = num;
-   }
-
-   return ERR::Okay;
-}
+// Read transform arguments in order, stopping at the first missing or invalid number.
 
 ERR read_numseq(std::string_view &String, std::initializer_list<double *> Value)
 {

@@ -160,7 +160,7 @@ static ERR set_gradient_radius(extGradient *Self, Unit &Field, const Unit &Value
 //********************************************************************************************************************
 // Gouraud, mesh and diffusion gradients supply their own colours.
 
-static ERR GRADIENT_UNSUPPORTED_Colour(extGradient *, const std::span<const float> &)
+static ERR GRADIENT_UNSUPPORTED_Colour(extGradient *, FRGB *)
 {
    return kt::Log().warning(ERR::UnsupportedField);
 }
@@ -586,6 +586,26 @@ extGradient::~extGradient() {
 //********************************************************************************************************************
 
 #include "gradient_def.c"
+
+// Gouraud, mesh and diffusion override these inherited fields with the same types as Gradient.
+
+static const FieldArray glUnsupportedColour {
+   "Colour", FDF_SYSTEM|FDF_VIRTUAL|FDF_STRUCT|FDF_RW|FDF_PURE, nullptr, GRADIENT_UNSUPPORTED_Colour, "FRGB"
+};
+
+static const FieldArray glUnsupportedColourMap {
+   "ColourMap", FDF_SYSTEM|FDF_VIRTUAL|FDF_CPPSTRING|FDF_W|FDF_PURE, nullptr, GRADIENT_UNSUPPORTED_ColourMap
+};
+
+static const FieldArray glUnsupportedSpreadMethod {
+   "SpreadMethod", FDF_SYSTEM|FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW, nullptr,
+   GRADIENT_UNSUPPORTED_SpreadMethod, &clGradientSpreadMethod
+};
+
+static const FieldArray glUnsupportedStops {
+   "Stops", FDF_SYSTEM|FDF_VIRTUAL|FDF_VECTOR|FDF_STRUCT|FDF_RW|FDF_PURE, nullptr,
+   GRADIENT_UNSUPPORTED_Stops, "GradientStop"
+};
 
 static const FieldArray clGradientFields[] = {
    { "Matrices",      FDF_VECTOR|FDF_STRUCT|FDF_RW, nullptr, GRADIENT_SET_Matrices, "VectorMatrix" },

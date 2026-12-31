@@ -77,7 +77,6 @@ static void lighting_modified(extVectorLighting *Self)
 
 static void environment_modified(extVectorLighting *Self)
 {
-   Self->EnvDataRevision++;
    Self->release_env_cache();
    lighting_modified(Self);
 }

@@ -89,14 +89,6 @@ class gpos_kerning {
 
       void position_marks(std::span<shaped_glyph> Glyphs, uint32_t Script, instance &Instance) const;
 
-      // Returns the kerning between two glyph indices in font units.  The value is the change to the advance of the
-      // pair.  Placement adjustments do not affect its advance.
-
-      double pair_kerning(uint32_t First, uint32_t Second, instance &Instance) const {
-         auto value = pair_adjustment(First, Second, Instance);
-         return value.first_advance + value.second_advance;
-      }
-
       adjustment pair_adjustment(uint32_t First, uint32_t Second, instance &Instance) const {
          if ((First > 0xffff) or (Second > 0xffff)) return {}; // Coverage tables only list 16-bit glyph indices
          const uint32_t key = (First<<16) | Second;

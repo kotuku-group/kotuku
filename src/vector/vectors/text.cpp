@@ -196,24 +196,12 @@ public:
       wrapOffsets.clear();
    }
 
-   inline int charLength(uint32_t Offset = 0) const { // Total number of bytes used by the char at Offset
-      return UTF8CharLength(c_str() + Offset);
-   }
-
    inline int utf8CharOffset(uint32_t Char) const { // Convert a character index to its byte offset
       return UTF8CharOffset(c_str(), Char);
    }
 
    inline int utf8Length() const { // Total number of unicode characters in the string
       return classesValid ? int(characterClasses.size()) : UTF8Length(c_str());
-   }
-
-   inline int lastChar() const { // Return a direct offset to the start of the last character.
-      return length() - UTF8PrevLength(c_str(), length());
-   }
-
-   inline int prevChar(uint32_t Offset) const { // Return the direct offset to a previous character.
-      return Offset - UTF8PrevLength(c_str(), Offset);
    }
 };
 
@@ -303,7 +291,6 @@ class extVectorText : public extVectorTextBase {
    int  txWeight; // 100 - 300 (Light), 400 (Normal), 700 (Bold), 900 (Boldest)
    ALIGN txAlignFlags;
    VTXF  txFlags;
-   bool txScaledFontSize;
    bool txPositionWarning = false;
 // bool txSpacingAndGlyphs:1;
 
@@ -1415,7 +1402,6 @@ static ERR TEXT_SET_Font(extVectorText *Self, OBJECTPTR Value)
       Self->txFamily         = other->Face.empty() ? "Noto Sans" : other->Face;
       Self->txAlias.clear();
       Self->change_font_size(std::max(1.0, std::round(other->Point * (96.0 / 72.0))));
-      Self->txScaledFontSize = false;
       Self->txFontStyle      = other->Style.empty() ? "Regular" : other->Style;
 
       if (Self->initialised()) return reset_font(Self);
@@ -1427,7 +1413,6 @@ static ERR TEXT_SET_Font(extVectorText *Self, OBJECTPTR Value)
       Self->txFamily         = other->txFamily;
       Self->txAlias          = other->txAlias;
       Self->change_font_size(other->txFontSize);
-      Self->txScaledFontSize = false;
       Self->txFontStyle      = other->txFontStyle;
 
       if (Self->initialised()) return reset_font(Self);
@@ -1472,10 +1457,8 @@ static ERR TEXT_GET_FontSize(extVectorText *Self, std::string_view &Value)
 
 static ERR TEXT_SET_FontSize(extVectorText *Self, const std::string_view &Value)
 {
-   bool pct;
-
    CSTRING val = Value.data();
-   auto size = read_unit(val, pct);
+   auto size = read_unit(val);
 
    // TODO: With respect to supporting sub-pixel point sizes and being cache-friendly, we could try caching fonts
    // at pre-determined point sizes (4,6,8,10,12,14,20,30,40,50,60,...) and then use scaling to cater to other
@@ -1486,7 +1469,6 @@ static ERR TEXT_SET_FontSize(extVectorText *Self, const std::string_view &Value)
    if (auto new_size = std::round(size); new_size >= 1) {
       if (Self->txFontSize IS new_size) return ERR::Okay;
       Self->change_font_size(new_size);
-      Self->txScaledFontSize = pct;
       if (Self->initialised()) return reset_font(Self);
       else return ERR::Okay;
    }
@@ -1632,7 +1614,6 @@ static ERR apply_text_style(extVectorText *Self, const std::string_view &Value, 
 
    if (def.size) {
       Self->change_font_size(std::max(1.0, std::round(def.size->pixels(0))));
-      Self->txScaledFontSize = false;
    }
 
    Self->txDefinition.merge(def);

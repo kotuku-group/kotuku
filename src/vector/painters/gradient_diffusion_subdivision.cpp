@@ -5,14 +5,14 @@
 namespace diffusion {
 namespace {
 
-bool validate(ColourStop &Stop)
+bool validate(const ColourStop &Stop)
 {
-   if (not valid_colour(Stop.colour)) return false;
-   Stop.colour = clamp_colour(Stop.colour);
-   return true;
+   const auto &c = Stop.colour;
+   return (c.Red >= 0) and (c.Red <= 1) and (c.Green >= 0) and (c.Green <= 1) and
+      (c.Blue >= 0) and (c.Blue <= 1) and (c.Alpha >= 0) and (c.Alpha <= 1);
 }
 
-bool validate(BlurStop &Stop)
+bool validate(const BlurStop &Stop)
 {
    return valid_blur(Stop.value);
 }
@@ -20,7 +20,7 @@ bool validate(BlurStop &Stop)
 template<class Stop>
 bool normalise(std::vector<Stop> &Stops, std::vector<double> &Offsets)
 {
-   for (auto &stop : Stops) {
+   for (const auto &stop : Stops) {
       if ((not std::isfinite(stop.offset)) or (stop.offset < 0.0) or (stop.offset > 1.0) or
           (not validate(stop))) return false;
    }
@@ -383,54 +383,12 @@ bool valid_mode(VCS Space, GCI Interpolation)
 
 //********************************************************************************************************************
 
-ERR expand_cubic(const MeshControl &Curve, std::span<const ColourStop> Left, std::span<const ColourStop> Right,
-   std::span<const BlurStop> Blur, VCS Space, std::vector<DiffusionCurveRecord> &Records,
-   GCI Interpolation)
-{
-   if (Left.empty() or Right.empty() or (not valid_curve(Curve)) or (not valid_mode(Space, Interpolation))) {
-      return ERR::InvalidValue;
-   }
-
-   auto is_endpoint = [](double Offset) { return (Offset IS 0.0) or (Offset IS 1.0); };
-   if ((Left.size() IS 1) and (Right.size() IS 1) and (Blur.size() <= 1) and
-       is_endpoint(Left[0].offset) and is_endpoint(Right[0].offset) and
-       (Blur.empty() or is_endpoint(Blur[0].offset))) {
-      if ((not valid_colour(Left[0].colour)) or (not valid_colour(Right[0].colour)) or
-          ((not Blur.empty()) and (not valid_blur(Blur[0].value)))) return ERR::InvalidValue;
-
-      const FRGB left_col = clamp_colour(Left[0].colour);
-      const FRGB right_col = clamp_colour(Right[0].colour);
-      const double blur_val = Blur.empty() ? 0.0 : Blur[0].value;
-      Records.assign(1, DiffusionCurveRecord { Curve, left_col, left_col, right_col, right_col, blur_val, blur_val });
-      return ERR::Okay;
-   }
-
-   std::vector<ColourStop> left, right;
-   std::vector<BlurStop> blur;
-   std::vector<double> offsets;
-   if (not normalise_ramps(Left, Right, Blur, left, right, blur, offsets)) return ERR::InvalidValue;
-
-   const ArcLength local(Curve);
-   return expand_normalised({ &local, 1 }, 1.0, left, right, blur, offsets, Space, Interpolation, Records);
-}
-
-//********************************************************************************************************************
-
 ERR expand_path(std::span<const MeshControl> Segments, std::span<const ColourStop> Left,
    std::span<const ColourStop> Right, std::span<const BlurStop> Blur, VCS Space, GCI Interpolation,
    std::vector<DiffusionCurveRecord> &Records)
 {
    if (Segments.empty() or Left.empty() or Right.empty() or (not valid_mode(Space, Interpolation))) {
       return ERR::InvalidValue;
-   }
-
-   // The original cubic API clamps finite out-of-range channels.  Path stops must already be straight sRGB.
-   for (auto ramp : { Left, Right }) {
-      for (const auto &stop : ramp) {
-         const auto &c = stop.colour;
-         if ((c.Red < 0) or (c.Red > 1) or (c.Green < 0) or (c.Green > 1) or
-             (c.Blue < 0) or (c.Blue > 1) or (c.Alpha < 0) or (c.Alpha > 1)) return ERR::InvalidValue;
-      }
    }
 
    for (const auto &curve : Segments) {

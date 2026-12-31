@@ -8,10 +8,6 @@
 #define PRV_VECTORIMAGE
 #define PRV_VECTORCOLOUR
 
-template<class... Args> void DBG_TRANSFORM(Args...) {
-   //log.trace(Args)
-}
-
 #include <array>
 #include <deque>
 #include <list>
@@ -391,8 +387,6 @@ public:
 
 };
 
-constexpr int TB_NOISE = 1;
-
 #include <kotuku/modules/vector.h>
 #include <kotuku/modules/filter.h>
 
@@ -433,9 +427,6 @@ struct DiffusionCurve {
    double blur_start = 0.0;
    double blur_end = 0.0;
 };
-
-constexpr double DIFFUSION_SOURCE_DISTANCE = 1.5;  // Solve-texel offset from centre line to left/right lanes
-constexpr double DIFFUSION_LANE_RADIUS     = 0.75; // Half-width of each lane (> 0.5 prevents 4-connected leaks)
 
 struct DiffusionVertex {
    agg::point_d pos;          // Position in solve-grid coordinates (texel centres at ix + 0.5, iy + 0.5)
@@ -520,21 +511,6 @@ struct ClipMaskCache {
 
    ClipMaskCache() : Clip(nullptr), ContentVersion(0), PathTimestamp(0), Width(0), Height(0),
       ParentWidth(0), ParentHeight(0), Units(VUNIT::UNDEFINED), Flags(VCLF::NIL), Valid(false) { }
-
-   void clear() {
-      Bitmap.clear();
-      Bounds = {};
-      Transform.reset();
-      Clip = nullptr;
-      ContentVersion = 0;
-      PathTimestamp = 0;
-      Width = Height = 0;
-      OriginX = OriginY = 0;
-      ParentWidth = ParentHeight = 0;
-      Units = VUNIT::UNDEFINED;
-      Flags = VCLF::NIL;
-      Valid = false;
-   }
 };
 
 //********************************************************************************************************************
@@ -1337,8 +1313,6 @@ class extVectorViewport : public extVector {
    double vpFixedWidth, vpFixedHeight; // Fixed pixel position values, relative to parent viewport
    TClipRectangle<double> vpBounds; // Bounding box coordinates relative to (0,0), used for clipping
    double vpAlignX, vpAlignY;
-   uint8_t *vpBufferData;
-   int vpBufferSize; // Size of the vpBufferData in bytes
    uint64_t vpSeenShareVersion; // Scene ShareVersion that was current when vpBuffer was last rendered.
    double vpBufferPhaseX, vpBufferPhaseY; // Sub-pixel offset of vpBounds when vpBuffer was last rendered.
    VCS vpBufferColourSpace = VCS::INHERIT; // Colour space inherited by the buffer's content when last rendered.
@@ -1375,19 +1349,6 @@ class extVectorViewport : public extVector {
 inline static double unit_to_fixed(const Unit &Value, double ParentSize)
 {
    return Value.scaled() ? (double(Value) * ParentSize) : double(Value);
-}
-
-// NB: If XOffset is defined without X then layout routines will presume X to be zero, effectively meaning XOffset is
-// always treatable as a width value.
-
-inline static bool viewport_has_target_width(const extVectorViewport *View)
-{
-   return View->vpTargetWidth.defined() or View->vpTargetXO.defined();
-}
-
-inline static bool viewport_has_target_height(const extVectorViewport *View)
-{
-   return View->vpTargetHeight.defined() or View->vpTargetYO.defined();
 }
 
 // Returns the source area that is in effect for rendering.  A derived pattern scale takes precedence over the
@@ -1543,17 +1504,9 @@ inline void validate_clip_mask(extVector *Vector)
 
 //********************************************************************************************************************
 
-template <class T> void next_value(T &Value)
-{
-   while ((*Value) and ((*Value <= 0x20) or (*Value IS ',') or (*Value IS '(') or (*Value IS ')'))) Value++;
-}
-
-//********************************************************************************************************************
-
 extern CSTRING get_name(OBJECTPTR);
-extern ERR read_numseq(CSTRING &, std::initializer_list<double *>);
 extern ERR read_numseq(std::string_view &, std::initializer_list<double *>);
-extern double read_unit(CSTRING &, bool &);
+extern double read_unit(CSTRING &);
 extern void next_value(std::string_view &);
 extern bool read_transform_unit(std::string_view &, double &);
 extern ERR init_colour(void);
@@ -1582,7 +1535,6 @@ extern GRADIENT_TABLE * get_gradient_table(extPainter &, double);
 extern ERR read_path(std::vector<PathCommand> &, std::string_view, bool EdgeOffsets);
 extern ERR resolve_database_effect(extVectorScene *, std::string_view, OBJECTPTR &);
 extern ERR resolve_database_paint(extVectorScene *, std::string_view, OBJECTPTR &, std::string &);
-extern bool valid_path_commands(std::span<const PathCommand>);
 extern ERR scene_input_events(const InputEvent *, int);
 extern void send_feedback(extVector *, FM, OBJECTPTR = nullptr);
 extern void apply_focus(extVectorScene *, extVector *);
@@ -1593,25 +1545,6 @@ extern const FieldDef clAspectRatio[];
 extern std::recursive_mutex glVectorFocusLock;
 extern std::vector<extVector *> glVectorFocusList; // The first reference is the most foreground object with the focus
 ERR route_vector_key(const evKey *, APTR);
-
-//********************************************************************************************************************
-// Generic function for setting the clip region of an AGG rasterizer
-
-template<class T = int> void set_raster_rect_path(agg::rasterizer_scanline_aa<> &Raster, T X, T Y, T Width, T Height)
-{
-   if (Width < 0) Width = 0;
-   if (Height < 0) Height = 0;
-
-   agg::path_storage clip;
-   clip.move_to(X, Y);
-   clip.line_to(X+Width, Y);
-   clip.line_to(X+Width, Y+Height);
-   clip.line_to(X, Y+Height);
-   clip.close_polygon();
-
-   Raster.reset();
-   Raster.add_path(clip);
-}
 
 //********************************************************************************************************************
 
@@ -1810,19 +1743,6 @@ inline static void effect_modified(extFilterEffect *Effect)
 }
 
 //********************************************************************************************************************
-
-// Accepts agg::path_storage or agg::rasterizer_scanline_aa as the first argument.
-
-template <class T> void basic_path(T &Target, double X1, double Y1, double X2, double Y2)
-{
-   Target.move_to(X1, Y1);
-   Target.line_to(X2, Y1);
-   Target.line_to(X2, Y2);
-   Target.line_to(X1, Y2);
-   Target.close_polygon();
-}
-
-//********************************************************************************************************************
 // A morphing VectorPath is tessellated at its display scale.  Transform changes do not normally regenerate the base
 // path, so this returns true if the scale has drifted enough from the morph cache to warrant regeneration.  The
 // threshold matches the check in the VectorPath generate_path().
@@ -1963,39 +1883,6 @@ template <class T, class U> static void drawBitmapRender(U &Input,
       render_scanlines_clipped(Raster, Input, RenderBase, spanalloc, sc);
    }
    else render_scanlines_clipped(Raster, Input, RenderBase, spanalloc, spangen);
-};
-
-//********************************************************************************************************************
-
-template <class T> static void renderSolidBitmap(agg::renderer_base<agg::pixfmt_psl> &RenderBase,
-   agg::rasterizer_scanline_aa<> &Raster, T &spangen, double Opacity = 1.0)
-{
-   class spanconv_image { // Only used if Opacity < 1.0
-      public:
-         spanconv_image(double Alpha) : alpha(Alpha) { }
-
-         void prepare() { }
-
-         void generate(agg::rgba8 *span, int x, int y, unsigned len) const {
-            do {
-               span->a = span->a * alpha;
-               ++span;
-            } while(--len);
-         }
-
-      private:
-         double alpha;
-   };
-
-   agg::span_allocator<agg::rgba8> spanalloc;
-   agg::scanline_u8 scanline;
-
-   if (Opacity < 1.0) {
-      spanconv_image sci(Opacity);
-      agg::span_converter<T, spanconv_image> sc(spangen, sci);
-      agg::render_scanlines_aa_noblend(Raster, scanline, RenderBase, spanalloc, sc);
-   }
-   else agg::render_scanlines_aa_noblend(Raster, scanline, RenderBase, spanalloc, spangen);
 };
 
 //********************************************************************************************************************
@@ -2172,15 +2059,6 @@ template <class T> inline static double get_parent_diagonal(T *Vector)
    //return std::sqrt((a * a) + (b * b)); // Full accuracy
 }
 
-inline static double dist(double X1, double Y1, double X2, double Y2)
-{
-   double a = std::abs(X2 - X1);
-   double b = std::abs(Y2 - Y1);
-   if (a > b) std::swap(a, b);
-   return b + 0.428 * a * a / b; // Error level of ~1.04%
-   //return std::sqrt((a * a) + (b * b)); // Full accuracy
-}
-
 // This SVG formula returns the multiplier that is used for computing relative length values within a viewport.
 // Typically needed when computing things like radius values.
 
@@ -2242,7 +2120,6 @@ class extVectorLighting : public objVectorLighting {
    double MatcapBrightness = 1.0, MatcapSaturation = 1.0, MatcapRotation = 0;
 
    std::atomic_uint64_t EditRevision { 1 }; // Incremented by every change to the lighting
-   uint64_t EnvDataRevision = 1;            // Incremented only when the pixels of the environment change
 
    // Data prepared from the environment by the Filter module, such as a prefiltered pyramid.  It is shared by every
    // effect in the scene and released by EnvCacheFree() when the environment changes.
@@ -2274,39 +2151,6 @@ inline static void save_bitmap(objBitmap *Bitmap, const std::string Name)
 
    if (pic.ok()) {
       gfx::CopyArea(Bitmap, pic->Bitmap, BAF::NIL, Bitmap->Clip.Left, Bitmap->Clip.Top, pic->Bitmap->Width, pic->Bitmap->Height, 0, 0);
-      pic->saveImage(nullptr);
-   }
-}
-
-// Raw-copy version of save_bitmap()
-
-inline static void save_bitmap(std::string Name, uint8_t *Data, int Width, int Height, int BPP = 32)
-{
-   std::string path = "temp:raw_" + Name + ".png";
-
-   auto pic = objImage::create {
-      fl::Width(Width),
-      fl::Height(Height),
-      fl::BitsPerPixel(BPP),
-      fl::Flags((BPP IS 32 ? PCF::FORCE_ALPHA_32 : PCF::NIL)|PCF::NEW),
-      fl::Path(path)
-   };
-
-   if (pic.ok()) {
-      auto &bmp = pic->Bitmap;
-      if (BPP IS 8) {
-         for (int i=0; i < bmp->Palette->AmtColours; i++) {
-            bmp->Palette->Col[i] = { uint8_t(i), uint8_t(i), uint8_t(i), 255 };
-         }
-      }
-
-      const int byte_width = Width * bmp->BytesPerPixel;
-      uint8_t *out = bmp->Data;
-      for (int y=0; y < Height; y++) {
-         copymem(Data, out, byte_width);
-         out  += bmp->LineWidth;
-         Data += Width * bmp->BytesPerPixel;
-      }
       pic->saveImage(nullptr);
    }
 }
@@ -2377,26 +2221,6 @@ void configure_stroke(extVector &Vector, T &Stroke)
    if (Vector.LineCap != VLC::INHERIT)   Stroke.line_cap(Vector.LineCap); // butt, square, round
    if (Vector.InnerJoin != VIJ::INHERIT) Stroke.inner_join(Vector.InnerJoin); // miter, round, bevel, jag
 
-   // It has been noted that there may be issues between miter_join, miter_join_revert and line-caps that
-   // need further investigation.  This section experiments with adjusting the line-cap according to the selected
-   // line-join.
-
-   /*
-   if (Vector.LineJoin != VLJ::INHERIT) {
-      if (Vector.classID() IS CLASSID::VECTORPOLYGON) {
-         if (((extVectorPoly &)Vector).Closed) {
-            switch(Vector.LineJoin) {
-               case VLJ::MITER_SMART: Stroke.line_cap(VLC::SQUARE); break;
-               case VLJ::BEVEL:       Stroke.line_cap(VLC::SQUARE); break;
-               case VLJ::MITER:       Stroke.line_cap(VLC::SQUARE); break;
-               case VLJ::ROUND:       Stroke.line_cap(VLC::ROUND); break;
-               case VLJ::MITER_ROUND: Stroke.line_cap(VLC::ROUND); break;
-               case VLJ::INHERIT:     break;
-            }
-         }
-      }
-   }
-   */
    if (Vector.MiterLimit > 0) Stroke.miter_limit(Vector.MiterLimit);
    if (Vector.InnerMiterLimit > 0) Stroke.inner_miter_limit(Vector.InnerMiterLimit);
 }
@@ -2504,8 +2328,6 @@ inline static int get_utf8(const std::string_view &Value, uint32_t &Unicode, std
 
 //********************************************************************************************************************
 
-extern double glDisplayVDPI, glDisplayHDPI, glDisplayDPI;
-
 extern void set_text_final_xy(extVectorText *);
 extern void align_raster_text(extVectorText *);
 extern void sync_text_pointer_cells(extVector *, bool);
@@ -2524,37 +2346,6 @@ inline const TClipRectangle<double> & paint_bounds(extVector &Vector)
 
 namespace vec {
 ERR read_checked_painter(objVectorScene *, std::string_view, VectorPainter &, std::string_view &);
-extern ERR DrawPath(objBitmap * Bitmap, APTR Path, double StrokeWidth, OBJECTPTR StrokeStyle, OBJECTPTR FillStyle);
-extern ERR GenerateEllipse(double CX, double CY, double RX, double RY, int Vertices, APTR *Path);
-extern ERR GeneratePath(const std::string_view &Sequence, APTR *Path);
-extern ERR GenerateRectangle(double X, double Y, double Width, double Height, APTR *Path);
-extern ERR ReadPainter(objVectorScene * Scene, const std::string_view &IRI, struct VectorPainter * Painter, std::string_view * Result);
-extern void TranslatePath(APTR Path, double X, double Y);
-extern void MoveTo(APTR Path, double X, double Y);
-extern void LineTo(APTR Path, double X, double Y);
-extern void ArcTo(APTR Path, double RX, double RY, double Angle, double X, double Y, ARC Flags);
-extern void Curve3(APTR Path, double CtrlX, double CtrlY, double X, double Y);
-extern void Smooth3(APTR Path, double X, double Y);
-extern void Curve4(APTR Path, double CtrlX1, double CtrlY1, double CtrlX2, double CtrlY2, double X, double Y);
-extern void Smooth4(APTR Path, double CtrlX, double CtrlY, double X, double Y);
-extern void ClosePath(APTR Path);
-extern void RewindPath(APTR Path);
-extern int GetVertex(APTR Path, double * X, double * Y);
-extern ERR ApplyPath(APTR Path, objVectorPath * VectorPath);
-extern ERR Rotate(struct VectorMatrix * Matrix, double Angle, double CX, double CY);
-extern ERR Translate(struct VectorMatrix * Matrix, double X, double Y);
-extern ERR Skew(struct VectorMatrix * Matrix, double X, double Y);
-extern ERR Multiply(struct VectorMatrix * Matrix, double ScaleX, double ShearY, double ShearX, double ScaleY, double TranslateX, double TranslateY);
-extern ERR MultiplyMatrix(struct VectorMatrix * Target, struct VectorMatrix * Source);
-extern ERR Scale(struct VectorMatrix * Matrix, double X, double Y);
-extern ERR ParseTransform(struct VectorMatrix * Matrix, const std::string_view &Transform);
-extern ERR ResetMatrix(struct VectorMatrix * Matrix);
-extern ERR GetFontHandle(const std::string_view &Family, const std::string_view &Style, int Weight, int Size, APTR *Handle);
-extern ERR GetFontMetrics(APTR Handle, struct FontMetrics * Info);
-extern double CharWidth(APTR FontHandle, uint32_t Char, uint32_t KChar, double * Kerning);
-extern double StringWidth(APTR FontHandle, const std::string_view &String, int Chars);
-extern ERR FlushMatrix(struct VectorMatrix * Matrix);
-extern ERR TracePath(APTR Path, FUNCTION *Callback, double Scale);
 }
 
 template <class T> TClipRectangle<T>::TClipRectangle(const extVector *pVector) {
