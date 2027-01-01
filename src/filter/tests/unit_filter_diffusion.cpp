@@ -94,10 +94,16 @@ bool test_diffusion_small_grid(kt::Log &Log)
    CHECK(pyramid[0].resize(4, 4), "Could not initialise the small grid");
    pyramid[0].solution[0] = 1;
    pyramid[0].mask[0] = 255;
+   pyramid[0].row_has_rhs.resize(4);
    CHECK(diffusion::diffusion_solve_multigrid(pyramid) >= 0, "One-pin solve");
    for (float value : pyramid[0].solution) {
       CHECK(std::abs(value - 1) < 1e-5f, "A corner pin must fill the grid: %g", value);
    }
+
+   // Reusing a level with a new source must invalidate the previous homogeneous row flags.
+   pyramid[0].rhs[5] = 0.25f;
+   CHECK(diffusion::diffusion_solve_multigrid(pyramid) >= 0, "Changed source solve");
+   CHECK(diffusion::diffusion_max_residual(pyramid[0]) < 1e-5f, "Changed source was skipped");
 
    CHECK(pyramid[0].resize(33, 13), "Could not initialise the fixed grid");
    std::ranges::fill(pyramid[0].mask, 255);
@@ -234,6 +240,94 @@ bool test_diffusion_transfer(kt::Log &Log)
    CHECK((read(8, 9) IS 0) and (read(6, 9) IS 0), "Transparent and out-of-bounds fallbacks");
    map.Contract.Interpolation = filter_interpolation::BILINEAR;
    CHECK(map.sample(8, 9.5, read.LUT.data()) IS map.sample(8, 9.5), "Bilinear lookup");
+   return true;
+}
+
+//********************************************************************************************************************
+
+// Compare the fused sweeps with separate full-grid passes. Odd dimensions leave both SIMD tails
+// and an incomplete restriction block. Exercise both the fine stencil and parallel Galerkin sweeps.
+
+template <int Channels>
+bool check_diffusion_sweeps(kt::Log &Log, BS::thread_pool<> &Pool, bool Coarsen)
+{
+   using namespace diffusion;
+   const int width = Coarsen ? 517 : 259, height = Coarsen ? 513 : 257;
+   DiffusionSolverLevel<Channels> fine, coarse;
+   CHECK(fine.resize(width, height), "Could not initialise a diffusion grid");
+   for (int i = 0; i < width * height; i++) {
+      if ((i % 29) IS 0) fine.mask[i] = 255;
+      for (int c = 0; c < Channels; c++) {
+         fine.solution[i * Channels + c] = float((i * 37 + c) % 251) / 250;
+         if (not ((i / width) % 13)) fine.rhs[i * Channels + c] = float(c + 1) / 73;
+      }
+   }
+   if (Coarsen) {
+      CHECK(diffusion_coarsen_galerkin(fine, coarse, false, &Pool), "Could not build the Galerkin stencil");
+      diffusion_restrict_residual(fine, coarse, &Pool);
+      fine = std::move(coarse);
+   }
+   CHECK(diffusion_coarsen_galerkin(fine, coarse, false), "Could not coarsen the diffusion grid");
+   auto reference = fine;
+   auto restricted = coarse;
+   if (not Coarsen) {
+      fine.row_has_rhs.resize(height);
+      for (int y = 0; y < height; y++) fine.row_has_rhs[y] = not (y % 13);
+   }
+
+   diffusion_smooth_rbgs(reference, DIFFUSION_PRE_SMOOTH);
+   diffusion_restrict_residual(reference, restricted);
+   diffusion_sweep_band<false>(fine, coarse, &Pool);
+   CHECK(fine.solution IS reference.solution, "Pre-smoothing changed the %d-channel solution", Channels);
+   CHECK(coarse.rhs IS restricted.rhs, "Restriction changed the %d-channel residual", Channels);
+
+   coarse.solution = coarse.rhs;
+   const float expected = diffusion_prolongate<DiffusionProlongation::ADD_AND_MEASURE>(coarse, reference,
+      nullptr, DIFFUSION_PROLONG_OVERRELAX);
+   diffusion_smooth_rbgs(reference, DIFFUSION_POST_SMOOTH);
+   const float update = diffusion_sweep_band<true>(fine, coarse, &Pool);
+   CHECK(update IS (Coarsen ? 0 : expected), "Incorrect maximum correction for %d channels", Channels);
+   CHECK(fine.solution IS reference.solution, "Post-smoothing changed the %d-channel solution", Channels);
+   return true;
+}
+
+//********************************************************************************************************************
+
+bool test_diffusion_sweeps(kt::Log &Log)
+{
+   BS::thread_pool<> pool(3);
+   for (bool coarsen : { false, true }) {
+      if (not check_diffusion_sweeps<1>(Log, pool, coarsen)) return false;
+      if (not check_diffusion_sweeps<4>(Log, pool, coarsen)) return false;
+   }
+   return true;
+}
+
+//********************************************************************************************************************
+
+bool test_diffusion_coarse_solve(kt::Log &Log)
+{
+   using namespace diffusion;
+   DiffusionSolverLevel<4> fine, coarse;
+   CHECK(fine.resize(8, 8), "Could not initialise the coarse solve test");
+   DiffusionCholesky factor;
+   CHECK(diffusion_coarsen_galerkin(fine, coarse, false), "Could not coarsen a floating grid");
+   CHECK(not factor.prepare(coarse), "Unanchored grids must fall back to relaxation");
+   fine.mask[0] = 255;
+   CHECK(diffusion_coarsen_galerkin(fine, coarse, false), "Could not coarsen a one-pin grid");
+   CHECK(not factor.prepare(coarse), "A weakly anchored grid must keep its original relaxation");
+
+   // One fixed child per aggregate and one completely fixed block.
+   for (int y = 0; y < 8; y += 2) {
+      for (int x = 0; x < 8; x += 2) fine.mask[8 * y + x] = 255;
+   }
+   fine.mask[1] = fine.mask[8] = fine.mask[9] = 255;
+   CHECK(diffusion_coarsen_galerkin(fine, coarse, false), "Could not coarsen a pinned grid");
+   CHECK(factor.prepare(coarse), "Expected a direct solve on a well anchored grid");
+   for (int i = 0; i < 64; i++) coarse.rhs[i] = float(i % 13) / 13;
+   factor.solve(coarse);
+   CHECK(diffusion_max_residual(coarse) < 1e-6f, "Incorrect coarse correction");
+   for (int c = 0; c < 4; c++) CHECK(not coarse.solution[c], "Fixed block received a correction");
    return true;
 }
 
@@ -421,6 +515,86 @@ bool test_diffusion_lab_edges(kt::Log &Log)
 
 //********************************************************************************************************************
 
+// Compare a decimated RGBA level with a scalar separable convolution.  The odd dimensions exercise
+// the last unpaired texel, clamped borders, short strips and wrapping of the vertical ring.
+
+bool test_diffusion_gaussian_level(kt::Log &Log)
+{
+   constexpr int width = 47, height = 23;
+   diffusion::GaussianLevel source { width, height, 1, 1, std::vector<float>(width * height * 4) };
+   for (size_t i = 0; i < source.pixels.size(); i++) source.pixels[i] = float((i * 73) % 191) / 190;
+
+   const diffusion::AxisPass x(8, 1, 1), y(8, 0.75, 1);
+   const auto wx = diffusion::gaussian_kernel(x), wy = diffusion::gaussian_kernel(y);
+   diffusion::GaussianLevel result;
+   CHECK(diffusion::filter_level(source, result, x, y), "Gaussian convolution failed");
+   CHECK((result.width IS 24) and (result.height IS height), "Only the horizontal axis should decimate");
+   for (int row = 0; row < result.height; row++) {
+      for (int col = 0; col < result.width; col++) {
+         for (int c = 0; c < 4; c++) {
+            float sum = 0;
+            for (int j = -y.radius; j <= y.radius; j++) {
+               const int sy = std::clamp(row + j, 0, height - 1);
+               float horizontal = 0;
+               for (int i = -x.radius; i <= x.radius; i++) {
+                  const int sx = std::clamp(col * 2 + i, 0, width - 1);
+                  horizontal += source.pixels[4 * (sy * width + sx) + c] * wx[i + x.radius];
+               }
+               sum += horizontal * wy[j + y.radius];
+            }
+            const float actual = result.pixels[4 * (row * result.width + col) + c];
+            CHECK(actual IS sum, "Gaussian sample (%d, %d) channel %d", col, row, c);
+         }
+      }
+   }
+   return true;
+}
+
+//********************************************************************************************************************
+// Exercise the representable floats immediately around each variance threshold.  A uniform field
+// needs no radius array, including at zero, and each output must be written exactly once.
+
+bool test_diffusion_blur_intervals(kt::Log &Log)
+{
+   constexpr int width = 37, height = 17, count = width * height;
+   const diffusion::Grid grid { width, height, 0, 0, 1, 0.625, 8 };
+   std::vector<float> values { 0, 1 };
+   for (double v = 1; v < 64; v *= 2) {
+      const float t = float(std::sqrt(v) / grid.cap);
+      values.push_back(std::nextafter(t, 0.0f));
+      values.push_back(t);
+      values.push_back(std::nextafter(t, 1.0f));
+   }
+
+   std::vector<float> input(count), radii(count), result(count);
+   for (int i = 0; i < count; i++) {
+      input[i] = float(i % 13) / 12;
+      radii[i] = values[i % values.size()];
+   }
+   auto run = [&](std::span<const float> Map, std::optional<float> Uniform, int Passes) {
+      std::array<int, count> writes {};
+      auto write = [&](size_t I, const float *Pixel) {
+         result[I] = *Pixel;
+         writes[I]++;
+      };
+      const int passes = diffusion::reblur<1>({ width, height, 1, 1, input }, Map, grid, write, nullptr,
+         DIFFUSION_MAX_AXIS, {}, {}, Uniform);
+      return (passes IS Passes) and std::ranges::all_of(writes, [](int N) { return N IS 1; });
+   };
+
+   CHECK(run({}, 0.0f, 0) and (result IS input), "Zero uniform blur must copy the sharp field");
+   CHECK(run({}, 1.0f, 7), "Uniform blur must only sample the final level");
+   const auto blurred = result;
+   CHECK(run(radii, {}, 7), "Thresholds must cover every texel exactly once");
+   for (int i = 0; i < count; i++) {
+      if (radii[i] IS 0) { CHECK(result[i] IS input[i], "Sharp sample %d", i); }
+      if (radii[i] IS 1) { CHECK(result[i] IS blurred[i], "Maximum blur sample %d", i); }
+   }
+   return true;
+}
+
+//********************************************************************************************************************
+
 bool test_diffusion_reblur(kt::Log &Log)
 {
    using namespace filter_diffusion;
@@ -502,9 +676,11 @@ void filter_diffusion_unit_tests(int &Passed, int &Total)
 {
    kt::Log log("FilterDiffusionTests");
    for (auto test : { test_diffusion_screening, test_diffusion_weak_screening, test_diffusion_small_grid,
+         test_diffusion_sweeps, test_diffusion_coarse_solve,
          test_diffusion_inpaint, test_diffusion_fragmented, test_diffusion_colour,
          test_diffusion_guide, test_diffusion_transfer, test_diffusion_parallel, test_diffusion_workspace,
-         test_diffusion_crests, test_diffusion_lab_edges, test_diffusion_reblur, test_diffusion_reblur_parallel }) {
+         test_diffusion_crests, test_diffusion_lab_edges, test_diffusion_gaussian_level,
+         test_diffusion_blur_intervals, test_diffusion_reblur, test_diffusion_reblur_parallel }) {
       ++Total;
       if (test(log)) ++Passed;
    }

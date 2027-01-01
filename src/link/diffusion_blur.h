@@ -4,6 +4,7 @@
 
 #include "diffusion_solver.h"
 #include <bit>
+#include <optional>
 #include <span>
 
 namespace diffusion {
@@ -79,22 +80,28 @@ struct GaussianPlane {
    float inv_stride_x = 1.0f / stride_x, inv_stride_y = 1.0f / stride_y;
 
    // Decimation retains centres 0, 2, ... even when the last source row or column is unpaired.
-   void sample(int X, int Y, float *Out) const {
-      const int x = X >> shift_x, y = Y >> shift_y;
-      const float *a = pixels.data() + Channels * (y * width + x);
-      if ((stride_x IS 1) and (stride_y IS 1)) {
-         std::copy_n(a, Channels, Out);
-         return;
-      }
-      const float tx = float(X & (stride_x - 1)) * inv_stride_x;
-      const float ty = float(Y & (stride_y - 1)) * inv_stride_y;
-      const int dx = x + 1 < width ? Channels : 0;
+   // Resolve the vertical coordinate once for an entire output scanline.
+   auto sampler(int Y) const {
+      const int y = Y >> shift_y;
+      const float *a = pixels.data() + Channels * y * width;
       const float *b = y + 1 < height ? a + Channels * width : a;
-      for (int c = 0; c < Channels; c++) {
-         const float top = a[c] + (a[c + dx] - a[c]) * tx;
-         const float bottom = b[c] + (b[c + dx] - b[c]) * tx;
-         Out[c] = top + (bottom - top) * ty;
-      }
+      const float ty = float(Y & (stride_y - 1)) * inv_stride_y;
+      return [this, a, b, ty](int X, float *Out) {
+         const int x = X >> shift_x;
+         const float *top = a + x * Channels;
+         if ((stride_x IS 1) and (stride_y IS 1)) {
+            std::copy_n(top, Channels, Out);
+            return;
+         }
+         const float *bottom = b + x * Channels;
+         const float tx = float(X & (stride_x - 1)) * inv_stride_x;
+         const int dx = x + 1 < width ? Channels : 0;
+         for (int c = 0; c < Channels; c++) {
+            const float u = top[c] + (top[c + dx] - top[c]) * tx;
+            const float v = bottom[c] + (bottom[c + dx] - bottom[c]) * tx;
+            Out[c] = u + (v - u) * ty;
+         }
+      };
    }
 };
 
@@ -107,6 +114,76 @@ template<int Channels>
 size_t ring_floats(int Width, BS::thread_pool<> *Pool)
 {
    return size_t(Width) * Channels * GAUSSIAN_RING_ROWS * (Pool ? Pool->get_thread_count() : 1);
+}
+
+#ifdef KOTUKU_SSE42
+// Accumulate four RGBA texels or sixteen scalar values in parallel.  Sharing each weight across
+// outputs preserves the source order of the sum.  Pairing symmetric taps changes quantised colours.
+
+template<int Channels>
+inline int gaussian_horizontal(const float * __restrict Source, float * __restrict Dest, int Left, int Right,
+   const AxisPass &X, const float *Weights)
+{
+   if ((Channels IS 1) and (X.factor != 1)) return Left;
+   constexpr int block = 16 / Channels;
+   const int step = 4 * X.factor;
+   int x = Left;
+   for (; x + block <= Right; x += block) {
+      const float *p = Source + Channels * (x * X.factor - X.radius);
+      __m128 a = _mm_setzero_ps(), b = a, c = a, d = a;
+      for (int i = 0; i <= 2 * X.radius; i++, p += Channels) {
+         const auto w = _mm_set1_ps(Weights[i]);
+         a = _mm_add_ps(a, _mm_mul_ps(_mm_loadu_ps(p), w));
+         b = _mm_add_ps(b, _mm_mul_ps(_mm_loadu_ps(p + step), w));
+         c = _mm_add_ps(c, _mm_mul_ps(_mm_loadu_ps(p + 2 * step), w));
+         d = _mm_add_ps(d, _mm_mul_ps(_mm_loadu_ps(p + 3 * step), w));
+      }
+      _mm_storeu_ps(Dest + Channels * x, a);
+      _mm_storeu_ps(Dest + Channels * x + 4, b);
+      _mm_storeu_ps(Dest + Channels * x + 8, c);
+      _mm_storeu_ps(Dest + Channels * x + 12, d);
+   }
+   return x;
+}
+#endif
+
+// The first tap can be anywhere in the ring.  Split at the wrap so each accumulation advances
+// by a constant pitch.  Each strip stays in registers until all rows have contributed.
+
+inline void gaussian_vertical(const float * __restrict Ring, float * __restrict Out, int Pitch, int First,
+   int Rows, const float *Weights)
+{
+   int j = 0;
+   #ifdef KOTUKU_SSE42
+   for (; j + 16 <= Pitch; j += 16) {
+      __m128 a = _mm_setzero_ps(), b = a, c = a, d = a;
+      auto accumulate = [&](int Start, int End, int Offset) {
+         for (int i = Start; i < End; i++) {
+            const auto w = _mm_set1_ps(Weights[i]);
+            const float *p = Ring + (i + Offset) * Pitch + j;
+            a = _mm_add_ps(a, _mm_mul_ps(_mm_loadu_ps(p), w));
+            b = _mm_add_ps(b, _mm_mul_ps(_mm_loadu_ps(p + 4), w));
+            c = _mm_add_ps(c, _mm_mul_ps(_mm_loadu_ps(p + 8), w));
+            d = _mm_add_ps(d, _mm_mul_ps(_mm_loadu_ps(p + 12), w));
+         }
+      };
+      accumulate(0, Rows - First, First);
+      accumulate(Rows - First, Rows, First - Rows);
+      _mm_storeu_ps(Out + j, a);
+      _mm_storeu_ps(Out + j + 4, b);
+      _mm_storeu_ps(Out + j + 8, c);
+      _mm_storeu_ps(Out + j + 12, d);
+   }
+   #endif
+   if (j IS Pitch) return;
+
+   // Portable path and short tails.  Overwrite the first tap before accumulating into reused storage.
+   const float *initial = Ring + First * Pitch;
+   for (int k = j; k < Pitch; k++) Out[k] = initial[k] * Weights[0];
+   for (int i = 1; i < Rows; i++) {
+      const float *row = Ring + ((First + i) % Rows) * Pitch;
+      for (int k = j; k < Pitch; k++) Out[k] += row[k] * Weights[i];
+   }
 }
 
 // Each worker keeps just enough horizontally filtered rows for one vertical footprint.
@@ -124,22 +201,23 @@ inline bool filter_level(const GaussianPlane<Channels, Storage> &Source, Gaussia
        (not diffusion_checked_texels(width, rows, scratch, MaxAxis))) return false;
    Dest = { width, height, Source.stride_x * X.factor, Source.stride_y * Y.factor, std::move(Dest.pixels) };
    if constexpr (std::is_same_v<Storage, std::span<float>>) {
-      if ((Dest.pixels.size() < Channels * texels) or (rows > GAUSSIAN_RING_ROWS) or
-          (Rings.size() < ring_floats<Channels>(width, Pool))) return false;
+      if (Dest.pixels.size() < Channels * texels) return false;
       Dest.pixels = Dest.pixels.first(Channels * texels);
    }
    else Dest.pixels.resize(Channels * texels);
+   if (not Rings.empty() and ((rows > GAUSSIAN_RING_ROWS) or
+       (Rings.size() < ring_floats<Channels>(width, Pool)))) return false;
    const auto wx = gaussian_kernel(X), wy = gaussian_kernel(Y);
    const int pitch = width * Channels;
    const int left = std::min(width, (X.radius + X.factor - 1) / X.factor);
    const int right = (Source.width - X.radius + X.factor - 1) / X.factor;
 
    diffusion_parallel_rows(height, width, [&](int StartY, int EndY) {
-      std::vector<float> owned;
+      std::unique_ptr<float[]> owned;
       std::span<float> ring;
       if (Rings.empty()) {
-         owned.resize(Channels * scratch);
-         ring = owned;
+         owned = std::make_unique_for_overwrite<float[]>(Channels * scratch);
+         ring = { owned.get(), Channels * scratch };
       }
       else {
          const bool worker = Pool and (BS::this_thread::get_pool() IS Pool);
@@ -165,6 +243,10 @@ inline bool filter_level(const GaussianPlane<Channels, Storage> &Source, Gaussia
             int x = 0;
             for (; x < left; x++) border(x);
 
+            #ifdef KOTUKU_SSE42
+            x = gaussian_horizontal<Channels>(src, row, x, right, X, wx.data());
+            #endif
+
             // The odd kernel leaves pairs of taps after the first. Keep the channels together and
             // accumulate each pair in source order, with no edge tests inside the footprint.
             for (; x < right; x++) {
@@ -181,14 +263,7 @@ inline bool filter_level(const GaussianPlane<Channels, Storage> &Source, Gaussia
             }
             for (; x < width; x++) border(x);
          }
-         float *out = Dest.pixels.data() + y * pitch;
-         const float *initial = ring.data() + (first % rows) * pitch;
-         for (int j = 0; j < pitch; j++) out[j] = initial[j] * wy[0];
-         for (int i = 1; i < rows; i++) {
-            const float *row = ring.data() + ((first + i) % rows) * pitch;
-            const float weight = wy[i];
-            for (int j = 0; j < pitch; j++) out[j] += row[j] * weight;
-         }
+         gaussian_vertical(ring.data(), Dest.pixels.data() + y * pitch, pitch, first % rows, rows, wy.data());
       }
    }, Pool);
    return true;
@@ -198,57 +273,105 @@ inline bool filter_level(const GaussianPlane<Channels, Storage> &Source, Gaussia
 // its lower bracketing level.  Neither the solver nor the filters read the composited destination.
 
 template<int Channels = 4, class Storage = std::vector<float>, typename Output>
-int reblur(GaussianPlane<Channels, Storage> Lower, std::span<const float> Normalised, const Grid &Domain,
+int reblur(GaussianPlane<Channels, Storage> Sharp, std::span<const float> Normalised, const Grid &Domain,
    const Output &Write, BS::thread_pool<> *Pool = nullptr, int MaxAxis = DIFFUSION_MAX_AXIS,
-   Storage Next = {}, std::span<float> Rings = {})
+   Storage Next = {}, std::span<float> Rings = {}, std::optional<float> UniformBlur = {})
 {
-   const int width = Lower.width, height = Lower.height;
+   const int width = Sharp.width, height = Sharp.height;
    size_t texels;
-   if (not diffusion_checked_texels(width, height, texels, MaxAxis) or (Normalised.size() != texels) or
-       (Lower.pixels.size() != Channels * texels)) return -1;
+   if (not diffusion_checked_texels(width, height, texels, MaxAxis) or (Sharp.pixels.size() != Channels * texels) or
+       (not UniformBlur and (Normalised.size() != texels))) return -1;
 
    const double scale = Domain.scale();
    const double sigma = Domain.cap * scale;
-   const auto [low, high] = std::minmax_element(Normalised.begin(), Normalised.end());
-   const double minimum = sigma * *low, maximum = sigma * *high;
-   const double min_variance = minimum * minimum;
-   const double limit = maximum * maximum;
-   GaussianPlane<Channels, Storage> upper { 0, 0, 1, 1, std::move(Next) };
+   auto variance = [sigma](float Value) {
+      const double s = sigma * Value;
+      return s * s;
+   };
+   float low, high;
+   if (UniformBlur) low = high = *UniformBlur;
+   else {
+      const auto bounds = std::minmax_element(Normalised.begin(), Normalised.end());
+      low = *bounds.first;
+      high = *bounds.second;
+   }
+   const double min_variance = variance(low), limit = variance(high);
+
+   // The first pass is the largest.  Borrow the filter's slab or allocate one uninitialised
+   // destination for Vector.  Later passes alternate between this storage and the sharp input.
+   using Plane = GaussianPlane<Channels, std::span<float>>;
+   Plane lower { width, height, Sharp.stride_x, Sharp.stride_y, Sharp.pixels };
+   Plane upper { 0, 0, 1, 1, Next };
+   std::unique_ptr<float[]> scratch;
+   if constexpr (std::is_same_v<Storage, std::span<float>>) {
+      if ((limit > 0) and Rings.empty()) return -1;
+   }
+   else if ((limit > 0) and (Next.size() < Channels * texels)) {
+      scratch = std::make_unique_for_overwrite<float[]>(Channels * texels);
+      upper.pixels = { scratch.get(), Channels * texels };
+   }
+
    int passes = 0;
    double a = 0;
+   float previous = -1;
    do {
       const double b = next_variance(a, limit);
-      const AxisPass x(b - a, Domain.scale_x / scale, Lower.stride_x);
-      const AxisPass y(b - a, Domain.scale_y / scale, Lower.stride_y);
       if (b > a) {
-         if (not filter_level(Lower, upper, x, y, Pool, MaxAxis, Rings)) return -1;
+         const AxisPass x(b - a, Domain.scale_x / scale, lower.stride_x);
+         const AxisPass y(b - a, Domain.scale_y / scale, lower.stride_y);
+         if (not filter_level(lower, upper, x, y, Pool, MaxAxis, Rings)) return -1;
          passes++;
       }
-      auto write_rows = [&](int StartY, int EndY) {
-         for (int iy = StartY; iy < EndY; iy++) {
-            for (int ix = 0; ix < width; ix++) {
-               const size_t i = size_t(iy) * width + ix;
-               const double s = sigma * Normalised[i];
-               const double variance = s * s;
-               if ((variance > b) or ((a > 0) and (variance <= a))) continue;
-               float sample[Channels];
-               if (variance IS 0) Lower.sample(ix, iy, sample);
-               else {
-                  upper.sample(ix, iy, sample);
-                  if (variance < b) {
-                     float base[Channels];
-                     Lower.sample(ix, iy, base);
-                     const float t = float(std::clamp((variance - a) / (b - a), 0.0, 1.0));
-                     for (int c = 0; c < Channels; c++) sample[c] = base[c] + t * (sample[c] - base[c]);
-                  }
+
+      if ((min_variance IS limit) and (b IS limit)) {
+         // A constant field only needs the last level.  Zero variance selects the original sharp pixels.
+         const auto &level = b > 0 ? upper : lower;
+         diffusion_parallel_rows(height, width, [&](int StartY, int EndY) {
+            for (int iy = StartY; iy < EndY; iy++) {
+               const auto sample = level.sampler(iy);
+               for (int ix = 0; ix < width; ix++) {
+                  float pixel[Channels];
+                  sample(ix, pixel);
+                  Write(size_t(iy) * width + ix, pixel);
                }
-               Write(i, sample);
             }
-         }
-      };
-      // Earlier levels still feed the next convolution, but no output pixel samples them yet.
-      if (b >= min_variance) diffusion_parallel_rows(height, width, write_rows, Pool);
-      std::swap(Lower, upper);
+         }, Pool);
+      }
+      else if (b >= min_variance) {
+         // Round the inclusive threshold down if rounding to float put it in the next interval.
+         // Carry it forward as the exclusive lower bound so each texel belongs to exactly one level.
+         float threshold = b IS limit ? high : float(std::sqrt(b) / sigma);
+         if (variance(threshold) > b) threshold = std::nextafter(threshold, 0.0f);
+         // All complete steps have power-of-two widths.  Keep the original division on a truncated
+         // final interval, where a rounded reciprocal could change ties or overflow for tiny sigmas.
+         const double inv_delta = b < limit ? 1.0 / (b - a) : 0;
+         diffusion_parallel_rows(height, width, [&](int StartY, int EndY) {
+            for (int iy = StartY; iy < EndY; iy++) {
+               const auto sample_lower = lower.sampler(iy);
+               const auto sample_upper = upper.sampler(iy);
+               for (int ix = 0; ix < width; ix++) {
+                  const size_t i = size_t(iy) * width + ix;
+                  const float value = Normalised[i];
+                  if ((value > threshold) or (value <= previous)) continue;
+                  const double v = variance(value);
+                  float sample[Channels];
+                  if (v IS 0) sample_lower(ix, sample);
+                  else {
+                     sample_upper(ix, sample);
+                     if (v < b) {
+                        float base[Channels];
+                        sample_lower(ix, base);
+                        const float t = float(inv_delta ? (v - a) * inv_delta : (v - a) / (b - a));
+                        for (int c = 0; c < Channels; c++) sample[c] = base[c] + t * (sample[c] - base[c]);
+                     }
+                  }
+                  Write(i, sample);
+               }
+            }
+         }, Pool);
+         previous = threshold;
+      }
+      std::swap(lower, upper);
       a = b;
    } while (a < limit);
    return passes;

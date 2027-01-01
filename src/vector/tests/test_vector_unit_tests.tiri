@@ -15,3 +15,13 @@ end
    local passed, total = mod.test('vector', 'gradient-fields')
    assert(total > 0 and passed is total, 'Generated GradientLinear accessors must match the live field layout')
 end
+
+@Test function DiffusionOutputAndFlattening()
+   local passed, total = mod.test('vector', 'diffusion-output')
+   assert(total > 0 and passed is total, f'Passed {passed} of {total} diffusion output and flattening tests')
+end
+
+@Test function DiffusionSpanMatchesAGG()
+   local passed, total = mod.test('vector', 'diffusion-span')
+   assert(total > 0 and passed is total, f'Passed {passed} of {total} diffusion scanline comparisons')
+end

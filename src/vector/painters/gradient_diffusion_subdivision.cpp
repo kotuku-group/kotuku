@@ -137,8 +137,8 @@ MeshControl split(MeshControl &Remainder, double T)
 }
 
 //********************************************************************************************************************
-// A linear cubic needs only its chord length.  For other cubics, measure the total length without allocating sample
-// storage, and lazily populate cumulative interval samples only for segments that actually require inversion.
+// A linear cubic needs only its chord length.  For other cubics the same quadrature can either measure
+// the length alone or also record cumulative intervals for arc-length inversion.
 
 struct ArcLength {
    struct Sample { double t, length; };
@@ -146,7 +146,7 @@ struct ArcLength {
    double ax, bx, cx, ay, by, cy;
    double length = 1.0;
    bool linear = true;
-   mutable std::vector<Sample> samples;
+   std::vector<Sample> samples;
 
    explicit ArcLength(const MeshControl &Curve)
       : curve(Curve),
@@ -205,7 +205,20 @@ struct ArcLength {
       }
    }
 
-   void measure() {
+   double measure_intervals(std::vector<Sample> *Out) const {
+      double mid_speed;
+      const double whole = integrate(0.0, 1.0, mid_speed);
+      double total = 0.0;
+      if (Out) {
+         Out->clear();
+         Out->reserve(16);
+         Out->push_back({ 0.0, 0.0 });
+      }
+      subdivide(0.0, 1.0, speed(0.0), mid_speed, speed(1.0), whole, 1e-12 * whole, 0, total, Out);
+      return total;
+   }
+
+   void measure(bool RetainSamples) {
       const double dx = curve.EndX - curve.StartX;
       const double dy = curve.EndY - curve.StartY;
       if ((curve.X1 IS curve.StartX + dx / 3.0) and (curve.Y1 IS curve.StartY + dy / 3.0) and
@@ -216,28 +229,14 @@ struct ArcLength {
       }
 
       linear = false;
-      double mid_speed;
-      const double whole = integrate(0.0, 1.0, mid_speed);
-      length = 0.0;
-      subdivide(0.0, 1.0, speed(0.0), mid_speed, speed(1.0), whole, 1e-12 * whole, 0, length, nullptr);
+      length = measure_intervals(RetainSamples ? &samples : nullptr);
    }
 
-   void ensure_samples() const {
-      if (linear or (not samples.empty())) return;
-      double mid_speed;
-      const double whole = integrate(0.0, 1.0, mid_speed);
-      double accum = 0.0;
-      samples.reserve(16);
-      samples.push_back({ 0.0, 0.0 });
-      subdivide(0.0, 1.0, speed(0.0), mid_speed, speed(1.0), whole, 1e-12 * whole, 0, accum, &samples);
-   }
-
-   double parameter(double Fraction) const {
+   double parameter(double Fraction, std::span<const Sample> Samples) const {
       if (linear) return Fraction;
-      ensure_samples();
 
       const double target = Fraction * length;
-      const auto upper = std::lower_bound(samples.begin() + 1, samples.end(), target,
+      const auto upper = std::lower_bound(Samples.begin() + 1, Samples.end(), target,
          [](const Sample &Point, double Target) { return Point.length < Target; });
       const auto &base = *(upper - 1);
       if (target IS upper->length) return upper->t;
@@ -314,6 +313,7 @@ ERR expand_normalised(std::span<const ArcLength> Segments, double Total, const s
       segment.BlurStart  = segment.BlurEnd;
    };
 
+   std::vector<ArcLength::Sample> scratch;
    size_t index = 0;
    double cumulative = 0.0;
    for (const auto &arc : Segments) {
@@ -322,6 +322,7 @@ ERR expand_normalised(std::span<const ArcLength> Segments, double Total, const s
       cumulative += arc.length;
       const double end = cumulative / Total;
       MeshControl remainder = arc.curve;
+      std::span<const ArcLength::Sample> samples = arc.samples;
       double prev = 0.0;
 
       // An interpolated stop and an independently measured join can round to adjacent doubles.
@@ -336,8 +337,12 @@ ERR expand_normalised(std::span<const ArcLength> Segments, double Total, const s
          }
          if (offset > end) break;
          index++;
+         if (not arc.linear and samples.empty()) {
+            arc.measure_intervals(&scratch);
+            samples = scratch;
+         }
          const double fraction = (offset - start) / (end - start);
-         const double t = std::clamp(arc.parameter(fraction), prev, std::nextafter(1.0, 0.0));
+         const double t = std::clamp(arc.parameter(fraction, samples), prev, std::nextafter(1.0, 0.0));
          append(split(remainder, (t - prev) / (1.0 - prev)), offset);
          prev = t;
       }
@@ -416,10 +421,13 @@ ERR expand_path(std::span<const MeshControl> Segments, std::span<const ColourSto
 
    std::vector<ArcLength> arcs;
    arcs.reserve(Segments.size());
+   // Dense ramps benefit from measuring each cubic only once.  For sparse stops, build intervals
+   // only for cubics actually split and reuse the same scratch buffer as the cursor advances.
+   const bool retain_samples = offsets.size() >= Segments.size();
    double total = 0.0;
    for (const auto &curve : Segments) {
       auto &arc = arcs.emplace_back(curve);
-      arc.measure();
+      arc.measure(retain_samples);
       total += arc.length;
       if (not std::isfinite(total)) return ERR::InvalidValue;
    }

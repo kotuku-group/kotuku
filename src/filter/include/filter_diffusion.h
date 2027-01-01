@@ -669,7 +669,8 @@ struct blur_field {
    size_t bytes(int Width, int Height, BS::thread_pool<> *Pool) const {
       const size_t count = size_t(Width) * Height;
       const size_t radius = FromEdges ? workspace_bytes<1>(Width, Height, false) : 0;
-      const size_t floats = (Channels + 1) * count + diffusion::ring_floats<Channels>(Width, Pool);
+      const size_t planes = Channels + (Sampler.Bound ? 1 : 0);
+      const size_t floats = planes * count + diffusion::ring_floats<Channels>(Width, Pool);
       return Channels * count * sizeof(float) + std::max(radius, floats * sizeof(float));
    }
 
@@ -681,6 +682,7 @@ struct blur_field {
       const double cap = std::max(Width, Height);
       std::pmr::monotonic_buffer_resource workspace(Temp.data(), Temp.size_bytes(), std::pmr::null_memory_resource());
       level<1>::floats sigma(&workspace);
+      std::optional<float> uniform_blur;
       auto radius = [&](int X, int Y) {
          return std::clamp(Sampler.sample_pixel(OriginX + X, OriginY + Y), 0.0, cap);
       };
@@ -701,12 +703,14 @@ struct blur_field {
          }, Pool);
          float uniform = 0;
          const bool positive = diffusion::fix_constraints(fine, &uniform);
-         if (uniform > 0) std::ranges::fill(fine.solution, uniform);
-         else if (positive and (diffusion::diffusion_solve_multigrid(pyramid, Pool) < 0)) return false;
-         sigma = std::move(pyramid.front().solution);
-         for (auto &v : sigma) v = std::clamp(v, 0.0f, 1.0f);
+         if (not positive or (uniform > 0)) uniform_blur = uniform;
+         else {
+            if (diffusion::diffusion_solve_multigrid(pyramid, Pool) < 0) return false;
+            sigma = std::move(pyramid.front().solution);
+            for (auto &v : sigma) v = std::clamp(v, 0.0f, 1.0f);
+         }
       }
-      else if (not Sampler.Bound) sigma.assign(count, float(std::clamp(Sampler.Constant, 0.0, cap) / cap));
+      else if (not Sampler.Bound) uniform_blur = float(std::clamp(Sampler.Constant, 0.0, cap) / cap);
       else {
          sigma.resize(count);
          diffusion::diffusion_parallel_rows(Height, Width, [&](int Start, int End) {
@@ -718,9 +722,9 @@ struct blur_field {
 
       const diffusion::Grid grid { Width, Height, 0, 0, 1, 1, cap };
       diffusion::GaussianPlane<Channels, std::span<float>> lower { Width, Height, 1, 1, Sharp };
-      const auto next = Temp.subspan(count, Channels * count);
+      const auto next = Temp.subspan(sigma.size(), Channels * count);
       return diffusion::reblur(lower, sigma, grid, Output, Pool, MAX_AXIS, next,
-         Temp.subspan((Channels + 1) * count)) >= 0;
+         Temp.subspan(sigma.size() + next.size()), uniform_blur) >= 0;
    }
 };
 

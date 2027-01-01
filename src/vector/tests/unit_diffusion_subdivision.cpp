@@ -254,6 +254,31 @@ void test_arc_length()
 
 //********************************************************************************************************************
 
+void test_sparse_path_stops()
+{
+   // Cut the first arch twice, skip the second and then split a cubic twice as long as the arch.
+   // The last cut lies beyond the old sample table.  The stop at the join must not create a sliver.
+   const MeshControl path[] = {
+      glArch,
+      { 4, 0, 8, 0, 4, 4, 8, 4 },
+      { 8, 0, 24, 0, 8, 0, 8, 0 },
+      { 24, 0, 28, 0, 24, 4, 28, 4 },
+      { 28, 0, 32, 0, 28, 4, 32, 4 }
+   };
+   const BlurStop stops[] = { { 2.375 / 48, 1, 0 }, { 5.625 / 48, 2, 1 }, { 16.0 / 48, 3, 2 }, { 28.0 / 48, 4, 3 } };
+   std::vector<DiffusionCurveRecord> records;
+   check(expand_path(path, glSolid, glSolid, stops, VCS::SRGB, GCI::DEFAULT, records) IS ERR::Okay);
+   check(records.size() IS 8);
+   check_joins(records);
+   check(std::abs(records[0].Curve.EndX - 0.625) < 1e-10);
+   check(std::abs(records[1].Curve.EndX - 3.375) < 1e-10);
+   check(same_curve(records[3].Curve, path[1]) and (records[3].BlurEnd IS 3));
+   check(std::abs(records[4].Curve.EndX - 20.0) < 1e-10);
+   check(same_curve(records[6].Curve, path[3]) and same_curve(records[7].Curve, path[4]));
+}
+
+//********************************************************************************************************************
+
 void test_invalid_stops()
 {
    std::vector<DiffusionCurveRecord> records(1);
@@ -321,5 +346,6 @@ int main()
    test_oklab();
    test_path_stops();
    test_arc_length();
+   test_sparse_path_stops();
    test_invalid_stops();
 }

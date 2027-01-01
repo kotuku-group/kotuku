@@ -92,3 +92,7 @@ static ERR validate_spread_and_units(VSPREAD Spread, VUNIT Units)
 #include "gradient_distal.cpp"
 #include "image.cpp"
 #include "pattern.cpp"
+
+#ifdef UNIT_TESTS
+#include "../tests/unit_diffusion_output.cpp"
+#endif
