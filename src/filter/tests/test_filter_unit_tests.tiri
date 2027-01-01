@@ -36,6 +36,12 @@ end
    assert((total > 0) and (passed is total), f'Passed {passed} of {total} filter:tonemap unit tests.')
 end
 
+@Test function GradientMapUnitTests()
+   assert(CM_BRIGHTNESS is 6, 'Filter must provide the colour mode constants')
+   local passed, total = mod.test('filter', 'filter:gradientmap')
+   assert((total > 0) and (passed is total), f'Passed {passed} of {total} filter:gradientmap unit tests.')
+end
+
 @Test function MathUnitTests()
    local passed, total = mod.test('filter', 'filter:math')
    assert((total > 0) and (passed is total), f'Passed {passed} of {total} filter:math unit tests.')

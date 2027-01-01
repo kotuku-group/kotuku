@@ -239,6 +239,61 @@ end
    assert(not samePixels(edited, before), 'The gamma edit must change the result')
 end
 
+@Test function GradientAdjustmentReusesScalarStages()
+   local scene <close> = makeScene()
+   local function graph(Adjusted)
+      local filter, steps = heightFilter(scene, {})
+      if Adjusted then check steps[3].mtSetAdjustment(CM_BRIGHTNESS, array<double> { 32 }) end
+      steps.push(filter.new('ColourFX', { input=steps[3], mode=CM_DESATURATE }))
+      return filter, steps
+   end
+
+   local filter, steps = graph(false)
+   local before <close> = render(filter)
+   local expect = watch(steps)
+   local ramp = steps[3]
+   check ramp.mtSetAdjustment(CM_BRIGHTNESS, array<double> { 32 })
+   local edited <close> = render(filter)
+   expect(array<int> {0, 0, 0, 1, 1}, 'Recolour ramp')
+   local fresh <close> = graph(true)
+   local reference <close> = render(fresh)
+   assert(samePixels(edited, reference) and not samePixels(before, edited), 'Live adjustment must match a fresh graph')
+
+   ramp.colourValues = array<double> { 32 }
+   ramp.colourMode = CM_BRIGHTNESS
+   check ramp.mtSetAdjustment(CM_BRIGHTNESS, array<double> { 32 })
+   local cfx = steps[4]
+   cfx.values = cfx.values
+   check cfx.mtSetAdjustment(CM_DESATURATE, cfx.values)
+   assert(ramp.mtSetAdjustment(CM_MATRIX, array<double> { 1 }) is ERR_Mismatch, 'Short matrix')
+   assert(ramp.mtSetAdjustment(CM_LUMINANCE_ALPHA, array<double>) is ERR_NoSupport, 'Changing alpha')
+   local unchanged <close> = render(filter)
+   expect(array<int> {0, 0, 0, 0, 0}, 'No-op and rejected adjustments')
+   assert(samePixels(edited, unchanged), 'Rejection must preserve the rendered adjustment')
+
+   ramp.colourMode = CM_NONE
+   local reset <close> = render(filter)
+   expect(array<int> {0, 0, 0, 1, 1}, 'Disable ramp adjustment')
+   assert(samePixels(reset, before), 'Reset must restore the original scalar pipeline')
+end
+
+@Test function GradientAdjustmentUpdatesBufferedClients()
+   local scene <close> = makeScene()
+   local root = makeViewport(scene)
+   local view = root.new('VectorViewport', { width=SIZE, height=SIZE, buffered=true })
+   local filter = makeFilter(scene)
+   local ramp = filter.new('GradientMapFX', { channel=MCH_RED })
+   check scene.mtAddDef('ramp', filter)
+   view.new('VectorRectangle', { width=SIZE, height=SIZE, fill='#204060', filter='url(#ramp)' })
+   local before <close> = draw(scene)
+   check ramp.mtSetAdjustment(CM_BRIGHTNESS, array<double> { 32 })
+   local edited <close> = draw(scene)
+   assert(not samePixels(before, edited), 'The ramp edit must refresh the viewport')
+   ramp.colourMode = CM_NONE
+   local reset <close> = draw(scene)
+   assert(samePixels(before, reset), 'Disabling the adjustment must refresh the viewport')
+end
+
 @Test function ScalarEditsInvalidateTheirDescendants()
    local scene <close> = makeScene()
    local settings = {}

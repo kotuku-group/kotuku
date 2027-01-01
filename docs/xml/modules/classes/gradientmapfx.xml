@@ -43,6 +43,32 @@
 
   </actions>
 
+  <methods>
+    <method>
+      <name>SetAdjustment</name>
+      <comment>Replaces <fl>ColourMode</fl> and <fl>ColourValues</fl> together.</comment>
+      <prototype>ERR gmfx::SetAdjustment(OBJECTPTR Object, CM Mode, kt::vector&lt;double&gt; Values)</prototype>
+      <tiriPrototype>err = SetAdjustment(Mode:num, Values:array)</tiriPrototype>
+      <input>
+        <param type="CM" name="Mode" lookup="CM">The colour adjustment to apply.</param>
+        <param type="kt::vector&lt;double&gt;" name="Values">The parameters for the adjustment.</param>
+      </input>
+      <description>
+<p>Use this method to change the number of parameters in one edit.  Invalid adjustments leave the current ramp unchanged.  Pass NONE and an empty list to restore the original colours.</p>
+      </description>
+      <result>
+        <error code="Okay">Operation successful.</error>
+        <error code="NoSupport">Operation not supported</error>
+        <error code="OutOfRange">A value is outside of the valid range</error>
+        <error code="BufferOverflow">A buffer overflow has occurred</error>
+        <error code="Mismatch">A mis-match has been detected that prevents further processing</error>
+        <error code="NullArgs">Function call missing argument value(s)</error>
+        <error code="InvalidValue">A value has not passed validation</error>
+      </result>
+    </method>
+
+  </methods>
+
   <fields>
     <field>
       <name>AlphaMode</name>
@@ -73,6 +99,27 @@
       <type>STRING</type>
       <description>
 <p>Supply a registered colourmap name such as <code>cmap:viridis</code>.  An empty string clears the colourmap and restores the default black-to-white ramp if no other ramp source is active.  Setting a valid colourmap clears <fl>Stops</fl> and <fl>Gradient</fl>; an unknown name returns <code>ERR::NotFound</code> and leaves the active ramp unchanged.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>ColourMode</name>
+      <comment>Selects a colour adjustment for the ramp.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type lookup="CM">CM</type>
+      <description>
+<p>The adjustment acts on straight sRGB after interpolation, before resolution banding and <fl>AlphaMode</fl>.  It preserves the source ramp and its alpha.  Use NONE to disable it.  HDR filters, LUMINANCE_ALPHA and matrices whose last row differs from <code>0 0 0 1 0</code> are unsupported.</p>
+<types lookup="CM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>ColourValues</name>
+      <comment>Parameters for <fl>ColourMode</fl>.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type>DOUBLE []</type>
+      <description>
+<p>MATRIX takes 20 row-major RGBA coefficients with normalised offsets.  BRIGHTNESS takes a byte offset, CONTRAST an adjustment from -1 to 1, SATURATE a multiplier and HUE or HUE_ROTATE an angle in degrees.  COLOURISE takes three RGB multipliers and an optional strength from 0 (unchanged) to 1 (full tint, the default).  Other modes ignore the values.  Use <method>SetAdjustment</method> to replace both fields together.</p>
       </description>
     </field>
 
@@ -244,6 +291,19 @@
 
   </fields>
   <types>
+    <constants lookup="CM" comment="Colour modes for ColourFX.">
+      <const name="BRIGHTNESS">Adjust brightness using the first parameter to define the intensity.</const>
+      <const name="COLOURISE">Colourise the input with the first 3 parameters used as RGB multipliers and the fourth parameter controlling intensity from 0 - 1.0.</const>
+      <const name="CONTRAST">Adjust contrast using the first parameter to define the intensity from -1.0 to 1.0.</const>
+      <const name="DESATURATE">Desaturate the input completely so that it is rendered in greyscale.</const>
+      <const name="HUE">Adjust the hue by 0 - 360 degrees using the first parameter.</const>
+      <const name="HUE_ROTATE">Rotate the hue by 0 - 360 degrees, controlled by the first parameter.</const>
+      <const name="LUMINANCE_ALPHA">Converts each RGB value to greyscale, which then overrides the alpha channel.</const>
+      <const name="MATRIX">Process the supplied 5x4 matrix values.</const>
+      <const name="NONE">Do nothing.</const>
+      <const name="SATURATE">Adjust colour saturation with the first parameter defining the multiplier.</const>
+    </constants>
+
     <constants lookup="GCI" comment="Colour interpolation for gradient stops.">
       <const name="DEFAULT">Follow the gradient's ColourSpace.</const>
       <const name="OKLAB">Interpolate in OKLab.</const>

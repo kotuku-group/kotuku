@@ -28,6 +28,8 @@
         <xvg:param name="baseColour" type="colour" default="#6f8fa3" label="Base Colour"/>
         <xvg:param name="highlight" type="colour" default="#b9c9d2" label="Milky Clouds"/>
         <xvg:param name="warmth" type="number" default="0" min="-1" max="1" step="0.05" clamp="true" label="Warmth"/>
+        <xvg:param name="fireHueShift" type="number" default="0" min="-180" max="180" step="1" clamp="true"
+          label="Fire Hue Shift" desc="Rotate the colours of the flashes in degrees."/>
       </xvg:group>
       <xvg:group label="Stone">
         <xvg:param name="fire" type="number" default="1" min="0" max="2" step="0.05" clamp="true"
@@ -142,7 +144,9 @@
       <feGaussianBlur in="flash" stdDeviation="0.6" edgeMode="wrap" xvg:outputMode="height" result="flashSoft"/>
 
       <xvg:feMath in="drift" in2="grain" in3="fleck" expression="a + b * 0.75 + c * 0.2" result="fireHue"/>
-      <xvg:feGradientMap in="fireHue" href="#opalSpectrum" result="fireColour"/>
+      <xvg:feGradientMap in="fireHue" href="#opalSpectrum" result="fireColour"
+        colourMode="{if ($fireHueShift = 0) then () else 'hueRotate'}"
+        colourValues="{if ($fireHueShift = 0) then () else $fireHueShift}"/>
       <xvg:feMath in="flashSoft" expression="min(a * {$fire}, 1)" result="fireMix"/>
       <xvg:feMath in="tinted" in2="fireColour" in3="fireMix" outputMode="image" expression="mix(a, b, c)"
         result="albedo"/>

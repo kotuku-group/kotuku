@@ -480,6 +480,34 @@ static std::string_view next_xml_word(std::string_view &Value) noexcept
 
 //********************************************************************************************************************
 
+// Reads up to Limit finite numbers separated by whitespace or commas.  An empty list is valid.
+
+template<class T> static bool read_number_list(std::string_view Value, T &Values, size_t Limit,
+   bool Strict = false) noexcept
+{
+   Values.clear();
+   size_t i = 0;
+   while (i < Value.size()) {
+      bool comma = false;
+      while (i < Value.size()) {
+         if (Value[i] IS ',') {
+            if (Strict and (comma or Values.empty())) return false;
+            comma = true;
+         }
+         else if (not std::isspace((unsigned char)Value[i])) break;
+         ++i;
+      }
+      if (i >= Value.size()) return not (Strict and comma);
+      const auto start = i;
+      while ((i < Value.size()) and (Value[i] != ',') and (not std::isspace((unsigned char)Value[i]))) i++;
+      const auto number = kt::font_traits::parse_number(Value.substr(start, i - start));
+      if ((not number) or (Values.size() >= Limit)) return false;
+      Values.push_back(*number);
+   }
+   return true;
+}
+
+//********************************************************************************************************************
 // Returns the local name of an attribute in a Kōtuku namespace, or an empty view if the attribute is not in one.
 
 static std::string_view kotuku_attrib(extSVG *Self, const XTag &Tag, std::string_view Name) noexcept

@@ -3109,13 +3109,16 @@ ERR svgState::parse_fe_gradient_map(objVectorFilter *Filter, XTag &Tag) noexcept
       }
    }
 
+   const std::string *mode = nullptr, *values = nullptr;
    std::string result_name;
    for (int a = 1; a < std::ssize(Tag.Attribs); a++) {
       auto &val = Tag.Attribs[a].Value;
+      const auto hash = strhash(Tag.Attribs[a].Name);
+      if (hash IS strhash("colourMode")) { mode = &val; continue; }
+      if (hash IS strhash("colourValues")) { values = &val; continue; }
       if (val.empty()) continue;
 
       bool valid = true;
-      const auto hash = strhash(Tag.Attribs[a].Name);
       if (parse_effect_region_attrib(fx, hash, val, result_name)) continue;
 
       switch (hash) {
@@ -3207,26 +3210,8 @@ ERR svgState::parse_fe_gradient_map(objVectorFilter *Filter, XTag &Tag) noexcept
       if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
    }
 
+   parse_gradient_adjustment(fx, Tag, mode, values);
    return finish_effect(Filter, fx, Tag, result_name, {});
-}
-
-//********************************************************************************************************************
-// Reads up to Limit finite numbers separated by whitespace or commas.  An empty list is valid.
-
-static bool read_number_list(std::string_view Value, std::vector<double> &Values, size_t Limit) noexcept
-{
-   Values.clear();
-   size_t i = 0;
-   while (i < Value.size()) {
-      while ((i < Value.size()) and ((Value[i] IS ',') or std::isspace((unsigned char)Value[i]))) i++;
-      if (i >= Value.size()) break;
-      const auto start = i;
-      while ((i < Value.size()) and (Value[i] != ',') and (not std::isspace((unsigned char)Value[i]))) i++;
-      const auto number = kt::font_traits::parse_number(Value.substr(start, i - start));
-      if ((not number) or (Values.size() >= Limit)) return false;
-      Values.push_back(*number);
-   }
-   return true;
 }
 
 //********************************************************************************************************************

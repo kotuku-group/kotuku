@@ -1,4 +1,4 @@
-// Included by vector.cpp to exercise incomplete geometry that the public setters cannot produce.
+// Included by vector.cpp to exercise geometry and generated field accessors.
 
 static void path_sequence_unit_tests(int &Passed, int &Total)
 {
@@ -42,4 +42,34 @@ static void polygon_endpoint_unit_tests(int &Passed, int &Total)
          if (accessor(*polygon, value) IS ERR::NoData) Passed++;
       }
    }
+}
+
+//********************************************************************************************************************
+// Check derived offsets and the inherited virtual field indices against the live class dictionary.
+
+static void gradient_field_unit_tests(int &Passed, int &Total)
+{
+   Total++;
+   objGradientLinear::create gradient;
+   if (not gradient.ok()) return;
+   Unit x1, y2;
+   CM mode;
+   std::span<double> values;
+   kt::vector<double> brightness { 32.0 };
+   if ((gradient->setX1(12.5) IS ERR::Okay) and (gradient->setY2(73.0) IS ERR::Okay) and
+       (gradient->init() IS ERR::Okay) and (gradient->setAdjustment(CM::BRIGHTNESS, brightness) IS ERR::Okay) and
+       (gradient->getX1(x1) IS ERR::Okay) and (x1.Value IS 12.5) and
+       (gradient->getY2(y2) IS ERR::Okay) and (y2.Value IS 73.0) and
+       (gradient->getColourMode(mode) IS ERR::Okay) and (mode IS CM::BRIGHTNESS) and
+       (gradient->getColourValues(values) IS ERR::Okay) and std::ranges::equal(values, brightness)) Passed++;
+
+   // A caller can edit the live stop span and pass it straight back to the setter.
+   Total++;
+   extGradientLinear::create paint;
+   const std::array<GradientStop, 2> stops = {{ { 0, { 0, 0, 0 } }, { 1, { 0, 0, 0 } } }};
+   std::span<GradientStop> edit;
+   if ((not paint.ok()) or (paint->setStops(stops) != ERR::Okay) or (paint->init() != ERR::Okay) or
+       (paint->getStops(edit) != ERR::Okay) or (edit.size() != 2)) return;
+   edit[0].RGB.Red = 1;
+   if ((paint->setStops(edit) IS ERR::Okay) and paint->colours() and (paint->colours()->table[0].r IS 255)) Passed++;
 }

@@ -150,22 +150,6 @@ enum class CMP : int {
    ALPHA = 3,
 };
 
-// Colour modes for ColourFX.
-
-enum class CM : int {
-   NIL = 0,
-   NONE = 0,
-   MATRIX = 1,
-   SATURATE = 2,
-   HUE_ROTATE = 3,
-   LUMINANCE_ALPHA = 4,
-   CONTRAST = 5,
-   BRIGHTNESS = 6,
-   HUE = 7,
-   DESATURATE = 8,
-   COLOURISE = 9,
-};
-
 // Output modes for filter effects.
 
 enum class FOM : int {
@@ -4819,6 +4803,13 @@ class objFlowFX : public objFilterEffect {
 
 #define VER_GRADIENTMAPFX (1.000000)
 
+// GradientMapFX methods
+
+namespace gmfx {
+struct SetAdjustment { CM Mode; kt::vector<double> *Values; static const AC id = AC(-10); ERR call(OBJECTPTR Object) { return Action(id, Object, this); } };
+
+} // namespace
+
 class objGradientMapFX : public objFilterEffect {
    public:
    static constexpr CLASSID CLASS_ID = CLASSID::GRADIENTMAPFX;
@@ -4835,6 +4826,11 @@ class objGradientMapFX : public objFilterEffect {
       return Action(AC::Draw, this, &args);
    }
    inline ERR init() noexcept { return InitObject(this); }
+   inline ERR setAdjustment(CM Mode, kt::vector<double> &Values) noexcept {
+      struct gmfx::SetAdjustment args = { Mode, &Values };
+      ERR error = Action(AC(-10), this, &args);
+      return error;
+   }
 
    // Customised field getting
 
@@ -4852,6 +4848,14 @@ class objGradientMapFX : public objFilterEffect {
    inline ERR getSpreadMethod(VSPREAD &Value) noexcept {
       Value = *((VSPREAD *)(((int8_t *)this) + CLASS_OFFSET_FILTEREFFECT + 108));
       return ERR::Okay;
+   }
+
+   inline ERR getColourMode(CM &Value) noexcept {
+      auto field = &this->Class->Dictionary[26];
+      SetObjectContext(this, field, AC::NIL);
+      auto error = field->GetValue(this, &Value);
+      RestoreObjectContext();
+      return error;
    }
 
    inline ERR getAlphaMode(GMA &Value) noexcept {
@@ -4880,7 +4884,7 @@ class objGradientMapFX : public objFilterEffect {
    }
 
    inline ERR getProfile(std::string_view &Value) noexcept {
-      auto field = &this->Class->Dictionary[31];
+      auto field = &this->Class->Dictionary[32];
       SetObjectContext(this, field, AC::NIL);
       auto error = field->GetValue(this, &Value);
       RestoreObjectContext();
@@ -4888,7 +4892,7 @@ class objGradientMapFX : public objFilterEffect {
    }
 
    inline ERR getProfileCurve(objFilterCurve * &Value) noexcept {
-      auto field = &this->Class->Dictionary[26];
+      auto field = &this->Class->Dictionary[27];
       return field->GetValue(this, &Value);
    }
 
@@ -4932,6 +4936,11 @@ class objGradientMapFX : public objFilterEffect {
       return ERR::Okay;
    }
 
+   inline ERR getColourValues(std::span<double> &Value) noexcept {
+      auto field = &this->Class->Dictionary[34];
+      return field->GetValue(this, &Value);
+   }
+
    inline ERR getXMLDef(std::string &Value) noexcept {
       auto field = &this->Class->Dictionary[7];
       return field->GetValue(this, &Value);
@@ -4941,17 +4950,22 @@ class objGradientMapFX : public objFilterEffect {
    // Customised field setting
 
    inline ERR setStops(const std::span<const GradientStop> Value) noexcept {
-      auto field = &this->Class->Dictionary[37];
+      auto field = &this->Class->Dictionary[39];
       return field->WriteValue(this, field, 0x00001310, &Value);
    }
 
    inline ERR setChannel(const MCH Value) noexcept {
-      auto field = &this->Class->Dictionary[34];
+      auto field = &this->Class->Dictionary[36];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setSpreadMethod(const VSPREAD Value) noexcept {
-      auto field = &this->Class->Dictionary[33];
+      auto field = &this->Class->Dictionary[35];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setColourMode(const CM Value) noexcept {
+      auto field = &this->Class->Dictionary[26];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
@@ -4961,12 +4975,12 @@ class objGradientMapFX : public objFilterEffect {
    }
 
    inline ERR setInterpolation(const GCI Value) noexcept {
-      auto field = &this->Class->Dictionary[35];
+      auto field = &this->Class->Dictionary[37];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setHueMethod(const GHM Value) noexcept {
-      auto field = &this->Class->Dictionary[32];
+      auto field = &this->Class->Dictionary[33];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
@@ -4981,17 +4995,17 @@ class objGradientMapFX : public objFilterEffect {
    }
 
    inline ERR setProfile(const std::string_view &Value) noexcept {
-      auto field = &this->Class->Dictionary[31];
+      auto field = &this->Class->Dictionary[32];
       return field->WriteValue(this, field, 0x00804308, &Value);
    }
 
    inline ERR setProfileCurve(objFilterCurve * Value) noexcept {
-      auto field = &this->Class->Dictionary[26];
+      auto field = &this->Class->Dictionary[27];
       return field->WriteValue(this, field, 0x08100309, Value);
    }
 
    inline ERR setColourMap(const std::string_view &Value) noexcept {
-      auto field = &this->Class->Dictionary[27];
+      auto field = &this->Class->Dictionary[28];
       return field->WriteValue(this, field, 0x00804300, &Value);
    }
 
@@ -5001,22 +5015,22 @@ class objGradientMapFX : public objFilterEffect {
    }
 
    inline ERR setInputMax(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[29];
-      return field->WriteValue(this, field, FD_DOUBLE, &Value);
-   }
-
-   inline ERR setRepeat(const double Value) noexcept {
       auto field = &this->Class->Dictionary[30];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
+   inline ERR setRepeat(const double Value) noexcept {
+      auto field = &this->Class->Dictionary[31];
+      return field->WriteValue(this, field, FD_DOUBLE, &Value);
+   }
+
    inline ERR setOffset(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[36];
+      auto field = &this->Class->Dictionary[38];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
    inline ERR setGamma(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[28];
+      auto field = &this->Class->Dictionary[29];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
@@ -5028,6 +5042,11 @@ class objGradientMapFX : public objFilterEffect {
    inline ERR setReverse(const int Value) noexcept {
       auto field = &this->Class->Dictionary[23];
       return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setColourValues(std::span<const double> Value) noexcept {
+      auto field = &this->Class->Dictionary[34];
+      return field->WriteValue(this, field, 0x80101308, &Value);
    }
 
 };

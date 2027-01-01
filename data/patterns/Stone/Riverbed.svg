@@ -18,6 +18,8 @@
         <xvg:param name="quartzite" type="colour" default="#cdc5b4" alpha="false" label="Quartzite"/>
         <xvg:param name="jasper" type="colour" default="#96705f" alpha="false" label="Jasper"/>
         <xvg:param name="sediment" type="colour" default="#6b6255" alpha="false" label="Sediment"/>
+        <xvg:param name="rockSaturation" type="number" default="1" min="0" max="2" step="0.05" clamp="true"
+          label="Rock Saturation" desc="Adjust the six rock colours before mixing in sediment and quartz veins."/>
       </xvg:group>
 
       <xvg:group label="Stones">
@@ -347,7 +349,9 @@
 
       <!-- Pigment.  Each stone borrows a little from a second rock type. -->
 
-      <xvg:feGradientMap in="id" result="rock">
+      <xvg:feGradientMap in="id" result="rock"
+        colourMode="{if ($rockSaturation = 1) then () else 'saturate'}"
+        colourValues="{if ($rockSaturation = 1) then () else $rockSaturation}">
         <stop offset="0" stop-color="param(slate)"/>
         <stop offset="0.28" stop-color="param(slate)"/>
         <stop offset="0.28" stop-color="param(granite)"/>
@@ -363,7 +367,9 @@
       </xvg:feGradientMap>
       <xvg:feMath in="id" expression="a * 23.17" result="chanceA"/>
       <xvg:feMath in="chanceA" expression="fract(a)" result="chanceA"/>
-      <xvg:feGradientMap in="chanceA" result="second">
+      <xvg:feGradientMap in="chanceA" result="second"
+        colourMode="{if ($rockSaturation = 1) then () else 'saturate'}"
+        colourValues="{if ($rockSaturation = 1) then () else $rockSaturation}">
         <stop offset="0" stop-color="param(slate)"/>
         <stop offset="0.28" stop-color="param(slate)"/>
         <stop offset="0.28" stop-color="param(granite)"/>

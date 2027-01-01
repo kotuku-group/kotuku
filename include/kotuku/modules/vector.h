@@ -224,6 +224,22 @@ enum class MTP : int {
    EQUIRECTANGULAR = 1,
 };
 
+// Colour modes for ColourFX.
+
+enum class CM : int {
+   NIL = 0,
+   NONE = 0,
+   MATRIX = 1,
+   SATURATE = 2,
+   HUE_ROTATE = 3,
+   LUMINANCE_ALPHA = 4,
+   CONTRAST = 5,
+   BRIGHTNESS = 6,
+   HUE = 7,
+   DESATURATE = 8,
+   COLOURISE = 9,
+};
+
 // Options for drawing arcs.
 
 enum class ARC : uint32_t {
@@ -831,6 +847,13 @@ struct DiffusionCurveRecord {
 
 #define VER_GRADIENT (1.000000)
 
+// Gradient methods
+
+namespace grad {
+struct SetAdjustment { CM Mode; kt::vector<double> *Values; static const AC id = AC(-1); ERR call(OBJECTPTR Object) { return Action(id, Object, this); } };
+
+} // namespace
+
 class objGradient : public Object {
    public:
    static constexpr CLASSID CLASS_ID = CLASSID::GRADIENT;
@@ -854,7 +877,7 @@ class objGradient : public Object {
    int     NumericID;                    // Numeric identifier for a vector.
 
 #ifdef PRV_GRADIENT
-   class GradientColours *Colours;
+   struct GradientState *State = nullptr;
    uint32_t Pad; // Preserve the ABI of derived gradient fields after removing the cached colour.
 #endif
    public:
@@ -871,6 +894,11 @@ class objGradient : public Object {
    // Action stubs
 
    inline ERR init() noexcept { return InitObject(this); }
+   inline ERR setAdjustment(CM Mode, kt::vector<double> &Values) noexcept {
+      struct grad::SetAdjustment args = { Mode, &Values };
+      ERR error = Action(AC(-1), this, &args);
+      return error;
+   }
 
    // Customised field getting
 
@@ -946,8 +974,21 @@ class objGradient : public Object {
       return ERR::Okay;
    }
 
+   inline ERR getColourMode(CM &Value) noexcept {
+      auto field = &this->Class->Dictionary[7];
+      SetObjectContext(this, field, AC::NIL);
+      auto error = field->GetValue(this, &Value);
+      RestoreObjectContext();
+      return error;
+   }
+
+   inline ERR getColourValues(std::span<double> &Value) noexcept {
+      auto field = &this->Class->Dictionary[18];
+      return field->GetValue(this, &Value);
+   }
+
    inline ERR getXMLDef(std::string &Value) noexcept {
-      auto field = &this->Class->Dictionary[8];
+      auto field = &this->Class->Dictionary[9];
       return field->GetValue(this, &Value);
    }
 
@@ -955,22 +996,22 @@ class objGradient : public Object {
    // Customised field setting
 
    inline ERR setMatrices(const std::span<const VectorMatrix> Value) noexcept {
-      auto field = &this->Class->Dictionary[10];
+      auto field = &this->Class->Dictionary[11];
       return field->WriteValue(this, field, 0x00001310, &Value);
    }
 
    inline ERR setStops(const std::span<const GradientStop> Value) noexcept {
-      auto field = &this->Class->Dictionary[19];
+      auto field = &this->Class->Dictionary[21];
       return field->WriteValue(this, field, 0x00001310, &Value);
    }
 
    inline ERR setSID(const std::string_view &Value) noexcept {
-      auto field = &this->Class->Dictionary[7];
+      auto field = &this->Class->Dictionary[8];
       return field->WriteValue(this, field, 0x00804300, &Value);
    }
 
    inline ERR setColourMap(const std::string_view &Value) noexcept {
-      auto field = &this->Class->Dictionary[9];
+      auto field = &this->Class->Dictionary[10];
       return field->WriteValue(this, field, 0x00804300, &Value);
    }
 
@@ -985,12 +1026,12 @@ class objGradient : public Object {
    }
 
    inline ERR setGamma(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[12];
+      auto field = &this->Class->Dictionary[13];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
    inline ERR setSpreadMethod(const VSPREAD Value) noexcept {
-      auto field = &this->Class->Dictionary[17];
+      auto field = &this->Class->Dictionary[19];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
@@ -1011,12 +1052,12 @@ class objGradient : public Object {
    }
 
    inline ERR setInterpolation(const GCI Value) noexcept {
-      auto field = &this->Class->Dictionary[18];
+      auto field = &this->Class->Dictionary[20];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setHueMethod(const GHM Value) noexcept {
-      auto field = &this->Class->Dictionary[16];
+      auto field = &this->Class->Dictionary[17];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
@@ -1025,8 +1066,18 @@ class objGradient : public Object {
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
+   inline ERR setColourMode(const CM Value) noexcept {
+      auto field = &this->Class->Dictionary[7];
+      return field->WriteValue(this, field, FD_INT, &Value);
+   }
+
+   inline ERR setColourValues(std::span<const double> Value) noexcept {
+      auto field = &this->Class->Dictionary[18];
+      return field->WriteValue(this, field, 0x80101308, &Value);
+   }
+
    inline ERR setTransform(const std::string_view &Value) noexcept {
-      auto field = &this->Class->Dictionary[20];
+      auto field = &this->Class->Dictionary[22];
       return field->WriteValue(this, field, 0x00804208, &Value);
    }
 
@@ -1071,7 +1122,7 @@ class objGradientLinear : public objGradient {
    }
 
    inline ERR getXMLDef(std::string &Value) noexcept {
-      auto field = &this->Class->Dictionary[8];
+      auto field = &this->Class->Dictionary[9];
       return field->GetValue(this, &Value);
    }
 
@@ -1079,22 +1130,22 @@ class objGradientLinear : public objGradient {
    // Customised field setting
 
    inline ERR setX1(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[24];
+      auto field = &this->Class->Dictionary[26];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
    inline ERR setY1(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[21];
+      auto field = &this->Class->Dictionary[23];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
    inline ERR setX2(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[22];
+      auto field = &this->Class->Dictionary[24];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
    inline ERR setY2(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[23];
+      auto field = &this->Class->Dictionary[25];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
@@ -1154,7 +1205,7 @@ class objGradientRadial : public objGradient {
    }
 
    inline ERR getXMLDef(std::string &Value) noexcept {
-      auto field = &this->Class->Dictionary[8];
+      auto field = &this->Class->Dictionary[9];
       return field->GetValue(this, &Value);
    }
 
@@ -1162,37 +1213,37 @@ class objGradientRadial : public objGradient {
    // Customised field setting
 
    inline ERR setCX(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[24];
-      return field->WriteValue(this, field, FD_UNIT, &Value);
-   }
-
-   inline ERR setCY(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[23];
-      return field->WriteValue(this, field, FD_UNIT, &Value);
-   }
-
-   inline ERR setFX(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[25];
-      return field->WriteValue(this, field, FD_UNIT, &Value);
-   }
-
-   inline ERR setFY(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[21];
-      return field->WriteValue(this, field, FD_UNIT, &Value);
-   }
-
-   inline ERR setRadius(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[27];
-      return field->WriteValue(this, field, FD_UNIT, &Value);
-   }
-
-   inline ERR setFocalRadius(const Unit Value) noexcept {
       auto field = &this->Class->Dictionary[26];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
+   inline ERR setCY(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[25];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
+   inline ERR setFX(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[27];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
+   inline ERR setFY(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[23];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
+   inline ERR setRadius(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[29];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
+   inline ERR setFocalRadius(const Unit Value) noexcept {
+      auto field = &this->Class->Dictionary[28];
+      return field->WriteValue(this, field, FD_UNIT, &Value);
+   }
+
    inline ERR setContainFocal(const int Value) noexcept {
-      auto field = &this->Class->Dictionary[22];
+      auto field = &this->Class->Dictionary[24];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
@@ -1237,7 +1288,7 @@ class objGradientConic : public objGradient {
    }
 
    inline ERR getXMLDef(std::string &Value) noexcept {
-      auto field = &this->Class->Dictionary[8];
+      auto field = &this->Class->Dictionary[9];
       return field->GetValue(this, &Value);
    }
 
@@ -1245,22 +1296,22 @@ class objGradientConic : public objGradient {
    // Customised field setting
 
    inline ERR setCX(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[23];
+      auto field = &this->Class->Dictionary[25];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
    inline ERR setCY(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[21];
+      auto field = &this->Class->Dictionary[23];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
    inline ERR setRadius(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[24];
+      auto field = &this->Class->Dictionary[26];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
    inline ERR setSpan(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[22];
+      auto field = &this->Class->Dictionary[24];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
@@ -1300,7 +1351,7 @@ class objGradientDiamond : public objGradient {
    }
 
    inline ERR getXMLDef(std::string &Value) noexcept {
-      auto field = &this->Class->Dictionary[8];
+      auto field = &this->Class->Dictionary[9];
       return field->GetValue(this, &Value);
    }
 
@@ -1308,17 +1359,17 @@ class objGradientDiamond : public objGradient {
    // Customised field setting
 
    inline ERR setCX(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[22];
+      auto field = &this->Class->Dictionary[24];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
    inline ERR setCY(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[21];
+      auto field = &this->Class->Dictionary[23];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
    inline ERR setRadius(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[23];
+      auto field = &this->Class->Dictionary[25];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
@@ -1353,7 +1404,7 @@ class objGradientContour : public objGradient {
    }
 
    inline ERR getXMLDef(std::string &Value) noexcept {
-      auto field = &this->Class->Dictionary[8];
+      auto field = &this->Class->Dictionary[9];
       return field->GetValue(this, &Value);
    }
 
@@ -1361,12 +1412,12 @@ class objGradientContour : public objGradient {
    // Customised field setting
 
    inline ERR setFloor(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[21];
+      auto field = &this->Class->Dictionary[23];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
    inline ERR setMultiplier(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[22];
+      auto field = &this->Class->Dictionary[24];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
@@ -1391,12 +1442,12 @@ class objGradientGouraud : public objGradient {
    // Customised field getting
 
    inline ERR getVertices(std::span<GouraudVertex> &Value) noexcept {
-      auto field = &this->Class->Dictionary[22];
+      auto field = &this->Class->Dictionary[24];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getIndices(std::span<int> &Value) noexcept {
-      auto field = &this->Class->Dictionary[21];
+      auto field = &this->Class->Dictionary[23];
       return field->GetValue(this, &Value);
    }
 
@@ -1404,12 +1455,12 @@ class objGradientGouraud : public objGradient {
    // Customised field setting
 
    inline ERR setVertices(const std::span<const GouraudVertex> Value) noexcept {
-      auto field = &this->Class->Dictionary[22];
+      auto field = &this->Class->Dictionary[24];
       return field->WriteValue(this, field, 0x00101318, &Value);
    }
 
    inline ERR setIndices(const std::span<const int> Value) noexcept {
-      auto field = &this->Class->Dictionary[21];
+      auto field = &this->Class->Dictionary[23];
       return field->WriteValue(this, field, 0x40101308, &Value);
    }
 
@@ -1434,12 +1485,12 @@ class objGradientMesh : public objGradient {
    // Customised field getting
 
    inline ERR getRows(int &Value) noexcept {
-      auto field = &this->Class->Dictionary[23];
+      auto field = &this->Class->Dictionary[25];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getColumns(int &Value) noexcept {
-      auto field = &this->Class->Dictionary[21];
+      auto field = &this->Class->Dictionary[23];
       return field->GetValue(this, &Value);
    }
 
@@ -1449,12 +1500,12 @@ class objGradientMesh : public objGradient {
    }
 
    inline ERR getPatches(std::span<const MeshPatchRecord> &Value) noexcept {
-      auto field = &this->Class->Dictionary[24];
+      auto field = &this->Class->Dictionary[26];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getXMLDef(std::string &Value) noexcept {
-      auto field = &this->Class->Dictionary[8];
+      auto field = &this->Class->Dictionary[9];
       return field->GetValue(this, &Value);
    }
 
@@ -1462,22 +1513,22 @@ class objGradientMesh : public objGradient {
    // Customised field setting
 
    inline ERR setRows(const int Value) noexcept {
-      auto field = &this->Class->Dictionary[23];
+      auto field = &this->Class->Dictionary[25];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setColumns(const int Value) noexcept {
-      auto field = &this->Class->Dictionary[21];
+      auto field = &this->Class->Dictionary[23];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setMode(const GMT Value) noexcept {
-      auto field = &this->Class->Dictionary[22];
+      auto field = &this->Class->Dictionary[24];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setPatches(const std::span<const MeshPatchRecord> Value) noexcept {
-      auto field = &this->Class->Dictionary[24];
+      auto field = &this->Class->Dictionary[26];
       return field->WriteValue(this, field, 0x0010131c, &Value);
    }
 
@@ -1502,12 +1553,12 @@ class objGradientDiffusion : public objGradient {
    // Customised field getting
 
    inline ERR getCurves(std::span<const DiffusionCurveRecord> &Value) noexcept {
-      auto field = &this->Class->Dictionary[21];
+      auto field = &this->Class->Dictionary[23];
       return field->GetValue(this, &Value);
    }
 
    inline ERR getXMLDef(std::string &Value) noexcept {
-      auto field = &this->Class->Dictionary[8];
+      auto field = &this->Class->Dictionary[9];
       return field->GetValue(this, &Value);
    }
 
@@ -1515,7 +1566,7 @@ class objGradientDiffusion : public objGradient {
    // Customised field setting
 
    inline ERR setCurves(const std::span<const DiffusionCurveRecord> Value) noexcept {
-      auto field = &this->Class->Dictionary[21];
+      auto field = &this->Class->Dictionary[23];
       return field->WriteValue(this, field, 0x0010131c, &Value);
    }
 
@@ -1570,7 +1621,7 @@ class objGradientDistal : public objGradient {
    }
 
    inline ERR getXMLDef(std::string &Value) noexcept {
-      auto field = &this->Class->Dictionary[8];
+      auto field = &this->Class->Dictionary[9];
       return field->GetValue(this, &Value);
    }
 
@@ -1578,32 +1629,32 @@ class objGradientDistal : public objGradient {
    // Customised field setting
 
    inline ERR setFloor(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[22];
+      auto field = &this->Class->Dictionary[24];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
    inline ERR setMultiplier(const double Value) noexcept {
-      auto field = &this->Class->Dictionary[23];
+      auto field = &this->Class->Dictionary[25];
       return field->WriteValue(this, field, FD_DOUBLE, &Value);
    }
 
    inline ERR setRadius(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[26];
+      auto field = &this->Class->Dictionary[28];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
    inline ERR setInnerRadius(const Unit Value) noexcept {
-      auto field = &this->Class->Dictionary[21];
+      auto field = &this->Class->Dictionary[23];
       return field->WriteValue(this, field, FD_UNIT, &Value);
    }
 
    inline ERR setInnerFall(const int Value) noexcept {
-      auto field = &this->Class->Dictionary[24];
+      auto field = &this->Class->Dictionary[26];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 
    inline ERR setOuterFall(const int Value) noexcept {
-      auto field = &this->Class->Dictionary[25];
+      auto field = &this->Class->Dictionary[27];
       return field->WriteValue(this, field, FD_INT, &Value);
    }
 

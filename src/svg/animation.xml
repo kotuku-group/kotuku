@@ -830,7 +830,8 @@
     <element name="feGradientMap" class="GradientMapFX" base-class="FilterEffect" ns="xvg" spec="xvg" target-kind="object" eval-order="definition">
       <include group="filter-primitive"/>
       <include group="filter-in"/>
-      <auto-fields ns="any" unit-context="primitive-diag" exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance"/>
+      <auto-fields ns="any" unit-context="primitive-diag"
+        exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance,ColourMode,ColourValues"/>
     </element>
 
     <element name="feHalftone" class="HalftoneFX" base-class="FilterEffect" ns="xvg" spec="xvg" target-kind="object" eval-order="definition">
