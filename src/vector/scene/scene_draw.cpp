@@ -655,10 +655,9 @@ void drawBitmap(T &Scanline, VSM SampleMethod, agg::renderer_base<agg::pixfmt_ps
          }
          else {
             auto filter = (const agg::image_filter_lut *)vec::GetFilter(SampleMethod, Transform->sx, Transform->sy, 0);
-            // Only premultiplied channels are bounded by alpha.  Straight colours are blended after sampling.
-            const bool premultiplied = (SrcBitmap->Flags & BMF::PREMUL) != BMF::NIL;
+            const bool premultiplied = defined(SrcBitmap->Flags, BMF::PREMUL);
             agg::span_image_filter_rgba<source_t, agg::span_interpolator_linear<>> spangen(Source, interpolator,
-               *filter, premultiplied);
+               *filter, premultiplied, agg::has_straight_alpha(*SrcBitmap));
             render_spans(spangen);
          }
       };

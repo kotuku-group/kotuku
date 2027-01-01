@@ -179,7 +179,7 @@ static void render_bilinear_upscale(objBitmap &Bitmap, objBitmap &Target, const 
       agg::span_interpolator_linear<> interpolator(Transform);
       agg::span_clamp<agg::pixfmt_psl> source(pix_source);
       agg::span_image_filter_rgba<decltype(source), decltype(interpolator)>
-         sampler(source, interpolator, Filter, false);
+         sampler(source, interpolator, Filter, false, agg::has_straight_alpha(Bitmap));
       agg::span_allocator<agg::rgba8> span_alloc;
       std::vector<agg::int8u> row_covers;
       auto colours = span_alloc.allocate(width);
@@ -327,7 +327,7 @@ ERR render_to_filter(extFilterEffect *Self, objBitmap *Bitmap, ARF AspectRatio, 
          auto ifilter = (const agg::image_filter_lut *)vec::GetFilter(SampleMethod, img_transform.sx, img_transform.sy, 0);
          if (not ifilter) return ERR::AllocMemory;
          agg::span_image_filter_rgba<decltype(source), agg::span_interpolator_linear<>>
-            spangen(source, interpolator, *ifilter, false);
+            spangen(source, interpolator, *ifilter, false, agg::has_straight_alpha(*Bitmap));
          render(spangen);
       }
    }

@@ -25,6 +25,14 @@
 #include "agg_span_image_filter.h"
 #include "../../../link/simd.h"
 
+#if defined(__GNUC__) or defined(__clang__)
+   #define AGG_NOINLINE __attribute__((noinline))
+#elif defined(_MSC_VER)
+   #define AGG_NOINLINE __declspec(noinline)
+#else
+   #define AGG_NOINLINE
+#endif
+
 namespace agg
 {
    // span_image_filter_rgba_nn
@@ -478,25 +486,26 @@ namespace agg
       typedef typename color_type::value_type value_type;
       unsigned char oR, oG, oB, oA;
       bool alpha_limit;
+      uint32_t alpha_mask;
 
       enum base_scale_e {
          base_shift = color_type::base_shift,
          base_mask  = color_type::base_mask
       };
 
-      span_image_filter_rgba(source_type& src, in_type& inter, const image_filter_lut& filter, bool pAlphaLimit) :
-          base_type(src, inter, &filter), alpha_limit(pAlphaLimit)
+      span_image_filter_rgba(source_type &Src, in_type &Inter, const image_filter_lut &Filter, bool AlphaLimit,
+         bool StraightAlpha = true) : base_type(Src, Inter, &Filter), alpha_limit(AlphaLimit)
       {
-         oR = src.m_src->mPixelOrder.Red;
-         oG = src.m_src->mPixelOrder.Green;
-         oB = src.m_src->mPixelOrder.Blue;
-         oA = src.m_src->mPixelOrder.Alpha;
+         oR = Src.m_src->mPixelOrder.Red;
+         oG = Src.m_src->mPixelOrder.Green;
+         oB = Src.m_src->mPixelOrder.Blue;
+         oA = Src.m_src->mPixelOrder.Alpha;
+         alpha_mask = 0;
+         if (StraightAlpha and not AlphaLimit) ((uint8_t *)&alpha_mask)[oA] = base_mask;
       }
 
       void generate(color_type* span, int x, int y, unsigned len) {
          base_type::interpolator().begin(x + base_type::filter_dx_dbl(), y + base_type::filter_dy_dbl(), len);
-
-         const value_type *fg_ptr;
 
          unsigned     diameter     = base_type::filter().diameter();
          int          start        = base_type::filter().start();
@@ -513,66 +522,219 @@ namespace agg
          }
 #endif
 
-         int x_count, weight_y;
+         const uint32_t mask = alpha_mask;
+         const bool limit = alpha_limit;
+#ifdef KOTUKU_SSE2
+         const __m128i order = channel_order();
+#endif
+         bool weighted = false;
 
          do {
             base_type::interpolator().coordinates(&x, &y);
-
             x -= base_type::filter_dx_int();
             y -= base_type::filter_dy_int();
 
-            int x_hr = x;
-            int y_hr = y;
-
-            int x_lr = x_hr >> image_subpixel_shift;
-            int y_lr = y_hr >> image_subpixel_shift;
-
-            int fg[4];
-            fg[0] = fg[1] = fg[2] = fg[3] = image_filter_scale / 2;
-
-            int x_fract = x_hr & image_subpixel_mask;
-            unsigned y_count = diameter;
-
-            y_hr = image_subpixel_mask - (y_hr & image_subpixel_mask);
-            fg_ptr = (const value_type*)base_type::source().span(x_lr + start, y_lr + start, diameter);
-            while (true) {
-                x_count  = diameter;
-                weight_y = weight_array[y_hr];
-                x_hr = image_subpixel_mask - x_fract;
-                while (true) {
-                    int weight = (weight_y * weight_array[x_hr] + image_filter_scale / 2) >> image_filter_shift;
-
-                    fg[0] += weight * *fg_ptr++;
-                    fg[1] += weight * *fg_ptr++;
-                    fg[2] += weight * *fg_ptr++;
-                    fg[3] += weight * *fg_ptr;
-
-                    if (--x_count == 0) break;
-                    x_hr  += image_subpixel_scale;
-                    fg_ptr = (const value_type*)base_type::source().next_x();
-                }
-
-                if (--y_count == 0) break;
-                y_hr  += image_subpixel_scale;
-                fg_ptr = (const value_type*)base_type::source().next_y();
+            if (weighted) {
+               uint32_t opaque = ~0u;
+               sample_weighted(span, x, y, diameter, start, weight_array, &opaque);
+               if ((opaque & mask) IS mask) weighted = false;
             }
-
-            fg[0] >>= image_filter_shift;
-            fg[1] >>= image_filter_shift;
-            fg[2] >>= image_filter_shift;
-            fg[3] >>= image_filter_shift;
-
-            store_clamped(span, fg);
+            else {
+#ifdef KOTUKU_SSE2
+               weighted = sample_unweighted(span, x, y, diameter, start, weight_array, mask, limit, order);
+#else
+               weighted = sample_unweighted(span, x, y, diameter, start, weight_array, mask, limit);
+#endif
+            }
             ++span;
             ++base_type::interpolator();
-         } while(--len);
+         } while (--len);
       }
 
    private:
+      // A clipped or clamped source can expose a whole row when no tap falls outside the bitmap.  Otherwise leave
+      // padding, clamping and wrapping to the accessor.
+
+      static inline bool contiguous(const source_type &SourcePixels) {
+         if constexpr (requires { SourcePixels.contiguous(); }) return SourcePixels.contiguous();
+         else return false;
+      }
+
+      // Divide weighted straight RGB sums by the unrounded alpha sum using a single double reciprocal instead of
+      // three 64-bit integer divisions.  The 2^-45 upward bias exceeds double rounding error while staying below
+      // 1 / (255 * Alpha) for all 8-bit filter kernels, keeping rounding bit-exact with (Sum + Alpha / 2) / Alpha.
+
+      inline void store_weighted(color_type *Span, int64_t Red, int64_t Green, int64_t Blue, int64_t Alpha) const {
+         const auto a = (Alpha + image_filter_scale / 2) >> image_filter_shift;
+         if (a <= 0) {
+            *Span = color_type(0, 0, 0, 0);
+            return;
+         }
+         const double inv = (1.0 + 0x1p-45) / double(Alpha);
+         const int64_t half = Alpha >> 1;
+         const int64_t max_sum = int64_t(base_mask) * Alpha;
+         auto channel = [half, max_sum, inv](int64_t Sum) {
+            if (Sum <= 0) return value_type(0);
+            if (Sum >= max_sum) return value_type(base_mask);
+            return value_type(int(double(Sum + half) * inv));
+         };
+         Span->r = channel(Red);
+         Span->g = channel(Green);
+         Span->b = channel(Blue);
+         Span->a = value_type(std::min<int64_t>(a, base_mask));
+      }
+
+      // Alpha-weighted straight-colour resampling for arbitrary kernel diameters.  Kept out of line so the
+      // opaque fast paths stay compact and free of stack spills.
+
+      AGG_NOINLINE void sample_weighted(color_type *Span, int X, int Y, unsigned Diameter, int Start,
+         const int16 *Weights, uint32_t *Opaque = nullptr)
+      {
+         const int x_phase = image_subpixel_mask - (X & image_subpixel_mask);
+         int y_phase = image_subpixel_mask - (Y & image_subpixel_mask);
+         auto &source = base_type::source();
+         auto pixel = source.span((X >> image_subpixel_shift) + Start, (Y >> image_subpixel_shift) + Start, Diameter);
+         uint32_t opaque = ~0u;
+         int64_t red = 0, green = 0, blue = 0, alpha = 0;
+
+         // The mirrored LUT starts one subpixel short of the centre.  For a bilinear sample exactly on a
+         // texel, do not leak 1/256 of its neighbour into an otherwise transparent pixel.  Only the
+         // bilinear two-tap kernel has an end weight of exactly one subpixel.
+         constexpr int step = int(image_filter_scale) / image_subpixel_scale;
+         const bool bilinear = (Diameter IS 2) and (Weights[0] IS step);
+         const bool aligned_x = bilinear and (x_phase IS image_subpixel_mask);
+         const bool aligned_y = bilinear and (y_phase IS image_subpixel_mask);
+         const unsigned ch_r = oR, ch_g = oG, ch_b = oB, ch_a = oA;
+
+         for (unsigned row = 0; row < Diameter; ++row, y_phase += image_subpixel_scale) {
+            const int wy = aligned_y ? (row ? 0 : image_filter_scale) : Weights[y_phase];
+            if (wy != 0) {
+               int phase = x_phase;
+               auto add = [&](const value_type *Pixel) {
+                  if (Opaque) {
+                     uint32_t texel;
+                     std::memcpy(&texel, Pixel, 4);
+                     opaque &= texel;
+                  }
+                  if (const int a = Pixel[ch_a]) {
+                     const int wx = aligned_x ? (phase IS x_phase ? image_filter_scale : 0) : Weights[phase];
+                     const int weight = (wy * wx + image_filter_scale / 2) >> image_filter_shift;
+                     // Transparent padding reduces coverage without darkening the straight colour.
+                     const int64_t w = int64_t(weight) * a;
+                     alpha += w;
+                     red   += w * Pixel[ch_r];
+                     green += w * Pixel[ch_g];
+                     blue  += w * Pixel[ch_b];
+                  }
+                  phase += image_subpixel_scale;
+               };
+
+               if (contiguous(source)) {
+                  for (unsigned col = 0; col < Diameter; ++col) add(pixel + col * 4);
+               }
+               else {
+                  add(pixel);
+                  for (unsigned col = 1; col < Diameter; ++col) add(source.next_x());
+               }
+            }
+            if (row + 1 < Diameter) pixel = source.next_y();
+         }
+
+         if (Opaque) *Opaque = opaque;
+         store_weighted(Span, red, green, blue, alpha);
+      }
+
+      // Unweighted generic kernel for diameters other than 2 and 4 (e.g. Lanczos, Bessel, Sinc).  Returns true
+      // when partial straight alpha forced the weighted path so the caller can stay on it for adjacent pixels.
+
+      bool sample_unweighted(color_type *Span, int X, int Y, unsigned Diameter, int Start, const int16 *Weights,
+         uint32_t Mask, bool AlphaLimit
+#ifdef KOTUKU_SSE2
+         , __m128i Order
+#endif
+      ) {
+         const int x_phase = image_subpixel_mask - (X & image_subpixel_mask);
+         int y_phase = image_subpixel_mask - (Y & image_subpixel_mask);
+         auto &source = base_type::source();
+         auto pixel = source.span((X >> image_subpixel_shift) + Start, (Y >> image_subpixel_shift) + Start, Diameter);
+         uint32_t opaque = ~0u, combined = 0;
+#ifdef KOTUKU_SSE2
+         __m128i acc = _mm_set1_epi32(image_filter_scale / 2);
+#else
+         int fg[4] = { image_filter_scale / 2, image_filter_scale / 2, image_filter_scale / 2, image_filter_scale / 2 };
+#endif
+
+         for (unsigned row = 0; row < Diameter; ++row, y_phase += image_subpixel_scale) {
+            const int wy = Weights[y_phase];
+            int phase = x_phase;
+            const bool is_contig = contiguous(source);
+
+#ifdef KOTUKU_SSE2
+            unsigned col = 0;
+            for (; col + 1 < Diameter; col += 2, phase += image_subpixel_scale * 2) {
+               const int w0 = (wy * Weights[phase] + image_filter_scale / 2) >> image_filter_shift;
+               const int w1 = (wy * Weights[phase + image_subpixel_scale] + image_filter_scale / 2)
+                  >> image_filter_shift;
+               int32_t t0, t1;
+               if (is_contig) {
+                  std::memcpy(&t0, pixel + col * 4, 4);
+                  std::memcpy(&t1, pixel + (col + 1) * 4, 4);
+               }
+               else {
+                  std::memcpy(&t0, col ? source.next_x() : pixel, 4);
+                  std::memcpy(&t1, source.next_x(), 4);
+               }
+               opaque &= t0 & t1;
+               combined |= t0 | t1;
+               const __m128i pair = texel_pair(t0, t1);
+               acc = _mm_add_epi32(acc, _mm_madd_epi16(pair, _mm_set1_epi32((w1 << 16) | (w0 & 0xffff))));
+            }
+            if (col < Diameter) {
+               const int w0 = (wy * Weights[phase] + image_filter_scale / 2) >> image_filter_shift;
+               int32_t t0;
+               if (is_contig) std::memcpy(&t0, pixel + col * 4, 4);
+               else std::memcpy(&t0, col ? source.next_x() : pixel, 4);
+               opaque &= t0;
+               combined |= t0;
+               const __m128i pair = texel_pair(t0, 0);
+               acc = _mm_add_epi32(acc, _mm_madd_epi16(pair, _mm_set1_epi32(w0 & 0xffff)));
+            }
+#else
+            for (unsigned col = 0; col < Diameter; ++col, phase += image_subpixel_scale) {
+               const value_type *tap = is_contig ? (pixel + col * 4) : (col ? source.next_x() : pixel);
+               const int weight = (wy * Weights[phase] + image_filter_scale / 2) >> image_filter_shift;
+               uint32_t texel;
+               std::memcpy(&texel, tap, 4);
+               opaque &= texel;
+               combined |= texel;
+               for (int i = 0; i < 4; ++i) fg[i] += weight * tap[i];
+            }
+#endif
+            if (row + 1 < Diameter) pixel = source.next_y();
+         }
+
+         if ((opaque & Mask) != Mask) {
+            if ((combined & Mask) IS 0) {
+               *Span = color_type(0, 0, 0, 0);
+               return false;
+            }
+            sample_weighted(Span, X, Y, Diameter, Start, Weights);
+            return true;
+         }
+
+#ifdef KOTUKU_SSE2
+         store_clamped(Span, _mm_srai_epi32(acc, image_filter_shift), Order, AlphaLimit);
+#else
+         for (auto &c : fg) c >>= image_filter_shift;
+         store_clamped(Span, fg, AlphaLimit);
+#endif
+         return false;
+      }
+
       // Clamp the accumulated channel values (already shifted down to pixel range) and write them to the span
       // in destination colour order.
 
-      inline void store_clamped(color_type *span, int (&fg)[4]) const {
+      inline void store_clamped(color_type *span, int (&fg)[4], bool AlphaLimit) const {
          if (fg[0] < 0) fg[0] = 0;
          if (fg[1] < 0) fg[1] = 0;
          if (fg[2] < 0) fg[2] = 0;
@@ -580,12 +742,12 @@ namespace agg
 
          if (fg[oA] > base_mask) fg[oA] = base_mask;
 
-         if (alpha_limit) { // Enable only if pipeline is blending with background color
+         if (AlphaLimit) { // Premultiplied colours cannot exceed alpha.
             if (fg[oR] > fg[oA]) fg[oR] = fg[oA];
             if (fg[oG] > fg[oA]) fg[oG] = fg[oA];
             if (fg[oB] > fg[oA]) fg[oB] = fg[oA];
          }
-         else { // For copy-only, non-blending pipelines
+         else {
             if (fg[oR] > base_mask) fg[oR] = base_mask;
             if (fg[oG] > base_mask) fg[oG] = base_mask;
             if (fg[oB] > base_mask) fg[oB] = base_mask;
@@ -598,6 +760,150 @@ namespace agg
       }
 
 #ifdef KOTUKU_SSE2
+      // Build the channel shuffle mask once per span so writes to Span cannot force per-pixel member reloads.
+
+      inline __m128i channel_order() const {
+#ifdef KOTUKU_SSE42
+         return _mm_setr_epi8(oR, oG, oB, oA, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+#else
+         return _mm_setzero_si128();
+#endif
+      }
+
+      // Interleave two four-byte texels by channel before widening to signed madd lanes.
+
+      static inline __m128i texel_pair(int32_t Left, int32_t Right) {
+         const auto bytes = _mm_unpacklo_epi8(_mm_cvtsi32_si128(Left), _mm_cvtsi32_si128(Right));
+         return _mm_unpacklo_epi8(bytes, _mm_setzero_si128());
+      }
+
+      // Saturate the four lanes to unsigned bytes before applying the source channel order.
+
+      inline void store_clamped(color_type *Span, __m128i Acc, __m128i Order, bool AlphaLimit) const {
+         const auto words = _mm_packs_epi32(Acc, Acc);
+         const auto bytes = _mm_packus_epi16(words, words);
+#ifdef KOTUKU_SSE42
+         auto rgba = _mm_shuffle_epi8(bytes, Order);
+         if (AlphaLimit) rgba = _mm_min_epu8(rgba, _mm_shuffle_epi8(rgba, _mm_set1_epi8(3)));
+         const auto pixel = _mm_cvtsi128_si32(rgba);
+         static_assert(sizeof(color_type) IS sizeof(pixel));
+         std::memcpy((void *)Span, &pixel, sizeof(pixel));
+#else
+         (void)Order;
+         uint8_t fg[4];
+         const auto pixel = _mm_cvtsi128_si32(bytes);
+         std::memcpy(fg, &pixel, 4);
+         Span->r = AlphaLimit ? std::min(fg[oR], fg[oA]) : fg[oR];
+         Span->g = AlphaLimit ? std::min(fg[oG], fg[oA]) : fg[oG];
+         Span->b = AlphaLimit ? std::min(fg[oB], fg[oA]) : fg[oB];
+         Span->a = fg[oA];
+#endif
+      }
+
+      // Alpha-weighted 2x2 resampling reusing the four texels already fetched by generate_2x2().
+      // Max channel sum is 255 * 255 * 16384 = 1.07e9 < INT32_MAX, so 32-bit accumulation is exact.
+
+      AGG_NOINLINE void sample_alpha_2x2(color_type *Span, int X, int Y, const int16 *Weights,
+         int32_t T00, int32_t T01, int32_t T10, int32_t T11) const
+      {
+         constexpr int step = int(image_filter_scale) / image_subpixel_scale;
+         const int x_hr = image_subpixel_mask - (X & image_subpixel_mask);
+         const int y_hr = image_subpixel_mask - (Y & image_subpixel_mask);
+         const bool bilinear = (Weights[0] IS step);
+         const bool aligned_x = bilinear and (x_hr IS image_subpixel_mask);
+         const bool aligned_y = bilinear and (y_hr IS image_subpixel_mask);
+
+         const int wx0 = aligned_x ? int(image_filter_scale) : int(Weights[x_hr]);
+         const int wx1 = aligned_x ? 0 : int(Weights[x_hr + image_subpixel_scale]);
+         const int wy0 = aligned_y ? int(image_filter_scale) : int(Weights[y_hr]);
+         const int wy1 = aligned_y ? 0 : int(Weights[y_hr + image_subpixel_scale]);
+
+         const int w00 = (wy0 * wx0 + image_filter_scale / 2) >> image_filter_shift;
+         const int w01 = (wy0 * wx1 + image_filter_scale / 2) >> image_filter_shift;
+         const int w10 = (wy1 * wx0 + image_filter_scale / 2) >> image_filter_shift;
+         const int w11 = (wy1 * wx1 + image_filter_scale / 2) >> image_filter_shift;
+
+         const int alpha_shift = oA * 8;
+         const int a00 = w00 * int((uint32_t(T00) >> alpha_shift) & 0xff);
+         const int a01 = w01 * int((uint32_t(T01) >> alpha_shift) & 0xff);
+         const int a10 = w10 * int((uint32_t(T10) >> alpha_shift) & 0xff);
+         const int a11 = w11 * int((uint32_t(T11) >> alpha_shift) & 0xff);
+         const int alpha = a00 + a01 + a10 + a11;
+
+         alignas(16) int fg[4];
+#ifdef KOTUKU_SSE42
+         __m128i acc = _mm_mullo_epi32(_mm_cvtepu8_epi32(_mm_cvtsi32_si128(T00)), _mm_set1_epi32(a00));
+         acc = _mm_add_epi32(acc, _mm_mullo_epi32(_mm_cvtepu8_epi32(_mm_cvtsi32_si128(T01)), _mm_set1_epi32(a01)));
+         acc = _mm_add_epi32(acc, _mm_mullo_epi32(_mm_cvtepu8_epi32(_mm_cvtsi32_si128(T10)), _mm_set1_epi32(a10)));
+         acc = _mm_add_epi32(acc, _mm_mullo_epi32(_mm_cvtepu8_epi32(_mm_cvtsi32_si128(T11)), _mm_set1_epi32(a11)));
+         _mm_store_si128((__m128i *)fg, acc);
+#else
+         uint8_t p00[4], p01[4], p10[4], p11[4];
+         std::memcpy(p00, &T00, 4);
+         std::memcpy(p01, &T01, 4);
+         std::memcpy(p10, &T10, 4);
+         std::memcpy(p11, &T11, 4);
+         for (int i = 0; i < 4; ++i) fg[i] = a00 * p00[i] + a01 * p01[i] + a10 * p10[i] + a11 * p11[i];
+#endif
+         store_weighted(Span, fg[oR], fg[oG], fg[oB], alpha);
+      }
+
+      // Alpha-weighted 4x4 resampling reusing the 16 texels already fetched by generate_4x4().
+      // Normalised diameter-4 kernels have 2D positive weight sum < 25000, so 255 * 255 * sum < INT32_MAX.
+
+      AGG_NOINLINE void sample_alpha_4x4(color_type *Span, int X, int Y, const int16 *Weights,
+         const int32_t (&Texels)[16]) const
+      {
+         const __m128i rounding = _mm_set1_epi32(image_filter_scale / 2);
+         const int x_hr = image_subpixel_mask - (X & image_subpixel_mask);
+         const int y_hr = image_subpixel_mask - (Y & image_subpixel_mask);
+
+         const int wx0 = Weights[x_hr];
+         const int wx1 = Weights[x_hr + image_subpixel_scale];
+         const int wx2 = Weights[x_hr + image_subpixel_scale * 2];
+         const int wx3 = Weights[x_hr + image_subpixel_scale * 3];
+         const __m128i wx = _mm_set_epi32(uint16_t(wx3), uint16_t(wx2), uint16_t(wx1), uint16_t(wx0));
+
+         const int alpha_shift = oA * 8;
+         int alpha = 0;
+#ifdef KOTUKU_SSE42
+         __m128i acc = _mm_setzero_si128();
+#else
+         int fg[4] = {};
+#endif
+
+         for (int row = 0; row < 4; ++row) {
+            const int wy = Weights[y_hr + (row << image_subpixel_shift)];
+            const __m128i products = _mm_madd_epi16(wx, _mm_set1_epi16(wy));
+            const __m128i weights = _mm_srai_epi32(_mm_add_epi32(products, rounding), image_filter_shift);
+            alignas(16) int w[4];
+            _mm_store_si128((__m128i *)w, weights);
+
+            const int base = row * 4;
+            for (int col = 0; col < 4; ++col) {
+               const int32_t t = Texels[base + col];
+               if (const int a = int((uint32_t(t) >> alpha_shift) & 0xff)) {
+                  const int aw = w[col] * a;
+                  alpha += aw;
+#ifdef KOTUKU_SSE42
+                  const auto px = _mm_cvtepu8_epi32(_mm_cvtsi32_si128(t));
+                  acc = _mm_add_epi32(acc, _mm_mullo_epi32(px, _mm_set1_epi32(aw)));
+#else
+                  uint8_t p[4];
+                  std::memcpy(p, &t, 4);
+                  for (int i = 0; i < 4; ++i) fg[i] += aw * p[i];
+#endif
+               }
+            }
+         }
+
+#ifdef KOTUKU_SSE42
+         alignas(16) int fg[4];
+         _mm_store_si128((__m128i *)fg, acc);
+#endif
+         store_weighted(Span, fg[oR], fg[oG], fg[oB], alpha);
+      }
+
       // SSE2 specialisation of the 2x2 (bilinear) kernel for 4-byte pixels.  Bit-exact with the generic loop:
       // the four combined weights are computed with the same fixed-point arithmetic, and bilinear LUT weights
       // are non-negative and bounded by image_filter_scale (16384) after normalisation, so each fits a signed
@@ -605,8 +911,11 @@ namespace agg
       // are unchanged.
 
       void generate_2x2(color_type *span, unsigned len, int start, const int16 *weight_array) {
-         const __m128i zero     = _mm_setzero_si128();
          const __m128i rounding = _mm_set1_epi32(image_filter_scale / 2);
+         const __m128i order = channel_order();
+         const bool limit = alpha_limit;
+         const uint32_t mask = alpha_mask;
+         auto &source = base_type::source();
 
          do {
             int x, y;
@@ -618,45 +927,45 @@ namespace agg
             const int x_lr = x >> image_subpixel_shift;
             const int y_lr = y >> image_subpixel_shift;
 
-            const int x_hr = image_subpixel_mask - (x & image_subpixel_mask);
-            const int y_hr = image_subpixel_mask - (y & image_subpixel_mask);
-
-            const int wx0 = weight_array[x_hr];
-            const int wx1 = weight_array[x_hr + image_subpixel_scale];
-            const int wy0 = weight_array[y_hr];
-            const int wy1 = weight_array[y_hr + image_subpixel_scale];
-
-            const int w00 = (wy0 * wx0 + image_filter_scale / 2) >> image_filter_shift;
-            const int w01 = (wy0 * wx1 + image_filter_scale / 2) >> image_filter_shift;
-            const int w10 = (wy1 * wx0 + image_filter_scale / 2) >> image_filter_shift;
-            const int w11 = (wy1 * wx1 + image_filter_scale / 2) >> image_filter_shift;
-
             // Texel fetch order matches the generic loop: (0,0), (1,0), then next_y resets x for (0,1), (1,1).
 
             int32_t t00, t01, t10, t11;
-            std::memcpy(&t00, base_type::source().span(x_lr + start, y_lr + start, 2), 4);
-            std::memcpy(&t01, base_type::source().next_x(), 4);
-            std::memcpy(&t10, base_type::source().next_y(), 4);
-            std::memcpy(&t11, base_type::source().next_x(), 4);
+            const auto *row0 = source.span(x_lr + start, y_lr + start, 2);
+            std::memcpy(&t00, row0, 4);
+            std::memcpy(&t01, contiguous(source) ? (row0 + 4) : source.next_x(), 4);
+            const auto *row1 = source.next_y();
+            std::memcpy(&t10, row1, 4);
+            std::memcpy(&t11, contiguous(source) ? (row1 + 4) : source.next_x(), 4);
 
-            // Interleave row pairs per channel so madd produces w_left*left + w_right*right per 32-bit lane.
+            if ((t00 & t01 & t10 & t11 & mask) != mask) {
+               if (((t00 | t01 | t10 | t11) & mask) IS 0) *span = color_type(0, 0, 0, 0);
+               else sample_alpha_2x2(span, x, y, weight_array, t00, t01, t10, t11);
+            }
+            else {
+               const int x_hr = image_subpixel_mask - (x & image_subpixel_mask);
+               const int y_hr = image_subpixel_mask - (y & image_subpixel_mask);
 
-            const __m128i top = _mm_unpacklo_epi16(
-               _mm_unpacklo_epi8(_mm_cvtsi32_si128(t00), zero),
-               _mm_unpacklo_epi8(_mm_cvtsi32_si128(t01), zero));
-            const __m128i bottom = _mm_unpacklo_epi16(
-               _mm_unpacklo_epi8(_mm_cvtsi32_si128(t10), zero),
-               _mm_unpacklo_epi8(_mm_cvtsi32_si128(t11), zero));
+               const int wx0 = weight_array[x_hr];
+               const int wx1 = weight_array[x_hr + image_subpixel_scale];
+               const int wy0 = weight_array[y_hr];
+               const int wy1 = weight_array[y_hr + image_subpixel_scale];
 
-            __m128i acc = _mm_add_epi32(
-               _mm_madd_epi16(top, _mm_set1_epi32((w01 << 16) | (w00 & 0xffff))),
-               _mm_madd_epi16(bottom, _mm_set1_epi32((w11 << 16) | (w10 & 0xffff))));
-            acc = _mm_srai_epi32(_mm_add_epi32(acc, rounding), image_filter_shift);
+               const int w00 = (wy0 * wx0 + image_filter_scale / 2) >> image_filter_shift;
+               const int w01 = (wy0 * wx1 + image_filter_scale / 2) >> image_filter_shift;
+               const int w10 = (wy1 * wx0 + image_filter_scale / 2) >> image_filter_shift;
+               const int w11 = (wy1 * wx1 + image_filter_scale / 2) >> image_filter_shift;
 
-            alignas(16) int fg[4];
-            _mm_store_si128((__m128i *)fg, acc);
+               // Interleave row pairs per channel so madd produces w_left*left + w_right*right per 32-bit lane.
 
-            store_clamped(span, fg);
+               const __m128i top = texel_pair(t00, t01);
+               const __m128i bottom = texel_pair(t10, t11);
+
+               __m128i acc = _mm_add_epi32(
+                  _mm_madd_epi16(top, _mm_set1_epi32((w01 << 16) | (w00 & 0xffff))),
+                  _mm_madd_epi16(bottom, _mm_set1_epi32((w11 << 16) | (w10 & 0xffff))));
+               acc = _mm_srai_epi32(_mm_add_epi32(acc, rounding), image_filter_shift);
+               store_clamped(span, acc, order, limit);
+            }
             ++span;
             ++base_type::interpolator();
          } while (--len);
@@ -664,15 +973,82 @@ namespace agg
 
       // SSE2 specialisation of the 4x4 kernel (spline16, bicubic, mitchell, quadric, gaussian) for 4-byte
       // pixels.  Bit-exact with the generic loop: each row's four combined weights use the same fixed-point
-      // arithmetic and the row is accumulated with two _mm_madd_epi16 ops, replacing 64 scalar multiply-adds
-      // per pixel with 8 madds.  Diameter-4 kernels peak at ~1.0 so combined weights are bounded by
+      // arithmetic and the row is accumulated with two _mm_madd_epi16 ops.
+      // Diameter-4 kernels peak at ~1.0 so combined weights are bounded by
       // ~image_filter_scale (16384) and fit a signed 16-bit lane.  Negative lobes are handled by the signed
       // madd and the negative clamp in store_clamped().  Texel fetches stay on the source accessor so edge
       // wrapping semantics are unchanged.
 
       void generate_4x4(color_type *span, unsigned len, int start, const int16 *weight_array) {
-         const __m128i zero     = _mm_setzero_si128();
          const __m128i rounding = _mm_set1_epi32(image_filter_scale / 2);
+         const __m128i order = channel_order();
+         const bool limit = alpha_limit;
+         const uint32_t mask = alpha_mask;
+         auto &source = base_type::source();
+
+         auto fetch_row4 = [&](const uint8_t *Row, int32_t &T0, int32_t &T1, int32_t &T2, int32_t &T3) {
+            if (contiguous(source)) {
+               std::memcpy(&T0, Row, 4);
+               std::memcpy(&T1, Row + 4, 4);
+               std::memcpy(&T2, Row + 8, 4);
+               std::memcpy(&T3, Row + 12, 4);
+            }
+            else {
+               std::memcpy(&T0, Row, 4);
+               std::memcpy(&T1, source.next_x(), 4);
+               std::memcpy(&T2, source.next_x(), 4);
+               std::memcpy(&T3, source.next_x(), 4);
+            }
+         };
+
+         if (not mask) {
+            do {
+               int x, y;
+               base_type::interpolator().coordinates(&x, &y);
+
+               x -= base_type::filter_dx_int();
+               y -= base_type::filter_dy_int();
+
+               const int x_lr = x >> image_subpixel_shift;
+               const int y_lr = y >> image_subpixel_shift;
+
+               const int x_hr = image_subpixel_mask - (x & image_subpixel_mask);
+               const int y_hr = image_subpixel_mask - (y & image_subpixel_mask);
+
+               const int wx0 = weight_array[x_hr];
+               const int wx1 = weight_array[x_hr + image_subpixel_scale];
+               const int wx2 = weight_array[x_hr + image_subpixel_scale * 2];
+               const int wx3 = weight_array[x_hr + image_subpixel_scale * 3];
+
+               // Pack each signed 16-bit weight in the low half of a 32-bit lane via _mm_set_epi32 to avoid
+               // stack-spilled 16-bit insertions on GCC.
+               const __m128i wx = _mm_set_epi32(uint16_t(wx3), uint16_t(wx2), uint16_t(wx1), uint16_t(wx0));
+               __m128i acc = rounding;
+
+               for (int row = 0; row < 4; row++) {
+                  const int wy = weight_array[y_hr + (row << image_subpixel_shift)];
+
+                  const __m128i products = _mm_madd_epi16(wx, _mm_set1_epi16(wy));
+                  const __m128i weights = _mm_srai_epi32(_mm_add_epi32(products, rounding), image_filter_shift);
+                  const __m128i pairs = _mm_packs_epi32(weights, weights);
+
+                  const auto *row_ptr = (row IS 0) ? source.span(x_lr + start, y_lr + start, 4) : source.next_y();
+                  int32_t t0, t1, t2, t3;
+                  fetch_row4(row_ptr, t0, t1, t2, t3);
+
+                  const __m128i pair01 = texel_pair(t0, t1);
+                  const __m128i pair23 = texel_pair(t2, t3);
+
+                  acc = _mm_add_epi32(acc, _mm_madd_epi16(pair01, _mm_shuffle_epi32(pairs, 0x00)));
+                  acc = _mm_add_epi32(acc, _mm_madd_epi16(pair23, _mm_shuffle_epi32(pairs, 0x55)));
+               }
+
+               store_clamped(span, _mm_srai_epi32(acc, image_filter_shift), order, limit);
+               ++span;
+               ++base_type::interpolator();
+            } while (--len);
+            return;
+         }
 
          do {
             int x, y;
@@ -684,50 +1060,53 @@ namespace agg
             const int x_lr = x >> image_subpixel_shift;
             const int y_lr = y >> image_subpixel_shift;
 
-            const int x_hr = image_subpixel_mask - (x & image_subpixel_mask);
-            const int y_hr = image_subpixel_mask - (y & image_subpixel_mask);
-
-            const int wx0 = weight_array[x_hr];
-            const int wx1 = weight_array[x_hr + image_subpixel_scale];
-            const int wx2 = weight_array[x_hr + image_subpixel_scale * 2];
-            const int wx3 = weight_array[x_hr + image_subpixel_scale * 3];
-
-            __m128i acc = rounding;
+            int32_t texels[16];
+            uint32_t opaque = ~0u, combined = 0;
 
             for (int row = 0; row < 4; row++) {
-               const int wy = weight_array[y_hr + (row << image_subpixel_shift)];
-
-               const int w0 = (wy * wx0 + image_filter_scale / 2) >> image_filter_shift;
-               const int w1 = (wy * wx1 + image_filter_scale / 2) >> image_filter_shift;
-               const int w2 = (wy * wx2 + image_filter_scale / 2) >> image_filter_shift;
-               const int w3 = (wy * wx3 + image_filter_scale / 2) >> image_filter_shift;
-
-               // Texel fetch order matches the generic loop: row start (span or next_y), then next_x x3.
-
+               const auto *row_ptr = (row IS 0) ? source.span(x_lr + start, y_lr + start, 4) : source.next_y();
                int32_t t0, t1, t2, t3;
-               if (row IS 0) std::memcpy(&t0, base_type::source().span(x_lr + start, y_lr + start, 4), 4);
-               else std::memcpy(&t0, base_type::source().next_y(), 4);
-               std::memcpy(&t1, base_type::source().next_x(), 4);
-               std::memcpy(&t2, base_type::source().next_x(), 4);
-               std::memcpy(&t3, base_type::source().next_x(), 4);
-
-               const __m128i pair01 = _mm_unpacklo_epi16(
-                  _mm_unpacklo_epi8(_mm_cvtsi32_si128(t0), zero),
-                  _mm_unpacklo_epi8(_mm_cvtsi32_si128(t1), zero));
-               const __m128i pair23 = _mm_unpacklo_epi16(
-                  _mm_unpacklo_epi8(_mm_cvtsi32_si128(t2), zero),
-                  _mm_unpacklo_epi8(_mm_cvtsi32_si128(t3), zero));
-
-               acc = _mm_add_epi32(acc, _mm_madd_epi16(pair01, _mm_set1_epi32((w1 << 16) | (w0 & 0xffff))));
-               acc = _mm_add_epi32(acc, _mm_madd_epi16(pair23, _mm_set1_epi32((w3 << 16) | (w2 & 0xffff))));
+               fetch_row4(row_ptr, t0, t1, t2, t3);
+               const int base = row * 4;
+               texels[base]     = t0;
+               texels[base + 1] = t1;
+               texels[base + 2] = t2;
+               texels[base + 3] = t3;
+               opaque &= t0 & t1 & t2 & t3;
+               combined |= t0 | t1 | t2 | t3;
             }
 
-            acc = _mm_srai_epi32(acc, image_filter_shift);
+            if ((combined & mask) IS 0) *span = color_type(0, 0, 0, 0);
+            else if ((opaque & mask) != mask) sample_alpha_4x4(span, x, y, weight_array, texels);
+            else {
+               const int x_hr = image_subpixel_mask - (x & image_subpixel_mask);
+               const int y_hr = image_subpixel_mask - (y & image_subpixel_mask);
 
-            alignas(16) int fg[4];
-            _mm_store_si128((__m128i *)fg, acc);
+               const int wx0 = weight_array[x_hr];
+               const int wx1 = weight_array[x_hr + image_subpixel_scale];
+               const int wx2 = weight_array[x_hr + image_subpixel_scale * 2];
+               const int wx3 = weight_array[x_hr + image_subpixel_scale * 3];
 
-            store_clamped(span, fg);
+               const __m128i wx = _mm_set_epi32(uint16_t(wx3), uint16_t(wx2), uint16_t(wx1), uint16_t(wx0));
+               __m128i acc = rounding;
+
+               for (int row = 0; row < 4; row++) {
+                  const int wy = weight_array[y_hr + (row << image_subpixel_shift)];
+
+                  const __m128i products = _mm_madd_epi16(wx, _mm_set1_epi16(wy));
+                  const __m128i weights = _mm_srai_epi32(_mm_add_epi32(products, rounding), image_filter_shift);
+                  const __m128i pairs = _mm_packs_epi32(weights, weights);
+
+                  const int base = row * 4;
+                  const __m128i pair01 = texel_pair(texels[base], texels[base + 1]);
+                  const __m128i pair23 = texel_pair(texels[base + 2], texels[base + 3]);
+
+                  acc = _mm_add_epi32(acc, _mm_madd_epi16(pair01, _mm_shuffle_epi32(pairs, 0x00)));
+                  acc = _mm_add_epi32(acc, _mm_madd_epi16(pair23, _mm_shuffle_epi32(pairs, 0x55)));
+               }
+
+               store_clamped(span, _mm_srai_epi32(acc, image_filter_shift), order, limit);
+            }
             ++span;
             ++base_type::interpolator();
          } while (--len);
@@ -935,3 +1314,5 @@ namespace agg
       }
    };
 }
+
+#undef AGG_NOINLINE
