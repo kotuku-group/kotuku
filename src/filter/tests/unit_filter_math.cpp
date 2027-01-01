@@ -629,6 +629,51 @@ static bool test_vector_expression_parser(kt::Log &Log)
 }
 
 //********************************************************************************************************************
+// Fused numerical inputs already hold rounded values.  Check register reuse as well as the copies still needed
+// for unrounded operands, since both paths normally produce identical pixels.
+
+template<class Ops>
+static bool test_expression_aliases(kt::Log &Log)
+{
+   using namespace math_fusion;
+   for (bool strict : { false, true }) {
+      program code;
+      auto x = code.eval<Ops>(MTH::ABS, { code.load() }, true, strict);
+      auto y = code.eval<Ops>(MTH::ABS, { code.load() }, true, strict);
+      const auto external = code.load();
+      lanes inputs[3] = { { x, y }, { external }, { y } };
+      math_expr::program expr;
+      std::string error;
+      auto compile = [&](CSTRING Text) { return math_expr::compile(Text, expr, error) IS ERR::Okay; };
+      auto emit = [&]() {
+         return math_expr::emit_expression<Ops>(expr, code, inputs, external, {}, 0, 1, true, strict,
+            { true, false, true });
+      };
+
+      const auto before = code.Ops.size();
+      CHECK(compile("vec2(a, c)"), "Compile pack");
+      auto pair = emit();
+      CHECK((pair[0].ID IS x.ID) and (pair[1].ID IS y.ID), "Pack reuses both registers");
+      CHECK(compile("a.yx"), "Compile swizzle");
+      pair = emit();
+      CHECK((pair[0].ID IS y.ID) and (pair[1].ID IS x.ID), "Swizzle reorders registers");
+      CHECK(compile("a.x") and (emit()[0].ID IS x.ID), "Select X by reference");
+      CHECK(compile("a.y") and (emit()[0].ID IS y.ID), "Select Y by reference");
+      CHECK(code.Ops.size() IS before, "Packing and selecting fused inputs must emit no copies");
+
+      CHECK(compile("vec2(a, b)"), "Compile mixed pack");
+      pair = emit();
+      CHECK((pair[0].ID IS x.ID) and (pair[1].ID != external.ID) and (code.Ops.size() IS before + 1),
+         "Round only the external component");
+      CHECK(compile("vec2(u, 0.1)"), "Compile coordinate and constant");
+      pair = emit();
+      CHECK((pair[0].ID != external.ID) and (pair[1].ID >= 0) and (code.Ops.size() IS before + 3),
+         "Materialise both the coordinate and the constant");
+   }
+   return true;
+}
+
+//********************************************************************************************************************
 // Exercise the compiler directly with already-bound operands, independent of surface format conversions.
 
 template<class Ops>
@@ -1216,7 +1261,8 @@ template<class Ops>
 static void run(kt::Log &Log, int &Passed, int &Total)
 {
    for (auto test : { test_samples<Ops>, test_operators<Ops>, test_domains<Ops>, test_rows<Ops>, test_fusion<Ops>,
-         test_expression_strips<Ops>, test_vector_expression_strips<Ops>, test_expression_formats<Ops>,
+         test_expression_strips<Ops>, test_expression_aliases<Ops>, test_vector_expression_strips<Ops>,
+         test_expression_formats<Ops>,
          test_image<Ops, false, MAM::PRESERVE>, test_image<Ops, false, MAM::COMPONENT>,
          test_image<Ops, false, MAM::OPAQUE>, test_image<Ops, true, MAM::PRESERVE>,
          test_image<Ops, true, MAM::COMPONENT>, test_image<Ops, true, MAM::OPAQUE> }) {

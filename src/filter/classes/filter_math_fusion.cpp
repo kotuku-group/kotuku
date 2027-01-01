@@ -174,7 +174,7 @@ struct cluster {
          const std::array constants = { &effect->ValueA, &effect->ValueB, &effect->ValueC };
          const int counts[] = { effect->ValueACount, effect->ValueBCount, effect->ValueCCount };
          lanes inputs[3] = {};
-         bool internal[3] = {};
+         std::array<bool, 3> internal = {};
          operand alpha { -1, 1 };
 
          const bool active[] = { step.Operation.ActivePrimary, step.Operation.ActiveSecondary,
@@ -261,7 +261,7 @@ struct cluster {
                   }
                }
             }
-            out = math_expr::emit_expression<Ops>(*expr, Code, inputs, u, v, time, count, round_step, strict);
+            out = math_expr::emit_expression<Ops>(*expr, Code, inputs, u, v, time, count, round_step, strict, internal);
             if ((count IS 1) and (not expr->IsVector)) std::fill_n(out.begin(), eval.Lanes, out[0]);
          }
          else if (eval.Kind IS math_kind::COMPONENTWISE) {

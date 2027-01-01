@@ -96,6 +96,10 @@ public:
    std::string get_string();
    FRGB get_colour_value(Object &);
 
+   bool by_only() const {
+      return values.empty() and from.empty() and to.empty() and not by.empty();
+   }
+
    virtual bool is_valid() {
       if (values.size() >= 2) return true;
       if ((!to.empty()) or (!by.empty())) return true;

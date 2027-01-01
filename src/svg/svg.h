@@ -182,6 +182,7 @@ inline constexpr char CP_REF_CLOSE    = '\x08';
 struct svgAnimState {
    VectorMatrix *matrix = nullptr;
    VectorMatrix *motion_matrix = nullptr;
+   std::optional<VectorMatrix> singular_base;
    std::vector<anim_transform *> transforms;
    std::vector<anim_motion *> motions;
 };
@@ -246,13 +247,13 @@ class extSVG : public svg_render_source {
       bool Explicit;
       bool Combined;
       bool Dynamic = false; // An unpaused primitive needs a frame even without SMIL.
+      bool HasFeedback = false; // Repeated renders may read a retained frame.
       bool Active = false;
       bool Direct = false; // A visible use contributes directly to the document, outside any parent filter.
       bool Selected = false;
    };
    std::map<OBJECTID, SurfaceFilter> SurfaceFilters;
    std::set<OBJECTID> FeedViewports; // Additional root viewports created by DataFeed on a vector target.
-   bool HasFeedback = false; // A second render may read the first render's retained frame.
    bool HasDynamicFilters = false; // A dynamic filter is bound to the document's artwork.
    bool IsEffect = false; // The document is an effect on Target.  Scene is private and Target can be freed before it.
    SVGM AvailableMaps = SVGM::NIL;

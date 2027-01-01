@@ -141,6 +141,8 @@ static void clear_animation_input(extSVG *SVG)
       if (vector.granted() and not vector->terminating()) vector->subscribeInput(JTYPE::NIL, callback);
    }
    SVG->InputSubscriptions.clear();
+   SVG->PressedInputPath.clear();
+   SVG->HoveredInputPath.clear();
    SVG->PointerEvents.clear();
    SVG->AccessKeys.clear();
    if (SVG->AccessKeyHandle) {

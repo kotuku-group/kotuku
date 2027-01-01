@@ -206,37 +206,43 @@ void SceneRenderer::ClipBuffer::draw_clips(SceneRenderer &Render, extVector *Sha
 }
 
 //********************************************************************************************************************
-// Include the same stroked outline that draw_clips() rasterises.  The half-width padding in calc_full_boundary()
-// can underestimate miter joins, square caps and strokes under non-uniform transforms.
+// Measure paths in the same coordinates as draw_clips().  Rotating or shearing a precomputed bounding box can
+// place the visible geometry beyond the mask's size limit.  Include the actual stroke outline for painted masks.
 
-static void expand_clip_stroke_bounds(extVector *Shape, const agg::trans_affine &Transform,
+static void expand_clip_bounds(extVector *Shape, const agg::trans_affine &Transform, bool Strokes,
    TClipRectangle<double> &Bounds, VIS ParentVisibility = VIS::VISIBLE)
 {
    for (auto node = Shape; node; node = (extVector *)node->Next) {
       if ((node->Flags & VF::DISPLAY_NONE) != VF::NIL) continue;
+      if (node->dirty()) gen_vector_path(node);
       const auto visibility = (node->Visibility IS VIS::INHERIT) ? ParentVisibility : node->Visibility;
-      if ((node->Class->BaseClassID IS CLASSID::VECTOR) and (visibility IS VIS::VISIBLE) and
-          node->Stroked and (not node->BasePath.empty())) {
+      if ((visibility IS VIS::VISIBLE) and (not node->BasePath.empty())) {
          auto transform = node->Transform * Transform;
-         const auto bounds = with_stroke_outline(*node, transform, [](auto &Outline) { return get_bounds(Outline); });
-         if (bounds.valid()) Bounds.expanding(bounds);
+         if ((transform.shx IS 0) and (transform.shy IS 0)) {
+            Bounds.expanding(transform_bounds(paint_bounds(*node), transform));
+         }
+         else {
+            node->BasePath.approximation_scale(transform.scale());
+            agg::conv_transform path(node->BasePath, transform);
+            Bounds.expanding(get_bounds(path));
+         }
+         if (Strokes and node->Stroked) {
+            auto stroke = with_stroke_outline(*node, transform, [](auto &Outline) { return get_bounds(Outline); });
+            if (stroke.valid()) Bounds.expanding(stroke);
+         }
       }
 
-      if (node->Child) expand_clip_stroke_bounds((extVector *)node->Child, Transform, Bounds, visibility);
+      if (node->Child) expand_clip_bounds((extVector *)node->Child, Transform, Strokes, Bounds, visibility);
    }
 }
 
 static TClipRectangle<double> get_clip_mask_bounds(extVectorClip &Clip, const agg::trans_affine &Transform)
 {
    auto bounds = TCR_EXPANDING;
-   calc_full_boundary((extVector *)Clip.Viewport, bounds, false, true, true);
-   if (bounds.left > bounds.right) return bounds;
-
-   bounds = transform_bounds(bounds, Transform);
-
-   if ((Clip.Flags & VCLF::APPLY_STROKES) != VCLF::NIL) {
-      expand_clip_stroke_bounds((extVector *)Clip.Viewport->Child, Transform, bounds);
-   }
+   auto viewport = (extVectorViewport *)Clip.Viewport;
+   if (viewport->dirty()) gen_vector_path(viewport);
+   const bool strokes = (Clip.Flags & VCLF::APPLY_STROKES) != VCLF::NIL;
+   expand_clip_bounds((extVector *)viewport->Child, Transform, strokes, bounds);
    return bounds;
 }
 
@@ -349,8 +355,10 @@ static agg::trans_affine clip_userspace_transform(extVector &Shape, const extVec
    return transform;
 }
 
-static bool configure_clip_viewport(extVectorClip &Clip, extVector *Shape, const agg::trans_affine &Transform,
-   double ParentWidth = 0, double ParentHeight = 0)
+// The clip viewport owns the definition's transforms.  Apply the consumer's placement separately when measuring,
+// drawing and hit testing so that sharing a clip never changes its matrices.
+
+static bool configure_clip_viewport(extVectorClip &Clip, extVector *Shape, double ParentWidth, double ParentHeight)
 {
    auto viewport = (extVectorViewport *)Clip.Viewport;
    if (!viewport) return false;
@@ -362,12 +370,11 @@ static bool configure_clip_viewport(extVectorClip &Clip, extVector *Shape, const
       TClipRectangle<double> bounds = TCR_EXPANDING;
       calc_full_boundary(Shape, bounds, false, false, false);
       set_viewport_fixed_bounds(Clip.Viewport, bounds.left, bounds.top, bounds.width(), bounds.height());
-      return set_render_transform(Clip.Viewport, build_matrix_transform(Shape->matrices()));
    }
-
-   if (not set_render_transform(Clip.Viewport, Transform)) return false;
-   // The viewport dimensions resolve scaled coordinates in user-space clip paths.
-   set_viewport_fixed_size(Clip.Viewport, ParentWidth, ParentHeight);
+   else {
+      // The viewport dimensions resolve scaled coordinates in user-space clip paths.
+      set_viewport_fixed_size(Clip.Viewport, ParentWidth, ParentHeight);
+   }
    return true;
 }
 
@@ -383,15 +390,14 @@ void SceneRenderer::ClipBuffer::draw(SceneRenderer &Render)
    }
 
    const bool boxed = m_clip->Units IS VUNIT::BOUNDING_BOX;
-   const auto transform = boxed ? m_shape->Transform : clip_userspace_transform(*m_shape, *m_clip);
+   auto transform = boxed ? m_shape->Transform : clip_userspace_transform(*m_shape, *m_clip);
    const auto parent_width = boxed ? 0 : get_parent_width(m_shape);
    const auto parent_height = boxed ? 0 : get_parent_height(m_shape);
 
    if ((not Render.scaled_capture()) and use_cached_mask(transform, parent_width, parent_height)) return;
-   if (not configure_clip_viewport(*m_clip, m_shape, transform, parent_width, parent_height)) return;
+   if (not configure_clip_viewport(*m_clip, m_shape, parent_width, parent_height)) return;
 
-   auto placement = boxed ? transform : agg::trans_affine();
-   const auto bounds = get_clip_mask_bounds(*m_clip, placement);
+   const auto bounds = get_clip_mask_bounds(*m_clip, transform);
    if (not Render.scaled_capture()) m_clip->Bounds = bounds;
 
    if (bounds.left > bounds.right) return; // Return if no paths were defined.
@@ -405,7 +411,7 @@ void SceneRenderer::ClipBuffer::draw(SceneRenderer &Render)
    agg::renderer_base<agg::pixfmt_gray8> rb(pixf);
    agg::rasterizer_scanline_aa<> rasterizer;
 
-   draw_clips(Render, (extVector *)m_clip->Viewport->Child, rasterizer, rb, placement * Render.mSceneToDevice);
+   draw_clips(Render, (extVector *)m_clip->Viewport->Child, rasterizer, rb, transform * Render.mSceneToDevice);
    if (not Render.scaled_capture()) store_cached_mask(transform, parent_width, parent_height);
 }
 
@@ -444,14 +450,11 @@ static bool pointer_inside_clips(extVector *Vector, double X, double Y)
 
       const bool bounding_box = clip->Units IS VUNIT::BOUNDING_BOX;
       const auto transform = bounding_box ? node->Transform : clip_userspace_transform(*node, *clip);
-      if (not configure_clip_viewport(*clip, node, transform, get_parent_width(node), get_parent_height(node))) {
-         return false;
-      }
+      if (not configure_clip_viewport(*clip, node, get_parent_width(node), get_parent_height(node))) return false;
       auto viewport = (extVectorViewport *)clip->Viewport;
       if (viewport->dirty()) gen_vector_path(viewport);
-      const auto path_transform = bounding_box ? transform : agg::trans_affine();
       agg::rasterizer_scanline_aa<> raster;
-      if (not clip_geometry_hit((extVector *)viewport->Child, path_transform, raster, X, Y)) return false;
+      if (not clip_geometry_hit((extVector *)viewport->Child, transform, raster, X, Y)) return false;
    }
    return true;
 }

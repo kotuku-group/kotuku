@@ -665,7 +665,11 @@ static void scan_surface_filters(extSVG *Self)
       }
    }
 
-   if (Self->has_playback() or Self->HasFeedback) Self->Flags &= ~SVF::STATIC;
+   // DataFeed retains earlier artwork, but a detached feedback filter no longer prevents reuse.
+   const bool feedback = std::ranges::any_of(filters, [](const auto &Entry) {
+      return Entry.second.Active and Entry.second.HasFeedback;
+   });
+   if (Self->has_playback() or feedback) Self->Flags &= ~SVF::STATIC;
    else Self->Flags |= SVF::STATIC;
 }
 
@@ -1007,8 +1011,6 @@ static void reset_parse_state(extSVG *Self)
    // Animation records can retain pointers into the XML tree.  Discard them before replacing that tree.
    clear_animation_input(Self);
    Self->InputNodes.clear();
-   Self->PressedInputPath.clear();
-   Self->HoveredInputPath.clear();
    Self->Links.clear();
    reset_animation_matrices(Self);
    Self->GradientParents.clear();

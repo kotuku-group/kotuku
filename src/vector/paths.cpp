@@ -438,6 +438,9 @@ void apply_parent_transforms(extVector *Start, agg::trans_affine &AGGTransform)
 
          auto view = (extVectorViewport *)node;
 
+         // A clip's transform is expressed in its own units, before the viewBox maps them to the target box.
+         if (view->vpClipOwner) apply_transforms(*node, AGGTransform);
+
          auto source = viewport_source(view);
          AGGTransform.tx -= source.X;
          AGGTransform.ty -= source.Y;
@@ -449,7 +452,7 @@ void apply_parent_transforms(extVector *Start, agg::trans_affine &AGGTransform)
             else AGGTransform.scale(view->vpXScale, view->vpYScale);
          }
 
-         apply_transforms(*node, AGGTransform);
+         if (not view->vpClipOwner) apply_transforms(*node, AGGTransform);
 
          // Children of viewports are affected by the VP's alignment values.
          AGGTransform.tx += view->FinalX + view->vpAlignX;

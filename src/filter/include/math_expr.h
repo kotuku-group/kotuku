@@ -30,6 +30,15 @@ struct node {
    bool LaneVarying = false; // Emit per lane, including recomputed operations when hoisting exceeds the budget.
    bool RoundRoot = false;
 
+   int input_index() const {
+      switch (Kind) {
+         case kind::INPUT_A: case kind::INPUT_A_X: case kind::INPUT_A_Y: return 0;
+         case kind::INPUT_B: case kind::INPUT_B_X: case kind::INPUT_B_Y: return 1;
+         case kind::INPUT_C: case kind::INPUT_C_X: case kind::INPUT_C_Y: return 2;
+         default: return -1;
+      }
+   }
+
    bool operator==(const node &Other) const {
       return (Kind IS Other.Kind) and (Op IS Other.Op) and (Args IS Other.Args) and
          (std::bit_cast<uint64_t>(Value) IS std::bit_cast<uint64_t>(Other.Value));
@@ -55,7 +64,7 @@ ERR compile(std::string_view Source, program &Out, std::string &Error);
 template<class Ops>
 math_fusion::lanes emit_expression(const program &Expr, math_fusion::program &Code,
    const math_fusion::lanes (&Inputs)[3], math_fusion::operand U, math_fusion::operand V, double Time,
-   int LaneCount, bool Numeric, bool Strict)
+   int LaneCount, bool Numeric, bool Strict, std::array<bool, 3> Internal = {})
 {
    using namespace math_fusion;
    std::array<operand, MAX_NODES> values;
@@ -95,8 +104,14 @@ math_fusion::lanes emit_expression(const program &Expr, math_fusion::program &Co
       }
    };
 
+   // A direct input from another numerical step has already passed through float32 rounding and domain checks.
+   // External loads and embedded constants still need the copy, even for a simple pack or swizzle.
+
    auto result = [&](int ID) {
-      if (Expr.Nodes[ID].RoundRoot or ((not Numeric) and (values[ID].ID >= 0))) return values[ID];
+      const auto &n = Expr.Nodes[ID];
+      if (n.RoundRoot or ((not Numeric) and (values[ID].ID >= 0))) return values[ID];
+      const int input = n.input_index();
+      if ((input >= 0) and Internal[input] and (values[ID].ID >= 0)) return values[ID];
       return Code.eval<Ops>(MTH::VEC_X, { values[ID] }, Numeric, Numeric and Strict);
    };
 

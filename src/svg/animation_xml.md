@@ -257,7 +257,7 @@ Child tags of `<element>` are `<include>`, `<auto-fields>` and `<attr>`.
 | `enum` | Inferred | Enum table for `enum` and `flags` codecs.  It must map the same lookup type as `field`.  Naming a table with any other codec is an error. |
 | `unit-context` | `none` | Reference for `%` and `em` values: `none`, `viewport-x\|y\|diag`, `object-bbox-x\|y\|diag`, `primitive-x\|y\|diag`, `font-size`, `fraction` or `strand-width` (the resolved `StrandWidth` of a `FlowFX`). |
 | `min`, `max` | Unbounded | Numeric bounds.  `min` must not exceed `max`. |
-| `clamp` | `false` | Clamp interpolated values to `[min, max]`.  Without `clamp`, the outcome depends on the write path (§8.4). |
+| `clamp` | `false` | Clamp interpolated values to `[min, max]`.  Reject out-of-range samples when disabled (§8.4). |
 | `eval-order` | Element's | `class`, `viewport`, `color`, `paint`, `normal`, `definition` or `transform`. |
 | `group-propagate` | `children` | When the attribute is animated on a container: `none` (the container only), `children` (copied to child vectors), `live-style` (applied to the container's live style) or `text-cascade` (applied through the text cascade). |
 | `hook` | — | C++ apply hook.  Required for non-generic codecs. |
@@ -378,12 +378,10 @@ default for its attributes and is not emitted.
 
 ### 8.4 Numeric bounds
 
-With `clamp="true"`, the generic appliers limit interpolated numbers and lengths to `[min, max]`.  Without it:
-
-- the generic field applier ignores the bounds and writes the value to the field, whose setter may still reject it;
-- `<bind>` slots and numeric sub-element members reject an out-of-range sample, so the next animation in the stack or
-  the base value applies instead.  Sub-element members that use the `length` codec are not checked;
-- a hook applies the bounds only if it samples through `anim_sample_number()`, which rejects out-of-range values.
+Generic fields, `<bind>` slots and numeric sub-element members apply the same bounds to sampled numbers and lengths.
+With `clamp="true"`, values are limited to `[min, max]`. Otherwise an out-of-range sample is rejected and the next
+animation in the stack or the base value applies. Hooks that use `anim_sample_number()` or `sample_anim_length()`
+follow the same rules.
 
 ## 9. Runtime resolution rules
 

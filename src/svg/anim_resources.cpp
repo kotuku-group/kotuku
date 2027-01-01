@@ -17,9 +17,7 @@ static std::optional<double> anim_sample_number(const AnimSample &Sample, const 
    auto parse = [](std::string_view Value) { return kt::font_traits::parse_number(Value); };
    auto value = (Sample.anim and not Sample.anim->non_interpolating) ?
       std::optional(Sample.anim->sample_scalar(parse)) : parse(anim_sample_text(Sample));
-   if (not value or not std::isfinite(*value)) return std::nullopt;
-   if (Attr.clamp) *value = std::clamp(*value, Attr.min, Attr.max);
-   else if ((*value < Attr.min) or (*value > Attr.max)) return std::nullopt;
+   if (not value or not check_anim_bounds(Attr, *value)) return std::nullopt;
    return value;
 }
 
@@ -301,9 +299,7 @@ static bool apply_anim_slots(Object *Target, const AnimAttrDesc &Attr, const Ani
          if (Target->get(slot.field_hash, previous[i].Value) != ERR::Okay) return false;
       }
 
-      if (not std::isfinite(values[i].Value)) return false;
-      if (Attr.clamp) values[i].Value = std::clamp(values[i].Value, Attr.min, Attr.max);
-      else if ((values[i].Value < Attr.min) or (values[i].Value > Attr.max)) return false;
+      if (not check_anim_bounds(Attr, values[i].Value)) return false;
       if (integers and ((values[i].Value < INT_MIN) or (values[i].Value > INT_MAX))) return false;
       fields[i] = FindField(Target, slot.field_hash, &owners[i]);
       if (not fields[i]) return false;
@@ -389,13 +385,13 @@ static bool sample_definition_transform(const AnimSample &Sample, VectorMatrix &
    auto &animation = *Sample.anim;
    const auto function = animation.transform_function;
    const bool additive = adds_definition_transform(animation);
-   const bool by_only = additive and animation.values.empty() and animation.from.empty() and animation.to.empty();
+   const bool by_only = additive and animation.by_only();
 
    auto sample_component = [&](auto &&Parse, double Neutral) {
       if (not by_only) return animation.sample_scalar(Parse, false);
       const auto value = Parse(animation.by).value_or(Neutral);
-      const auto offset = function.empty() ? value - Neutral : value;
-      return animation.interpolate_numeric(Neutral, Neutral + offset, animation.range_progress(), offset);
+      const auto start = function.empty() ? Neutral : 0.0;
+      return animation.interpolate_numeric(start, value, animation.range_progress(), value - start);
    };
 
    if ((animation.calc_mode IS CMODE::DISCRETE) and (not by_only)) {
@@ -598,16 +594,19 @@ static void apply_transition_stops(extSVG *SVG)
 
 //********************************************************************************************************************
 
-static std::string_view anim_parameter_value(std::string_view Binding, std::string_view Name)
+static constexpr std::string_view anim_parameter_value(std::string_view Binding, std::string_view Name)
 {
    for (auto token : Binding | std::views::split(' ')) {
       const std::string_view entry(token.begin(), token.end());
       const auto separator = entry.find('=');
+      if (separator IS std::string_view::npos) continue;
       if (entry.substr(0, separator) IS Name) return entry.substr(separator + 1);
    }
 
    return {};
 }
+
+static_assert(anim_parameter_value("min min=0 max=1", "min") IS "0");
 
 static bool apply_parameter(extSVG *SVG, Object *Target, const AnimTarget &Loc, const AnimAttrDesc &Attr,
    const AnimSample &Sample) noexcept
@@ -709,8 +708,7 @@ static bool apply_anim_subfield(extSVG *SVG, Object *Target, const AnimTarget &L
             }
             else number = anim_sample_number(Sample, Attr);
 
-            if (not number) return false;
-            if (Attr.clamp) *number = std::clamp(*number, Attr.min, Attr.max);
+            if (not number or not check_anim_bounds(Attr, *number)) return false;
 
             if constexpr (std::is_integral_v<value_type>) {
                if ((*number < INT_MIN) or (*number > INT_MAX)) return false;

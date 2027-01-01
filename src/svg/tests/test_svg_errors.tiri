@@ -93,6 +93,21 @@ end
    end
 end
 
+@Test function ShapeCloseIsRecognised()
+   local svg <close> = openSVG('<xvg:shape cx="16" cy="16" r="12" close="false"/>')
+   assert(svg.viewport.child.close is 0, 'The shape should remain open')
+   assert(#svg.errors is 0, errorList(svg).concat(' | '))
+end
+
+@Test function AttributeNamespacesUseNames()
+   local svg <close> = obj<SVG> { statement=
+      '<svg xmlns:ink="urn:ink" ink:label="Layer" unknownRoot="urn:root">' ..
+      f'<defs><image id="tile" href="{PIXEL}" ink:label="Tile" unknownImage="urn:image"/></defs></svg>' }
+   local list = errorList(svg)
+   assert(#list is 2 and 'unknownRoot' in list[0] and 'unknownImage' in list[1],
+      f'Expected only the two unqualified attributes to be reported, got {list.concat(" | ")}')
+end
+
 @Test function ValidDocumentHasNoErrors()
    local body:str = [[
       <xvg:let name="size" expr="4 * 2"/>
@@ -200,6 +215,39 @@ end
    expectError([[<xvg:let name="a" expr="1 + 'x'"/>]], array<str> { "1 + 'x'", 'XPTY0004', 'line 2' })
    expectError('<xvg:query>nosuch(2)</xvg:query>', array<str> { 'nosuch', 'XPST0017', 'line 2' })
    expectError('<rect height="8" width="{1 +}"/>', array<str> { 'XPST0003', 'line 2' })
+end
+
+@Test function InvalidTransfersReleaseEffects()
+   local svg <close> = openSVG([[
+      <filter id="transfer">
+         <feComponentTransfer><feFuncX type="linear"/></feComponentTransfer>
+         <feComponentTransfer><feFuncR type="invalid"/></feComponentTransfer>
+         <feComponentTransfer><feFuncA type="identity"/></feComponentTransfer>
+      </filter>]])
+   local _, filter = check svg.scene.mtFindDef('transfer')
+   assert(#filter.children('RemapFX') is 1, 'Only the valid transfer should remain on the filter')
+end
+
+@Test function UnregisteredGradientsAreReleased()
+   local svg <close> = openSVG([[
+      <defs>
+         <linearGradient/><linearGradient id="kept"/><linearGradient id="kept"/>
+         <radialGradient><stop offset="0"/><stop offset="1"/></radialGradient>
+      </defs>]])
+   check svg.scene.mtFindDef('kept')
+   assert(#svg.scene.children('GradientLinear') is 1, 'Only the registered gradient should survive')
+   assert(#svg.scene.children('GradientRadial') is 0, 'An anonymous gradient has no consumer')
+end
+
+@Test function FilterExtensionsRequireNamespace()
+   for name in values(array<str> { 'maps', 'feLighting', 'feNormalMap' }) do
+      local svg <close> = obj<SVG> { statement=
+         f'<svg><filter id="light"><feFlood/><xvg:{name}/></filter></svg>' }
+      local _, filter = check svg.scene.mtFindDef('light')
+      local messages = errorList(svg).concat(' | ')
+      assert(#filter.children('LightingFX') is 0, f'Undeclared xvg:{name} must not create lighting')
+      assert(f'xvg:{name}' in messages and 'not recognised' in messages, f'Expected rejection of {name}: {messages}')
+   end
 end
 
 @Test function ReportsFilterProblems()

@@ -742,14 +742,26 @@ ERR resolve_device_filter_region(extVectorFilter *Self, TClipRectangle<double> &
          std::ceil(region.right), std::ceil(region.bottom) };
    }
    else {
-      region.right = region.left + std::round(region.width());
-      region.bottom = region.top + std::round(region.height());
+      const bool aligned = (render.ToScene.shx IS 0) and (render.ToScene.shy IS 0);
+      if (not aligned) {
+         region.right = region.left + std::round(region.width());
+         region.bottom = region.top + std::round(region.height());
+      }
 
       if ((not finite_region(region)) or (not transform_filter_region(region, render.ToScene))) {
          return ERR::InvalidValue;
       }
 
-      region = { std::trunc(region.left), std::trunc(region.top),
+      if (aligned) {
+         // Match numerical samples by rounding only after transforming the full fractional extent.  A reflection
+         // swaps the inclusive and exclusive edges when a pixel centre lies exactly on the boundary.
+         auto cut = [](double Edge, double Scale) {
+            return Scale < 0 ? std::floor(Edge + 0.5) : std::ceil(Edge - 0.5);
+         };
+         region = { cut(region.left, render.ToScene.sx), cut(region.top, render.ToScene.sy),
+            cut(region.right, render.ToScene.sx), cut(region.bottom, render.ToScene.sy) };
+      }
+      else region = { std::trunc(region.left), std::trunc(region.top),
          std::trunc(region.right), std::trunc(region.bottom) };
    }
 

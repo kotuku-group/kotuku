@@ -977,6 +977,7 @@ static bool set_definition_transform(anim_value &Animation, const XTag &Tag)
        *type != "skewX" and *type != "skewY")) return false;
 
    Animation.transform_function = *type;
+   if (Animation.by_only()) Animation.additive = ADD::SUM;
    auto wrap = [&](std::string &Value) {
       if (not Value.empty()) Value = *type + '(' + Value + ')';
    };
@@ -1685,7 +1686,7 @@ static VSPREAD def_image_spread(extSVG *Self, const XTag &Tag)
 
 //********************************************************************************************************************
 
-static ERR load_pic(extSVG *Self, std::string Path, objImage **Image, Unit Width = Unit(), Unit Height = Unit())
+static ERR load_pic(OBJECTPTR Owner, std::string Path, objImage **Image, Unit Width = Unit(), Unit Height = Unit())
 {
    svg_log log(__FUNCTION__);
 
@@ -1738,14 +1739,14 @@ static ERR load_pic(extSVG *Self, std::string Path, objImage **Image, Unit Width
       std::string_view path, query;
       if (split_svg_query(Path, path, query)) {
          if (!(*Image = kt::Create<objRSVGImage>::global(
-            fl::Owner(Self->Scene->UID),
+            fl::Owner(Owner->UID),
             fl::Path(Path),
             fl::DisplayWidth(Width.defined() ? int(Width) : 0), fl::DisplayHeight(Height.defined() ? int(Height) : 0),
             fl::Flags(PCF::FORCE_ALPHA_32)))) error = ERR::CreateObject;
       }
       // Note: A Width/Height of 0 will use the image's actual width/height.
       else if (!(*Image = objImage::create::global(
-         fl::Owner(Self->Scene->UID),
+         fl::Owner(Owner->UID),
          fl::Path(Path),
          fl::BitsPerPixel(32),
          fl::DisplayWidth(Width.defined() ? int(Width) : 0), fl::DisplayHeight(Height.defined() ? int(Height) : 0),
@@ -1812,9 +1813,10 @@ void svgState::proc_def_image(XTag &Tag) noexcept
          auto &val = Tag.Attribs[a].Value;
          if (val.empty()) continue;
 
-         if (is_conditional_attrib(Tag.Attribs[a].Name)) continue;
+         const auto &name = Tag.Attribs[a].Name;
+         if (is_conditional_attrib(name)) continue;
 
-         switch(strhash(Tag.Attribs[a].Name)) {
+         switch(strhash(name)) {
             case SVF_units:
                if ("userSpaceOnUse" IS val) image->Units = VUNIT::USERSPACE;
                else if ("objectBoundingBox" IS val) image->Units = VUNIT::BOUNDING_BOX;
@@ -1834,12 +1836,10 @@ void svgState::proc_def_image(XTag &Tag) noexcept
             case SVF_width:  width = SVGUnit(val); break;
             case SVF_height: height = SVGUnit(val); break;
             default: {
-               if (const auto local = kotuku_attrib(Self, Tag, Tag.Attribs[a].Name);
+               if (is_general_attrib(Self, Tag, name)) break;
+               if (const auto local = kotuku_attrib(Self, Tag, name);
                    (local IS "spreadMethod") or (local IS "edgeMode")) break;
-               // Check if this was a reference to some other namespace (ignorable).
-               int i;
-               for (i=0; val[i] and (val[i] != ':'); i++);
-               if (val[i] != ':') log.warning("Failed to parse attrib '%s' in <image/> tag @ line %d", Tag.Attribs[a].Name.c_str(), Tag.LineNo);
+               log.warning("Failed to parse attrib '%s' in <image/> tag @ line %d", name.c_str(), Tag.LineNo);
                break;
             }
          }
@@ -1849,7 +1849,7 @@ void svgState::proc_def_image(XTag &Tag) noexcept
          src = apply_image_params(Self, Tag, src, m_param_scope);
 
          objImage *pic;
-         if (!load_pic(Self, resolve_image_href(Self, Tag, src), &pic, width, height)) {
+         if (!load_pic(image, resolve_image_href(Self, Tag, src), &pic, width, height)) {
             image->setImage(pic);
             if (!InitObject(image)) {
                if (!Self->Cloning) {
@@ -1973,7 +1973,8 @@ ERR svgState::proc_image(XTag &Tag, OBJECTPTR Parent, objVector * &Vector) noexc
    auto load_paint = [&](const std::string &Source, const std::string &ID) {
       if (Self->Scene->findDef(ID, nullptr) IS ERR::Okay) return ERR::Okay;
       objImage *pic = nullptr;
-      if (auto error = load_pic(Self, resolve_image_href(Self, Tag, Source), &pic, width, height); error != ERR::Okay) {
+      auto error = load_pic(Self->Scene, resolve_image_href(Self, Tag, Source), &pic, width, height);
+      if (error != ERR::Okay) {
          return error;
       }
       auto image = objVectorImage::create::global(fl::Owner(Self->Scene->UID), fl::Image(pic),
@@ -2886,9 +2887,7 @@ void svgState::apply_svg_attributes(XTag &Tag, objVectorViewport *Viewport, cons
          case SVF_stroke_width: break;
 
          default: {
-            // Print a warning unless this was a reference to some other namespace.
-            if ((val.find(':') IS std::string::npos) and (not is_general_attrib(Self, Tag, name)) and
-                (kotuku_attrib(Self, Tag, name) != "compliance")) {
+            if ((not is_general_attrib(Self, Tag, name)) and (kotuku_attrib(Self, Tag, name) != "compliance")) {
                log.warning("Failed to parse attrib '%s' in <svg/> tag @ line %d", name.c_str(), Tag.LineNo);
             }
          }
@@ -3096,8 +3095,7 @@ ERR svgState::proc_animate_transform(XTag &Tag, OBJECTPTR Parent) noexcept
       }
    }
 
-   if ((anim.type IS AT::SCALE) and anim.values.empty() and anim.from.empty() and anim.to.empty() and
-       not anim.by.empty()) anim.additive = ADD::SUM;
+   if (anim.by_only()) anim.additive = ADD::SUM;
 
    if (!anim.is_valid()) {
       Self->Animations.pop_back();
@@ -3620,7 +3618,7 @@ std::optional<ERR> svgState::set_class_property(objVector *Vector, uint32_t Hash
             case SVF_close:
                if ((iequals("true", StrValue)) or (iequals("1", StrValue))) shape->setClose(TRUE);
                else shape->setClose(FALSE);
-               break;
+               return ERR::Okay;
          }
          break;
       }

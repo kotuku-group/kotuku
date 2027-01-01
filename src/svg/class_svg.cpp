@@ -739,23 +739,28 @@ moving the document.  If a filter cannot be serialised, the action returns an er
 static ERR SVG_SaveToObject(extSVG *Self, struct acSaveToObject *Args)
 {
    kt::Log log;
-   std::span<struct ActionEntry> actions;
 
-   if (!Self->Viewport) return log.warning(ERR::NoData);
+   if ((not Args) or (not Args->Dest)) return log.warning(ERR::NullArgs);
+   if (not Self->Viewport) return log.warning(ERR::NoData);
 
    if ((Args->ClassID != CLASSID::NIL) and (Args->ClassID != CLASSID::SVG)) {
       auto mc = (objMetaClass *)FindClass(Args->ClassID);
-      if ((!mc->getActionTable(actions)) and (not actions.empty())) {
-         if ((actions[int(AC::SaveToObject)].PerformAction) and (actions[int(AC::SaveToObject)].PerformAction != (APTR)SVG_SaveToObject)) {
-            return actions[int(AC::SaveToObject)].PerformAction(Self, Args);
-         }
-         else if ((actions[int(AC::SaveImage)].PerformAction) and (actions[int(AC::SaveImage)].PerformAction != (APTR)SVG_SaveImage)) {
-            struct acSaveImage saveimage = { .Dest = Args->Dest };
-            return actions[int(AC::SaveImage)].PerformAction(Self, &saveimage);
-         }
-         else return log.warning(ERR::NoSupport);
+      if (not mc) return log.warning(ERR::NoSupport);
+
+      std::span<ActionEntry> actions;
+      if (mc->getActionTable(actions) != ERR::Okay) return log.warning(ERR::GetField);
+      if (actions.size() > size_t(AC::SaveToObject)) {
+         auto save = actions[int(AC::SaveToObject)].PerformAction;
+         if (save and (save != (APTR)SVG_SaveToObject)) return save(Self, Args);
       }
-      else return log.warning(ERR::GetField);
+      if (actions.size() > size_t(AC::SaveImage)) {
+         auto save = actions[int(AC::SaveImage)].PerformAction;
+         if (save and (save != (APTR)SVG_SaveImage)) {
+            struct acSaveImage saveimage = { .Dest = Args->Dest };
+            return save(Self, &saveimage);
+         }
+      }
+      return log.warning(ERR::NoSupport);
    }
    else {
       // The artwork that uses an effect is in the scene of the target.
@@ -804,12 +809,13 @@ static ERR SVG_SaveToObject(extSVG *Self, struct acSaveToObject *Args)
 
          if (roots.size() > 1) {
             for (auto scan : roots) {
-               if (scan->Child) save_svg_scan(*xml, scan, index);
+               if (not scan->Child) continue;
+               if (auto result = save_svg_scan(*xml, scan, index); result != ERR::Okay) return result;
             }
          }
          else {
             for (auto scan=Self->Viewport->Child; scan; scan=scan->Next) {
-               save_svg_scan(*xml, scan, index);
+               if (auto result = save_svg_scan(*xml, scan, index); result != ERR::Okay) return result;
             }
          }
 

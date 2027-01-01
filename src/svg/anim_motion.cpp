@@ -70,7 +70,7 @@ size_t anim_motion::distance_interval(double Fraction, double &Progress)
 void anim_motion::perform(objVector &Vector, VectorMatrix &Matrix)
 {
    POINT<float> a, b;
-   double angle = -1;
+   std::optional<double> angle;
    double seek_to = seek;
 
    const bool keyed = (not key_points.empty()) and (calc_mode != CMODE::PACED);
@@ -159,7 +159,7 @@ void anim_motion::perform(objVector &Vector, VectorMatrix &Matrix)
       b = points[index + 1];
       if ((auto_rotate IS ART::AUTO) or (auto_rotate IS ART::AUTO_REVERSE)) {
          angle = (angles[index] * (1.0 - seek_to)) + (angles[index + 1] * seek_to);
-         if (auto_rotate IS ART::AUTO_REVERSE) angle += 180.0;
+         if (auto_rotate IS ART::AUTO_REVERSE) *angle += 180.0;
       }
 
       if (accumulating) {
@@ -227,7 +227,7 @@ void anim_motion::perform(objVector &Vector, VectorMatrix &Matrix)
    }
 
    if (replaces) vec::ResetMatrix(&Matrix);
-   if (angle != -1) vec::Rotate(&Matrix, angle, 0, 0);
+   if (angle) vec::Rotate(&Matrix, *angle, 0, 0);
    else if (auto_rotate IS ART::FIXED) vec::Rotate(&Matrix, rotate, 0, 0);
    vec::Translate(&Matrix, offset.x, offset.y);
 }
