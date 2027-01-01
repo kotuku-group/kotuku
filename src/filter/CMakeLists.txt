@@ -13,6 +13,10 @@ add_library (${MOD})
 
 set_module_defaults (${MOD} "Flt")
 
+option (KOTUKU_PPTBF_FLOAT_GABOR "Use single-precision Gabor kernels in CellStructureFX (changes rounding)" ON)
+target_compile_definitions (${MOD} PRIVATE
+   "$<$<BOOL:${KOTUKU_PPTBF_FLOAT_GABOR}>:KOTUKU_PPTBF_FLOAT_GABOR>")
+
 if (MSVC)
    target_compile_options (${MOD} PRIVATE /GS- /MP /bigobj)
 else ()

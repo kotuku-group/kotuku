@@ -134,8 +134,14 @@ bool test_pptbf_tile_boundary(kt::Log &Log)
    CHECK(sampler.sample_lattice(q, value, nullptr, diagnostic::CELL_DISTANCE), "Tile distance");
    CHECK(std::abs(value - .35476625f) < 1e-6f, "Boundary moved to %.9f", value);
 
-   // Just to the right of the four-way junction, the rounded Euclidean distances still tie.
+   // With fused multiply-add, a scalar owner distance can exceed the same seed's SIMD distance.
+   // The boundary march must never stop at the owner itself.
    p = glCellStructureDefaults;
+   CHECK(sampler.initialise(p, { 0, 0, 256, 256 }), "Initialise jittered grid");
+   CHECK(sampler.sample_lattice({ 100.875f, 100.375f }, value, nullptr, diagnostic::CELL_DISTANCE), "Owner distance");
+   CHECK(std::abs(value - .537107408f) < 2e-6f, "Owner blocked its own boundary at %.9f", value);
+
+   // Just to the right of the four-way junction, the rounded Euclidean distances still tie.
    p.Points.Jitter = 0;
    CHECK(sampler.initialise(p, { 0, 0, 16, 16 }), "Initialise regular grid");
    auto id = [&](float X, float &Result) {
@@ -144,6 +150,113 @@ bool test_pptbf_tile_boundary(kt::Log &Log)
    float tie, right;
    CHECK(id(0, value) and id(2e-8f, tie) and id(4e-8f, right), "Grid junction samples");
    CHECK(tie IS value and right != value, "Euclidean tie lost pavement order");
+   return true;
+}
+
+// Scalar reference samples across the wrap of the nine-cell grid and the four subdivided periodic motifs.
+// Distances use Manhattan, half tile / half Euclidean and pure tile ranking respectively.
+
+bool test_pptbf_periodic_owners(kt::Log &Log)
+{
+   using namespace pptbf;
+   constexpr struct {
+      int Preset;
+      float ID, Distances[3];
+   } cases[] = {
+      {  0, .240136474f, { .323584318f, .292978555f, .282315224f } },
+      { 11, .624242008f, { .771267831f, .688680053f, .661119103f } },
+      { 13, .123567641f, { .792952061f, .708932579f, .708932579f } },
+      { 15, .123567641f, { .506452084f, .578971028f, .578971028f } },
+      { 17, .886667907f, { .145495534f, .326147825f, .340098709f } }
+   };
+
+   for (const auto &item : cases) {
+      auto p = glCellStructureDefaults;
+      p.Points = { item.Preset, .94f, 4, 6 };
+      for (int i = 0; i < 3; ++i) {
+         p.Window.Norm = 1.f + i;
+         p.Window.TileBlend = .5f * i;
+         raster_sampler sampler;
+         CHECK(sampler.initialise(p, { 0, 0, 256, 384 }), "Initialise periodic owner sampler");
+         for (const auto q : { position{ -.09375f, .28125f }, position{ 3.90625f, 6.28125f } }) {
+            float id, distance;
+            CHECK(sampler.sample_lattice(q, id, nullptr, diagnostic::CELL_ID) and
+               sampler.sample_lattice(q, distance, nullptr, diagnostic::CELL_DISTANCE), "Periodic samples");
+            CHECK(std::abs(id - item.ID) < 1e-6f and std::abs(distance - item.Distances[i]) < 2e-6f,
+               "Preset %d blend %.1f: owner %.9f, distance %.9f", item.Preset, p.Window.TileBlend, id, distance);
+         }
+      }
+   }
+   return true;
+}
+
+// Compare packed and double kernels at large lattice offsets, including every possible final lane count.
+
+bool test_pptbf_float_gabor(kt::Log &Log)
+{
+   using namespace pptbf;
+   for (auto mode : { mixture::SIGNED_GABOR, mixture::POSITIVE_GABOR }) {
+      for (double norm : { 1., 1.68, 2., 2.17, 3. }) {
+         for (int count : { 0, 1, 6, 11, 20 }) {
+            raster_parameters p;
+            p.Feature = { mode, count, count, 3.8, norm, .45, .64, 1.82, 1.2, 1., .15, .7, .39, .12 };
+            const raster_domain domain{ 0, 0, 96, 96 };
+            const orientation_field field{ nullptr, pptbf_direction };
+            raster_sampler reference, packed;
+            CHECK(reference.initialise(p, domain, field), "Initialise double Gabor sampler");
+            p.Feature.FloatGabor = true;
+            CHECK(packed.initialise(p, domain, field), "Initialise float Gabor sampler");
+            const sample_controls flat{ p.Window, feature_controls(0, 1.5, 0) };
+            const sample_controls stripes{ p.Window, feature_controls(0, 1.5, 2) };
+            const sample_controls steep{ p.Window, feature_controls(128, 1.5, 2) };
+            const sample_controls *cases[] = { nullptr, &flat, &stripes, &steep };
+            for (int i = 0; i < 16; ++i) {
+               const position q{ 7000 + i * .0625f, -6000 + i * .03125f };
+               for (const auto controls : cases) {
+                  float expected, value;
+                  CHECK(reference.sample_lattice(q, expected, controls) and packed.sample_lattice(q, value, controls),
+                     "Sample Gabor kernels");
+                  CHECK(std::abs(value - expected) < 2e-6f,
+                     "Mixture %d norm %.2f count %d: expected %.9f, got %.9f", int(mode), norm, count, expected, value);
+               }
+            }
+         }
+      }
+   }
+   return true;
+}
+
+// The straight sides of an unjittered square are exactly half a unit from its seed.  A mapped
+// non-Euclidean metric must still use the marcher and leave the cached bisectors untouched.
+
+bool test_pptbf_bisectors(kt::Log &Log)
+{
+   using namespace pptbf;
+   auto p = glCellStructureDefaults;
+   p.Points.Jitter = 0;
+   p.Window.Arity = 8;
+   p.Window.Smoothness = 0;
+   const raster_domain domain{ 0, 0, 64, 64 };
+   raster_sampler reference, analytic;
+   CHECK(reference.initialise(p, domain), "Initialise reference grid");
+   p.AnalyticBoundary = true;
+   CHECK(analytic.initialise(p, domain), "Initialise analytical grid");
+   for (const auto q : { position{ .75f, .5f }, position{ .5f, .125f }, position{ .0625f, .625f } }) {
+      const float expected = 1 - 2 * std::max(std::abs(q.X - .5f), std::abs(q.Y - .5f));
+      float value, marched;
+      CHECK(analytic.sample_lattice(q, value, nullptr, diagnostic::CELL_DISTANCE) and
+         std::abs(value - expected) < 1e-6f, "Expected analytical distance %.9f", expected);
+      for (bool tile : { false, true }) {
+         sample_controls controls{ p.Window, feature_controls(p.Feature) };
+         if (tile) controls.Window.TileBlend = .5f;
+         else controls.Window.Norm = 1;
+         CHECK(reference.sample_lattice(q, marched, &controls, diagnostic::CELL_DISTANCE) and
+            analytic.sample_lattice(q, value, &controls, diagnostic::CELL_DISTANCE) and value IS marched,
+            "Ineligible window used a bisector");
+      }
+      CHECK(analytic.sample_lattice(q, value, nullptr, diagnostic::CELL_DISTANCE) and
+         std::abs(value - expected) < 1e-6f, "Mapped window changed the cached bisectors");
+   }
    return true;
 }
 
@@ -210,8 +323,8 @@ bool test_pptbf_angle_storage(kt::Log &Log)
 void filter_pptbf_unit_tests(int &Passed, int &Total)
 {
    kt::Log log("FilterPPTBFTests");
-   for (auto test : { test_pptbf_reference, test_pptbf_controls, test_pptbf_tile_boundary, test_pptbf_cache,
-         test_pptbf_angle_storage }) {
+   for (auto test : { test_pptbf_reference, test_pptbf_controls, test_pptbf_tile_boundary, test_pptbf_periodic_owners,
+         test_pptbf_float_gabor, test_pptbf_bisectors, test_pptbf_cache, test_pptbf_angle_storage }) {
       ++Total;
       if (test(log)) ++Passed;
    }

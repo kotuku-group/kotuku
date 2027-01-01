@@ -44,6 +44,11 @@ struct parameters {
    double Decay = 1, DecayVariation = 0, Footprint = 1;
    double Phase = 0, Thickness = 1, Curvature = 0, OrientationSpread = 0; // Angles are in radians.
    double BaseAngle = 0, CarrierPhase = 0, CarrierPhaseJitter = 0; // Optional extensions, in radians.
+   bool FloatGabor = false;
+
+   bool packed() const {
+      return FloatGabor and (Mixture IS mixture::SIGNED_GABOR or Mixture IS mixture::POSITIVE_GABOR);
+   }
 };
 
 struct point { double X, Y; };
@@ -65,6 +70,14 @@ struct kernel {
    point AxisX, AxisY, StretchedY;
    double DecayScale, Decay, CarrierPhase;
    float Priority, Weight;
+};
+
+// The opt-in Gabor path packs one cell at a time.  Keep absolute centres in double precision so that
+// translating a pattern far from the origin does not eat into the precision of the carrier phase.
+struct alignas(16) gabor_batch {
+   double CentreX[4], CentreY[4];
+   float XX[4], XY[4], YX[4], YY[4], DecayScale[4], Phase[4], Weight[4];
+   int Count;
 };
 
 struct orientation_field {
@@ -147,6 +160,7 @@ class feature_evaluator {
    std::span<const cell> Cells;
    std::span<const uint32_t> Offsets;
    std::span<const kernel> Kernels;
+   std::span<const gabor_batch> Batches;
    feature_controls Controls{ parameters{} };
    double InvNorm = 1, StripePower = 1, CosPhase = 1, SinPhase = 0;
    bool Ready = false;
@@ -159,12 +173,13 @@ public:
       if (not valid_feature_parameters(P)) return false;
       if (uses_kernels(P.Mixture)) {
          if (Input.size() > MAX_CELLS) return false;
-         size_t total = 0;
+         size_t total = 0, batches = 0;
          // Check the actual total before allocating or writing offsets. In particular, zero counts consume no kernels.
          for (const auto &cell : Input) {
             const size_t count = cell_kernel_count(P, cell);
             if (count > MAX_KERNELS - total) return false;
             total += count;
+            if (P.packed()) batches += (count + 3) / 4;
             if (not (cell.Half.X > 0 and cell.Half.Y > 0) or
                 not std::isfinite(cell.Half.X) or not std::isfinite(cell.Half.Y) or
                 not std::isfinite(cell.Seed.X) or not std::isfinite(cell.Seed.Y) or
@@ -173,7 +188,12 @@ public:
 
          uint32_t *offsets = nullptr;
          kernel *kernels = nullptr;
-         if (not Allocate(Input.size() + 1, offsets) or (total > 0 and not Allocate(total, kernels))) return false;
+         gabor_batch *groups = nullptr;
+         if (not Allocate(Input.size() + 1, offsets)) return false;
+         if (batches) {
+            if (not Allocate(batches, groups)) return false;
+         }
+         else if (total and not Allocate(total, kernels)) return false;
 
          Controls = feature_controls(P);
          InvNorm = 1 / P.Norm;
@@ -204,8 +224,25 @@ public:
                const point axis_x{ c / cell.Half.X, -s / cell.Half.Y };
                const point axis_y{ s / cell.Half.X, c / cell.Half.Y };
                const point stretched{ axis_y.X * Controls.Stretch, axis_y.Y * Controls.Stretch };
-               kernels[offset++] = { centre, axis_x, axis_y, stretched, decay_scale, P.Decay * decay_scale,
-                  phase, priority, weight };
+               if (groups) {
+                  const int lane = k % 4;
+                  if (not lane) groups[offset++] = {};
+                  auto &group = groups[offset - 1];
+                  group.CentreX[lane] = centre.X;
+                  group.CentreY[lane] = centre.Y;
+                  group.XX[lane] = float(axis_x.X);
+                  group.XY[lane] = float(axis_x.Y);
+                  group.YX[lane] = float(axis_y.X);
+                  group.YY[lane] = float(axis_y.Y);
+                  group.DecayScale[lane] = float(decay_scale);
+                  group.Phase[lane] = float(phase);
+                  group.Weight[lane] = weight;
+                  group.Count = lane + 1;
+               }
+               else {
+                  kernels[offset++] = { centre, axis_x, axis_y, stretched, decay_scale, P.Decay * decay_scale,
+                     phase, priority, weight };
+               }
             }
 
             // At most twenty kernels.  Stable insertion keeps the first draw on ties and needs no scratch.
@@ -223,7 +260,8 @@ public:
          }
          offsets[Input.size()] = offset;
          Offsets = { offsets, Input.size() + 1 };
-         if (total) Kernels = { kernels, total };
+         if (batches) Batches = { groups, batches };
+         else if (total) Kernels = { kernels, total };
          StripePower = 1 / (0.0001 + P.Thickness);
       }
       if (P.Mixture != mixture::CONSTANT) {
@@ -239,7 +277,7 @@ public:
 
    std::span<const kernel> cell_kernels(size_t Index) const
    {
-      if (Offsets.empty()) return {};
+      if (Kernels.empty()) return {};
       return Kernels.subspan(Offsets[Index], Offsets[Index + 1] - Offsets[Index]);
    }
 
@@ -262,6 +300,8 @@ public:
    }
 
 private:
+   double gabor(point Q, uint32_t Index, const feature_controls &Control) const;
+
    template<mixture Mode>
    double evaluate(point Q, std::span<const candidate> Candidates, bool NormaliseWindows,
       const feature_controls *Mapped) const
@@ -282,6 +322,9 @@ private:
             if (Params.Mixture IS mixture::RESERVED_PLACEHOLDER) {
                feature = cell_kernel_count(Params, Cells[candidate.CellIndex]) > 0 ? 1 : 0;
             }
+         }
+         else if (Params.packed()) {
+            feature = gabor(Q, candidate.CellIndex, Mapped ? *Mapped : Controls);
          }
          else {
             for (const auto &kernel : cell_kernels(candidate.CellIndex)) {
@@ -428,6 +471,7 @@ struct raster_parameters {
    window_parameters Window;
    domain_transform Transform;
    parameters Feature;
+   bool AnalyticBoundary = false;
 };
 
 // Class defaults use a pure cellular window over the jittered regular preset.
@@ -497,6 +541,7 @@ class raster_sampler {
    bool Initialised = false, ValidNoise = true;
    std::unique_ptr<pavement_slot[]> Pavements;
    std::unique_ptr<kernel[]> Kernels;
+   std::unique_ptr<gabor_batch[]> Batches;
    size_t PavementCount = 0, PointsPerPavement = 0, KernelsPerPavement = 0;
    orientation_field Field;
    std::unique_ptr<position[]> Vertices;

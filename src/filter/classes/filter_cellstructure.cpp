@@ -194,7 +194,8 @@ class extCellStructureFX : public extFilterEffect {
             .Curvature = FeatureCurvature, .OrientationSpread = FeatureOrientation * CELLSTRUCTURE_DEG,
             .BaseAngle = -FeatureAngle * CELLSTRUCTURE_DEG, .CarrierPhase = CarrierPhase * CELLSTRUCTURE_TAU,
             .CarrierPhaseJitter = CarrierPhaseJitter * CELLSTRUCTURE_TAU
-         }
+         },
+         .AnalyticBoundary = true
       };
    }
 
@@ -436,6 +437,9 @@ static ERR CELLSTRUCTUREFX_Draw(extCellStructureFX *Self, struct acDraw *Args)
    const double scale_x = extent.X / domain.width(), scale_y = extent.Y / domain.height();
 
    auto params = Self->params();
+#ifdef KOTUKU_PPTBF_FLOAT_GABOR
+   params.Feature.FloatGabor = true;
+#endif
    const bool structure = Self->Mode IS CSM::STRUCTURE;
    const auto diagnostic = Self->Mode IS CSM::CELL_DISTANCE ? pf::diagnostic::CELL_DISTANCE :
       (Self->Mode IS CSM::CELL_ID ? pf::diagnostic::CELL_ID : pf::diagnostic::NONE);
