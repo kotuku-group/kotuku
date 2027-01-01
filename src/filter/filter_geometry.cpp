@@ -170,11 +170,13 @@ double filter_length(const Unit &Length, double Reference, double Default)
 ERR prepare_filter_geometry(extVectorFilter *Self, filter_chain_bounds *Chain)
 {
    auto &render = *Self->Render;
+
    if (const auto viewport = render.ClientViewport) {
       const bool target_viewport = render.ClientVector and
          (render.ClientVector->classID() IS CLASSID::VECTORVIEWPORT) and
          ((viewport->Scene->Compliance IS VSC::NONE) or
           (Self->Scene and (Self->Scene->Compliance IS VSC::NONE)));
+
       if (target_viewport) {
          auto target = (extVectorViewport *)render.ClientVector;
          // A viewport's Transform maps [0, vpFixedWidth] x [0, vpFixedHeight] into scene space (excluding its own

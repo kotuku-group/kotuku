@@ -23,6 +23,7 @@ filter_operation describe_filter_operation(const extFilterEffect *Effect, filter
       case CLASSID::CELLULARFX:     return describe_cellularfx(Effect);
       case CLASSID::CELLSTRUCTUREFX: return describe_cellstructurefx(Effect);
       case CLASSID::CONTOURFX:       return describe_contourfx(Effect);
+      case CLASSID::DIFFUSIONFX:     return describe_diffusionfx(Effect);
       case CLASSID::CHANNELFX:      return describe_channelfx(Effect);
       case CLASSID::GRADEFX:        return describe_gradefx(Effect);
       case CLASSID::TONEMAPFX:      return describe_tonemapfx(Effect);

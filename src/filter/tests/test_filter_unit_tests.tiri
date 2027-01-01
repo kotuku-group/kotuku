@@ -129,6 +129,11 @@ end
    assert(passed is total, f'Passed {passed} of {total} convolution unit tests. Use --log-api for details.')
 end
 
+@Test function DiffusionUnitTests()
+   local passed, total = mod.test('filter', 'filter:diffusion')
+   assert((total > 0) and (passed is total), f'Passed {passed} of {total} diffusion unit tests.')
+end
+
 @Test function SlopeBlurUnitTests()
    local passed, total = mod.test('filter', 'filter:slopeblur')
    assert(total > 0, 'No slope blur unit tests were run. Enable UNIT_TESTS when building the module.')

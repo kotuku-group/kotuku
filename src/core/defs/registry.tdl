@@ -152,6 +152,7 @@ header({ path="system/registry", copyright="Paul Manias 1996-2027" }, function()
     "HALFTONEFX",
     "FEEDBACKFX",
     "ISOLINEFX",
+    "DIFFUSIONFX",
     "FILTEREFFECT",
     "FILTERCURVE",
     "CONTROLLER",

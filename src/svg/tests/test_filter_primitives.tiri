@@ -8853,6 +8853,126 @@ end
    assert(fx.hue is 0 and fx.colourModel is GCM_HSL, 'Animation must restore defaults')
 end
 
+----------------------------------------------------------------------------------------------------------------------
+-- Diffusion uses the red and lime halves of REFRACTION_CONTENT to expose leaks across a barrier.
+
+@Test global function DiffusionDefaultsAndNamespace()
+   local defaults <close> = refractionDocument([[
+      <feDiffusion xmlns="http://www.kotuku.dev/xmlns/svg" in="SourceGraphic" mode="edges" radius="12"
+         blur="0" edgeScale="1" sampleDistance="1.5" threshold=".08" lowThreshold=".4" maskThreshold=".5"
+         barrierStrength="1" barrierSharpness="1.2" gradientPower="1" gradientGain="1" borderPin="true"
+         blurMode="edges" interpolation="default" edgeMode="clamp" outputMode="image" channel="luminance"/>
+   ]])
+   assert(scaledFX(defaults, 'DiffusionFX').xmlDef is 'xvg:feDiffusion', 'Omit all default settings')
+   assert(effectXML(defaults) is '<xvg:feDiffusion in="SourceGraphic"/>', 'Keep only the input')
+
+   local invalid <close> = refractionDocument([[
+      <xvg:feDiffusion in="SourceGraphic" mode="paint" radius="-1" blur="4junk" edgeScale="33" sampleDistance="0"
+         threshold="nan" lowThreshold="-1" maskThreshold="2" barrierStrength="3" barrierSharpness="0"
+         blurMode="pixel" edgeMap="missing" interpolation="oklch" outputMode="vector" borderPin="no"/>
+   ]])
+   assert(effectXML(invalid) is effectXML(defaults), 'Invalid attributes must leave the defaults intact')
+
+   local plain <close> = refractionDocument('<feDiffusion in="SourceGraphic"/>')
+   local _, filter = check plain.scene.mtFindDef('f')
+   local ids = filter.children('DiffusionFX')
+   assert(not ids or #ids is 0, 'A standard SVG element must not create DiffusionFX')
+end
+
+@Test global function DiffusionEdgeAndBarrierRoundTrip()
+   local edges = RAMP_HEIGHT .. [[
+      <xvg:feDiffusion in="SourceGraphic" edgeMap="ramp" threshold=".25" lowThreshold=".6" edgeScale="2px"
+         sampleDistance="3" edgeMode="wrap" borderPin="false" interpolation="OKLab" blur="2%" blurMode="field"
+         x="1" y="2" width="60" height="60" result="paint">
+         <xvg:param target="blur" in="ramp" min="0" max="4"/>
+      </xvg:feDiffusion>
+      <feOffset in="paint" dx="1"/>
+   ]]
+   local svg <close> = refractionDocument(edges)
+   local _, filter = check svg.scene.mtFindDef('f')
+   local fx = obj.find(filter.children('DiffusionFX')[0])
+   assert(fx.edgeMapType is VSF_REFERENCE and fx.edgeMap.id is filter.children('MathFX')[1],
+      'Bind the edge map to the ramp')
+   assert(fx.threshold is 0.25 and fx.lowThreshold is 0.6 and fx.edgeScale is 2 and fx.sampleDistance is 3,
+      'Read the crest detection settings')
+   assert(fx.edgeMode is FEM_REPEAT and fx.borderPin is 0 and fx.interpolation is GCI_OKLAB, 'Read edge options')
+   assert(fx.blur is 0.02 and fx.blurMode is DFB_FIELD, 'Read the scaled blur radius and mode')
+   local xml = refractionRoundTrip(edges, 'Mapped edge reconstruction')
+   for token in values(array<str> { 'edgeMap=', 'blur="2%"', 'target="blur"', 'borderPin="false"', 'width="60"' }) do
+      assert(xml.find(token), f'Missing {token} in {xml}')
+   end
+
+   local wash = RAMP_HEIGHT .. [[
+      <xvg:feDiffusion in="SourceGraphic" mode="barrier" radius="5%" barrierStrength=".75" barrierSharpness="2"
+         gradientPower=".5" gradientGain="2" xvg:outputMode="scalar" channel="R" result="base">
+         <xvg:param target="radius" in="ramp" min="0" max="12"/>
+         <xvg:param target="barrierStrength" in="SourceAlpha" min="0" max="1"/>
+      </xvg:feDiffusion>
+      <xvg:feGradientMap in="base"/>
+   ]]
+   local base = refractionRoundTrip(wash, 'Mapped scalar wash')
+   for token in values(array<str> { 'mode="barrier"', 'radius="5%"', 'barrierStrength="0.75"',
+      'barrierSharpness="2"', 'gradientPower="0.5"', 'gradientGain="2"', 'outputMode="scalar"', 'channel=',
+      'target="radius"', 'target="barrierStrength"' }) do
+      assert(base.find(token), f'Missing {token} in {base}')
+   end
+end
+
+@Test global function DiffusionHDRFromXMLDef()
+   local svg <close> = mathDocument('<xvg:feDiffusion mode="barrier" radius="3" outputMode="hdr"/>')
+   local definition = scaledFX(svg, 'DiffusionFX').xmlDef
+   assert(definition is 'xvg:feDiffusion mode="barrier" radius="3" outputMode="hdr"', definition)
+   local source = '<xvg:feMath in="none" valueA="4 -1 .25 1" valueB="0" outputMode="hdr"/>'
+   local pixels = mathSamples(source .. f'<{definition}/>', 4)
+   assert(math.abs(pixels[0] - 4) < 1e-4 and math.abs(pixels[1] + 1) < 1e-4,
+      'Reusing XMLDef must preserve signed HDR samples from the previous effect')
+end
+
+@Test global function DiffusionInpaintStopsAtBarrier()
+   local effects = [[
+      <xvg:feMath expression="step(.45, abs(u - .5))" result="seeds"/>
+      <xvg:feMath expression="lt(abs(u - .5), .02)" result="wall"/>
+      <xvg:feDiffusion in="SourceGraphic" mode="inpaint" maskMap="seeds" maskThreshold=".8"
+         barrierMap="wall" outputMode="native"/>
+   ]]
+   local svg <close> = refractionDocument(effects)
+   local fx = scaledFX(svg, 'DiffusionFX')
+   assert(fx.mode is DFM_INPAINT and fx.maskThreshold is 0.8 and fx.outputMode is FOM_NATIVE, 'Read fill options')
+   assert(refractionPixel(svg, 29, 32) is '255,0,0,255', 'The left seed must stay pure red')
+   assert(refractionPixel(svg, 34, 32) is '0,255,0,255', 'The right seed must stay pure lime')
+   local xml = refractionRoundTrip(effects, 'Sealed fill')
+   assert(xml.find('maskMap=') and xml.find('barrierMap='), 'Save both inpaint inputs')
+   fx.barrierStrength = 0
+   local p = mathPixel(svg, 29, 32)
+   assert(p.red > 100 and p.green > 100, 'Removing the wall must let the two seeds mix')
+end
+
+@Test global function DiffusionAnimationRestoresBindings()
+   local svg <close> = refractionDocument(RAMP_HEIGHT .. [[
+      <xvg:feDiffusion in="SourceGraphic" mode="barrier" radius="4" threshold=".25"
+         edgeMap="SourceAlpha" maskMap="ramp">
+         <animate attributeName="radius" from="4" to="12" dur="2s"/>
+         <animate attributeName="threshold" from=".25" to=".75" dur="2s"/>
+         <set attributeName="borderPin" to="false" dur="2s"/>
+         <set attributeName="edgeMap" to="ramp" dur="2s"/>
+         <set attributeName="maskMap" to="none" dur="2s"/>
+         <set attributeName="barrierMap" to="SourceAlpha" dur="2s"/>
+      </xvg:feDiffusion>
+   ]])
+   local fx = scaledFX(svg, 'DiffusionFX')
+   local ramp = fx.maskMap.id
+   check svg.acSeek(1, SEEK_START)
+   assert(fx.radius is 8 and fx.threshold is 0.5 and fx.borderPin is 0, 'Animate lengths, numbers and flags')
+   assert(fx.edgeMap.id is ramp and fx.maskMapType is VSF_NONE and fx.barrierMapType is VSF_ALPHA,
+      'Switch each map independently')
+   check svg.acSeek(3, SEEK_START)
+   assert(fx.radius is 4 and fx.threshold is 0.25 and fx.borderPin is 1, 'Restore the authored settings')
+   assert(fx.edgeMapType is VSF_ALPHA and fx.maskMap.id is ramp and fx.barrierMapType is VSF_NONE,
+      'Restore each original map')
+end
+
+----------------------------------------------------------------------------------------------------------------------
+
 @Test global function SlopeBlurRampAndRoundTrip()
    local effects = RAMP_HEIGHT .. '<xvg:feSlopeBlur in="SourceGraphic" slopeMap="ramp" mode="max" ' ..
       'rankMode="luminance" samples="8" intensity="16" heightScale="64" kernelUnitLength="2 3" ' ..

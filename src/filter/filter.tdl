@@ -146,6 +146,16 @@ module({ name='Filter', copyright='Paul Manias © 2010-2027', version=1.0,
     'COMPONENTS: Apply the operator to each component independently.',
     'ALPHA: Apply the operator to alpha and retain straight RGB from the centre sample.')
 
+  enums('DFM', { type='int', start=0, comment='Diffusion equations for DiffusionFX.' },
+    'EDGES: Reconstruct an image from samples on either side of colour edges (default).',
+    'INPAINT: Fill unknown samples harmonically from fixed neighbours.',
+    'BARRIER: Smooth the input with a screened Poisson equation and weighted barriers.',
+    'GRADIENT: Reserved for gradient-domain reconstruction.')
+
+  enums('DFB', { type='int', start=0, comment='Blur interpretation for DiffusionFX.' },
+    'EDGES: Diffuse blur radii from edge samples.',
+    'FIELD: Read the blur radius directly at each pixel.')
+
   enums('SBM', { type='int', start=0, comment='Sample combination modes for SlopeBlurFX.' },
     'BLUR: Average the samples along the path.',
     'MIN: Retain the minimum along the path to erode edges.',
@@ -994,6 +1004,38 @@ module({ name='Filter', copyright='Paul Manias © 2010-2027', version=1.0,
     ~int(MOP) Operator
     ~int(MKS) KernelShape
     ~int(MCM) ChannelMode
+  ]])
+
+  klass('DiffusionFX', {
+    base='FilterEffect', src='classes/filter_diffusion.cpp', output='classes/filter_diffusion_def.c',
+    comment='Edge reconstruction, harmonic fill and edge-aware diffusion.', extended=true,
+    references={ 'DFM', 'DFB', 'GCI', 'FEM', 'FOM', 'MCH', 'VSF' }
+  }, [[
+    ~unit Radius
+    ~unit Blur
+    ~unit EdgeScale
+    ~unit SampleDistance
+    ~double Threshold
+    ~double LowThreshold
+    ~double MaskThreshold
+    ~double BarrierStrength
+    ~double BarrierSharpness
+    ~double GradientPower
+    ~double GradientGain
+    ~int(DFM) Mode
+    ~int(DFB) BlurMode
+    ~int(GCI) Interpolation
+    ~int(FEM) EdgeMode
+    ~int(FOM) OutputMode
+    ~int(MCH) Channel
+    ~int BorderPin
+    ~obj(FilterEffect) EdgeMap
+    ~int(VSF) EdgeMapType
+    ~obj(FilterEffect) MaskMap
+    ~int(VSF) MaskMapType
+    ~obj(FilterEffect) BarrierMap
+    ~int(VSF) BarrierMapType
+    ~string XMLDef
   ]])
 
   klass('SlopeBlurFX', {

@@ -247,6 +247,8 @@ glFixtures.push(
 glFixtures.push(
    { name='Contour', path='contour.svg', pageWidth=980, pageHeight=520,
       pHash=array<byte> { 168,118,216,169,214,50,52,141, 40,126,220,205,86,114,20,13, 34,124,252,203,162,126,20,129 } },
+   { name='Diffusion', path='diffusion.svg', pageWidth=920, pageHeight=852,
+      pHash=array<byte> { 136,166,55,90,200,37,214,122, 172,114,90,55,5,137,250,52, 8,82,182,189,67,128,254,61 } },
    { name='EdgeFilters', path='edge.svg', pageWidth=980, pageHeight=500,
       pHash=array<byte> { 136,228,206,27,90,164,118,27, 200,244,204,11,82,172,118,27, 72,244,220,15,102,101,54,11 } },
    { name='IsolineFlow', path='isoline_flow.svg', pageWidth=1040, pageHeight=820,

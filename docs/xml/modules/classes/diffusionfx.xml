@@ -1,0 +1,420 @@
+<?xml version="1.0"?>
+<?xml-stylesheet type="text/xsl" href="class.xsl"?>
+
+<book>
+  <info>
+    <name>DiffusionFX</name>
+    <type>class</type>
+    <module>Filter</module>
+    <comment>Reconstructs images from edges, fills gaps or smooths across weighted barriers.</comment>
+    <version>1</version>
+    <id>c0249317</id>
+    <idstring>DIFFUSIONFX</idstring>
+    <category>Graphics</category>
+    <copyright>Paul Manias © 2010-2027</copyright>
+    <description>
+<p>DiffusionFX spreads colours or scalar values across <class name="FilterEffect" field="Input">FilterEffect.Input</class> by solving a diffusion equation over the whole primitive region.  Unlike a blur, the result can fill an area of any size and can stop cleanly at a boundary.  The <fl>Mode</fl> selects which samples are kept and how the others are derived from them:</p>
+<list type="bullet">
+<li><code>EDGES</code>, the default, detects the edges of the input, samples the colour on both sides of each one and diffuses
+those colours across the remaining area.  Detail weaker than <fl>Threshold</fl> is replaced by smooth shading, which gives an
+airbrushed appearance.  <fl>EdgeMap</fl> can supply the edge strengths.</li>
+<li><code>INPAINT</code> keeps the samples selected by <fl>MaskMap</fl>, or by the input's alpha if there is no mask, and fills the rest
+from them.  Use it to repair holes, or to flood an area from a few strokes of colour.  <fl>BarrierMap</fl> can stop the fill
+from crossing a boundary.</li>
+<li><code>BARRIER</code> smooths the input over a distance of <fl>Radius</fl> while preserving its edges.  Barriers are derived from
+differences in the input unless <fl>BarrierMap</fl> supplies them.  Subtract the result from the input to extract fine
+detail.</li>
+</list>
+<p><code>GRADIENT</code> is reserved for future use and cannot be drawn.</p>
+<p>In all modes, <fl>Blur</fl> can soften the result after the solve.  If it is mapped, <fl>BlurMode</fl> can diffuse the blur radius from the edges, so that one outline is soft while another remains sharp.</p>
+<p><fl>Blur</fl>, <fl>Radius</fl> and <fl>BarrierStrength</fl> accept parameter maps through <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class> or <code>xvg:param</code> children.</p>
+<p>The <fl>Radius</fl>, <fl>Blur</fl>, <fl>EdgeScale</fl> and <fl>SampleDistance</fl> lengths are measured in <class name="VectorFilter" field="PrimitiveUnits">VectorFilter.PrimitiveUnits</class>.  In bounding box units they are multiples of the normalised diagonal of the client's bounds, and the defaults, which are intended for user space, are too large to be useful.  Percentages are relative to the normalised diagonal of the filter region.</p>
+<p>Colours are diffused with premultiplied alpha, in the colour space chosen by <fl>Interpolation</fl>.  <fl>OutputMode</fl> selects a colour or scalar result.  Floating-point vector inputs are not supported.  Non-finite scalar samples are filled in <code>INPAINT</code> mode and are read as zero in the other modes.</p>
+<p>SVG documents can use the effect with the <code>xvg:feDiffusion</code> element.</p></description>
+    <source>
+      <file path="classes/">filter_diffusion.cpp</file>
+    </source>
+  </info>
+
+  <actions>
+    <action>
+      <name>Draw</name>
+      <comment>Solve the diffusion equation over the filter region.</comment>
+      <prototype>ERR acDraw(*Object, DOUBLE X, DOUBLE Y, DOUBLE Width, DOUBLE Height)</prototype>
+      <tiriPrototype>err = Object.acDraw(X:num, Y:num, Width:num, Height:num)</tiriPrototype>
+      <input>
+        <param type="INT" name="X">The X position of the region to be drawn.</param>
+        <param type="INT" name="Y">The Y position of the region to be drawn.</param>
+        <param type="INT" name="Width">The width of the region to be drawn.</param>
+        <param type="INT" name="Height">The height of the region to be drawn.</param>
+      </input>
+      <description>
+<p>The equation is solved for the entire primitive region, as every sample can influence the whole result.  The region is limited to 4096 device pixels on each axis, and large regions can also exceed the working storage that is available to a filter.  Lower the <class name="FilterEffect" field="ResolutionScale">FilterEffect.ResolutionScale</class> to reduce both the storage and the processing time.</p>
+      </description>
+      <result>
+        <error code="Okay">Operation successful.</error>
+        <error code="NoSupport">The <fl>Mode</fl> is <code>GRADIENT</code>, or the input is a floating-point vector field.</error>
+        <error code="OutOfRange">The <fl>EdgeScale</fl> exceeds 4096 device pixels.</error>
+        <error code="AllocMemory">The region exceeds 4096 pixels on an axis, or the solver needs more storage than the filter allows.</error>
+        <error code="InvalidState">The effect is not being rendered by its filter.</error>
+      </result>
+    </action>
+
+  </actions>
+
+  <fields>
+    <field>
+      <name>BarrierMap</name>
+      <comment>Optional map of barriers that block diffusion.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type class="FilterEffect">*FilterEffect</type>
+      <description>
+<p>Each value is the opacity of a barrier on all four sides of its pixel, from 0 (open) to 1 (sealed), and is multiplied by <fl>BarrierStrength</fl>.  Where two neighbours differ, the stronger barrier applies.  Values are limited to the range 0 - 1, and missing samples are open.  A sealed line of pixels isolates the areas on either side of it, including when the line is diagonal.</p>
+<p>In <code>BARRIER</code> mode the map replaces the barriers that are derived from the input, so <fl>Threshold</fl>, <fl>BarrierSharpness</fl> and <fl>EdgeScale</fl> no longer affect them.  In <code>INPAINT</code> mode there are no barriers without a map.  A sealed area that contains no fixed samples keeps its input.  The <code>EDGES</code> mode ignores this field.</p>
+<p>The effect must precede this one in the same <class name="VectorFilter">VectorFilter</class> and produce a colour image or scalar field.  Colour images are read as linear luminance.  Setting this field changes <fl>BarrierMapType</fl> to <code>REFERENCE</code>, or to <code>NONE</code> if the value is <code>NULL</code>.  The reference is cleared automatically if the referenced effect is freed.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>BarrierMapType</name>
+      <comment>Selects the source of the <fl>BarrierMap</fl>.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type lookup="VSF">VSF</type>
+      <description>
+<p>The default is <code>NONE</code>.  The accepted sources are described in <fl>EdgeMapType</fl>.</p>
+<types lookup="VSF"/>
+      </description>
+    </field>
+
+    <field>
+      <name>BarrierSharpness</name>
+      <comment>Controls how abruptly automatic barriers respond to contrast.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <range min="0.25" minInclusive="1" max="4" maxInclusive="1">[0.25,4]</range>
+      <description>
+<p>This is the exponent applied to the ratio between a difference in the input and the <fl>Threshold</fl>.  High values give a distinct cut-off, smoothing differences below the threshold freely and blocking those above it.  Low values give a gradual transition.  The default is 1.2.</p>
+<p>This field applies to <code>BARRIER</code> mode when <fl>BarrierMap</fl> is not set.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>BarrierStrength</name>
+      <comment>Opacity of the barriers.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
+      <description>
+<p>A value of 0 removes the barriers, allowing diffusion to cross any edge.  The default of 1 applies them in full.  This field applies to both automatic barriers and <fl>BarrierMap</fl>, and has no effect in <code>EDGES</code> mode.</p>
+<p>The strength can be varied by pixel with a parameter map.  See <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Blur</name>
+      <comment>Standard deviation of a Gaussian blur that is applied after the solve.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <range min="0" minInclusive="1">[0,)</range>
+      <description>
+<p>The default of 0 disables the blur.  Values are limited to the length of the region's longer axis.</p>
+<p>The blur can be varied by pixel with a parameter map, which <fl>BlurMode</fl> interprets.  See <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>BlurMode</name>
+      <comment>Selects how a mapped <fl>Blur</fl> is interpreted.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="DFB">DFB</type>
+      <description>
+<p><code>EDGES</code>, the default, reads the map only at detected edges and diffuses those values across the area between them. This softens each edge independently, without needing a map that covers its surroundings.  <code>FIELD</code> uses the map's value at every pixel.</p>
+<p>Edges are detected in the input with <fl>Threshold</fl>, <fl>LowThreshold</fl> and <fl>EdgeScale</fl> in every <fl>Mode</fl>.  If there are none, the map is used as in <code>FIELD</code> mode.  This field has no effect on a constant blur.</p>
+<types lookup="DFB"/>
+      </description>
+    </field>
+
+    <field>
+      <name>BorderPin</name>
+      <comment>Fixes the border of the region to the input during edge reconstruction.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>INT</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
+      <description>
+<p>When set to 1, the default, the outermost pixels keep their input colour and contribute to the fill, except where an edge has already supplied a colour.  When set to 0, the border is filled from the edges alone.</p>
+<p>This field also determines the result if no edges are detected.  A value of 1 fills the region from its border, while 0 fills it with the mean of the input.  It applies only to <code>EDGES</code> mode.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Channel</name>
+      <comment>Selects the component of a colour input that supplies a scalar result.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="MCH">MCH</type>
+      <description>
+<p>The default is <code>LUMINANCE</code>, which is computed in linear light.  The red, green and blue channels are converted to linear light only if the effect's <class name="FilterEffect" field="ColourSpace">FilterEffect.ColourSpace</class> is linear.</p>
+<p>This field applies when a colour input is used with an <fl>OutputMode</fl> of <code>SCALAR</code>.  It is ignored for scalar inputs.</p>
+<types lookup="MCH"/>
+      </description>
+    </field>
+
+    <field>
+      <name>EdgeMap</name>
+      <comment>Optional map of edge strengths for <code>EDGES</code> mode.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type class="FilterEffect">*FilterEffect</type>
+      <description>
+<p>The map replaces the contrast that is measured from the input, so that edges can be drawn, removed or emphasised independently of the image.  Edges follow the ridges of the map and are compared with <fl>Threshold</fl>.  Negative and missing samples are read as zero.</p>
+<p>The input still supplies the colours on both sides of each edge, and the direction that the edge faces.  Where the input is flat, the direction is estimated from the map.</p>
+<p>The effect must precede this one in the same <class name="VectorFilter">VectorFilter</class> and produce a colour image or scalar field.  Colour images are read as linear luminance.  Setting this field changes <fl>EdgeMapType</fl> to <code>REFERENCE</code>, or to <code>NONE</code> if the value is <code>NULL</code>.  The reference is cleared automatically if the referenced effect is freed.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>EdgeMapType</name>
+      <comment>Selects the source of the <fl>EdgeMap</fl>.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type lookup="VSF">VSF</type>
+      <description>
+<p>The default is <code>NONE</code>, which leaves the map unset.  Use <code>GRAPHIC</code>, <code>ALPHA</code>, <code>BKGD</code> or <code>BKGD_ALPHA</code> to read the map from a standard source, replacing any existing reference.  The alpha sources supply their alpha channel and the others supply linear luminance.  <code>PREVIOUS</code> selects the preceding effect or, for the first effect, <code>GRAPHIC</code>.  Paint sources are not supported.</p>
+<p>The type changes to <code>REFERENCE</code> when <fl>EdgeMap</fl> is set.</p>
+<types lookup="VSF"/>
+      </description>
+    </field>
+
+    <field>
+      <name>EdgeMode</name>
+      <comment>Controls samples beyond the region when detecting edges and automatic barriers.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="FEM">FEM</type>
+      <description>
+<p>The default is <code>CLAMP</code>.  <code>TRANSPARENT</code> treats the surroundings as empty, so the border of an opaque input can be detected as an edge.  Use <code>REPEAT</code> for an input that tiles.  This field does not connect opposite sides of the region during the solve.</p>
+<types lookup="FEM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>EdgeScale</name>
+      <comment>Standard deviation of the smoothing used to detect edges and automatic barriers.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <range min="0" minInclusive="1" max="32" maxInclusive="1">[0,32]</range>
+      <description>
+<p>Increase this value to ignore noise and fine texture.  Only the detection is smoothed, and the colours are always taken from the original input.  A value of 0 disables smoothing and the default is 1.</p>
+<p>The contrast of an edge is corrected for the smoothing, so <fl>Threshold</fl> does not need to be lowered in <code>EDGES</code> mode. Automatic barriers are not corrected, and weaken as the scale increases.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>GradientGain</name>
+      <comment>Reserved for the <code>GRADIENT</code> mode.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="4" maxInclusive="1">[0,4]</range>
+      <description>
+<p>This value is stored and serialised but has no effect on rendering.  The default is 1.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>GradientPower</name>
+      <comment>Reserved for the <code>GRADIENT</code> mode.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <range min="0.1" minInclusive="1" max="3" maxInclusive="1">[0.1,3]</range>
+      <description>
+<p>This value is stored and serialised but has no effect on rendering.  The default is 1.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Interpolation</name>
+      <comment>Selects the colour space in which colours are diffused.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="GCI">GCI</type>
+      <description>
+<p><code>DEFAULT</code> uses the effect's <class name="FilterEffect" field="ColourSpace">FilterEffect.ColourSpace</class>, or linear RGB if the result is a floating-point image.  <code>OKLAB</code> gives perceptually even transitions between hues.  Other values are rejected with <code>ERR::InvalidValue</code>.</p>
+<p>Contrast is measured in the same space, so <fl>Threshold</fl> may need to be adjusted after changing this field.  Scalar results are not affected.</p>
+<types lookup="GCI"/>
+      </description>
+    </field>
+
+    <field>
+      <name>LowThreshold</name>
+      <comment>Sets the contrast at which an edge can continue, as a proportion of <fl>Threshold</fl>.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
+      <description>
+<p>An edge must reach <fl>Threshold</fl> at some point along its length, and is then followed for as long as its contrast is at least <code>Threshold * LowThreshold</code>.  Lower values join broken outlines without admitting isolated weak edges.  A value of 1 disables this behaviour.  The default is 0.4.</p>
+<p>This field has no effect on automatic barriers.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>MaskMap</name>
+      <comment>Optional map of the input samples to preserve.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type class="FilterEffect">*FilterEffect</type>
+      <description>
+<p>In <code>INPAINT</code> mode, samples with a mask value of at least <fl>MaskThreshold</fl> are fixed and all others are filled.  Without a map, colour inputs are masked by their alpha channel, and scalar inputs fix every value other than zero.  If no samples are fixed, the input is unchanged.</p>
+<p>In <code>BARRIER</code> mode, the mask controls how strongly each pixel is held to its original value.  A value of 1 has no effect, lower values increase the smoothing, and 0 derives the pixel entirely from its neighbours.  Avoid a mask that is 0 throughout, because nothing then anchors the result to the input.  The <code>EDGES</code> mode ignores this field.</p>
+<p>Values are limited to the range 0 - 1, and missing samples are read as zero.</p>
+<p>The effect must precede this one in the same <class name="VectorFilter">VectorFilter</class> and produce a colour image or scalar field.  Colour images are read as linear luminance.  Setting this field changes <fl>MaskMapType</fl> to <code>REFERENCE</code>, or to <code>NONE</code> if the value is <code>NULL</code>.  The reference is cleared automatically if the referenced effect is freed.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>MaskMapType</name>
+      <comment>Selects the source of the <fl>MaskMap</fl>.</comment>
+      <access read="G" write="S">Get/Set</access>
+      <type lookup="VSF">VSF</type>
+      <description>
+<p>The default is <code>NONE</code>.  The accepted sources are described in <fl>EdgeMapType</fl>.</p>
+<types lookup="VSF"/>
+      </description>
+    </field>
+
+    <field>
+      <name>MaskThreshold</name>
+      <comment>The mask or alpha value at which a sample is fixed in <code>INPAINT</code> mode.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="1" maxInclusive="1">[0,1]</range>
+      <description>
+<p>Samples at or above this value are kept and those below it are filled.  Use a value of 1 to replace anti-aliased pixels around a hole, so that their partial transparency does not spread into the fill.  A value of 0 fixes every sample.  The default is 0.5.</p>
+<p>This field is not used for scalar inputs that have no <fl>MaskMap</fl>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Mode</name>
+      <comment>Selects the diffusion method.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="DFM">DFM</type>
+      <description>
+<p>Refer to the class description for an overview of each mode.</p>
+<types lookup="DFM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>OutputMode</name>
+      <comment>Selects the format of the result.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type lookup="FOM">FOM</type>
+      <description>
+<p><code>IMAGE</code>, the default, produces a colour image at the filter's <class name="VectorFilter" field="Precision">VectorFilter.Precision</class>.  <code>HDR</code> always produces linear floating-point colour, retaining values outside the range 0 - 1.  Both require a colour input.</p>
+<p><code>SCALAR</code> produces a floating-point field from a scalar input or from one <fl>Channel</fl> of a colour input.  In <code>EDGES</code> mode the field is limited to the range of the input's values.</p>
+<p><code>NATIVE</code> uses the format of the input effect, or an 8-bit image for a standard source.  <code>VECTOR</code> is not supported.</p>
+<types lookup="FOM"/>
+      </description>
+    </field>
+
+    <field>
+      <name>Radius</name>
+      <comment>The distance over which <code>BARRIER</code> mode smooths the input.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <range min="0" minInclusive="1">[0,)</range>
+      <description>
+<p>Larger values remove broader features, subject to the barriers.  A value of 0 preserves the input.  The default is 12.</p>
+<p>The radius can be varied by pixel with a parameter map.  Pixels with a radius of 0 keep their input value, while still influencing their neighbours.  See <class name="FilterEffect" method="SetKey">FilterEffect.SetKey()</class>.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>SampleDistance</name>
+      <comment>The distance from an edge at which the colours on either side are sampled.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>UNIT</type>
+      <range min="0.5" minInclusive="1" max="16" maxInclusive="1">[0.5,16]</range>
+      <description>
+<p>Increase this value for soft or anti-aliased edges, so that the samples are taken beyond the transition.  The distance is shortened automatically where it would reach another edge.  The default is 1.5.</p>
+<p>The range applies to the value as written, so percentages below 50% are rejected.  This field applies only to <code>EDGES</code> mode.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>Threshold</name>
+      <comment>The contrast at which edges and automatic barriers are formed.</comment>
+      <access read="R" write="S">Read/Set</access>
+      <type>DOUBLE</type>
+      <range min="0" minInclusive="1" max="4" maxInclusive="1">[0,4]</range>
+      <description>
+<p>In <code>EDGES</code> mode this is the smallest step that can start an edge.  Lower values retain more of the input's detail.  In <code>BARRIER</code> mode it is the difference between adjacent pixels at which a barrier of full strength halves the diffusion. Lower values preserve weaker transitions.</p>
+<p>For colours, contrast is the combined difference of all premultiplied channels, including alpha, in the space chosen by <fl>Interpolation</fl>.  In RGB, a step from 0 to 1 in a single channel has a contrast of 1.  For scalar results, it is a difference in the field's own values.  The default is 0.08.</p>
+      </description>
+    </field>
+
+    <field>
+      <name>XMLDef</name>
+      <comment>Describes this effect as an <code>xvg:feDiffusion</code> primitive.</comment>
+      <access read="G">Get</access>
+      <type>STRING</type>
+      <description>
+<p>The attributes are named after the fields and omitted at their default values.  Use <class name="VectorFilter" field="EffectXML">VectorFilter.EffectXML</class> to include input references and parameter maps.</p>
+      </description>
+      <tags>caller-owns-result</tags>
+    </field>
+
+  </fields>
+  <types>
+    <constants lookup="DFB" comment="Blur interpretation for DiffusionFX.">
+      <const name="EDGES">Diffuse blur radii from edge samples.</const>
+      <const name="FIELD">Read the blur radius directly at each pixel.</const>
+    </constants>
+
+    <constants lookup="DFM" comment="Diffusion equations for DiffusionFX.">
+      <const name="BARRIER">Smooth the input with a screened Poisson equation and weighted barriers.</const>
+      <const name="EDGES">Reconstruct an image from samples on either side of colour edges (default).</const>
+      <const name="GRADIENT">Reserved for gradient-domain reconstruction.</const>
+      <const name="INPAINT">Fill unknown samples harmonically from fixed neighbours.</const>
+    </constants>
+
+    <constants lookup="FEM" comment="Filter input edge addressing modes.">
+      <const name="CLAMP">Extend the nearest edge sample.</const>
+      <const name="MIRROR">Reflect alternating copies of the input, repeating the edge sample at each join.</const>
+      <const name="REPEAT">Wrap samples to the opposite edge.</const>
+      <const name="TRANSPARENT">Sample transparent black outside the input.</const>
+    </constants>
+
+    <constants lookup="FOM" comment="Output modes for filter effects.">
+      <const name="HDR">ImageFX, SourceFX, MathFX and ToneMapFX store straight, linear RGBA_F32 colour.</const>
+      <const name="HEIGHT">Produce a single-component SCALAR_F32 floating-point surface for numerical filter inputs.</const>
+      <const name="IMAGE">Produce a colour image using the precision supported by the effect and filter.</const>
+      <const name="NATIVE">BlurFX preserves its input format, including scalar and vector floats.</const>
+      <const name="VECTOR">Produce a two-component VECTOR_F32 floating-point surface.</const>
+    </constants>
+
+    <constants lookup="GCI" comment="Colour interpolation for gradient stops.">
+      <const name="DEFAULT">Follow the gradient's ColourSpace.</const>
+      <const name="OKLAB">Interpolate in OKLab.</const>
+      <const name="OKLCH">Interpolate in OKLCH.</const>
+      <const name="PIGMENT">Mix Gradient stops as pigments using the Kubelka-Munk model.</const>
+    </constants>
+
+    <constants lookup="MCH" comment="Channel selection for scalar maps, such as height, ambient occlusion and roughness maps.">
+      <const name="ALPHA">The alpha channel.</const>
+      <const name="BLUE">The blue channel.</const>
+      <const name="GREEN">The green channel, which is the roughness channel of a packed ORM map.</const>
+      <const name="LUMINANCE">The luminance of the stored red, green and blue values, weighted 0.2126, 0.7152 and 0.0722.</const>
+      <const name="RED">The red channel.  This is the default, and the occlusion channel of a packed ORM map.</const>
+    </constants>
+
+    <constants lookup="VSF" comment="Filter source types.">
+      <const name="ALPHA">As for <code>GRAPHIC</code> except that only the alpha channel is used.</const>
+      <const name="BKGD">An image snapshot of the SVG document under the filter region at the time that the filter element was invoked.</const>
+      <const name="BKGD_ALPHA">As for <code>BKGD</code> but only the alpha channel is used.</const>
+      <const name="FILL">The value of the fill property on the target element for the filter effect.</const>
+      <const name="GRAPHIC">Represents the graphics elements that were the original input into the filter element.</const>
+      <const name="IGNORE">The filter does not require an input source.</const>
+      <const name="PREVIOUS">Use the previous effect as input, or source graphic if no previous effect.</const>
+      <const name="REFERENCE">This value is an assigned name for the filter primitive in the form of a custom-ident. If supplied, then graphics that result from processing this filter primitive can be referenced by an in attribute on a subsequent filter primitive within the same filter element. If no value is provided, the output will only be available for re-use as the implicit input into the next filter primitive if that filter primitive provides no value for its in attribute.</const>
+      <const name="STROKE">The value of the stroke property on the target element for the filter effect.</const>
+    </constants>
+
+  </types>
+  <structs>
+  </structs>
+</book>

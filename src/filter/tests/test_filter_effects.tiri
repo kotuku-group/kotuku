@@ -1048,3 +1048,276 @@ end
       end
    end
 end
+
+-- DiffusionFX fields, rendering and parameter maps.
+
+@Test function DiffusionFields()
+   local scene <close>, filter = newFilter(9, 3)
+   local mask = filter.new('MathFX', { name='diffusion_mask', sourceType=VSF_NONE, valueA={1}, valueB={0},
+      outputMode=FOM_SCALAR })
+   local fx = filter.new('DiffusionFX', { sourceType=VSF_GRAPHIC })
+   assert(fx.mode is DFM_EDGES and fx.blurMode is DFB_EDGES and fx.borderPin is 1, 'Default edge settings')
+   assert(fx.radius is 12 and fx.blur is 0 and fx.edgeScale is 1 and fx.sampleDistance is 1.5, 'Default lengths')
+   assert(fx.threshold is 0.08 and fx.lowThreshold is 0.4 and fx.maskThreshold is 0.5, 'Default thresholds')
+   assert(fx.barrierStrength is 1 and fx.barrierSharpness is 1.2, 'Default barriers')
+   assert(fx.interpolation is GCI_DEFAULT and fx.channel is MCH_LUMINANCE and fx.outputMode is FOM_IMAGE,
+      'Default colour and output settings')
+   assert(fx.edgeMode is FEM_CLAMP and fx.gradientGain is 1 and fx.gradientPower is 1, 'Default gradient settings')
+   assert(fx.xmlDef.find('xvg:feDiffusion') and not fx.xmlDef.find('radius='), 'Omit default attributes')
+
+   expectRejected(fx, 'mode', 4, ERR_OutOfRange)
+   expectRejected(fx, 'blurMode', 2, ERR_OutOfRange)
+   expectRejected(fx, 'radius', -1, ERR_OutOfRange)
+   expectRejected(fx, 'blur', INF, ERR_InvalidValue)
+   expectRejected(fx, 'edgeScale', 33, ERR_OutOfRange)
+   expectRejected(fx, 'sampleDistance', 0.4, ERR_OutOfRange)
+   expectRejected(fx, 'threshold', 5, ERR_OutOfRange)
+   expectRejected(fx, 'lowThreshold', -0.1, ERR_OutOfRange)
+   expectRejected(fx, 'maskThreshold', 1.1, ERR_OutOfRange)
+   expectRejected(fx, 'barrierSharpness', 0, ERR_OutOfRange)
+   expectRejected(fx, 'barrierStrength', NAN, ERR_InvalidValue)
+   expectRejected(fx, 'gradientPower', 4, ERR_OutOfRange)
+   expectRejected(fx, 'gradientGain', -1, ERR_OutOfRange)
+   expectRejected(fx, 'interpolation', GCI_OKLCH, ERR_InvalidValue)
+   expectRejected(fx, 'interpolation', GCI_PIGMENT, ERR_InvalidValue)
+   expectRejected(fx, 'edgeMode', 4, ERR_OutOfRange)
+   expectRejected(fx, 'channel', 5, ERR_OutOfRange)
+   expectRejected(fx, 'outputMode', FOM_VECTOR, ERR_OutOfRange)
+   expectRejected(fx, 'borderPin', 2, ERR_OutOfRange)
+
+   fx.{ mode=DFM_BARRIER, maskMap=mask, barrierMap=mask, edgeMap=mask, radius=3, edgeScale=0,
+      interpolation=GCI_OKLAB, outputMode=FOM_NATIVE, borderPin=0 }
+   assert(fx.maskMapType is VSF_REFERENCE and fx.barrierMapType is VSF_REFERENCE and
+      fx.edgeMapType is VSF_REFERENCE, 'Named inputs must reference their producers')
+   check fx.acSetKey('Radius', 'in=diffusion_mask min=0 max=5')
+   check fx.acSetKey('BarrierStrength', 'in=diffusion_mask min=0 max=1')
+   local xml = filter.effectXML
+   for _, attribute in array<str> { 'mode="barrier"', 'maskMap=', 'barrierMap=', 'interpolation="oklab"',
+      'outputMode="native"', 'target="radius"', 'target="barrierStrength"', 'borderPin="false"' } do
+      assert(xml.find(attribute), f'Missing {attribute} in {xml}')
+   end
+   fx.maskMap = nil
+   assert(fx.maskMapType is VSF_NONE, 'Removing a map must reset its source type')
+   check fx.acSetKey('Blur', 'in=diffusion_mask min=0 max=3')
+   assert(filter.effectXML.find('target="blur"'), 'Serialise the blur map')
+end
+
+@Test function DiffusionInpaintColour()
+   local scene <close>, filter = newFilter(9, 3)
+   local source <close> = newBitmap(9, 3)
+   local clear = struct<RGB8> { red=0, green=0, blue=0, alpha=0 }
+   for y in {0 to 3} do
+      for x in {1 to 8} do mGfx.DrawRGBPixel(source, x, y, clear) end
+      mGfx.DrawRGBPixel(source, 0, y, struct<RGB8> { red=255, green=0, blue=0, alpha=255 })
+      mGfx.DrawRGBPixel(source, 8, y, struct<RGB8> { red=0, green=0, blue=255, alpha=255 })
+   end
+   local fx = filter.new('DiffusionFX', { mode=DFM_INPAINT })
+   local pixels = array<float, 108>
+   check filter.mtEvaluate(9, 3, source, pixels)
+   local mid = 4 * 13
+   assert(math.abs(pixels[mid] - 0.5) < 0.005 and math.abs(pixels[mid + 2] - 0.5) < 0.005 and
+      pixels[mid + 3] is 1, 'Alpha seeds must produce an opaque harmonic blend')
+   fx.colourSpace = VCS_LINEAR_RGB
+   check filter.mtEvaluate(9, 3, source, pixels)
+   assert(math.abs(pixels[mid] - 0.735) < 0.005, 'Linear RGB interpolation must return straight sRGB')
+   fx.interpolation = GCI_OKLAB
+   check filter.mtEvaluate(9, 3, source, pixels)
+   assert(pixels[mid + 1] > 0.2, 'The OKLab midpoint must differ from the RGB midpoint')
+   local values = array<float, 27>
+   fx.{ outputMode=FOM_SCALAR, channel=MCH_RED }
+   check filter.mtEvaluate(9, 3, source, values)
+   assert(math.abs(values[13] - 0.5) < 1e-4, 'Opaque zero red must still be a seed when extracting a channel')
+   fx.maskMapType = VSF_ALPHA
+   check filter.mtEvaluate(9, 3, source, values)
+   assert(math.abs(values[13] - 0.5) < 1e-4, 'SourceAlpha must supply alpha as a named scalar map')
+end
+
+@Test function DiffusionFloatFormats()
+   local scene <close>, filter = newFilter(7, 5)
+   local input = filter.new('MathFX', { sourceType=VSF_NONE, outputMode=FOM_HDR, valueA={4, -1, 0.25, 0.5},
+      valueB={0} })
+   local fx = filter.new('DiffusionFX', { mode=DFM_BARRIER, input=input, outputMode=FOM_NATIVE })
+   local pixels = array<float, 140>
+   local values = array<float, 35>
+   check filter.mtEvaluate(7, 5, nil, pixels)
+   assert(math.abs(pixels[0] - 4) < 1e-4 and math.abs(pixels[1] + 1) < 1e-4, 'Native HDR retains signed radiance')
+   fx.{ outputMode=FOM_IMAGE, interpolation=GCI_OKLAB }
+   filter.precision = VFP_HDR
+   check filter.mtEvaluate(7, 5, nil, pixels)
+   assert(math.abs(pixels[0] - 4) < 1e-4 and math.abs(pixels[1] + 1) < 1e-4, 'HDR image precision with OKLab')
+   fx.{ outputMode=FOM_SCALAR, channel=MCH_RED }
+   check filter.mtEvaluate(7, 5, nil, values)
+   assert(math.abs(values[17] - 4) < 1e-4, 'Red channel extraction retains HDR precision')
+   input.outputMode = FOM_SCALAR
+   fx.outputMode = FOM_NATIVE
+   check filter.mtEvaluate(7, 5, nil, values)
+   assert(math.abs(values[17] - 4) < 1e-4, 'Native scalar propagation')
+end
+
+@Test function DiffusionMappedBarrier()
+   local scene <close>, filter = newFilter(9, 3)
+   local source <close> = newBitmap(9, 3)
+   for y in {0 to 3} do
+      for x in {0 to 9} do
+         mGfx.DrawRGBPixel(source, x, y, struct<RGB8> {
+            red=x >= 4 ? 255 : 0, green=x is 4 ? 255 : 0, blue=0, alpha=255
+         })
+      end
+   end
+   local wall = filter.new('MathFX', { name='wall', sourceType=VSF_GRAPHIC, channel=MCH_GREEN,
+      outputMode=FOM_SCALAR, operator=MTH_MULTIPLY, valueB={1} })
+   local fx = filter.new('DiffusionFX', { sourceType=VSF_GRAPHIC, outputMode=FOM_SCALAR, channel=MCH_RED,
+      mode=DFM_BARRIER, radius=1, edgeScale=0, barrierMap=wall })
+   local values = array<float, 27>
+   check filter.mtEvaluate(9, 3, source, values)
+   assert(values[12] is 0 and values[13] is 1, 'Full barrier must keep the red step intact')
+   fx.barrierStrength = 0
+   check filter.mtEvaluate(9, 3, source, values)
+   assert(values[12] > 0.2 and values[13] < 0.8, 'Disabling the barrier should allow smoothing')
+   fx.radius = 0
+   check filter.mtEvaluate(9, 3, source, values)
+   assert(values[12] is 0 and values[13] is 1, 'A constant zero radius must bypass smoothing')
+   fx.radius = 1
+   fx.barrierMap = nil
+   fx.barrierStrength = 1
+   check filter.mtEvaluate(9, 3, source, values)
+   assert(values[12] > 0 and values[12] < 0.05, 'Automatic weights should reduce diffusion across a step')
+   fx.barrierMap = wall
+   check fx.acSetKey('BarrierStrength', 'in=wall min=0 max=1')
+   check filter.mtEvaluate(9, 3, source, values)
+   assert(values[12] > 0.2 and values[14] is 1, 'Mapped strength must open only the left face of the wall')
+   check fx.acSetKey('Radius', 'in=wall min=0 max=1')
+   check filter.mtEvaluate(9, 3, source, values)
+   assert(values[12] is 0 and math.abs(values[13] - 0.5) < 1e-5, 'Mapped zero radii must fix their pixels')
+   fx.mode = DFM_INPAINT
+   fx.maskMap = wall
+   fx.barrierMap = nil
+   check filter.mtEvaluate(9, 3, source, values)
+   assert(math.abs(values[9] - 1) < 1e-4, 'An explicit mask must override source alpha')
+   fx.{ maskMap=nil, blur=1 }
+   check filter.mtEvaluate(9, 3, source, values)
+   assert(values[12] > 0.2 and values[13] < 0.8, 'A fully opaque input still needs post-solve blur')
+end
+
+@Test function DiffusionDrawLimits()
+   local scene <close>, filter = newFilter(4, 4)
+   local input = filter.new('MathFX', { sourceType=VSF_NONE, outputMode=FOM_SCALAR, valueA={1}, valueB={0} })
+   local fx = filter.new('DiffusionFX', { input=input, outputMode=FOM_NATIVE })
+   local values = array<float, 16>
+   check filter.mtEvaluate(4, 4, nil, values)
+   assert(values[5] is 1, 'Default edge reconstruction preserves a flat field')
+   fx.mode = DFM_GRADIENT
+   assert(filter.mtEvaluate(4, 4, nil, values) is ERR_NoSupport, 'Gradient reconstruction is unavailable')
+   fx.mode = DFM_INPAINT
+   check filter.mtEvaluate(4, 4, nil, values)
+   scene.compliance = VSC_SVG2
+   values.fill(0)
+   check filter.mtEvaluate(4, 4, nil, values)
+   assert(values[5] is 1, 'Diffusion must also draw in scenes that follow SVG rules')
+   scene.compliance = VSC_NONE
+   fx.blur = 1
+   check filter.mtEvaluate(4, 4, nil, values)
+   assert(math.abs(values[5] - 1) < 1e-5, 'Reblur preserves constant inpainted fields')
+   fx.blur = 0
+   check filter.mtEvaluate(4, 4, nil, values)
+end
+
+@Test function DiffusionDiagonalInpaint()
+   local scene <close>, filter = newFilter(17, 17)
+   local source <close> = newBitmap(17, 17)
+   local clear = struct<RGB8> { red=0, green=0, blue=0, alpha=0 }
+   local red = struct<RGB8> { red=255, green=0, blue=0, alpha=255 }
+   local blue = struct<RGB8> { red=0, green=0, blue=255, alpha=255 }
+   local green = struct<RGB8> { red=0, green=255, blue=0, alpha=255 }
+   for y in {0 to 17} do
+      for x in {0 to 17} do
+         mGfx.DrawRGBPixel(source, x, y, x is y ? green : x is 0 ? red : y is 0 ? blue : clear)
+      end
+   end
+
+   local wall = filter.new('MathFX', { sourceType=VSF_GRAPHIC, channel=MCH_GREEN, outputMode=FOM_SCALAR,
+      operator=MTH_MULTIPLY, valueB={1} })
+   filter.new('DiffusionFX', { sourceType=VSF_GRAPHIC, mode=DFM_INPAINT, barrierMap=wall, outputMode=FOM_HDR })
+   local pixels = array<float, (17 * 17 * 4)>
+   check filter.mtEvaluate(17, 17, source, pixels)
+   for y in {0 to 17} do
+      for x in {0 to 17} do
+         local i = 4 * (17 * y + x)
+         local channel = x < y ? 0 : x is y ? 1 : 2
+         assert(math.abs(pixels[i + channel] - 1) < 1e-4 and math.abs(pixels[i + 3] - 1) < 1e-4,
+            f'Incomplete fill at {x},{y}')
+         assert(pixels[i + (channel + 1) % 3] is 0 and pixels[i + (channel + 2) % 3] is 0,
+            f'Colour leaked through the diagonal at {x},{y}')
+      end
+   end
+end
+
+@Test function DiffusionEdgeMaps()
+   local scene <close>, filter = newFilter(33, 5)
+   local source <close> = newBitmap(33, 5)
+   for y in {0 to 5} do
+      for x in {0 to 33} do
+         mGfx.DrawRGBPixel(source, x, y, struct<RGB8> {
+            red=(x >= 8 and x < 25) ? 255 : 0, green=x is 24 ? 255 : 0, blue=x is 7 ? 255 : 0, alpha=255
+         })
+      end
+   end
+   local edge = filter.new('MathFX', { sourceType=VSF_GRAPHIC, channel=MCH_BLUE,
+      outputMode=FOM_SCALAR, operator=MTH_MULTIPLY, valueB={1} })
+   local radius = filter.new('MathFX', { name='sigma', sourceType=VSF_GRAPHIC, channel=MCH_GREEN,
+      outputMode=FOM_SCALAR, operator=MTH_MULTIPLY, valueB={1} })
+   local fx = filter.new('DiffusionFX', { sourceType=VSF_GRAPHIC, channel=MCH_RED, outputMode=FOM_SCALAR,
+      edgeScale=0, borderPin=0 })
+   local samples = array<float, (33 * 5)>
+   local row = 2 * 33
+   check filter.mtEvaluate(33, 5, source, samples)
+   assert(math.abs(samples[row + 7] - 0.5) < 1e-4 and math.abs(samples[row + 25]) < 1e-4, 'Two sharp steps')
+   fx.edgeMap = edge
+   check filter.mtEvaluate(33, 5, source, samples)
+   assert(math.abs(samples[row + 32] - 1) < 1e-4, 'The supplied edge map must suppress the second step')
+   fx.edgeMap = nil
+   fx.threshold = 2
+   check filter.mtEvaluate(33, 5, source, samples)
+   assert(math.abs(samples[row] - 17 / 33) < 1e-5, 'An empty unpinned reconstruction uses the input mean')
+   fx.borderPin = 1
+   check filter.mtEvaluate(33, 5, source, samples)
+   assert(samples[8] is 1 and samples[row] is 0, 'Pin the frame when no crests survive')
+
+   fx.{ threshold=0.08, borderPin=0, blurMode=DFB_FIELD }
+   check fx.acSetKey('Blur', 'in=sigma min=0 max=3')
+   check filter.mtEvaluate(33, 5, source, samples)
+   assert(math.abs(samples[row + 25]) < 1e-4, 'Direct blur leaves zero-radius neighbours sharp')
+   fx.blurMode = DFB_EDGES
+   check filter.mtEvaluate(33, 5, source, samples)
+   assert(samples[row + 25] > 0.25 and math.abs(samples[row + 6]) < 1e-4, 'Blur diffuses only from the soft crest')
+   fx.{ mode=DFM_BARRIER, radius=0 }
+   check filter.mtEvaluate(33, 5, source, samples)
+   assert(samples[row + 25] > 0.25, 'Zero screening radius still permits post-solve blur')
+end
+
+@Test function DiffusionCurvedEdges()
+   local scene <close>, filter = newFilter(33, 33)
+   local source <close> = newBitmap(33, 33)
+   local red = struct<RGB8> { red=255, green=0, blue=0, alpha=255 }
+   local clear = struct<RGB8> { red=0, green=0, blue=0, alpha=0 }
+   for y in {0 to 33} do
+      for x in {0 to 33} do
+         local inside = (x - 16) ** 2 + (y - 16) ** 2 < 64
+         mGfx.DrawRGBPixel(source, x, y, inside ? red : clear)
+      end
+   end
+   local fx = filter.new('DiffusionFX', { channel=MCH_ALPHA, outputMode=FOM_SCALAR, borderPin=0 })
+   local values = array<float, (33 * 33)>
+   check filter.mtEvaluate(33, 33, source, values)
+   assert(values[16 * 33 + 16] > 0.95 and values[0] < 0.05, 'Reconstruct the silhouette')
+   for i in {0 to 33 * 33} do
+      assert(values[i] >= 0 and values[i] <= 1, 'Scalar reconstruction must stay in the input range')
+   end
+
+   fx.{ outputMode=FOM_HDR, blur=3 }
+   local colours = array<float, (33 * 33 * 4)>
+   check filter.mtEvaluate(33, 33, source, colours)
+   local rim = (16 * 33 + 8) * 4
+   assert(colours[rim + 3] > 0.1 and colours[rim + 3] < 0.9, 'Reblur should soften the silhouette')
+   assert(math.abs(colours[rim] - 1) < 1e-4, 'Reblur must preserve straight red on the translucent rim')
+end

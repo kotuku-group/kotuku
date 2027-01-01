@@ -801,7 +801,8 @@ struct filter_map_view {
          return { float(blend(top, bottom, ty)), 0.0f };
       }
 
-      const auto p00 = tap(x0, y0), p10 = tap(x0 + 1, y0), p01 = tap(x0, y0 + 1), p11 = tap(x0 + 1, y0 + 1);
+      const auto p00 = tap(x0, y0, LUT), p10 = tap(x0 + 1, y0, LUT);
+      const auto p01 = tap(x0, y0 + 1, LUT), p11 = tap(x0 + 1, y0 + 1, LUT);
       filter_map_value value;
       for (size_t i = 0; i < value.size(); i++) {
          const auto top = std::lerp(double(p00[i]), double(p10[i]), tx);
@@ -918,7 +919,7 @@ struct filter_map_view {
          return read_numeric_sample(Source, x, y, value) ? value : Contract.Fallback;
       }
 
-      return rgba_sample(Source.row(y) + std::ptrdiff_t(x) * 4, Parameter ? LUT : nullptr);
+      return rgba_sample(Source.row(y) + std::ptrdiff_t(x) * 4, LUT);
    }
 };
 
@@ -1448,6 +1449,7 @@ filter_operation describe_gaborfx(const extFilterEffect *);
 filter_operation describe_cellularfx(const extFilterEffect *);
 filter_operation describe_cellstructurefx(const extFilterEffect *);
 filter_operation describe_contourfx(const extFilterEffect *);
+filter_operation describe_diffusionfx(const extFilterEffect *);
 filter_operation describe_channelfx(const extFilterEffect *);
 filter_operation describe_gradefx(const extFilterEffect *);
 filter_operation describe_tonemapfx(const extFilterEffect *);
@@ -1517,6 +1519,7 @@ ERR blur_xml(const extFilterEffect &, filter_xml_element &);
 ERR cellular_xml(const extFilterEffect &, filter_xml_element &);
 ERR cellstructure_xml(const extFilterEffect &, filter_xml_element &);
 ERR contour_xml(const extFilterEffect &, filter_xml_element &);
+ERR diffusion_xml(const extFilterEffect &, filter_xml_element &);
 ERR channel_xml(const extFilterEffect &, filter_xml_element &);
 ERR grade_xml(const extFilterEffect &, filter_xml_element &);
 ERR tonemap_xml(const extFilterEffect &, filter_xml_element &);
@@ -1564,6 +1567,7 @@ void filter_convolve_unit_tests(int &, int &);
 void filter_motionblur_unit_tests(int &, int &);
 void filter_slopeblur_unit_tests(int &, int &);
 void filter_contour_unit_tests(int &, int &);
+void filter_diffusion_unit_tests(int &, int &);
 void filter_marching_squares_unit_tests(int &, int &);
 void filter_gradientmap_unit_tests(int &, int &);
 void filter_gabor_unit_tests(int &, int &);
