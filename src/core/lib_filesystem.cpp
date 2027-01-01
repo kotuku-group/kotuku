@@ -820,11 +820,11 @@ ERR DeleteFile(const std::string_view &Path, FUNCTION *Callback)
 /*********************************************************************************************************************
 
 -FUNCTION-
-SetDefaultPermissions: Forces the user and group permissions to be applied to new files and folders.
+SetDefaultPermissions: Sets the current thread's default ownership and permissions for new files and folders.
 
 By default, user, group and permission information for new files is inherited either from the system defaults or from
-the file source in copy operations.  Use this function to override this behaviour with new default values.  All
-threads of the process will be affected.
+the file source in copy operations.  Use this function to override this behaviour for the current thread.
+An explicit non-zero @File.Permissions field takes precedence over the default permission flags.
 
 To revert behaviour to the default settings, set the `User` and/or `Group` values to `-1` and the `Permissions` value to zero.
 
@@ -1021,7 +1021,9 @@ ERR CreateFolder(const std::string_view &Path, PERMIT Permissions)
 
    if (Path.empty()) return log.warning(ERR::NullArgs);
 
-   if (glDefaultPermissions != PERMIT::NIL) Permissions = glDefaultPermissions;
+   if ((glDefaultPermissions != PERMIT::NIL) and ((Permissions & PERMIT::USER_DEFINED) IS PERMIT::NIL)) {
+      Permissions = glDefaultPermissions;
+   }
    else if ((Permissions IS PERMIT::NIL) or ((Permissions & PERMIT::INHERIT) != PERMIT::NIL)) {
       Permissions |= get_parent_permissions(Path, nullptr, nullptr);
       if (Permissions IS PERMIT::NIL) Permissions = PERMIT::READ|PERMIT::WRITE|PERMIT::EXEC|PERMIT::GROUP_READ|PERMIT::GROUP_WRITE|PERMIT::GROUP_EXEC; // If no permissions are set, give current user full access
@@ -1827,7 +1829,7 @@ static ERR copy_entry(std::string_view Source, std::string_view Dest, FUNCTION *
       extFile::create destfile = {
          fl::Path(dest),
          fl::Flags(FL::WRITE|FL::NEW|(srcfile->Flags & FL::FOLDER)),
-         fl::Permissions(srcfile->Permissions)
+         fl::Permissions((glDefaultPermissions != PERMIT::NIL) ? glDefaultPermissions : srcfile->Permissions)
       };
       if (not destfile.ok()) return ERR::CreateFile;
       if ((srcfile->Flags & FL::FOLDER) != FL::NIL) {
@@ -2558,7 +2560,7 @@ ERR fs_makedir(std::string_view Path, PERMIT Permissions)
    if ((Permissions & PERMIT::GROUP) != PERMIT::NIL) Permissions |= PERMIT::GROUP_EXEC;
    if ((Permissions & PERMIT::OTHERS) != PERMIT::NIL) Permissions |= PERMIT::OTHERS_EXEC;
 
-   log.branch("%s, Permissions: $%.8x %s", Path.data(), int(Permissions), (glDefaultPermissions != PERMIT::NIL) ? "(forced)" : "");
+   log.branch("%s, Permissions: $%.8x", Path.data(), int(Permissions));
 
    int secureflags = convert_permissions(Permissions);
 

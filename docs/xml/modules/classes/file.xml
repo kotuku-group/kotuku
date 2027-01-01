@@ -531,6 +531,7 @@
       <access read="G" write="S">Get/Set</access>
       <type lookup="PERMIT">PERMIT</type>
       <description>
+<p>When creating a file or folder, a non-zero value takes precedence over the current thread's default permissions set by <function module="Core">SetDefaultPermissions</function>.  Use <code>PERMIT::INHERIT</code> to request inheritance explicitly.</p>
 <types lookup="PERMIT"/>
       </description>
     </field>
@@ -670,6 +671,7 @@
       <const name="READ">User/Owner has read access.  This will not allow compiled code to be executed</const>
       <const name="USER">Synonym for <code>READ | WRITE | EXEC | DELETE</code></const>
       <const name="USERID">Allows executables to run with a set user id</const>
+      <const name="USER_DEFINED">The client defined these permissions explicitly.  They take precedence over <function module="Core">SetDefaultPermissions</function></const>
       <const name="USER_EXEC">Synonym for <code>EXEC</code></const>
       <const name="USER_READ">Synonym for <code>READ</code></const>
       <const name="USER_WRITE">Synonym for <code>WRITE</code></const>

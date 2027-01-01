@@ -48,6 +48,7 @@ static const struct FieldDef clCompressionPermissions[] = {
    { "Offline", 0x00040000 },
    { "Network", 0x00080000 },
    { "Meta", 0x000c5000 },
+   { "UserDefined", 0x00100000 },
    { nullptr, 0 }
 };
 
