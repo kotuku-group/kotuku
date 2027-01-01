@@ -4833,7 +4833,6 @@ ERR svgState::parse_fe_composite(objVectorFilter *Filter, XTag &Tag) noexcept
 
 ERR svgState::parse_fe_flood(objVectorFilter *Filter, XTag &Tag) noexcept
 {
-   svg_log log(__FUNCTION__);
    objFloodFX *fx;
 
    if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
@@ -4864,8 +4863,12 @@ ERR svgState::parse_fe_flood(objVectorFilter *Filter, XTag &Tag) noexcept
       }
    }
 
-   const auto status = finish_effect(Filter, fx, Tag, result_name, {});
-   return (status IS ERR::Okay) ? status : log.warning(error);
+   if (error != ERR::Okay) {
+      FreeResource(fx);
+      return error;
+   }
+
+   return finish_effect(Filter, fx, Tag, result_name, { .DetailedError = true });
 }
 
 //********************************************************************************************************************

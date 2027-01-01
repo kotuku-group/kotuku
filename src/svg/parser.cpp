@@ -1529,30 +1529,16 @@ ERR svgState::process_tag(XTag &Tag, XTag &ParentTag, OBJECTPTR Parent, objVecto
 
 //********************************************************************************************************************
 
-static bool has_kotuku_volume(const std::string &Path)
+static bool has_kotuku_volume(std::string_view Path)
 {
    auto volume_end = Path.find(':');
-   if ((volume_end IS std::string::npos) or (volume_end IS 0)) return false;
+   if ((volume_end IS std::string_view::npos) or (volume_end IS 0)) return false;
    auto separator = Path.find_first_of("/\\");
-   if ((separator != std::string::npos) and (separator < volume_end)) return false;
+   if (separator < volume_end) return false;
 
-   auto volume = Path.substr(0, volume_end + 1);
-
-   static std::mutex cache_lock;
-   static ankerl::unordered_dense::map<std::string, bool> volume_cache;
-
-   {
-      const std::lock_guard<std::mutex> lock(cache_lock);
-      if (auto cached = volume_cache.find(volume); cached != volume_cache.end()) return cached->second;
-   }
-
-   // AnalysePath() confirms that the leading "<volume>:" prefix names a registered Kotuku volume.
+   // Volumes can be registered or removed between image loads.
    auto type = LOC::NIL;
-   const bool is_volume = (!AnalysePath(volume, &type)) and (type IS LOC::VOLUME);
-
-   const std::lock_guard<std::mutex> lock(cache_lock);
-   volume_cache[volume] = is_volume;
-   return is_volume;
+   return (!AnalysePath(Path.substr(0, volume_end + 1), &type)) and (type IS LOC::VOLUME);
 }
 
 //********************************************************************************************************************
@@ -1560,7 +1546,7 @@ static bool has_kotuku_volume(const std::string &Path)
 static std::string resolve_image_href(extSVG *Self, XTag &Tag, const std::string &Path)
 {
    // Embedded, Kotuku volume and already absolute image references are complete as provided.
-   if (Path.empty() or Path.starts_with("data:") or has_kotuku_volume(Path) or xml::uri::is_absolute_uri(Path)) {
+   if (Path.empty() or Path.starts_with("data:") or xml::uri::is_absolute_uri(Path) or has_kotuku_volume(Path)) {
       return Path;
    }
 
@@ -1714,14 +1700,17 @@ static ERR load_pic(OBJECTPTR Owner, std::string Path, objImage **Image, Unit Wi
             kt::BASE64DECODE state;
             clearmem(&state, sizeof(state));
 
-            std::vector<uint8_t> output(val.size());
+            std::vector<int8_t> output(val.size());
             int64_t written;
-            if (!(error = kt::Base64Decode(&state, val,
-                     std::span<int8_t>((int8_t *)output.data(), output.size()), &written))) {
-               Path = "temp:svg.img";
-               if ((file = objFile::create::local(fl::Path(Path), fl::Flags(FL::NEW|FL::WRITE)))) {
+            if (!(error = kt::Base64Decode(&state, val, output, &written))) {
+               Path = std::format("temp:svg-{}-{}-{}.img", CurrentTask()->ProcessID, PreciseTime(),
+                  AllocateID(IDTYPE::GLOBAL));
+               file = objFile::create::local(fl::Path(Path), fl::Flags(FL::NEW|FL::EXCLUSIVE|FL::WRITE),
+                  fl::Permissions(PERMIT::USER_READ|PERMIT::USER_WRITE));
+               if (file) {
                   int result;
-                  file->write(std::span<const int8_t>((const int8_t *)output.data(), size_t(written)), &result);
+                  error = file->write(std::span(output).first(size_t(written)), &result);
+                  if ((error IS ERR::Okay) and (result != written)) error = ERR::Write;
                }
                else error = ERR::File;
             }

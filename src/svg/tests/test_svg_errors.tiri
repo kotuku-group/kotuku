@@ -1,7 +1,7 @@
 -- $TIRI
 -- Flute tests for SVG.Errors, which lists the problems found while parsing and drawing a document.
 
-   include 'svg', 'vector', 'filter', 'display'
+   include 'svg', 'vector', 'filter', 'display', 'image'
 
 NESTED_FILE <const> = 'temp:svg-errors-nested.svg'
 
@@ -106,6 +106,30 @@ end
    local list = errorList(svg)
    assert(#list is 2 and 'unknownRoot' in list[0] and 'unknownImage' in list[1],
       f'Expected only the two unqualified attributes to be reported, got {list.concat(" | ")}')
+end
+
+@Test function EmbeddedImageFilesArePrivate()
+   local svg <close> = openSVG(f'<defs><image id="a" href="{PIXEL}"/><image id="b" href="{PIXEL}"/></defs>')
+   local _, a = check svg.scene.mtFindDef('a')
+   local _, b = check svg.scene.mtFindDef('b')
+   assert(a.image.path != b.image.path, 'Embedded images must not share a temporary file')
+   for path in values(array<str> { a.image.path, b.image.path }) do
+      assert(mSys.AnalysePath(path) != ERR_Okay, f'Temporary image still exists at {path}')
+   end
+end
+
+@Test function ImageVolumesFollowRegistration()
+   -- A # before the colon prevents the URI parser from treating the name as an absolute URI.
+   local volume = f'svg#images{mSys.PreciseTime()}'
+   local href = volume .. ':absent.png'
+   local body = f'<g xml:base="temp:base/"><image href="{href}" width="8" height="8"/></g>'
+   expectError(body, array<str> { 'temp:base/' .. href })
+   do
+      check mSys.SetVolume(volume, 'temp:', '', '', '', VOLUME_HIDDEN)
+      defer check mSys.DeleteVolume(volume) end
+      expectError(body, array<str> { f"'{href}'" })
+   end
+   expectError(body, array<str> { 'temp:base/' .. href })
 end
 
 @Test function ValidDocumentHasNoErrors()
@@ -215,6 +239,14 @@ end
    expectError([[<xvg:let name="a" expr="1 + 'x'"/>]], array<str> { "1 + 'x'", 'XPTY0004', 'line 2' })
    expectError('<xvg:query>nosuch(2)</xvg:query>', array<str> { 'nosuch', 'XPST0017', 'line 2' })
    expectError('<rect height="8" width="{1 +}"/>', array<str> { 'XPST0003', 'line 2' })
+end
+
+@Test function FailedFloodIsReportedAndReleased()
+   local svg <close> = openSVG('<filter id="f">\n<feFlood flood-opacity="NaN"/><feFlood/></filter>')
+   local messages = errorList(svg).concat(' | ')
+   assert('feFlood> at line 3 was ignored' in messages, f'Expected the failed flood to be reported: {messages}')
+   local _, filter = check svg.scene.mtFindDef('f')
+   assert(#filter.children('FloodFX') is 1, 'Only the valid flood should remain on the filter')
 end
 
 @Test function InvalidTransfersReleaseEffects()
