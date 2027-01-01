@@ -30,6 +30,7 @@ https://www.w3.org/Graphics/SVG/Test/Overview.html
 #include <kotuku/modules/filesystem.h>
 #include <kotuku/modules/script.h>
 #include <kotuku/modules/module.h>
+#include <kotuku/modules/processes.h>
 #include <kotuku/modules/xquery.h>
 #include <kotuku/font_traits.hpp>
 #include "svg_def.c"

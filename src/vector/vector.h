@@ -1867,6 +1867,14 @@ template <class T, class U> static void drawBitmapRender(U &Input,
 };
 
 //********************************************************************************************************************
+// Only straight-alpha bitmaps need their colours weighted by alpha during interpolation.
+
+inline bool has_straight_alpha(const objBitmap &Bitmap)
+{
+   return (Bitmap.Flags & (BMF::ALPHA_CHANNEL | BMF::PREMUL)) IS BMF::ALPHA_CHANNEL;
+}
+
+//********************************************************************************************************************
 // This class is used for clipped images (no tiling)
 
 template<class Source> class span_once // Based on span_pattern_rgba
@@ -1884,6 +1892,7 @@ public:
    }
 
    void prepare() {}
+   bool contiguous() const { return m_pix_ptr and (m_src->mBytesPerPixel IS 4); }
 
    void generate(agg::rgba8 *s, int x, int y, unsigned len) {
       x += m_offset_x;
@@ -1960,34 +1969,34 @@ public:
    span_clamp(Source &Src) : m_src(&Src) { }
 
    void prepare() {}
+   bool contiguous() const { return m_contiguous; }
 
    int8u * span(int X, int Y, unsigned Len) {
       m_x = m_x0 = X;
       m_y = Y;
-      return pixel();
+      m_contiguous = (X >= 0) and (X + int(Len) <= int(m_src->mWidth)) and (m_src->mBytesPerPixel IS 4);
+      m_row_ptr = m_src->row_ptr(std::clamp(Y, 0, int(m_src->mHeight) - 1));
+      return m_row_ptr + (std::clamp(X, 0, int(m_src->mWidth) - 1) * m_src->mBytesPerPixel);
    }
 
    int8u * next_x() {
       ++m_x;
-      return pixel();
+      return m_row_ptr + (std::clamp(m_x, 0, int(m_src->mWidth) - 1) * m_src->mBytesPerPixel);
    }
 
    int8u * next_y() {
       ++m_y;
       m_x = m_x0;
-      return pixel();
+      m_row_ptr = m_src->row_ptr(std::clamp(m_y, 0, int(m_src->mHeight) - 1));
+      return m_row_ptr + (std::clamp(m_x, 0, int(m_src->mWidth) - 1) * m_src->mBytesPerPixel);
    }
 
    Source *m_src;
 
 private:
    int m_x, m_x0, m_y;
-
-   int8u * pixel() const {
-      const int x = std::clamp(m_x, 0, int(m_src->mWidth) - 1);
-      const int y = std::clamp(m_y, 0, int(m_src->mHeight) - 1);
-      return m_src->row_ptr(y) + (x * m_src->mBytesPerPixel);
-   }
+   uint8_t *m_row_ptr = nullptr;
+   bool m_contiguous = false;
 };
 
 } // namespace
