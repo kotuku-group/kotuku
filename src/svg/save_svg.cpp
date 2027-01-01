@@ -1,4 +1,6 @@
 #include "../link/filter_list.h"
+#include "../vector/colour_adjustment.h"
+
 // Exporting a vector scene graph to SVG is handled here.
 //
 // Note on round-tripping: we don't save unnecessary metadata from the source, so a true round-trip isn't possible.
@@ -671,6 +673,22 @@ static ERR save_svg_gradient(objXML *XML, objGradient *Gradient, int Parent, std
    }
 
    set_gradient_colour_space(tag, Gradient);
+
+   CM mode;
+   if (auto error = Gradient->getColourMode(mode); error != ERR::Okay) return error;
+   if (mode != CM::NONE) {
+      xml::NewAttrib(tag, "xvg:colourMode", colour_adjustment::glModeNames[int(mode)]);
+      std::span<double> values;
+      if (auto error = Gradient->getColourValues(values); error != ERR::Okay) return error;
+      if (not values.empty()) {
+         std::string list;
+         for (double value : values) {
+            if (not list.empty()) list += ' ';
+            std::format_to(std::back_inserter(list), "{}", value);
+         }
+         xml::NewAttrib(tag, "xvg:colourValues", list);
+      }
+   }
 
    double resolution;
    if ((!Gradient->getResolution(resolution)) and (resolution != 1.0)) {

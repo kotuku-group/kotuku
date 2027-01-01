@@ -1,3 +1,4 @@
+#include "../vector/colour_adjustment.h"
 #include "../vector/painters/gradient_diffusion_subdivision.h"
 
 // Kōtuku SVG extensions:
@@ -417,8 +418,29 @@ void svgState::parse_gradient_defaults(svg_log &Log, const XTag &Tag, objGradien
 
 //********************************************************************************************************************
 
+// Keep the mode and parameters together so that a malformed override preserves an inherited adjustment.
+
+template<class T> static void parse_gradient_adjustment(T *Target, const XTag &Tag, const std::string *Mode,
+   const std::string *Values) noexcept
+{
+   if ((not Mode) and (not Values)) return;
+
+   const auto &names = colour_adjustment::glModeNames;
+   const auto it = std::ranges::find(names, Mode ? trim_ws(*Mode) : std::string_view());
+   kt::vector<double> input;
+   if ((it IS names.end()) or (Values and (not read_number_list(*Values, input, colour_adjustment::CM_SIZE, true))) or
+       (Target->setAdjustment(CM(it - names.begin()), input) != ERR::Okay)) {
+      svg_log(__FUNCTION__).warning("Invalid or unsupported colour adjustment on %s.", Tag.name());
+   }
+}
+
+//********************************************************************************************************************
+
 void svgState::set_gradient_stops(const XTag &Tag, objGradient *Gradient, bool ProcessStops) noexcept
 {
+   parse_gradient_adjustment(Gradient, Tag, find_kotuku_attrib(Self, Tag, "colourMode"),
+      find_kotuku_attrib(Self, Tag, "colourValues"));
+
    if (ProcessStops) {
       auto stops = process_gradient_stops(Tag);
       if (stops.size() >= 2) {

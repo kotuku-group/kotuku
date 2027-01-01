@@ -57,6 +57,27 @@ static const struct FieldDef clGradientMapFXGEZ[] = {
    { nullptr, 0 }
 };
 
+static const struct FieldDef clGradientMapFXCM[] = {
+   { "None", 0x00000000 },
+   { "Matrix", 0x00000001 },
+   { "Saturate", 0x00000002 },
+   { "HueRotate", 0x00000003 },
+   { "LuminanceAlpha", 0x00000004 },
+   { "Contrast", 0x00000005 },
+   { "Brightness", 0x00000006 },
+   { "Hue", 0x00000007 },
+   { "Desaturate", 0x00000008 },
+   { "Colourise", 0x00000009 },
+   { nullptr, 0 }
+};
+
+FDEF maSetAdjustment[] = { { "Mode", FD_INT }, { "Values", FDF_VECTOR|FD_DOUBLE }, { 0, 0 } };
+
+static const struct MethodEntry clGradientMapFXMethods[] = {
+   { AC(-10), (APTR)GRADIENTMAPFX_SetAdjustment, "SetAdjustment", maSetAdjustment, sizeof(struct gmfx::SetAdjustment) },
+   { AC::NIL, 0, 0, 0, 0 }
+};
+
 static ERR GRADIENTMAPFX_New(extGradientMapFX *Self) {
    new (Self) extGradientMapFX(Self->Class, Self->UID);
    return ERR::Okay;
@@ -70,6 +91,7 @@ static ERR GRADIENTMAPFX_Free(extGradientMapFX *Self) {
 static const struct ActionArray clGradientMapFXActions[] = {
    { AC::Draw, GRADIENTMAPFX_Draw },
    { AC::Free, GRADIENTMAPFX_Free },
+   { AC::Init, GRADIENTMAPFX_Init },
    { AC::New, GRADIENTMAPFX_New },
    { AC::NIL, nullptr }
 };

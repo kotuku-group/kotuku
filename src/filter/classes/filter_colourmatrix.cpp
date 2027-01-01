@@ -18,192 +18,8 @@ preserves negative RGB and values above one.  Alpha is limited to zero through o
 
 *********************************************************************************************************************/
 
-#include <array>
-
-constexpr int CM_SIZE = 20;
-
-constexpr double LUMA_R = 0.2125; // These values are as documented in W3C SVG
-constexpr double LUMA_G = 0.7154;
-constexpr double LUMA_B = 0.0721;
-
-typedef std::array<double, CM_SIZE> MATRIX;
-
-static const MATRIX IDENTITY = { 1,0,0,0,0,   0,1,0,0,0,   0,0,1,0,0,   0,0,0,1,0 };
-
-class ColourMatrix {
-public:
-   MATRIX matrix;
-   ColourMatrix() : matrix(IDENTITY) { }
-
-   double & operator[] (int x) {
-      return matrix[x];
-   }
-
-   void apply(MATRIX mat) {
-      MATRIX temp;
-      int i = 0;
-      for (int y = 0; y < 4; y++) {
-         for (int x = 0; x < 5; x++) {
-            temp[i+x] = mat[i] * matrix[x] + mat[(i+1)] * matrix[(x+5)] + mat[(i+2)] * matrix[(x+10)] +
-                        mat[(i+3)] * matrix[(x + 15)] + (x == 4 ? mat[(i+4)] : 0);
-         }
-         i += 5;
-      }
-      matrix = temp;
-   }
-
-   // s: Typical values come in the range 0.0 ... 2.0
-   //    0.0 means 0% Saturation
-   //    0.5 means 50% Saturation
-   //    1.0 is 100% Saturation (aka no change)
-   //    2.0 is 200% Saturation
-   //
-   //    Other values outside of this range are possible: -1.0 will invert the hue but keep the luminance
-
-   void adjustSaturation(double s) {
-      apply(MATRIX {
-         LUMA_R+(1.0-LUMA_R)*s, LUMA_G-(LUMA_G*s),     LUMA_B-(LUMA_B*s), 0, 0,
-         LUMA_R-(LUMA_R*s),     LUMA_G+(1.0-LUMA_G)*s, LUMA_B-(LUMA_B*s), 0, 0,
-         LUMA_R-(LUMA_R*s),     LUMA_G-(LUMA_G*s),     LUMA_B+(1.0-LUMA_B)*s, 0, 0,
-         0, 0, 0, 1, 0
-      });
-   }
-
-   // Changes the contrast
-   // s: Typical values come in the range -1.0 ... 1.0
-   //    -1.0 means no contrast (grey)
-   //       0 means no change
-   //     1.0 is high contrast
-
-   void adjustContrast(double r, double g = NAN, double b = NAN) {
-      if (isnan(g)) g = r;
-      if (isnan(b)) b = r;
-      r += 1;
-      g += 1;
-      b += 1;
-      apply(MATRIX {
-         r, 0, 0, 0, (128 * (1 - r)),
-         0, g, 0, 0, (128 * (1 - g)),
-         0, 0, b, 0, (128 * (1 - b)),
-         0, 0, 0, 1, 0
-      });
-   }
-
-   void adjustBrightness(double r, double g = NAN, double b = NAN) {
-      if (isnan(g)) g = r;
-      if (isnan(b)) b = r;
-      apply(MATRIX {
-         1, 0, 0, 0, r,
-         0, 1, 0, 0, g,
-         0, 0, 1, 0, b,
-         0, 0, 0, 1, 0
-      });
-   }
-
-   void adjustHue(double degrees) {
-       degrees *= DEG2RAD;
-       double ccos = cos(degrees);
-       double csin = sin(degrees);
-       apply(MATRIX {
-          ((LUMA_R + (ccos * (1 - LUMA_R))) + (csin * -(LUMA_R))), ((LUMA_G + (ccos * -(LUMA_G))) + (csin * -(LUMA_G))), ((LUMA_B + (ccos * -(LUMA_B))) + (csin * (1 - LUMA_B))), 0, 0,
-          ((LUMA_R + (ccos * -(LUMA_R))) + (csin * 0.143)), ((LUMA_G + (ccos * (1 - LUMA_G))) + (csin * 0.14)), ((LUMA_B + (ccos * -(LUMA_B))) + (csin * -0.283)), 0, 0,
-          ((LUMA_R + (ccos * -(LUMA_R))) + (csin * -((1 - LUMA_R)))), ((LUMA_G + (ccos * -(LUMA_G))) + (csin * LUMA_G)), ((LUMA_B + (ccos * (1 - LUMA_B))) + (csin * LUMA_B)), 0, 0,
-          0, 0, 0, 1, 0
-       });
-   }
-
-   void rotateHue(double Degrees) {
-      constexpr double green_rotation = 39.182655;
-      ColourMatrix pre_hue, post_hue;
-      pre_hue.rotateRed(45);
-      pre_hue.rotateGreen(-green_rotation);
-
-      std::array<double, 4> lum = { LUMA_R, LUMA_G, LUMA_B, 1.0 };
-      pre_hue.transformVector(lum);
-      const double red = lum[0] / lum[2];
-      const double green = lum[1] / lum[2];
-      pre_hue.shearBlue(red, green);
-
-      post_hue.shearBlue(-red, -green);
-      post_hue.rotateGreen(green_rotation);
-      post_hue.rotateRed(-45.0);
-
-      apply(pre_hue.matrix);
-      rotateBlue(Degrees);
-      apply(post_hue.matrix);
-   }
-
-   void luminance2Alpha() {
-      apply(MATRIX {
-         0, 0, 0, 0, 1,
-         0, 0, 0, 0, 1,
-         0, 0, 0, 0, 1,
-         LUMA_R, LUMA_G, LUMA_B, 0, 0
-      });
-   }
-
-   // Values should tend to be between 0 and 1 for colourise, e.g. "1 0 0" will redden the entire image and eliminate
-   // the G and B channels.  Values greater than 1 will tend to over-expose the image.  Lowering the amount parameter < 1
-   // will allow you to tint the image.
-
-   void colourise(double r, double g, double b, double amount = 1) {
-      if (amount > 1) amount = 1;
-      else if (amount < 0) amount = 0;
-
-      double inv_amount = (1.0 - amount);
-
-      apply(MATRIX {
-         (inv_amount + ((amount * r) * LUMA_R)), ((amount * r) * LUMA_G), ((amount * r) * LUMA_B), 0, 0,
-         ((amount * g) * LUMA_R), (inv_amount + ((amount * g) * LUMA_G)), ((amount * g) * LUMA_B), 0, 0,
-         ((amount * b) * LUMA_R), ((amount * b) * LUMA_G), (inv_amount + ((amount * b) * LUMA_B)), 0, 0,
-         0, 0, 0, 1, 0
-      });
-   }
-
-   void rotateRed(double degrees) {
-      rotateColour(degrees, 2, 1);
-   }
-
-   void rotateGreen(double degrees) {
-      rotateColour(degrees, 0, 2);
-   }
-
-   void rotateBlue(double degrees) {
-      rotateColour(degrees, 1, 0);
-   }
-
-   void rotateColour(double degrees, int x, int y) {
-      degrees *= DEG2RAD;
-      auto mat = IDENTITY;
-      mat[x + x * 5] = mat[y + y * 5] = cos(degrees);
-      mat[y + x * 5] = sin(degrees);
-      mat[x + y * 5] = -sin(degrees);
-      apply(mat);
-   }
-
-   void shearBlue(double red, double green) {
-      shearColour( 2, 0, red, 1, green );
-   }
-
-   void shearColour(int x, int y1, double d1, int y2, double d2) {
-      MATRIX mat = IDENTITY;
-      mat[y1 + x * 5] = d1;
-      mat[y2 + x * 5] = d2;
-      apply( mat );
-   }
-
-   void transformVector(std::array<double, 4> &values) {
-      double r = values[0] * matrix[0] + values[1] * matrix[1] + values[2] * matrix[2] + values[3] * matrix[3] + matrix[4];
-      double g = values[0] * matrix[5] + values[1] * matrix[6] + values[2] * matrix[7] + values[3] * matrix[8] + matrix[9];
-      double b = values[0] * matrix[10] + values[1] * matrix[11] + values[2] * matrix[12] + values[3] * matrix[13] + matrix[14];
-      double a = values[0] * matrix[15] + values[1] * matrix[16] + values[2] * matrix[17] + values[3] * matrix[18] + matrix[19];
-
-      values[0] = r;
-      values[1] = g;
-      values[2] = b;
-      values[3] = a;
-   }
-};
+using colour_adjustment::CM_SIZE;
+using colour_adjustment::MATRIX;
 
 //********************************************************************************************************************
 
@@ -215,7 +31,7 @@ class extColourFX : public extFilterEffect {
 
    CM Mode = CM::NONE;
    std::array<double,CM_SIZE> Values = {};
-   MATRIX Matrix = IDENTITY;
+   MATRIX Matrix = colour_adjustment::IDENTITY;
    int TotalValues;
 
    extColourFX(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : extFilterEffect(ClassPtr, ObjectID) {
@@ -381,82 +197,23 @@ static ERR COLOURFX_Draw(extColourFX *Self, struct acDraw *Args)
 
 //********************************************************************************************************************
 
-static ERR build_colour_matrix(CM Mode, const MATRIX &Values, MATRIX &Result)
-{
-   ColourMatrix matrix;
-
-   switch (Mode) {
-      case CM::SATURATE:        matrix.adjustSaturation(Values[0]); break;
-      case CM::HUE_ROTATE:      matrix.rotateHue(Values[0]); break;
-      case CM::LUMINANCE_ALPHA: matrix.luminance2Alpha(); break;
-      case CM::CONTRAST:        matrix.adjustContrast(Values[0]); break;
-      case CM::BRIGHTNESS:      matrix.adjustBrightness(Values[0]); break;
-      case CM::HUE:             matrix.adjustHue(Values[0]); break;
-      case CM::DESATURATE:      matrix.adjustSaturation(0); break;
-      case CM::NONE:            break;
-      case CM::COLOURISE:
-         matrix.colourise(Values[0], Values[1], Values[2], Values[3] < 0.001 ? 1.0 : Values[3]);
-         break;
-      case CM::MATRIX:
-         matrix.matrix = Values;
-         // User matrices use normalised offsets; internal presets already use byte units.
-         for (int i=4; i < CM_SIZE; i += 5) matrix[i] *= 255.0;
-         break;
-      default: return ERR::InvalidValue;
-   }
-
-   // Keep the sum of four byte products and the offset within the range of a double.
-
-   constexpr double max_coefficient = std::numeric_limits<double>::max() / 2048.0;
-   for (double coefficient : matrix.matrix) {
-      if (not (std::abs(coefficient) <= max_coefficient)) return ERR::OutOfRange;
-   }
-
-   Result = matrix.matrix;
-   return ERR::Okay;
-}
-
-//********************************************************************************************************************
-
 static ERR COLOURFX_Init(extColourFX *Self)
 {
    if (Self->SourceType IS VSF::NIL) return ERR::FieldNotSet;
-   return build_colour_matrix(Self->Mode, Self->Values, Self->Matrix);
+   return colour_adjustment::build(Self->Mode, Self->Values, Self->Matrix);
 }
 
 //********************************************************************************************************************
 
 static ERR set_colour_adjustment(extColourFX *Self, CM Mode, std::span<const double> Values, bool ValidateCount)
 {
-   if (Values.size() > CM_SIZE) return ERR::BufferOverflow;
-
-   if (ValidateCount) {
-      switch (Mode) {
-         case CM::MATRIX:
-            if (Values.size() != CM_SIZE) return ERR::Mismatch;
-            break;
-         case CM::SATURATE:
-         case CM::HUE_ROTATE:
-         case CM::CONTRAST:
-         case CM::BRIGHTNESS:
-         case CM::HUE:
-            if (Values.size() != 1) return ERR::Mismatch;
-            break;
-         case CM::COLOURISE:
-            if ((Values.size() != 3) and (Values.size() != 4)) return ERR::Mismatch;
-            break;
-         default: break;
-      }
-   }
-
-   MATRIX values {};
-   for (size_t i=0; i < Values.size(); i++) {
-      if (not std::isfinite(Values[i])) return ERR::InvalidValue;
-      values[i] = Values[i];
+   MATRIX values;
+   if (auto error = colour_adjustment::validate(Mode, Values, ValidateCount, values); error != ERR::Okay) {
+      return error;
    }
 
    if (ValidateCount) {
-      auto error = build_colour_matrix(Mode, values, Self->Matrix);
+      auto error = colour_adjustment::build(Mode, values, Self->Matrix);
       if (error != ERR::Okay) return error;
    }
 

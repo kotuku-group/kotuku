@@ -4876,6 +4876,81 @@ end
    end
 end
 
+@Test global function GradientPaintAdjustmentRoundTrip()
+   local svg <close> = obj.new('svg', { statement=[[
+      <svg width="64" height="64">
+         <defs><linearGradient id="paint">
+            <stop offset="0" stop-color="black"/><stop offset="1" stop-color="black"/>
+         </linearGradient></defs>
+         <rect width="64" height="64" fill="url(#paint)"/>
+      </svg>]] })
+   local _, paint = check svg.scene.mtFindDef('paint')
+   check paint.mtSetAdjustment(CM_BRIGHTNESS, array<double> { 90 })
+   local xml = saveFilterDocument(svg)
+   assert(xml.find('xvg:colourMode="brightness"') and xml.find('xvg:colourValues="90"'), xml)
+   local restored <close> = obj.new('svg', { statement=xml })
+   local _, copy = check restored.scene.mtFindDef('paint')
+   assert(copy.colourMode is CM_BRIGHTNESS and copy.colourValues[0] is 90, 'Restore the adjustment')
+   assert(copy.stops[0].rgb.red is 0, 'Keep the original stops')
+   local bmp <close> = draw(restored, 64)
+   assert(mGfx.ReadRGBPixel(bmp, 32, 32).red is 90, 'Apply the restored brightness exactly once')
+   copy.colourMode = CM_NONE
+   assert(not saveFilterDocument(restored).find('xvg:colour'), 'Omit disabled adjustments')
+end
+
+@Test global function GradientPaintAdjustmentInheritance()
+   local svg <close> = obj.new('svg', { statement=[[
+      <svg width="64" height="64" xmlns:k="http://www.kotuku.dev/xmlns/svg">
+         <defs>
+            <linearGradient id="base" href="url(#cmap:viridis)" k:colourValues="1, 0, 0, 0" k:colourMode="colourise"/>
+            <radialGradient id="paint" href="#base" k:colourMode="brightness" k:colourValues="2,"/>
+         </defs>
+         <rect width="64" height="64" fill="url(#paint)"/>
+      </svg>]] })
+   local _, paint = check svg.scene.mtFindDef('paint')
+   assert(paint.colourMap is 'cmap:viridis' and paint.colourMode is CM_COLOURISE and
+      paint.colourValues is array<double> { 1, 0, 0, 0 }, 'Invalid overrides must leave the inherited pair intact')
+   check paint.mtSetAdjustment(CM_LUMINANCE_ALPHA, array<double>)
+   local restored <close> = obj.new('svg', { statement=saveFilterDocument(svg) })
+   local _, copy = check restored.scene.mtFindDef('paint')
+   assert(copy.colourMode is CM_LUMINANCE_ALPHA and #copy.colourValues is 0, 'Restore a parameterless adjustment')
+end
+
+@Test global function GradientMapRejectsInvalidAdjustments()
+   local hdr <close> = document('<xvg:feGradientMap colourMode="brightness" colourValues="16"/>',
+      nil, 64, KOTUKU_NS, 'xvg:precision="hdr"')
+   assert(gradientMapFX(hdr).colourMode is CM_NONE, 'HDR must keep the unadjusted effect')
+
+   for attr in values(array<str> {
+      'colourMode="brightness" colourValues="32 invalid"', 'colourMode="hueRotate" colourValues="NaN"',
+      'colourMode="brightness" colourValues="32,"', 'colourMode="colourise" colourValues="1,,0,0"',
+      'colourMode="matrix" colourValues="1"', 'colourMode="brightness"', 'colourMode="luminanceToAlpha"',
+      'colourMode="unknown"', 'colourValues="10"', 'colourMode="colourise" colourValues="1 0 0 0.5 1"',
+      'colourMode="matrix" colourValues="1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 0 1"'
+   }) do
+      local svg <close> = document(f'<xvg:feGradientMap {attr}/>', nil, 64, KOTUKU_NS)
+      assert(effectXML(svg) is '<xvg:feGradientMap in="SourceGraphic"/>', f'Unexpected adjustment for {attr}')
+   end
+end
+
+@Test global function GradientMapAdjustmentsAreLocal()
+   local svg <close> = document([[
+      <xvg:feGradientMap href="#shared" colourValues="32" colourMode="brightness"/>
+      <xvg:feGradientMap href="#shared" colourMode="hueRotate" colourValues="45"/>
+      <xvg:feGradientMap href="#shared" colourMode="desaturate">
+         <stop offset="0" stop-color="blue"/><stop offset="1" stop-color="white"/>
+      </xvg:feGradientMap>]], [[
+      <defs><linearGradient id="shared">
+         <stop offset="0" stop-color="red"/><stop offset="1" stop-color="black"/>
+      </linearGradient></defs><rect width="64" height="64" filter="url(#f)"/>]], 64, KOTUKU_NS)
+   local first, second, last = gradientMapFX(svg), gradientMapFX(svg, 1), gradientMapFX(svg, 2)
+   assert(first.colourMode is CM_BRIGHTNESS and first.colourValues[0] is 32, 'Values before mode')
+   first.colourMode = CM_NONE
+   assert(second.colourMode is CM_HUE_ROTATE and second.stops[0].rgb.red is 1, 'Independent href copies')
+   assert(last.colourMode is CM_DESATURATE and last.stops[0].rgb.blue is 1, 'Child stops override href')
+   assert(not first.xmlDef.find('colourValues'), 'Disabled settings must be omitted')
+end
+
 @Test global function GradientMapRejectsScalarStripBeforeBinding()
    local content = '<rect width="16" height="16" fill="red" filter="url(#f)"/>'
    local scalar = '<xvg:feCellular xvg:outputMode="height" result="height"/>'
@@ -5024,9 +5099,11 @@ end
    local effects = [[
       <xvg:feCellular seed="3" mode="f1" cellSize="20" xvg:outputMode="height" result="h"/>
       <xvg:feGradientMap in="h" href="#rt_ramp" inputMin="0.1" inputMax="0.9" repeat="2" offset="0.15"
+         colourValues="1, 0.5, 0, 0.8" colourMode="colourise"
          reverse="true" spreadMethod="mirror" alphaMode="ramp" x="0" y="0" width="32" height="64" result="left"/>
       <feImage href="#strip_src" x="0" y="0" width="64" height="8" preserveAspectRatio="none" result="strip"/>
       <xvg:feGradientMap in="h" gradient="strip" spreadMethod="repeat" repeat="1.5"
+         colourMode="hueRotate" colourValues="25"
          x="32" y="0" width="32" height="64" result="right"/>
       <feMerge><feMergeNode in="left"/><feMergeNode in="right"/></feMerge>]]
    local svg <close> = document(effects, f'<defs>{defs}</defs><rect width="64" height="64" filter="url(#f)"/>',
@@ -5035,6 +5112,7 @@ end
    local original <close> = draw(svg, 64)
    local xml = effectXML(svg)
    for expected in values(array<str> {
+      'colourMode="colourise"', 'colourValues="1 0.5 0 0.8"', 'colourMode="hueRotate"', 'colourValues="25"',
       'xvg:feGradientMap', 'inputMin="0.1"', 'inputMax="0.9"', 'repeat="2"', 'offset="0.15"', 'reverse="true"',
       'spreadMethod="reflect"', 'alphaMode="ramp"', '<stop offset="0.4"', 'gradient="effect2"', 'spreadMethod="repeat"'
    }) do

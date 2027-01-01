@@ -27,6 +27,9 @@ static void apply_gradient_transforms(const extGradient &Gradient, agg::trans_af
 bool SceneRenderer::try_render_height_gradient(const TClipRectangle<double> &Bounds, const agg::trans_affine &Transform,
    const gradient_view &View, extGradient &Gradient, double Opacity, agg::rasterizer_scanline_aa<> &Raster)
 {
+   // Both fills and strokes need rendered alpha when the authored stops no longer describe it.
+   if (Gradient.State and Gradient.State->ChangesAlpha) return false;
+
    const auto id = Gradient.classID();
    if ((id IS CLASSID::GRADIENTLINEAR) or (id IS CLASSID::GRADIENTRADIAL) or
        (id IS CLASSID::GRADIENTDIAMOND) or (id IS CLASSID::GRADIENTCONIC)) {
@@ -2511,7 +2514,7 @@ static void fill_gradient_dispatch(const TClipRectangle<double> &Bounds, agg::pa
    }
    else {
       auto table = Painter ? get_gradient_table(*Painter, Opacity) :
-         (Gradient.Colours ? &Gradient.Colours->table : nullptr);
+         (Gradient.colours() ? &Gradient.colours()->table : nullptr);
       if (table) {
          fill_gradient(Bounds, &Path, Transform, View, Gradient, table, RenderBase, Raster, Render);
       }

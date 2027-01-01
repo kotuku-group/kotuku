@@ -644,6 +644,122 @@ end
    assert(samples[0] is 16.5, 'An exposure map supplies EV stops before levels')
 end
 
+function gradientPixel(Filter)
+   local bitmap <close> = newBitmap(4, 4)
+   check Filter.mtRenderTo(bitmap, nil)
+   return struct.toTable(mGfx.ReadRGBPixel(bitmap, 1, 1))
+end
+
+@Test function GradientMapChecksInitialAdjustment()
+   local scene <close>, filter = newFilter(4, 4)
+   for mode in values(array<int> { CM_BRIGHTNESS, CM_MATRIX, CM_LUMINANCE_ALPHA }) do
+      local ramp <close> = obj.new('GradientMapFX')
+      ramp.owner = filter
+      ramp.colourMode = mode
+      local expected = mode is CM_LUMINANCE_ALPHA ? ERR_NoSupport : ERR_Mismatch
+      try
+         ramp.init()
+      except e
+         assert(e.code is expected, f'Unexpected initialisation error {e.code} for mode {mode}')
+      success
+         raise 'An invalid initial gradient map adjustment succeeded'
+      end
+   end
+end
+
+@Test function GradientMapSourcesAndAlpha()
+   local scene <close>, filter = newFilter(4, 4)
+   local strip = filter.new('FloodFX', { colour='#204060' })
+   local input = filter.new('FloodFX', { colour='#400000', opacity=0.5 })
+   local ramp = filter.new('GradientMapFX', { input=input, channel=MCH_RED,
+      colourMode=CM_BRIGHTNESS, colourValues=array<double> { 16 } })
+   assert(gradientPixel(filter).red is 80, 'Default ramp channel lookup')
+   ramp.gradient = strip
+   local p = gradientPixel(filter)
+   assert(p.red is 48 and p.blue is 112, 'Strip colours must be adjusted once')
+   ramp.colourMap = 'cmap:viridis'
+   local adjusted = gradientPixel(filter)
+   ramp.colourMode = CM_NONE
+   assert(math.abs(adjusted.green - gradientPixel(filter).green - 16) <= 1, 'Named palette adjustment')
+
+   local first, last = struct<GradientStop>, struct<GradientStop>
+   first.rgb.alpha, last.rgb.alpha, last.offset = 0.25, 0.25, 1
+   ramp.stops = array<struct<GradientStop>> { first, last }
+   local matrix = array<double> { 0,0,0,1,0, 0,0,0,0,0.5, 0,0,0,0,0, 0,0,0,1,0 }
+   check ramp.mtSetAdjustment(CM_MATRIX, matrix)
+   for mode, expected in pairs({ [GMA_MULTIPLY]=32, [GMA_INPUT]=128, [GMA_RAMP]=64 }) do
+      ramp.alphaMode = mode
+      local pixel = gradientPixel(filter)
+      assert(pixel.red is 64 and pixel.green is 128 and math.abs(pixel.alpha - expected) <= 1,
+         f'RGB must see original ramp alpha in mode {mode}, got {pixel.red}, {pixel.green}, {pixel.alpha}')
+   end
+   input.opacity = 0
+   ramp.alphaMode = GMA_RAMP
+   assert(gradientPixel(filter).red is 64, 'Transparent input must use adjusted ramp at zero')
+   ramp.spreadMethod, ramp.offset = VSPREAD_CLIP, -1
+   assert(gradientPixel(filter).alpha is 0, 'Clipping takes priority over adjusted colour offsets')
+end
+
+@Test function GradientMapColouriseStrength()
+   local scene <close>, filter = newFilter(4, 4)
+   local input = filter.new('FloodFX', { colour='white' })
+   local ramp = filter.new('GradientMapFX', { input=input, channel=MCH_RED })
+   check ramp.mtSetAdjustment(CM_COLOURISE, array<double> { 1, 0, 0, 0 })
+   assert(gradientPixel(filter).green is 255, 'Zero strength must preserve white')
+   ramp.colourValues = array<double> { 1, 0, 0 }
+   assert(gradientPixel(filter).green is 0, 'Omitted strength must apply the full red tint')
+   ramp.colourMode = CM_NONE
+   filter.new('ColourFX', { input=ramp, mode=CM_COLOURISE, values=array<double> { 1, 0, 0, 0 } })
+   assert(gradientPixel(filter).green is 0, 'ColourFX must retain its legacy default for zero strength')
+end
+
+@Test function GradientMapEncodedInterpolation()
+   local scene <close>, filter = newFilter(4, 4)
+   filter.colourSpace = VCS_LINEAR_RGB
+   local input = filter.new('MathFX', { sourceType=VSF_NONE, valueA={0.5}, valueB={0} })
+   local first, last = struct<GradientStop>, struct<GradientStop>
+   first.rgb.red, first.rgb.alpha = 1, 1
+   last.rgb.blue, last.rgb.alpha, last.offset = 1, 1, 1
+   local ramp = filter.new('GradientMapFX', { input=input, stops=array<struct<GradientStop>> { first, last } })
+   for interpolation in values(array<int> { GCI_DEFAULT, GCI_OKLAB, GCI_OKLCH, GCI_PIGMENT }) do
+      ramp.interpolation = interpolation
+      local before = gradientPixel(filter)
+      check ramp.mtSetAdjustment(CM_BRIGHTNESS, array<double> { 32 })
+      local adjusted = gradientPixel(filter)
+      for channel in values(array<str> { 'red', 'green', 'blue' }) do
+         local expected = math.min(255, before[channel] + 32)
+         assert(math.abs(adjusted[channel] - expected) <= 1, f'Interpolation {interpolation}, {channel}')
+      end
+      ramp.colourMode = CM_NONE
+   end
+end
+
+@Test function GradientMapProfileAndPrecision()
+   local scene <close>, filter = newFilter(4, 4)
+   local map = filter.new('MathFX', { name='curve_min', sourceType=VSF_NONE, valueA={0.25}, valueB={0} })
+   local curve = filter.new('FilterCurve', { expression='Linear()' })
+   check curve.acSetKey('minimum', 'in=curve_min min=0 max=1')
+   local input = filter.new('FloodFX', { colour='black' })
+   local ramp = filter.new('GradientMapFX', { channel=MCH_RED, input=input, profileCurve=curve })
+   check ramp.mtSetAdjustment(CM_BRIGHTNESS, array<double> { 32 })
+   assert(gradientPixel(filter).red is 96, 'Apply brightness after the spatial profile')
+   ramp.channel = MCH_LUMINANCE
+   assert(gradientPixel(filter).red is 96, 'Luminance must use the same adjustment')
+   expectRejected(ramp, 'colourMode', CM_LUMINANCE_ALPHA, ERR_NoSupport)
+   expectRejected(ramp, 'colourValues', array<double> { INF }, ERR_InvalidValue)
+   local change_alpha = array<double> { 1,0,0,0,0, 0,1,0,0,0, 0,0,1,0,0, 0,0,0,0.5,0 }
+   assert(ramp.mtSetAdjustment(CM_MATRIX, change_alpha) is ERR_NoSupport, 'Alpha row must be the identity')
+   assert(gradientPixel(filter).red is 96, 'Rejected adjustments must preserve output')
+
+   filter.precision = VFP_HDR
+   local samples = array<float, 64>
+   assert(filter.mtEvaluate(4, 4, nil, samples) is ERR_NoSupport, 'Recheck HDR after a precision change')
+   check ramp.mtSetAdjustment(CM_NONE, array<double>)
+   check filter.mtEvaluate(4, 4, nil, samples)
+   assert(ramp.mtSetAdjustment(CM_BRIGHTNESS, array<double> { 32 }) is ERR_NoSupport, 'Reject HDR adjustments')
+   assert(ramp.colourMode is CM_NONE, 'HDR reset must remain in effect')
+end
+
 @Test function HDRChannelPacking()
    local scene <close>, filter = newFilter(4, 4)
    filter.precision = VFP_HDR

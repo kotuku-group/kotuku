@@ -1,0 +1,17 @@
+   include 'vector'
+
+@Test function RejectIncompleteCurves()
+   local passed, total = mod.test('vector', 'path-sequence')
+   assert(total > 0 and passed is total, f'Passed {passed} of {total} incomplete curve tests')
+end
+
+@Test function RejectMissingPolygonEndpoints()
+   local passed, total = mod.test('vector', 'polygon-endpoints')
+   assert(total > 0 and passed is total, f'Passed {passed} of {total} missing polygon endpoint tests')
+end
+
+@Test function GeneratedGradientFields()
+   assert(CM_BRIGHTNESS is 6, 'Vector must provide colour modes without Filter')
+   local passed, total = mod.test('vector', 'gradient-fields')
+   assert(total > 0 and passed is total, 'Generated GradientLinear accessors must match the live field layout')
+end

@@ -1,0 +1,270 @@
+   module vector as mVec
+   module display as mGfx
+
+function stop(Offset, R, G, B, Alpha)
+   local s = struct<GradientStop>
+   s.offset = Offset
+   s.rgb.red, s.rgb.green, s.rgb.blue = R, G, B
+   s.rgb.alpha = Alpha is nil ? 1 : Alpha
+   return s
+end
+
+function solid(R, G, B, Alpha)
+   return array<struct<GradientStop>> { stop(0, R, G, B, Alpha), stop(1, R, G, B, Alpha) }
+end
+
+function bitmap()
+   return obj<Bitmap> { width=64, height=64, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL, blendMode=BLM_NONE }
+end
+
+function fixture(Fields, Class, Buffered)
+   local scene = obj<VectorScene> { pageWidth=64, pageHeight=64 }
+   local vp = scene.new('VectorViewport', { width=64, height=64, colourSpace=VCS_SRGB })
+   if Buffered then vp = vp.new('VectorViewport', { width=64, height=64, buffered=true }) end
+   if not Class then
+      Fields.x1, Fields.y1, Fields.x2, Fields.y2 = Fields.x1 or 0, 0, 64, 0
+      Fields.units = VUNIT_USERSPACE
+   end
+   local gradient = scene.new(Class or 'GradientLinear', Fields)
+   check scene.mtAddDef('paint', gradient)
+   local rect = vp.new('VectorRectangle', { x=8, y=8, width=48, height=48, fill='url(#paint)' })
+   if Buffered then
+      rect.fillOpacity = 0.5
+      vp.new('VectorRectangle', { x=3, y=3, width=58, height=58, fill='none', stroke='url(#paint)',
+         strokeWidth=4, strokeOpacity=0.75 })
+   end
+   return scene, gradient, rect
+end
+
+function draw(Scene, Bitmap)
+   check Bitmap.mtDrawRectangle(0, 0, 64, 64, 0, BAF_FILL)
+   Scene.bitmap = Bitmap
+   check Scene.acDraw()
+   return mSys.GenCRC32(0, Bitmap.data, Bitmap.size)
+end
+
+function sample(Scene, Bitmap, X)
+   draw(Scene, Bitmap)
+   return struct.toTable(mGfx.ReadRGBPixel(Bitmap, X or 32, 32))
+end
+
+function reject(Gradient, Field, Value, Expected)
+   try
+      Gradient[Field] = Value
+   except e
+      assert(e.code is Expected, f'Unexpected error for {Field}, got {e.code}')
+   success
+      raise f'Accepted invalid {Field}'
+   end
+end
+
+@Test function ConstructionAndRollback()
+   for first in {0 into 1} do
+      local g <close> = obj.new('GradientLinear')
+      if first is 1 then g.colourMode = CM_BRIGHTNESS end
+      g.colourValues = array<double> { 32 }
+      if first is 0 then g.colourMode = CM_BRIGHTNESS end
+      g.init()
+      assert(g.colourMode is CM_BRIGHTNESS and g.colourValues[0] is 32, 'Both field orders must work')
+   end
+
+   local invalid <close> = obj.new('GradientLinear')
+   invalid.colourMode = CM_BRIGHTNESS
+   try
+      invalid.init()
+   except e
+      assert(e.code is ERR_Mismatch, 'Missing brightness must be rejected on init')
+   success
+      raise 'Initialised incomplete adjustment'
+   end
+
+   local scene <close>, g = fixture({})
+   local bmp <close> = bitmap()
+   assert(g.colourMode is CM_NONE and #g.colourValues is 0, 'Default adjustment')
+   check g.mtSetAdjustment(CM_BRIGHTNESS, array<double> { 32 })
+   g.stops = solid(0, 0, 0)
+   assert(sample(scene, bmp).red is 32, 'A late source must inherit the adjustment')
+   local before = draw(scene, bmp)
+   reject(g, 'colourMode', CM_MATRIX, ERR_Mismatch)
+   reject(g, 'colourValues', array<double> { 0 / 0 }, ERR_InvalidValue)
+   reject(g, 'colourMap', 'cmap:missing', ERR_NotFound)
+   assert(g.mtSetAdjustment(CM_MATRIX, array<double, 21>) is ERR_BufferOverflow, 'Too many values')
+   assert(g.mtSetAdjustment(CM_COLOURISE, array<double> { 1, 2 }) is ERR_Mismatch, 'Missing blue')
+   assert(g.mtSetAdjustment(CM_BRIGHTNESS, array<double> { 1e308 }) is ERR_OutOfRange, 'Coefficient overflow')
+   assert(g.colourMode is CM_BRIGHTNESS and g.colourValues[0] is 32 and #g.stops is 2 and
+      draw(scene, bmp) is before, 'Failed writes must preserve source, adjustment and pixels')
+   local matrix = array<double> { 1,0,0,0,0.5, 0,1,0,0,-1, 0,0,1,0,2, 0,0,0,1,0 }
+   check g.mtSetAdjustment(CM_MATRIX, matrix)
+   local p = sample(scene, bmp)
+   assert(p.red is 128 and p.green is 0 and p.blue is 255, 'Normalised offsets and clamping')
+end
+
+@Test function PresetsAndRounding()
+   local scene <close>, g = fixture({ stops=solid(1, 0, 0) })
+   local bmp <close> = bitmap()
+   local original = draw(scene, bmp)
+   check g.mtSetAdjustment(CM_COLOURISE, array<double> { 0, 1, 0, 0 })
+   assert(draw(scene, bmp) is original, 'Explicit zero strength must leave red unchanged')
+   check g.mtSetAdjustment(CM_COLOURISE, array<double> { 0, 1, 0, 0.5 })
+   local p = sample(scene, bmp)
+   assert(p.red is 128 and p.green is 27 and p.blue is 0, 'Half-strength green tint')
+   g.colourValues = array<double> { 0, 1, 0 }
+   assert(sample(scene, bmp).green is 54, 'Default full-strength tint')
+   check g.mtSetAdjustment(CM_HUE, array<double> { 90 })
+   local hue = sample(scene, bmp)
+   g.colourMode = CM_HUE_ROTATE
+   local rotate = sample(scene, bmp)
+   assert(hue.red is 0 and hue.green is 91 and hue.blue is 0 and rotate.green != hue.green,
+      f'Distinct hue modes, got green {hue.green} and {rotate.green}')
+   g.colourMode = CM_NONE
+   assert(draw(scene, bmp) is original, 'NONE must reproduce the original bytes')
+   g.stops = solid(10.6 / 255, 0, 0)
+   check g.mtSetAdjustment(CM_BRIGHTNESS, array<double> { 0.6 })
+   assert(sample(scene, bmp).red is 11, 'Round after applying fractional brightness')
+end
+
+@Test function AdjustBeforeBandingAndPadSeparately()
+   local stops = array<struct<GradientStop>> {
+      stop(0, 1, 0, 0), stop(0, 0, 0, 0), stop(0.502, 0, 0, 0), stop(0.502, 1, 1, 1), stop(1, 1, 1, 1)
+   }
+   local scene <close> = fixture({ x1=20, stops=stops, resolution=0,
+      colourMode=CM_BRIGHTNESS, colourValues=array<double> { 64 } })
+   local bmp <close> = bitmap()
+   local pad = sample(scene, bmp, 12)
+   assert(pad.red is 255 and pad.green is 64, 'Separate leading pad colour')
+   assert(sample(scene, bmp).red is 186, 'RMS of adjusted black and white halves')
+end
+
+@Test function LiveRampMatchesFreshDefinition()
+   local bmp <close> = bitmap()
+   local scene <close>, g = fixture({ colourMap='cmap:magma' }, nil, true)
+   local original = draw(scene, bmp)
+   check g.mtSetAdjustment(CM_BRIGHTNESS, array<double> { 54 })
+   assert(draw(scene, bmp) != original, 'Buffered translucent clients must redraw')
+   g.colourMode = CM_NONE
+   assert(draw(scene, bmp) is original, 'Restore both shared fill and stroke')
+   g.colourMode = CM_BRIGHTNESS
+   g.gamma, g.easing, g.resolution = 1.6, GEZ_IN_OUT, 0.875
+   g.colourMap = 'cmap:viridis'
+   local map <close> = fixture({ colourMap='cmap:viridis', gamma=1.6, easing=GEZ_IN_OUT, resolution=0.875,
+      colourMode=CM_BRIGHTNESS, colourValues=array<double> { 54 } }, nil, true)
+   assert(draw(scene, bmp) is draw(map, bmp), 'Live map replacement must match fresh fill and stroke')
+
+   local stops = array<struct<GradientStop>> { stop(0, 1, 0, 0), stop(1, 0, 0, 1) }
+   g.stops = stops
+   for interpolation in values(array<int> { GCI_DEFAULT, GCI_OKLAB, GCI_OKLCH, GCI_PIGMENT }) do
+      g.interpolation = interpolation
+      local fresh <close> = fixture({ stops=stops, interpolation=interpolation, gamma=1.6, easing=GEZ_IN_OUT,
+         resolution=0.875, colourMode=CM_BRIGHTNESS, colourValues=array<double> { 54 } }, nil, true)
+      assert(draw(scene, bmp) is draw(fresh, bmp), f'Live stop replacement and interpolation {interpolation}')
+   end
+   g.colourMap = 'cmap:viridis'
+   assert(draw(scene, bmp) is draw(map, bmp), 'Map replaces stops without accumulating adjustments')
+end
+
+@Test function InheritedTranslucentPaintsRefresh()
+   local host <close>, g = fixture({ stops=solid(0, 0, 0) })
+   local scene <close> = obj<VectorScene> { pageWidth=64, pageHeight=64, hostScene=host }
+   local vp = scene.new('VectorViewport', { width=64, height=64 })
+   vp.new('VectorRectangle', { x=8, y=8, width=48, height=48, fill='url(#paint)', fillOpacity=0.5,
+      stroke='url(#paint)', strokeWidth=4, strokeOpacity=0.75 })
+   local bmp <close> = bitmap()
+   local original = draw(scene, bmp)
+   check g.mtSetAdjustment(CM_BRIGHTNESS, array<double> { 90 })
+   draw(scene, bmp)
+   for x in values(array<int> { 7, 32 }) do
+      assert(mGfx.ReadRGBPixel(bmp, x, 32).red is 90, f'Inherited paint at {x} must use the new ramp')
+   end
+   g.colourMode = CM_NONE
+   assert(draw(scene, bmp) is original, 'Reset must restore both inherited opacity tables')
+end
+
+@Test function LinearLightIsEncodedBeforeAdjustment()
+   local stops = array<struct<GradientStop>> { stop(0, 0, 0, 0), stop(1, 1, 1, 1) }
+   local scene <close>, g = fixture({ colourSpace=VCS_LINEAR_RGB, stops=stops })
+   local bmp <close> = bitmap()
+   local original = sample(scene, bmp)
+   assert(math.abs(original.red - 188) <= 2, 'Linear interpolation must brighten the midpoint')
+   check g.mtSetAdjustment(CM_BRIGHTNESS, array<double> { 32 })
+   assert(sample(scene, bmp).red is original.red + 32, 'Add byte brightness to the encoded sample')
+end
+
+@Test function PaintSupport()
+   local bmp <close> = bitmap()
+   for kind in values(array<str> { 'Linear', 'Radial', 'Conic', 'Diamond', 'Contour', 'Distal' }) do
+      local fields = { stops=solid(0, 0, 0) }
+      if kind is 'Linear' then fields.x1, fields.x2, fields.y1, fields.y2 = 0, '100%', 0, 0
+      elseif kind is 'Distal' then fields.radius = 6
+      elseif kind != 'Contour' then fields.cx, fields.cy, fields.radius = '50%', '50%', '50%' end
+      local scene <close>, g = fixture(fields, 'Gradient' .. kind)
+      check g.mtSetAdjustment(CM_BRIGHTNESS, array<double> { 64 })
+      assert(sample(scene, bmp).green is 64, f'{kind} must use the adjusted table')
+   end
+   for kind in values(array<str> { 'Gouraud', 'Mesh', 'Diffusion' }) do
+      local g <close> = obj.new('Gradient' .. kind)
+      assert(g.mtSetAdjustment(CM_BRIGHTNESS, array<double> { 1 }) is ERR_NoSupport, kind)
+      assert(g.colourMode is CM_NONE, f'{kind} must stay unadjusted')
+   end
+end
+
+@Test function DrawPathUsesAdjustedRamp()
+   local bmp <close> = bitmap()
+   local g <close> = obj<GradientLinear> { x1=0, y1=0, x2='100%', y2=0, stops=solid(0, 0, 0) }
+   check bmp.mtDrawRectangle(0, 0, 64, 64, 0, BAF_FILL)
+   local _, path = check mVec.GeneratePath('M8 8H56V56H8Z')
+   check g.mtSetAdjustment(CM_BRIGHTNESS, array<double> { 90 })
+   check mVec.DrawPath(bmp, path, 0, nil, g)
+   assert(mGfx.ReadRGBPixel(bmp, 32, 32).blue is 90, 'Direct drawing must use the current ramp')
+end
+
+   include 'filter'
+
+@Test function HeightUsesTransformedAlpha()
+   local bmp <close> = bitmap()
+   for kind in values(array<str> { 'fill', 'stroke', 'distal' }) do
+      local distal = kind is 'distal'
+      local scene <close>, g, rect = fixture({ stops=solid(1, 0, 0) }, distal ? 'GradientDistal' : nil)
+      local x = 32
+      if distal then
+         g.radius = 8
+         x = 5
+      elseif kind is 'stroke' then
+         rect.{ fill='none', stroke='url(#paint)', strokeWidth=6, strokeOpacity=0.75 }
+         x = 8
+      else rect.fillOpacity = 0.75 end
+
+      local filter = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+         x=0, y=0, width=64, height=64 })
+      filter.new('SourceFX', { source=rect, outputMode=FOM_HEIGHT })
+      local samples = array<float, 4096>
+      local function compare()
+         local p = sample(scene, bmp, x)
+         check filter.mtEvaluate(64, 64, nil, samples)
+         local a = samples[32 * 64 + x]
+         assert(p.alpha > 0 and math.abs(a - p.alpha / 255) < 1e-6, f'{kind} height {a}, rendered alpha {p.alpha}')
+         return p
+      end
+
+      g.colourMode = CM_LUMINANCE_ALPHA
+      local lum = compare()
+      assert(lum.alpha <= 54, 'Luminance of red modulated by opacity or falloff')
+      g.stops = solid(1, 1, 1, 0)
+      assert(sample(scene, bmp, x).alpha is 0, 'Luminance must ignore hidden white at zero alpha')
+      local reveal = array<double> { 1,0,0,0,0, 0,1,0,0,0.5, 0,0,1,0,0, 0,0,0,1,0.5 }
+      check g.mtSetAdjustment(CM_MATRIX, reveal)
+      local p = compare()
+      assert(p.red is 0 and p.green is 128 and p.blue is 0, 'Revealed pixels must start from transparent black')
+      if distal then assert(p.alpha < 128, 'Exterior falloff modulates transformed alpha') end
+   end
+end
+
+@Test function RGBOnlyKeepsFloatHeight()
+   local scene <close>, g, rect = fixture({ stops=solid(1, 0, 0, 0.12345) })
+   local filter = scene.new('VectorFilter', { units=VUNIT_USERSPACE, primitiveUnits=VUNIT_USERSPACE,
+      x=0, y=0, width=64, height=64 })
+   filter.new('SourceFX', { source=rect, outputMode=FOM_HEIGHT })
+   local samples = array<float, 4096>
+   check g.mtSetAdjustment(CM_BRIGHTNESS, array<double> { 10 })
+   check filter.mtEvaluate(64, 64, nil, samples)
+   assert(math.abs(samples[2080] - 0.12345) < 1e-6, 'RGB presets must retain floating-point alpha')
+end

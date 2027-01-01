@@ -1,0 +1,14 @@
+--$TIRI:Include
+
+  enums("CM", { type="int", start=0, comment="Colour modes for ColourFX." },
+    "NONE: Do nothing.",
+    "MATRIX: Process the supplied 5x4 matrix values.",
+    "SATURATE: Adjust colour saturation with the first parameter defining the multiplier.",
+    "HUE_ROTATE: Rotate the hue by 0 - 360 degrees, controlled by the first parameter.",
+    "LUMINANCE_ALPHA: Converts each RGB value to greyscale, which then overrides the alpha channel.",
+    "CONTRAST: Adjust contrast using the first parameter to define the intensity from -1.0 to 1.0.",
+    "BRIGHTNESS: Adjust brightness using the first parameter to define the intensity.",
+    "HUE: Adjust the hue by 0 - 360 degrees using the first parameter.",
+    "DESATURATE: Desaturate the input completely so that it is rendered in greyscale.",
+    "COLOURISE: Colourise the input with the first 3 parameters used as RGB multipliers and the fourth " ..
+    "parameter controlling intensity from 0 - 1.0.")

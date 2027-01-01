@@ -14,6 +14,8 @@
         <xvg:param name="baseColour" type="colour" default="#cdc6bd" label="Base Colour"/>
         <xvg:param name="fibre" type="colour" alpha="false" label="Fibres"/>
         <xvg:param name="ink" type="colour" default="#34363c" alpha="false" label="Ink"/>
+        <xvg:param name="speckHue" type="number" default="0" min="-180" max="180" step="1" clamp="true"
+          label="Speck Hue" desc="Rotate the hue of the coloured specks in degrees."/>
       </xvg:group>
 
       <xvg:group label="Paper">
@@ -97,7 +99,9 @@
           <xvg:feMath in="stock" valueB="0.87 0.67 0.44" outputMode="image" expression="a * b" result="fibreTone"/>
       ]]></xvg:query>
 
-      <xvg:feGradientMap in="tintChoice" result="tints">
+      <xvg:feGradientMap in="tintChoice" result="tints"
+        colourMode="{if ($speckHue = 0) then () else 'hueRotate'}"
+        colourValues="{if ($speckHue = 0) then () else $speckHue}">
         <stop offset="0" stop-color="#a34a44"/>
         <stop offset="0.35" stop-color="#a34a44"/>
         <stop offset="0.4" stop-color="#3f7f9f"/>

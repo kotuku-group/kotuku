@@ -18,6 +18,7 @@ struct KeyValue;
   end)
 
   loadFile('./vector_constants.tdl')
+  loadFile('./colour_modes.tdl')
 
   flags('ARC', { comment='Options for drawing arcs.' },
     'LARGE: The arc will take the longest available drawing path rather than the shortest.',

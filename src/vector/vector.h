@@ -86,6 +86,7 @@ extern OBJECTPTR clVectorSpiral, clVectorShape, clVectorTransition, clVectorLigh
 extern OBJECTPTR glVectorModule;
 
 struct GRADIENT_TABLE : agg::pod_auto_array<agg::rgba8, 256> {
+   uint64_t Revision = 1; // Opacity tables retain the revision of the source ramp.
    agg::rgba8 before_start; // Pad colour below zero, independent of coincident stops at zero.
 };
 namespace agg { class gradient_contour; }
@@ -389,6 +390,7 @@ public:
 
 #include <kotuku/modules/vector.h>
 #include <kotuku/modules/filter.h>
+#include "colour_adjustment.h"
 
 //********************************************************************************************************************
 // Gouraud gradient mesh.  A set of coloured vertices (GouraudVertex, declared in the generated header above)
@@ -509,6 +511,12 @@ class extVectorTransition : public objVectorTransition, public SceneDef {
       objVectorTransition(ClassPtr, ObjectID) { }
 };
 
+struct GradientState {
+   colour_adjustment::Settings Adjustment;
+   std::unique_ptr<class GradientColours> Colours;
+   bool ChangesAlpha = false;
+};
+
 class extGradient : public objGradient, public SceneDef {
    public:
    static constexpr CLASSID CLASS_ID = CLASSID::GRADIENT;
@@ -517,6 +525,13 @@ class extGradient : public objGradient, public SceneDef {
 
    extGradient(objMetaClass *ClassPtr, OBJECTID ObjectID) noexcept : objGradient(ClassPtr, ObjectID) { }
    ~extGradient();
+
+   GradientColours * colours() const { return State ? State->Colours.get() : nullptr; }
+   const colour_adjustment::Settings & adjustment() const {
+      static constexpr colour_adjustment::Settings defaults;
+      return State ? State->Adjustment : defaults;
+   }
+   std::span<double> colourValues() { return State ? State->Adjustment.values() : std::span<double>(); }
 };
 
 #if defined(_WIN32) or (defined(__linux__) and not defined(__ANDROID__))
@@ -1457,8 +1472,10 @@ class extVectorRectangle : public extVector {
 
 class GradientColours {
    public:
-      GradientColours(const kt::vector<GradientStop> &, VCS, GCI, GHM, double, double = 1.0, GEZ = GEZ::LINEAR);
-      GradientColours(const std::array<FRGB, 256> &, double, double = 1.0, GEZ = GEZ::LINEAR);
+      GradientColours(const kt::vector<GradientStop> &, VCS, GCI, GHM, double, double = 1.0, GEZ = GEZ::LINEAR,
+         const colour_adjustment::Transform * = nullptr);
+      GradientColours(const std::array<FRGB, 256> &, double, double = 1.0, GEZ = GEZ::LINEAR,
+         const colour_adjustment::Transform * = nullptr);
       GRADIENT_TABLE table;
 };
 

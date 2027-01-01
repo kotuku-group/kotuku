@@ -64,6 +64,9 @@ class extGradientMapFX : public extFilterEffect {
    GEZ Easing = GEZ::LINEAR;
    int Reverse = 0;
 
+   colour_adjustment::Settings Adjustment;
+   colour_adjustment::Transform Transform;
+
    // Named input slot for an optional upstream RGBA8 gradient image strip.
    std::array<filter_named_input, 1> MapInputs = {{
       { "Gradient", {
@@ -320,6 +323,7 @@ struct gradientmap_ramp {
    enum class source_kind { DEFAULT, STOPS, OK_STOPS, PIGMENT_STOPS, COLOURMAP, GRADIENT };
 
    source_kind Kind = source_kind::DEFAULT;
+   const colour_adjustment::Transform *Transform = nullptr;
    bool LinearOutput = false;
    bool HDR = false;
    GEZ Easing = GEZ::LINEAR;
@@ -345,7 +349,9 @@ struct gradientmap_ramp {
             if (span > 0) Stops[i - 1].InverseSpan = 1.0 / span;
          }
       }
-      if (Self->Resolution < 1.0) prepare_bands(Self->Resolution, LinearRGB or LinearOutput);
+      LinearOutput = LinearRGB or LinearOutput;
+      Transform = Self->Adjustment.Mode IS CM::NONE ? nullptr : &Self->Transform;
+      if (Self->Resolution < 1.0) prepare_bands(Self->Resolution, LinearOutput and (not Transform));
       return ERR::Okay;
    }
 
@@ -448,9 +454,21 @@ struct gradientmap_ramp {
       return ERR::Okay;
    }
 
+   // Only adjusted samples stay encoded through banding and the final writer.
+
+   gradientmap_rgba adjust(gradientmap_rgba Colour) const {
+      if (not Transform) return Colour;
+      if (LinearOutput) {
+         Colour.r = filter_linear_to_srgb(Colour.r);
+         Colour.g = filter_linear_to_srgb(Colour.g);
+         Colour.b = filter_linear_to_srgb(Colour.b);
+      }
+      return Transform->apply(Colour);
+   }
+
    // Averages the ramp over blocks of (1 - Resolution) * 256 entries with the root mean square of each component, as
    // Gradient does.  Like Gradient, the average is taken over clamped sRGB and straight alpha, so a linear ramp is
-   // encoded before averaging and each band is returned to linear light afterwards.
+   // encoded before averaging.  Unadjusted linear ramps return to linear light afterwards.
 
    void prepare_bands(double Resolution, bool Linear) {
       Bands.resize(256);
@@ -464,7 +482,7 @@ struct gradientmap_ramp {
          const int end = std::min(i + block_size, 256);
          gradientmap_rgba sum = { 0.0, 0.0, 0.0, 0.0 };
          for (int j = i; j < end; j++) {
-            const auto c = evaluate(double(j) * (1.0 / 255.0));
+            const auto c = adjust(evaluate(double(j) * (1.0 / 255.0)));
             const double r = encode(c.r), g = encode(c.g), b = encode(c.b), a = std::clamp(c.a, 0.0, 1.0);
             if (HDR) {
                sum.r += r * a;
@@ -523,7 +541,7 @@ struct gradientmap_ramp {
    gradientmap_rgba sample(double T) const {
       if (T < 0.0) return { 0.0, 0.0, 0.0, 0.0 };
       if (not Bands.empty()) return Bands[size_t(gradientmap_round(std::min(T, 1.0) * 255.0))];
-      return evaluate(T);
+      return adjust(evaluate(T));
    }
 
    gradientmap_rgba evaluate(double T) const {
@@ -610,6 +628,7 @@ static ERR GRADIENTMAPFX_Draw(extGradientMapFX *Self, struct acDraw *Args)
    if (not step) return ERR::InvalidState;
    auto target = Self->Target;
    const bool hdr = step->Format IS filter_surface_format::RGBA_F32;
+   if (hdr and (Self->Adjustment.Mode != CM::NONE)) return ERR::NoSupport;
    if ((not hdr) and ((not target) or (target->BytesPerPixel != 4))) return ERR::InvalidState;
 
    if ((not std::isfinite(Self->InputMin)) or (not std::isfinite(Self->InputMax)) or
@@ -648,7 +667,7 @@ static ERR GRADIENTMAPFX_Draw(extGradientMapFX *Self, struct acDraw *Args)
 
    gradientmap_ramp ramp;
    if (auto error = ramp.prepare(Self, linear_rgb); error != ERR::Okay) return error;
-   const bool encode_linear = linear_rgb or ramp.LinearOutput;
+   const bool encode_linear = ramp.LinearOutput and (not ramp.Transform);
    filter_curve_sampler curve;
    if (auto profile = live_filter_curve(Self->ProfileCurve)) {
       if (auto error = prepare_curve_sampler(Self, extGradientMapFX::PROFILE, curve, profile);
@@ -661,8 +680,9 @@ static ERR GRADIENTMAPFX_Draw(extGradientMapFX *Self, struct acDraw *Args)
       return gradientmap_position(Scalar, input_min, input_max, inv_span, repeat, offset, spread, reverse);
    };
    const auto profiled = [&](double T, int X, int Y) {
-      return (curve.Program and (T != GRADIENTMAP_CLIPPED)) ?
-         curve.eval_pixel(T, source.OriginX + X, source.OriginY + Y) : T;
+      if ((not curve.Program) or (T IS GRADIENTMAP_CLIPPED)) return T;
+      const auto value = curve.eval_pixel(T, source.OriginX + X, source.OriginY + Y);
+      return std::isfinite(value) ? double(value) : GRADIENTMAP_CLIPPED;
    };
 
    if (hdr) {
@@ -729,14 +749,14 @@ static ERR GRADIENTMAPFX_Draw(extGradientMapFX *Self, struct acDraw *Args)
          draw([&](double Value, int, int) {
             const double p = (Value - input_min) * inv_span * repeat + offset;
             const double t = std::clamp(p, 0.0, 1.0);
-            return encode(ramp.linear_stops(reverse ? 1.0 - t : t));
+            return encode(ramp.adjust(ramp.linear_stops(reverse ? 1.0 - t : t)));
          });
       }
       else {
          draw([&](double Value, int X, int Y) {
-            const double t = position(Value);
+            const double t = profiled(position(Value), X, Y);
             if (t IS GRADIENTMAP_CLIPPED) return 0u;
-            return encode(ramp.sample(profiled(t, X, Y)));
+            return encode(ramp.sample(t));
          });
       }
       return ERR::Okay;
@@ -794,8 +814,8 @@ static ERR GRADIENTMAPFX_Draw(extGradientMapFX *Self, struct acDraw *Args)
       std::array<lut_entry, 256> lut;
       for (int i = 0; i < 256; i++) {
          const double s = alpha_channel ? (double(i) * (1.0 / 255.0)) : to_channel[i];
-         const double t = position(s);
-         const auto rc = ramp.sample(profiled(t, 0, 0));
+         const double t = profiled(position(s), 0, 0);
+         const auto rc = ramp.sample(t);
          const bool clipped = t IS GRADIENTMAP_CLIPPED;
          if (alpha_mode IS GMA::RAMP) {
             lut[i] = { gradientmap_encode_pixel(rc, rc.a, encode_linear, dR, dG, dB, dA), rc.a, clipped };
@@ -883,10 +903,10 @@ static ERR GRADIENTMAPFX_Draw(extGradientMapFX *Self, struct acDraw *Args)
             const double s = luminance ?
                (0.2126 * to_linear[sp[sR]] + 0.7152 * to_linear[sp[sG]] + 0.0722 * to_linear[sp[sB]]) :
                (alpha_channel ? in_a : to_channel[sp[chan_pos]]);
-            const double t = position(s);
+            const double t = profiled(position(s), x, y);
             if (t IS GRADIENTMAP_CLIPPED) dest[x] = 0u;
             else {
-               const auto rc = ramp.sample(profiled(t, x, y));
+               const auto rc = ramp.sample(t);
                const double out_a = gradientmap_alpha(alpha_mode, in_a, rc.a);
                dest[x] = gradientmap_encode_pixel(rc, out_a, encode_linear, dR, dG, dB, dA);
             }
@@ -897,6 +917,67 @@ static ERR GRADIENTMAPFX_Draw(extGradientMapFX *Self, struct acDraw *Args)
    }, cost);
 
    return ERR::Okay;
+}
+
+//********************************************************************************************************************
+
+static ERR set_gradientmap_adjustment(extGradientMapFX *Self, CM Mode, std::span<const double> Values, bool Validate)
+{
+   colour_adjustment::Settings next;
+   if (auto error = next.assign(Mode, Values, Validate); error != ERR::Okay) return error;
+   const bool changed = Self->Adjustment != next;
+   if (Validate and (Mode != CM::NONE)) {
+      if (Self->Filter and (Self->Filter->Precision IS VFP::HDR)) return ERR::NoSupport;
+      if (Self->initialised() and (not changed)) return ERR::Okay;
+      colour_adjustment::Transform transform;
+      if (auto error = next.compile(transform); error != ERR::Okay) return error;
+      if (transform.ChangesAlpha) return ERR::NoSupport;
+      Self->Transform = transform;
+   }
+
+   if (changed) {
+      Self->Adjustment = next;
+      if (Self->initialised()) effect_modified(Self);
+   }
+   return ERR::Okay;
+}
+
+//********************************************************************************************************************
+
+static ERR GRADIENTMAPFX_Init(extGradientMapFX *Self)
+{
+   return set_gradientmap_adjustment(Self, Self->Adjustment.Mode, Self->Adjustment.values(), true);
+}
+
+/*********************************************************************************************************************
+
+-METHOD-
+SetAdjustment: Replaces #ColourMode and #ColourValues together.
+
+Use this method to change the number of parameters in one edit.  Invalid adjustments leave the current ramp
+unchanged.  Pass NONE and an empty list to restore the original colours.
+
+-INPUT-
+int(CM) Mode: The colour adjustment to apply.
+vector(double) Values: The parameters for the adjustment.
+
+-ERRORS-
+Okay
+NullArgs
+InvalidValue
+BufferOverflow
+Mismatch
+OutOfRange
+NoSupport
+
+-END-
+
+*********************************************************************************************************************/
+
+static ERR GRADIENTMAPFX_SetAdjustment(extGradientMapFX *Self, struct gmfx::SetAdjustment *Args)
+{
+   if ((not Args) or (not Args->Values)) return ERR::NullArgs;
+   return set_gradientmap_adjustment(Self, Args->Mode, *Args->Values, true);
 }
 
 /*********************************************************************************************************************
@@ -968,6 +1049,50 @@ static ERR GRADIENTMAPFX_SET_ColourMap(extGradientMapFX *Self, const std::string
       effect_modified(Self);
    }
    return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+ColourMode: Selects a colour adjustment for the ramp.
+Lookup: CM
+
+The adjustment acts on straight sRGB after interpolation, before resolution banding and #AlphaMode.  It preserves
+the source ramp and its alpha.  Use NONE to disable it.  HDR filters, LUMINANCE_ALPHA and matrices whose last row
+differs from `0 0 0 1 0` are unsupported.
+
+-FIELD-
+ColourValues: Parameters for #ColourMode.
+
+MATRIX takes 20 row-major RGBA coefficients with normalised offsets.  BRIGHTNESS takes a byte offset, CONTRAST
+an adjustment from -1 to 1, SATURATE a multiplier and HUE or HUE_ROTATE an angle in degrees.  COLOURISE takes
+three RGB multipliers and an optional strength from 0 (unchanged) to 1 (full tint, the default).  Other modes
+ignore the values.  Use #SetAdjustment() to replace both fields together.
+
+*********************************************************************************************************************/
+
+static ERR GRADIENTMAPFX_GET_ColourMode(extGradientMapFX *Self, CM *Value)
+{
+   *Value = Self->Adjustment.Mode;
+   return ERR::Okay;
+}
+
+static ERR GRADIENTMAPFX_SET_ColourMode(extGradientMapFX *Self, CM Value)
+{
+   return set_gradientmap_adjustment(Self, Value, Self->Adjustment.values(), Self->initialised());
+}
+
+//********************************************************************************************************************
+
+static ERR GRADIENTMAPFX_GET_ColourValues(extGradientMapFX *Self, std::span<double> &Array)
+{
+   Array = Self->Adjustment.values();
+   return ERR::Okay;
+}
+
+static ERR GRADIENTMAPFX_SET_ColourValues(extGradientMapFX *Self, std::span<const double> &Array)
+{
+   return set_gradientmap_adjustment(Self, Self->Adjustment.Mode, Array, Self->initialised());
 }
 
 /*********************************************************************************************************************
@@ -1288,6 +1413,11 @@ ERR gradientmap_xml(const extFilterEffect &Base, filter_xml_element &Element)
 
    write_filter_xml_channel(Element, "channel", Effect.Channel, MCH::LUMINANCE);
 
+   if (Effect.Adjustment.Mode != CM::NONE) {
+      Element.attribute("colourMode", colour_adjustment::glModeNames[int(Effect.Adjustment.Mode)]);
+      if (Effect.Adjustment.Count) Element.list("colourValues", Effect.Adjustment.values());
+   }
+
    if (Effect.InputMin != 0.0) Element.attribute("inputMin", Effect.InputMin);
    if (Effect.InputMax != 1.0) Element.attribute("inputMax", Effect.InputMax);
    if (Effect.Repeat != 1.0)   Element.attribute("repeat", Effect.Repeat);
@@ -1345,9 +1475,16 @@ static const FieldArray clGradientMapFXFields[] = {
    { "Easing",        FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, GRADIENTMAPFX_SET_Easing, &clGradientMapFXGEZ },
    { "Reverse",       FDF_INT|FDF_RW, nullptr, GRADIENTMAPFX_SET_Reverse },
    // Virtual fields
-   { "Gradient",      FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, GRADIENTMAPFX_GET_Gradient, GRADIENTMAPFX_SET_Gradient, CLASSID::FILTEREFFECT },
-   { "Profile",       FDF_VIRTUAL|FDF_CPPSTRING|FDF_RW, GRADIENTMAPFX_Profile::get_expression, GRADIENTMAPFX_Profile::set_expression },
-   { "ProfileCurve",  FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE, GRADIENTMAPFX_Profile::get_curve, GRADIENTMAPFX_Profile::set_curve, CLASSID::FILTERCURVE },
+   { "ColourMode",    FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW,
+      GRADIENTMAPFX_GET_ColourMode, GRADIENTMAPFX_SET_ColourMode, &clGradientMapFXCM },
+   { "ColourValues",  FDF_VIRTUAL|FDF_DOUBLE|FDF_ARRAY|FDF_RW|FDF_PURE,
+      GRADIENTMAPFX_GET_ColourValues, GRADIENTMAPFX_SET_ColourValues },
+   { "Gradient",      FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE,
+      GRADIENTMAPFX_GET_Gradient, GRADIENTMAPFX_SET_Gradient, CLASSID::FILTEREFFECT },
+   { "Profile",       FDF_VIRTUAL|FDF_CPPSTRING|FDF_RW,
+      GRADIENTMAPFX_Profile::get_expression, GRADIENTMAPFX_Profile::set_expression },
+   { "ProfileCurve",  FDF_VIRTUAL|FDF_OBJECT|FDF_RW|FDF_PURE,
+      GRADIENTMAPFX_Profile::get_curve, GRADIENTMAPFX_Profile::set_curve, CLASSID::FILTERCURVE },
    { "XMLDef",        FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, FILTEREFFECT_GET_XMLDef },
    END_FIELD
 };
@@ -1362,6 +1499,7 @@ ERR init_gradientmapfx(OBJECTPTR &Class)
       fl::Name("GradientMapFX"),
       fl::Category(CCF::GRAPHICS),
       fl::Actions(clGradientMapFXActions),
+      fl::Methods(clGradientMapFXMethods),
       fl::Fields(clGradientMapFXFields),
       fl::Size(sizeof(extGradientMapFX)),
       fl::Path(MOD_PATH));

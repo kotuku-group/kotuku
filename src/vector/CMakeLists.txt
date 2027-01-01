@@ -4,6 +4,7 @@ set (MOD vector)
 set (INC_MOD_VECTOR TRUE PARENT_SCOPE)
 
 set (vector_tdl_dependencies
+   "${CMAKE_CURRENT_SOURCE_DIR}/colour_modes.tdl"
    "${CMAKE_CURRENT_SOURCE_DIR}/vector_constants.tdl"
    "${CMAKE_CURRENT_SOURCE_DIR}/vectorgradient.tdl")
 
@@ -26,6 +27,7 @@ set_target_properties (vector_common PROPERTIES
    POSITION_INDEPENDENT_CODE ON)
 
 target_sources (vector_common PRIVATE
+   "${CMAKE_CURRENT_SOURCE_DIR}/colour_adjustment.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/aspect_ratio.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/colourmaps.cpp"
    "${CMAKE_CURRENT_SOURCE_DIR}/pixfmt.cpp"
@@ -148,6 +150,8 @@ flute_test(vector_diffusion_gradient "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_dif
 flute_test(vector_conic_gradient "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_conic_gradient.tiri" LABELS suite_graphics)
 flute_test(vector_contour_gradient "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_contour_gradient.tiri" LABELS suite_graphics)
 flute_test(vector_gradient_easing_gamma "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_gradient_easing_gamma.tiri" LABELS suite_graphics)
+flute_test(vector_gradient_colour_transform
+   "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_gradient_colour_transform.tiri" LABELS suite_graphics)
 flute_test(vector_gradient_transform "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_gradient_transform.tiri" LABELS suite_graphics)
 flute_test(vector_distal_gradient "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_distal_gradient.tiri" LABELS suite_graphics)
 flute_test(vector_isolated_bitmap_pool "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_isolated_bitmap_pool.tiri" LABELS suite_graphics)
@@ -161,6 +165,7 @@ flute_test(vector_lighting "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_vector_lighti
 flute_test(vector_viewport_input_free "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_viewport_input_free.tiri" LABELS suite_graphics)
 if (UNIT_TESTS)
    target_compile_definitions (${MOD} PRIVATE UNIT_TESTS)
+   flute_test(vector_unit_tests "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_vector_unit_tests.tiri" LABELS suite_graphics)
    flute_test(vector_input_reentrancy "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_input_reentrancy.tiri" LABELS suite_graphics)
 endif ()
 flute_test(vector_focus "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_focus.tiri" LABELS suite_graphics)

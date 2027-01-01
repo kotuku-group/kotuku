@@ -32,95 +32,97 @@ GRADIENT_TABLE * get_gradient_table(extPainter &Painter, double Opacity)
 {
    kt::Log log(__FUNCTION__);
 
-   GradientColours *cols = ((extGradient *)Painter.Gradient)->Colours;
+   GradientColours *cols = ((extGradient *)Painter.Gradient)->colours();
    if (not cols) {
       log.warning("No colour table in gradient %p.", Painter.Gradient);
       return nullptr;
    }
 
-   if (Opacity >= 1.0) { // Return the original gradient table if no translucency is applicable.
-      Painter.GradientAlpha = 1.0;
-      return &cols->table;
-   }
-   else {
-      if ((Painter.GradientTable) and (Opacity IS Painter.GradientAlpha)) return Painter.GradientTable.get();
+   if (Opacity >= 1.0) return &cols->table;
 
-      Painter.GradientTable.reset(new (std::nothrow) GRADIENT_TABLE());
-      if (not Painter.GradientTable) {
+   // A painter can inherit its gradient from a host scene outside its own viewport tree.
+   auto &table = Painter.GradientTable;
+   if (table and (Opacity IS Painter.GradientAlpha) and (table->Revision IS cols->table.Revision)) {
+      return table.get();
+   }
+
+   if (not table) {
+      table.reset(new (std::nothrow) GRADIENT_TABLE());
+      if (not table) {
          log.warning("Failed to allocate fill gradient table");
          return nullptr;
       }
-      Painter.GradientAlpha = Opacity;
-
-      for (unsigned i=0; i < Painter.GradientTable->size(); i++) {
-         (*Painter.GradientTable)[i] = agg::rgba8(cols->table[i].r, cols->table[i].g, cols->table[i].b,
-            cols->table[i].a * Opacity);
-      }
-
-      Painter.GradientTable->before_start = agg::rgba8(cols->table.before_start,
-         unsigned(cols->table.before_start.a * Opacity));
-      return Painter.GradientTable.get();
    }
+
+   Painter.GradientAlpha = Opacity;
+   table->Revision = cols->table.Revision;
+   for (unsigned i=0; i < table->size(); i++) {
+      const auto &colour = cols->table[i];
+      (*table)[i] = agg::rgba8(colour.r, colour.g, colour.b, colour.a * Opacity);
+   }
+
+   table->before_start = agg::rgba8(cols->table.before_start, unsigned(cols->table.before_start.a * Opacity));
+   return table.get();
 }
 
 //********************************************************************************************************************
+// Build from the proposed source and settings before replacing any live table.  During construction the source
+// and individual fields can arrive in any order, so only Init and atomic edits validate the complete pair.
 
-// Clear cached opacity-adjusted gradient tables on vectors that reference a modified shared gradient.
-
-static void invalidate_gradient_painter_table(extPainter &Painter, extGradient *Target)
+static ERR build_gradient_ramp(extGradient *Self, const kt::vector<GradientStop> &Stops, std::string_view Map,
+   const colour_adjustment::Settings &Adjustment)
 {
-   if (Painter.Gradient IS Target) {
-      Painter.GradientTable.reset();
+   colour_adjustment::Transform transform;
+   const auto active = Adjustment.Mode != CM::NONE;
+   if (active) {
+      if (auto error = Adjustment.compile(transform); error != ERR::Okay) return error;
    }
-}
 
-static void invalidate_gradient_tables(extVector *Vector, extGradient *Target)
-{
-   for (auto node=Vector; node; node=(extVector *)node->Next) {
-      invalidate_gradient_painter_table(node->Fill, Target);
-      if (node->ExtFill) {
-         for (auto &fill : *node->ExtFill) invalidate_gradient_painter_table(fill, Target);
-      }
-      invalidate_gradient_painter_table(node->Stroke, Target);
-
-      if (node->Child) invalidate_gradient_tables((extVector *)node->Child, Target);
-   }
-}
-
-static void invalidate_gradient_tables(extGradient *Self)
-{
-   if ((Self->HostScene) and (Self->HostScene->Viewport)) {
-      invalidate_gradient_tables((extVector *)Self->HostScene->Viewport, Self);
-   }
-}
-
-static void replace_gradient_colours(extGradient *Self, std::unique_ptr<GradientColours> Colours)
-{
-   delete Self->Colours;
-   Self->Colours = Colours.release();
-   invalidate_gradient_tables(Self);
-}
-
-static ERR rebuild_gradient_colours(extGradient *Self)
-{
-   kt::Log log(__FUNCTION__);
    std::unique_ptr<GradientColours> colours;
-
-   if (not Self->Stops.empty()) {
-      colours.reset(new (std::nothrow) GradientColours(Self->Stops, Self->ColourSpace, Self->Interpolation,
-         Self->HueMethod, Self->Resolution, Self->Gamma, Self->Easing));
+   if (not Stops.empty()) {
+      colours.reset(new (std::nothrow) GradientColours(Stops, Self->ColourSpace, Self->Interpolation,
+         Self->HueMethod, Self->Resolution, Self->Gamma, Self->Easing, active ? &transform : nullptr));
    }
-   else if (not Self->ColourMap.empty()) {
-      if (auto it = glColourMaps.find(Self->ColourMap); it != glColourMaps.end()) {
-         colours.reset(new (std::nothrow) GradientColours(it->second, Self->Resolution, Self->Gamma, Self->Easing));
-      }
-      else return log.warning(ERR::NotFound);
+   else if (not Map.empty()) {
+      const auto it = glColourMaps.find(Map);
+      if (it IS glColourMaps.end()) return ERR::NotFound;
+      colours.reset(new (std::nothrow) GradientColours(it->second, Self->Resolution, Self->Gamma, Self->Easing,
+         active ? &transform : nullptr));
    }
    else return ERR::Okay;
 
-   if (not colours) return log.warning(ERR::AllocMemory);
+   if (not colours) return ERR::AllocMemory;
+   if (not Self->State) Self->State = new (std::nothrow) GradientState;
+   if (not Self->State) return ERR::AllocMemory;
+   if (auto previous = Self->colours()) colours->table.Revision = previous->table.Revision + 1;
+   Self->State->Colours = std::move(colours);
+   Self->State->ChangesAlpha = active and transform.ChangesAlpha;
+   return ERR::Okay;
+}
 
-   replace_gradient_colours(Self, std::move(colours));
+static ERR set_gradient_adjustment(extGradient *Self, CM Mode, std::span<const double> Values, bool Validate)
+{
+   const auto id = Self->classID();
+   if ((Mode != CM::NONE) and ((id IS CLASSID::GRADIENTGOURAUD) or (id IS CLASSID::GRADIENTMESH) or
+       (id IS CLASSID::GRADIENTDIFFUSION))) return ERR::NoSupport;
+
+   colour_adjustment::Settings next;
+   if (auto error = next.assign(Mode, Values, Validate); error != ERR::Okay) return error;
+   if (Validate and (not Self->initialised())) {
+      // An atomic call before Init must still reject overflowing coefficients.
+      colour_adjustment::Transform transform;
+      if (auto error = next.compile(transform); error != ERR::Okay) return error;
+   }
+   if (Self->adjustment() IS next) return ERR::Okay;
+   if (Self->initialised()) {
+      auto error = build_gradient_ramp(Self, Self->Stops, Self->ColourMap, next);
+      if (error != ERR::Okay) return error;
+   }
+
+   if (not Self->State) Self->State = new (std::nothrow) GradientState;
+   if (not Self->State) return ERR::AllocMemory;
+   Self->State->Adjustment = next;
+   if (Self->initialised()) Self->modified();
    return ERR::Okay;
 }
 
@@ -131,8 +133,9 @@ static ERR update_gradient_ramp_field(extGradient *Self, T &Field, T Value, bool
 
    const auto previous = Field;
    Field = Value;
-   if (Rebuild) {
-      if (auto error = rebuild_gradient_colours(Self); error != ERR::Okay) {
+   if (Rebuild and Self->initialised()) {
+      auto error = build_gradient_ramp(Self, Self->Stops, Self->ColourMap, Self->adjustment());
+      if (error != ERR::Okay) {
          Field = previous;
          return error;
       }
@@ -231,7 +234,44 @@ static ERR GRADIENT_UNSUPPORTED_Stops(extGradient *, const std::span<const Gradi
 
 static ERR GRADIENT_Init(extGradient *Self)
 {
-   return validate_spread_and_units(Self->SpreadMethod, Self->Units);
+   auto error = validate_spread_and_units(Self->SpreadMethod, Self->Units);
+   if (error != ERR::Okay) return error;
+
+   colour_adjustment::Settings adjustment;
+   error = adjustment.assign(Self->adjustment().Mode, Self->colourValues(), true);
+   if (error != ERR::Okay) return error;
+   return build_gradient_ramp(Self, Self->Stops, Self->ColourMap, adjustment);
+}
+
+/*********************************************************************************************************************
+
+-METHOD-
+SetAdjustment: Replaces #ColourMode and #ColourValues together.
+
+Use this method to change the number of parameters in one edit.  Invalid adjustments leave the current ramp
+unchanged.  Pass NONE and an empty list to restore the original colours.
+
+-INPUT-
+int(CM) Mode: The colour adjustment to apply.
+vector(double) Values: The parameters for the adjustment.
+
+-ERRORS-
+Okay
+NullArgs
+InvalidValue
+BufferOverflow
+Mismatch
+OutOfRange
+NoSupport
+
+-END-
+
+*********************************************************************************************************************/
+
+static ERR GRADIENT_SetAdjustment(extGradient *Self, struct grad::SetAdjustment *Args)
+{
+   if ((not Args) or (not Args->Values)) return ERR::NullArgs;
+   return set_gradient_adjustment(Self, Args->Mode, *Args->Values, true);
 }
 
 /*********************************************************************************************************************
@@ -274,18 +314,60 @@ static ERR GRADIENT_SET_ColourMap(extGradient *Self, const std::string_view &Val
 {
    if (Value.empty()) return ERR::NoData;
 
-   if (auto it = glColourMaps.find(Value); it != glColourMaps.end()) {
-      auto colours = std::unique_ptr<GradientColours>(new (std::nothrow) GradientColours(it->second, Self->Resolution,
-         Self->Gamma, Self->Easing));
-      if (not colours) return ERR::AllocMemory;
-
-      Self->Stops.clear();
-      Self->ColourMap = Value;
-      replace_gradient_colours(Self, std::move(colours));
-      if (Self->initialised()) Self->modified();
-      return ERR::Okay;
+   if (Self->ColourMap IS Value) return ERR::Okay;
+   if (Self->initialised()) {
+      if (auto error = build_gradient_ramp(Self, {}, Value, Self->adjustment()); error != ERR::Okay) return error;
    }
-   else return ERR::NotFound;
+   else if (glColourMaps.find(Value) IS glColourMaps.end()) return ERR::NotFound;
+
+   Self->Stops.clear();
+   Self->ColourMap = Value;
+   if (Self->initialised()) Self->modified();
+   return ERR::Okay;
+}
+
+/*********************************************************************************************************************
+
+-FIELD-
+ColourMode: Selects a colour adjustment for the ramp.
+Lookup: CM
+
+The adjustment acts on straight sRGB after interpolation and before resolution banding.  It leaves #Stops and
+#ColourMap intact.  Use NONE to disable it.  Gouraud, mesh and diffusion gradients do not support adjustments.
+Adjustments that change alpha use rendered byte alpha for height capture.
+
+-FIELD-
+ColourValues: Parameters for #ColourMode.
+
+MATRIX takes 20 row-major RGBA coefficients with normalised offsets.  BRIGHTNESS takes a byte offset, CONTRAST
+an adjustment from -1 to 1, SATURATE a multiplier and HUE or HUE_ROTATE an angle in degrees.  COLOURISE takes
+three RGB multipliers and an optional strength from 0 (unchanged) to 1 (full tint, the default).  Other modes
+ignore the values.  Use #SetAdjustment() to replace both fields together.
+
+*********************************************************************************************************************/
+
+static ERR GRADIENT_GET_ColourMode(extGradient *Self, CM *Value)
+{
+   *Value = Self->adjustment().Mode;
+   return ERR::Okay;
+}
+
+static ERR GRADIENT_SET_ColourMode(extGradient *Self, CM Value)
+{
+   return set_gradient_adjustment(Self, Value, Self->colourValues(), Self->initialised());
+}
+
+//********************************************************************************************************************
+
+static ERR GRADIENT_GET_ColourValues(extGradient *Self, std::span<double> &Array)
+{
+   Array = Self->colourValues();
+   return ERR::Okay;
+}
+
+static ERR GRADIENT_SET_ColourValues(extGradient *Self, std::span<const double> &Array)
+{
+   return set_gradient_adjustment(Self, Self->adjustment().Mode, Array, Self->initialised());
 }
 
 /*********************************************************************************************************************
@@ -313,7 +395,7 @@ default `GEZ::LINEAR` mode leaves the gradient unchanged.
 
 static ERR GRADIENT_SET_Easing(extGradient *Self, GEZ Value)
 {
-   return update_gradient_ramp_field(Self, Self->Easing, Value, Self->Colours != nullptr);
+   return update_gradient_ramp_field(Self, Self->Easing, Value, Self->colours() != nullptr);
 }
 
 /*********************************************************************************************************************
@@ -384,7 +466,7 @@ gradient unchanged.
 static ERR GRADIENT_SET_Gamma(extGradient *Self, double Value)
 {
    if ((not std::isfinite(Value)) or (Value <= 0)) return ERR::OutOfRange;
-   return update_gradient_ramp_field(Self, Self->Gamma, Value, Self->Colours != nullptr);
+   return update_gradient_ramp_field(Self, Self->Gamma, Value, Self->colours() != nullptr);
 }
 
 /*********************************************************************************************************************
@@ -454,7 +536,7 @@ Resolution is at its maximum when this value is set to 1 (the default).
 static ERR GRADIENT_SET_Resolution(extGradient *Self, double Value)
 {
    if ((not std::isfinite(Value)) or (Value < 0) or (Value > 1.0)) return ERR::OutOfRange;
-   return update_gradient_ramp_field(Self, Self->Resolution, Value, Self->Colours != nullptr);
+   return update_gradient_ramp_field(Self, Self->Resolution, Value, Self->colours() != nullptr);
 }
 
 /*********************************************************************************************************************
@@ -486,20 +568,25 @@ to define a start and end point for interpolating the gradient colours.
 
 static ERR GRADIENT_SET_Stops(extGradient *Self, std::span<const GradientStop> *Value)
 {
-   if ((Value) and (Value->size() >= 2)) {
-      auto stops = kt::vector<GradientStop>(Value->begin(), Value->end());
-      auto colours = std::unique_ptr<GradientColours>(new (std::nothrow) GradientColours(
-         stops, Self->ColourSpace, Self->Interpolation, Self->HueMethod, Self->Resolution, Self->Gamma,
-         Self->Easing));
-      if (not colours) return ERR::AllocMemory;
-
-      Self->Stops = std::move(stops);
-      Self->ColourMap.clear();
-      replace_gradient_colours(Self, std::move(colours));
-      Self->modified();
+   if ((not Value) or (Value->size() < 2)) return ERR::InvalidValue;
+   // getStops() exposes writable storage.  Passing it back can commit an in-place edit.
+   auto same_stop = [](const GradientStop &A, const GradientStop &B) {
+      return (A.Offset IS B.Offset) and (A.RGB.Red IS B.RGB.Red) and (A.RGB.Green IS B.RGB.Green) and
+         (A.RGB.Blue IS B.RGB.Blue) and (A.RGB.Alpha IS B.RGB.Alpha);
+   };
+   if ((Value->data() != Self->Stops.data()) and std::ranges::equal(Self->Stops, *Value, same_stop)) {
       return ERR::Okay;
    }
-   else return kt::Log().warning(ERR::InvalidValue);
+
+   kt::vector<GradientStop> stops(Value->begin(), Value->end());
+   if (Self->initialised()) {
+      if (auto error = build_gradient_ramp(Self, stops, {}, Self->adjustment()); error != ERR::Okay) return error;
+   }
+
+   Self->Stops = std::move(stops);
+   Self->ColourMap.clear();
+   if (Self->initialised()) Self->modified();
+   return ERR::Okay;
 }
 
 /*********************************************************************************************************************
@@ -553,7 +640,7 @@ references it.  The alternative is `USERSPACE`, which positions the gradient sca
 *********************************************************************************************************************/
 
 extGradient::~extGradient() {
-   if (Colours) delete Colours;
+   delete State;
 }
 
 //********************************************************************************************************************
@@ -596,8 +683,12 @@ static const FieldArray clGradientFields[] = {
    { "HueMethod",     FDF_INT|FDF_LOOKUP|FDF_RW, nullptr, GRADIENT_SET_HueMethod, &clGradientHueMethod },
    { "NumericID",     FDF_INT|FDF_RW,            nullptr, GRADIENT_SET_NumericID },
    // Virtual fields
-   { "Transform",    FDF_VIRTUAL|FDF_CPPSTRING|FDF_W, nullptr, set_painter_transform<extGradient> },
-   { "XMLDef",       FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, GRADIENT_GET_XMLDef },
+   { "ColourMode",    FDF_VIRTUAL|FDF_INT|FDF_LOOKUP|FDF_RW,
+      GRADIENT_GET_ColourMode, GRADIENT_SET_ColourMode, &clGradientCM },
+   { "ColourValues",  FDF_VIRTUAL|FDF_DOUBLE|FDF_ARRAY|FDF_RW|FDF_PURE,
+      GRADIENT_GET_ColourValues, GRADIENT_SET_ColourValues },
+   { "Transform",     FDF_VIRTUAL|FDF_CPPSTRING|FDF_W, nullptr, set_painter_transform<extGradient> },
+   { "XMLDef",        FDF_VIRTUAL|FDF_CPPSTRING|FDF_STORE|FDF_R|FDF_PURE, GRADIENT_GET_XMLDef },
    END_FIELD
 };
 
@@ -610,6 +701,7 @@ ERR init_gradient(void) // The gradient is a definition type for creating gradie
       fl::Name("Gradient"),
       fl::Category(CCF::GRAPHICS),
       fl::Actions(clGradientActions),
+      fl::Methods(clGradientMethods),
       fl::Fields(clGradientFields),
       fl::Size(sizeof(extGradient)),
       fl::Path(MOD_PATH));

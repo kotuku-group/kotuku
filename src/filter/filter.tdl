@@ -69,17 +69,11 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     "BLUE: The blue colour channel.",
     "ALPHA: The alpha channel.")
 
-  enums("CM", { type="int", start=0, comment="Colour modes for ColourFX." },
-    "NONE: Do nothing.",
-    "MATRIX: Process the supplied 5x4 matrix values.",
-    "SATURATE: Adjust colour saturation with the first parameter defining the multiplier.",
-    "HUE_ROTATE: Rotate the hue by 0 - 360 degrees, controlled by the first parameter.",
-    "LUMINANCE_ALPHA: Converts each RGB value to greyscale, which then overrides the alpha channel.",
-    "CONTRAST: Adjust contrast using the first parameter to define the intensity from -1.0 to 1.0.",
-    "BRIGHTNESS: Adjust brightness using the first parameter to define the intensity.",
-    "HUE: Adjust the hue by 0 - 360 degrees using the first parameter.",
-    "DESATURATE: Desaturate the input completely so that it is rendered in greyscale.",
-    "COLOURISE: Colourise the input with the first 3 parameters used as RGB multipliers and the fourth parameter controlling intensity from 0 - 1.0.")
+  if glProgram is 'idl-compile' then
+    loadFile('../vector/colour_modes.tdl')
+  else
+    restrict(function() loadFile('../vector/colour_modes.tdl') end)
+  end
 
   enums("FOM", { type="int", start=0, comment="Output modes for filter effects." },
     "IMAGE: Produce a colour image using the precision supported by the effect and filter.",
@@ -894,14 +888,19 @@ module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, times
     ~string Profile
   ]])
 
+  methods('GradientMapFX', 'GMFX', {
+    { id=10, name='SetAdjustment' }
+  })
+
   klass('GradientMapFX', {
     base='FilterEffect', src='classes/filter_gradientmap.cpp', output='classes/filter_gradientmap_def.c',
     comment='Colour-mapping filter support class.', extended=true,
-    references={ 'MCH', 'VSPREAD', 'GMA', 'GCI', 'GHM', 'GEZ' }
+    references={ 'MCH', 'VSPREAD', 'GMA', 'GCI', 'GHM', 'GEZ', 'CM' }
   }, [[
     ~vector(struct(GradientStop)) Stops
     ~int(MCH) Channel
     ~int(VSPREAD) SpreadMethod
+    ~int(CM) ColourMode
     ~int(GMA) AlphaMode
     ~int(GCI) Interpolation
     ~int(GHM) HueMethod

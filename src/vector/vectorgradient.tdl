@@ -54,7 +54,13 @@
     double BlurEnd             # Gaussian standard deviation at the end of the curve.
   ]])
 
-  klass('Gradient', { src='painters/gradient.cpp', output='painters/gradient_def.c', extended=true }, [[
+  methods('Gradient', 'GRAD', {
+    { id=1, name='SetAdjustment' }
+  })
+
+  klass('Gradient', {
+    src='painters/gradient.cpp', output='painters/gradient_def.c', extended=true, references={ 'CM' }
+  }, [[
     vector(struct(VectorMatrix)) Matrices
     vector(struct(GradientStop)) Stops
     string SID
@@ -69,9 +75,10 @@
     int(GCI) Interpolation       # Colour interpolation method for gradient stops.
     int(GHM) HueMethod           # Hue arc used for OKLCH interpolation.
     int   NumericID
+    ~int(CM) ColourMode
   ]],
   [[
-   class GradientColours *Colours;
+   struct GradientState *State = nullptr;
    uint32_t Pad; // Preserve the ABI of derived gradient fields after removing the cached colour.
   ]],
   [[

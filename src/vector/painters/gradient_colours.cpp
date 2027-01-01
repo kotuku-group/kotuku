@@ -31,9 +31,14 @@ static agg::rgba encode_ramp_colour(const agg::rgba &Colour, bool Linear)
       unit(Linear ? to_srgb(Colour.b) : Colour.b), unit(Colour.a) };
 }
 
-static void store_colour_ramp(GRADIENT_TABLE &Table, std::array<agg::rgba, 256> &Ramp, bool Linear, double Resolution)
+static void store_colour_ramp(GRADIENT_TABLE &Table, std::array<agg::rgba, 256> &Ramp, bool Linear,
+   double Resolution, const colour_adjustment::Transform *Transform)
 {
    for (auto &colour : Ramp) colour = encode_ramp_colour(colour, Linear);
+
+   if (Transform) {
+      for (auto &colour : Ramp) colour = Transform->apply(colour);
+   }
 
    // Preserve the existing RMS banding in sRGB and straight alpha, but average before rounding to bytes.
    const int block_size = std::max(1, int((1.0 - Resolution) * Ramp.size()));
@@ -62,7 +67,8 @@ static void store_colour_ramp(GRADIENT_TABLE &Table, std::array<agg::rgba, 256> 
 //********************************************************************************************************************
 
 GradientColours::GradientColours(const kt::vector<GradientStop> &Stops, VCS ColourSpace, GCI Interpolation,
-   GHM HueMethod, double Resolution, double Gamma, GEZ Easing)
+   GHM HueMethod, double Resolution, double Gamma, GEZ Easing,
+   const colour_adjustment::Transform *Transform)
 {
    const bool use_oklab = (Interpolation IS GCI::OKLAB) or (Interpolation IS GCI::OKLCH);
    const bool use_pigment = Interpolation IS GCI::PIGMENT;
@@ -131,14 +137,16 @@ GradientColours::GradientColours(const kt::vector<GradientStop> &Stops, VCS Colo
       if (use_pigment) begin_pigment = end_pigment;
    }
 
-   store_colour_ramp(table, ramp, linear, Resolution);
+   store_colour_ramp(table, ramp, linear, Resolution, Transform);
    table.before_start = table[0];
    if ((Stops.size() > 1) and (Stops.front().Offset IS 0.0) and (Stops[1].Offset IS 0.0)) {
-      table.before_start = agg::rgba8(encode_ramp_colour(first_colour, linear));
+      const auto colour = encode_ramp_colour(first_colour, linear);
+      table.before_start = agg::rgba8(Transform ? Transform->apply(colour) : colour);
    }
 }
 
-GradientColours::GradientColours(const std::array<FRGB, 256> &Map, double Resolution, double Gamma, GEZ Easing)
+GradientColours::GradientColours(const std::array<FRGB, 256> &Map, double Resolution, double Gamma, GEZ Easing,
+   const colour_adjustment::Transform *Transform)
 {
    std::array<agg::rgba, 256> ramp;
    for (int i=0; i < std::ssize(ramp); i++) {
@@ -151,6 +159,6 @@ GradientColours::GradientColours(const std::array<FRGB, 256> &Map, double Resolu
       ramp[i] = interpolate_ramp_colour(begin, end, source - index);
    }
 
-   store_colour_ramp(table, ramp, false, Resolution);
+   store_colour_ramp(table, ramp, false, Resolution, Transform);
    table.before_start = table[0];
 }

@@ -4,10 +4,12 @@ set (MOD filter)
 set (INC_MOD_FILTER TRUE PARENT_SCOPE)
 
 idl_gen ("${MOD}.tdl" NAME ${MOD}_defs OUTPUT "${INCLUDE_OUTPUT}/modules/filter.h"
-   DEPENDS "${PROJECT_SOURCE_DIR}/src/vector/vector_constants.tdl")
+   DEPENDS "${PROJECT_SOURCE_DIR}/src/vector/vector_constants.tdl"
+           "${PROJECT_SOURCE_DIR}/src/vector/colour_modes.tdl")
 
 idl_compile ("${MOD}.tdl" NAME ${MOD}_idl OUTPUT "${CMAKE_CURRENT_SOURCE_DIR}/include/idl.h"
-   DEPENDS "${PROJECT_SOURCE_DIR}/src/vector/vector_constants.tdl")
+   DEPENDS "${PROJECT_SOURCE_DIR}/src/vector/vector_constants.tdl"
+           "${PROJECT_SOURCE_DIR}/src/vector/colour_modes.tdl")
 
 add_library (${MOD})
 
