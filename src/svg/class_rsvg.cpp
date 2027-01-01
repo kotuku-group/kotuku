@@ -182,27 +182,19 @@ static ERR RSVG_Resize(extRSVG *Self, struct acResize *Args)
 {
    if (not Args) return ERR::NullArgs;
 
-   if (Self->svg()) {
-      if (not Self->Bitmap->initialised()) {
-         if (InitObject(Self->Bitmap) != ERR::Okay) return ERR::Init;
-      }
+   if (not Self->svg()) return ERR::NotInitialised;
 
-      if (!Action(AC::Resize, Self->Bitmap, Args)) {
-         objVectorScene *scene;
-         if ((!Self->svg()->getScene(scene)) and (scene)) {
-            scene->setPageWidth(Self->Bitmap->Width);
-            scene->setPageHeight(Self->Bitmap->Height);
+   auto bmp = Self->Bitmap;
+   if ((not bmp->initialised()) and (InitObject(bmp) != ERR::Okay)) return ERR::Init;
+   if (Action(AC::Resize, bmp, Args) != ERR::Okay) return ERR::Resize;
 
-            gfx::DrawRectangle(Self->Bitmap, 0, 0, Self->Bitmap->Width, Self->Bitmap->Height, 0, BAF::FILL);
-            acDraw(Self->svg());
-         }
-         else return ERR::GetField;
+   objVectorScene *scene;
+   if ((Self->svg()->getScene(scene) != ERR::Okay) or (not scene)) return ERR::GetField;
+   scene->setPageWidth(bmp->Width);
+   scene->setPageHeight(bmp->Height);
 
-         return ERR::Okay;
-      }
-      else return ERR::Resize;
-   }
-   else return ERR::NotInitialised;
+   gfx::DrawRectangle(bmp, 0, 0, bmp->Width, bmp->Height, 0, BAF::FILL);
+   return Self->svg()->render(bmp, 0, 0, bmp->Width, bmp->Height);
 }
 
 //********************************************************************************************************************

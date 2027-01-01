@@ -1,4 +1,4 @@
--- SVG filter source replacement and crop regressions.
+-- SVG filter source capture, replacement and crop regressions.
 
    include 'svg', 'vector', 'filter', 'display', 'image'
    module display as mGfx
@@ -9,11 +9,12 @@ local glSVGFolder
    glSVGFolder = State.folder
 end
 
-function draw(SVG:obj, Size:num):obj
-   local bmp = obj.new('bitmap', { width=Size, height=Size, bitsPerPixel=32,
+function draw(SVG:obj, Width:num, Height:num):obj
+   Height ?= Width
+   local bmp = obj.new('bitmap', { width=Width, height=Height, bitsPerPixel=32,
       flags=BMF_ALPHA_CHANNEL, blendMode=BLM_NONE, bkgd='0,0,0,0' })
    bmp.acClear()
-   SVG.scene.{ pageWidth=Size, pageHeight=Size, bitmap=bmp }
+   SVG.scene.{ pageWidth=Width, pageHeight=Height, bitmap=bmp }
    check SVG.scene.acDraw()
    return bmp
 end
@@ -39,6 +40,96 @@ function assertSame(Actual:obj!, Expected:obj!, X:num!, Y:num!)
    local q = mGfx.ReadRGBPixel(Expected, X, Y)
    assert((r is q.red) and (g is q.green) and (b is q.blue) and (a is q.alpha),
       f'Pixel differs at {X},{Y}: {r},{g},{b},{a} vs {q.red},{q.green},{q.blue},{q.alpha}')
+end
+
+@Test function NestedFilterRegionUsesSourceViewBox()
+   local svg <close> = obj<SVG> { statement=[[
+      <svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 400 200">
+         <defs>
+            <filter id="inner" filterUnits="userSpaceOnUse" x="0" y="0" width="100%" height="100%">
+               <feFlood flood-color="red"/>
+            </filter>
+            <filter id="outer" filterUnits="userSpaceOnUse" x="0" y="0" width="100%" height="100%">
+               <feFlood flood-color="blue" result="base"/>
+               <feMerge><feMergeNode in="base"/><feMergeNode in="SourceGraphic"/></feMerge>
+            </filter>
+         </defs>
+         <g filter="url(#outer)"><rect width="100%" height="100%" filter="url(#inner)"/></g>
+      </svg>]] }
+   local bmp <close> = draw(svg, 200, 100)
+   for y in values(array<int> { 0, 99 }) do
+      for x in values(array<int> { 0, 199 }) do
+         local p = mGfx.ReadRGBPixel(bmp, x, y)
+         assert(p.red is 255 and p.blue is 0 and p.alpha is 255, f'Expected the inner flood at {x},{y}')
+      end
+   end
+end
+
+-- An extra image pixel outside the numerical field leaves a black line when the filter multiplies the two.
+
+@Test function FractionalRegionEdgesHaveNoFringe()
+   local tile = '<feFlood width="16" height="16" flood-color="red" result="t"/><feTile in="t" result="tile"/>'
+   local cases = {
+      tile = tile,
+      mixed = tile .. '<xvg:feFractalNoise baseFrequency="0.1" outputMode="height" result="n"/>' ..
+         '<xvg:feMath in="n" expression="1 + a * 0" result="one"/>' ..
+         '<xvg:feMath in="tile" operator="multiply" in2="one" outputMode="image"/>'
+   }
+   local function verify(Name:str, Effects:str, Size:num, Transform:str, First:num, Last:num)
+      local svg <close> = obj<SVG> { statement=f'<svg xmlns="http://www.w3.org/2000/svg" {KOTUKU_NS} ' ..
+         'width="64" height="64"><filter id="f" filterUnits="userSpaceOnUse" x="0" y="0" ' ..
+         f'width="{Size}" height="{Size}" color-interpolation-filters="sRGB">{Effects}</filter>' ..
+         f'<rect width="64" height="64" fill="lime"/><g transform="{Transform}">' ..
+         '<rect width="40" height="40" filter="url(#f)"/></g></svg>' }
+      local bmp <close> = draw(svg, 64)
+      local label = f'{Name} {Transform}'
+      for edge in values(array<int> { First - 1, Last + 1 }) do
+         assert(mGfx.ReadRGBPixel(bmp, edge, 30).green is 255, f'{label}: column {edge} is outside the region')
+         assert(mGfx.ReadRGBPixel(bmp, 30, edge).green is 255, f'{label}: row {edge} is outside the region')
+      end
+      for edge in values(array<int> { First, Last }) do
+         local p = mGfx.ReadRGBPixel(bmp, edge, edge)
+         assert(p.red is 255 and p.green is 0, f'{label}: the pixel at {edge},{edge} must be complete')
+      end
+   end
+   for name, effects in pairs(cases) do
+      verify(name, effects, 40, 'translate(10.67 10.67)', 11, 50)
+      verify(name, effects, 39.6, 'translate(10 10) scale(1.02)', 10, 49)
+      verify(name, effects, 40, 'translate(50.5 50.5) scale(-1)', 11, 50)
+   end
+end
+
+@Test function CapturedGradientUsesSourceViewBox()
+   local svg <close> = obj<SVG> { statement=[[
+      <svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 400 200">
+         <defs>
+            <linearGradient id="ink" gradientUnits="userSpaceOnUse" x1="0%" x2="100%">
+               <stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/>
+            </linearGradient>
+            <filter id="copy" color-interpolation-filters="sRGB"><feOffset in="SourceGraphic"/></filter>
+         </defs>
+         <g filter="url(#copy)"><rect width="100%" height="100%" fill="url(#ink)"/></g>
+      </svg>]] }
+   local bmp <close> = draw(svg, 200, 100)
+   local blue = mGfx.ReadRGBPixel(bmp, 100, 50).blue
+   assert(math.abs(blue - 128) <= 3, f'Expected the gradient midpoint at the page centre, got blue {blue}')
+end
+
+@Test function FilteredFragmentUsesImageViewBox()
+   local content = [[<defs>
+      <filter id="copy" filterUnits="userSpaceOnUse" x="0" y="0" width="100%" height="100%"
+         color-interpolation-filters="sRGB">
+         <feOffset in="SourceGraphic"/>
+      </filter>
+      <linearGradient id="ink" gradientUnits="userSpaceOnUse" x1="0%" y1="0%" x2="0%" y2="100%">
+         <stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/>
+      </linearGradient>
+      <g id="fragment" filter="url(#copy)"><path d="M64 0V128" stroke-width="128" stroke="url(#ink)"/></g>
+      </defs><rect width="64" height="64" filter="url(#f)"/>]]
+   local svg <close> = document('<feImage href="#fragment" xvg:viewBox="0 0 128 128"/>', content)
+   local bmp <close> = draw(svg, 64)
+   local blue = mGfx.ReadRGBPixel(bmp, 32, 32).blue
+   assert(math.abs(blue - 128) <= 4, f'Expected the gradient midpoint at the fragment centre, got blue {blue}')
 end
 
 @Test function VectorSourceCropAndReplacementRedrawBufferedClients()

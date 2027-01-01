@@ -4629,6 +4629,7 @@ ERR svgState::parse_fe_component_xfer(objVectorFilter *Filter, XTag &Tag) noexce
             case 'A': cmp = CMP::ALPHA; break;
             default:
                log.warning("Invalid feComponentTransfer element %s", child.name());
+               FreeResource(fx);
                return ERR::InvalidData;
          }
 
@@ -4681,6 +4682,7 @@ ERR svgState::parse_fe_component_xfer(objVectorFilter *Filter, XTag &Tag) noexce
             case SVF_mask:     error = fx->selectMask(cmp, mask); break;
             default:
                log.warning("feComponentTransfer type invalid.");
+               FreeResource(fx);
                return ERR::InvalidValue;
          }
 
@@ -5823,6 +5825,7 @@ struct filter_primitives {
    const XTag *Maps = nullptr;
    bool Combined = false;
    bool Dynamic = false;
+   bool HasFeedback = false;
 };
 
 ERR svgState::dispatch_filter_primitive(objVectorFilter *Filter, XTag &Child, filter_primitives &State) noexcept
@@ -5856,23 +5859,22 @@ ERR svgState::dispatch_filter_primitive(objVectorFilter *Filter, XTag &Child, fi
          State.Images.finish(Self, Child);
          return error;
       }
-
-      case SVF_kotuku_maps:
-         if (State.Maps) log.warning("Duplicate map declaration at line %d.", Child.LineNo);
-         else State.Maps = &Child;
-         return ERR::Okay;
-
-      case SVF_kotuku_feLighting: {
-         const auto error = parse_fe_lighting(Filter, Child, LT::COMBINED);
-         if (error IS ERR::Okay) State.Combined = true;
-         return error;
-      }
-
-      case SVF_kotuku_feNormalMap: return parse_fe_lighting(Filter, Child, LT::NORMAL);
    }
 
    if (is_kotuku) {
       switch (hash) {
+         case SVF_kotuku_maps:
+            if (State.Maps) log.warning("Duplicate map declaration at line %d.", Child.LineNo);
+            else State.Maps = &Child;
+            return ERR::Okay;
+
+         case SVF_kotuku_feLighting: {
+            const auto error = parse_fe_lighting(Filter, Child, LT::COMBINED);
+            if (error IS ERR::Okay) State.Combined = true;
+            return error;
+         }
+
+         case SVF_kotuku_feNormalMap:        return parse_fe_lighting(Filter, Child, LT::NORMAL);
          case SVF_kotuku_feCellular:         return parse_fe_cellular<objCellularFX>(Filter, Child);
          case SVF_kotuku_feCellStructure:    return parse_fe_cellular<objCellStructureFX>(Filter, Child);
          case SVF_kotuku_fePaving:           return parse_fe_paving(Filter, Child);
@@ -5893,9 +5895,11 @@ ERR svgState::dispatch_filter_primitive(objVectorFilter *Filter, XTag &Child, fi
          case SVF_kotuku_feContour:          return parse_fe_contour(Filter, Child);
          case SVF_kotuku_feIsoLine:          return parse_fe_isoline(Filter, Child);
          case SVF_kotuku_feEdge:             return parse_fe_edge(Filter, Child);
-         case SVF_kotuku_feFeedback:
-            Self->HasFeedback = true;
-            return parse_fe_feedback(Filter, Child, State.Feedback, State.Dynamic);
+         case SVF_kotuku_feFeedback: {
+            const auto error = parse_fe_feedback(Filter, Child, State.Feedback, State.Dynamic);
+            if (error IS ERR::Okay) State.HasFeedback = true;
+            return error;
+         }
          case SVF_kotuku_feMotionBlur:       return parse_fe_motion_blur(Filter, Child);
          case SVF_kotuku_fePercentile:       return parse_fe_percentile(Filter, Child);
          case SVF_kotuku_feRadialBlur:       return parse_fe_radial_blur(Filter, Child);
@@ -6000,7 +6004,7 @@ void svgState::proc_filter(XTag &Tag) noexcept
       const auto added = Self->Scene->addDef(id, filter);
       if (added IS ERR::Okay) {
          Self->SurfaceFilters.emplace(filter->UID,
-            extSVG::SurfaceFilter { explicit_maps, state.Combined, state.Dynamic });
+            extSVG::SurfaceFilter { explicit_maps, state.Combined, state.Dynamic, state.HasFeedback });
       }
    }
 

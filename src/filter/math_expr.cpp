@@ -524,9 +524,10 @@ static bool schedule(const std::vector<node> &Nodes, components Roots, program &
       if ((n.Kind >= kind::INPUT_A) and (n.Kind <= kind::INPUT_C)) {
          n.LaneVarying = Out.Inputs[int(n.Kind) - int(kind::INPUT_A)] IS input_role::LANE;
       }
-      Out.UsesA |= (n.Kind IS kind::INPUT_A) or (n.Kind IS kind::INPUT_A_X) or (n.Kind IS kind::INPUT_A_Y);
-      Out.UsesB |= (n.Kind IS kind::INPUT_B) or (n.Kind IS kind::INPUT_B_X) or (n.Kind IS kind::INPUT_B_Y);
-      Out.UsesC |= (n.Kind IS kind::INPUT_C) or (n.Kind IS kind::INPUT_C_X) or (n.Kind IS kind::INPUT_C_Y);
+      const int input = n.input_index();
+      Out.UsesA |= input IS 0;
+      Out.UsesB |= input IS 1;
+      Out.UsesC |= input IS 2;
       Out.UsesU |= n.Kind IS kind::POS_U;
       Out.UsesV |= n.Kind IS kind::POS_V;
       Out.UsesTime |= n.Kind IS kind::TIME;
@@ -597,7 +598,7 @@ static void measure_registers(program &Expr)
       }
    }
 
-   // Each distinct unrounded root needs a VEC_X copy.  Its source can retire after the copy.
+   // Budget a VEC_X copy for each distinct unrounded root.  Fusion can reuse an internal input register.
    auto materialise = [&](int ID) {
       const auto &n = nodes[ID];
       if (n.RoundRoot) return;

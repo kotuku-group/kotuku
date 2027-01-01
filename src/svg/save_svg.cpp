@@ -7,7 +7,6 @@
 //
 // Repeated drawables are factored into <defs> and <use> after all scene and collection assets have been exported.
 
-static ERR save_svg_scan_std(objXML *, objVector *, XTag *);
 static std::string save_svg_transform(const VectorMatrix *);
 
 //*********************************************************************************************************************
@@ -224,6 +223,11 @@ static ERR save_svg_clip(objXML *XML, objVectorClip *Clip, int Parent, std::stri
    if ((error = Clip->getViewport(viewport)) != ERR::Okay) return error;
 
    if (viewport) {
+      VectorMatrix *transform;
+      if ((!viewport->getMatrices(transform)) and transform) {
+         xml::NewAttrib(tag, "transform", save_svg_transform(transform));
+      }
+
       for (auto scan=viewport->Child; (scan) and (!error); scan=scan->Next) {
          error = save_svg_scan(XML, scan, tag->ID);
       }
@@ -481,19 +485,6 @@ static ERR save_svg_image(objXML *XML, objVectorImage *Image, int Parent, std::s
 
 //*********************************************************************************************************************
 
-static ERR save_vectorpath(objXML *XML, objVector *Vector, int Parent)
-{
-   std::string path;
-   if (auto error = Vector->getSequence(path); error != ERR::Okay) return error;
-
-   XTag *tag;
-   if (auto error = XML->insertStatement(Parent, XMI::CHILD_END, "<path/>", &tag); error != ERR::Okay) return error;
-   xml::NewAttrib(tag, "d", path);
-   return save_svg_scan_std(XML, Vector, tag);
-}
-
-//*********************************************************************************************************************
-
 static void set_stop_colour(XTag *Tag, const FRGB &Colour)
 {
    xml::NewAttrib(Tag, "stop-color", std::format("rgb({:g},{:g},{:g})", Colour.Red * 255.0, Colour.Green * 255.0,
@@ -567,10 +558,8 @@ static void save_mesh_patch(objXML *XML, int RowIndex, int ColIndex, int Parent,
 }
 
 //*********************************************************************************************************************
-// Diffusion gradients are saved as a custom <diffusionGradient> element with one <curve> child per record; there is
-// no W3C element for diffusion curves.
 
-static void save_diffusion_curve_colour(XTag *Tag, CSTRING Name, const FRGB &Colour)
+static void save_rgb_colour(XTag *Tag, CSTRING Name, const FRGB &Colour)
 {
    // Scale in double precision and keep nine significant digits to recover the original float channels.
    auto rgb = std::format("rgb({:.9g},{:.9g},{:.9g}", Colour.Red * 255.0, Colour.Green * 255.0, Colour.Blue * 255.0);
@@ -578,6 +567,9 @@ static void save_diffusion_curve_colour(XTag *Tag, CSTRING Name, const FRGB &Col
    rgb += ')';
    xml::NewAttrib(Tag, Name, rgb);
 }
+
+// Diffusion gradients are saved as a custom <diffusionGradient> element with one <curve> child per record; there is
+// no W3C element for diffusion curves.
 
 static void save_diffusion_gradient(objXML *XML, XTag *Tag, objGradientDiffusion *Gradient)
 {
@@ -592,10 +584,10 @@ static void save_diffusion_gradient(objXML *XML, XTag *Tag, objGradientDiffusion
          record.Curve.StartX, record.Curve.StartY, record.Curve.X1, record.Curve.Y1,
          record.Curve.X2, record.Curve.Y2, record.Curve.EndX, record.Curve.EndY));
 
-      save_diffusion_curve_colour(curve_tag, "left-start", record.LeftStart);
-      save_diffusion_curve_colour(curve_tag, "left-end", record.LeftEnd);
-      save_diffusion_curve_colour(curve_tag, "right-start", record.RightStart);
-      save_diffusion_curve_colour(curve_tag, "right-end", record.RightEnd);
+      save_rgb_colour(curve_tag, "left-start", record.LeftStart);
+      save_rgb_colour(curve_tag, "left-end", record.LeftEnd);
+      save_rgb_colour(curve_tag, "right-start", record.RightStart);
+      save_rgb_colour(curve_tag, "right-end", record.RightEnd);
       if (record.BlurStart > 0.0) xml::NewAttrib(curve_tag, "blur-start", std::format("{}", record.BlurStart));
       if (record.BlurEnd > 0.0) xml::NewAttrib(curve_tag, "blur-end", std::format("{}", record.BlurEnd));
    }
@@ -1074,23 +1066,59 @@ static ERR embed_collection_assets(objVectorScene *RootScene, objXML *XML, int R
 // A reference can precede its target or come from a definition (e.g. feImage).  Reserve even unresolved fragments so
 // that a generated definition cannot accidentally give one a target.
 
-static void collect_svg_references(const XTag &Tag, std::set<std::string> &IDs, std::set<std::string> &References)
+struct svg_references {
+   std::set<std::string> IDs, References;
+   std::map<std::string, XTag *, std::less<>> GroupPaths;
+   std::vector<std::string *> Guides;
+};
+
+static void collect_svg_references(XTag &Tag, svg_references &Refs)
 {
    for (size_t i=1; i < Tag.Attribs.size(); i++) {
-      const auto &[name, value] = Tag.Attribs[i];
-      if (name IS "id") IDs.insert(value);
+      auto &[name, value] = Tag.Attribs[i];
+      if (name IS "id") {
+         Refs.IDs.insert(value);
+         if ((Tag.Attribs[0].Name IS "g") and (Tag.Children.size() > 1) and
+             (Tag.Children.front().Attribs[0].Name IS "path")) {
+            Refs.GroupPaths.try_emplace(value, &Tag.Children.front());
+         }
+      }
+      if ((name IS "href") and (Tag.Attribs[0].Name IS "xvg:guidePath")) Refs.Guides.push_back(&value);
       if (((name IS "href") or (name IS "xlink:href") or is_filter_profile_attribute(name)) and
-          value.starts_with('#')) References.insert(value.substr(1));
+          value.starts_with('#')) Refs.References.insert(value.substr(1));
 
       for (auto pos = value.find('#'); pos != std::string::npos; pos = value.find('#', pos + 1)) {
          if ((pos < 4) or not iequals(std::string_view(value).substr(pos - 4, 4), "url(")) continue;
          auto end = value.find(')', pos + 1);
          if (end IS std::string::npos) break;
-         References.insert(value.substr(pos + 1, end - pos - 1));
+         Refs.References.insert(value.substr(pos + 1, end - pos - 1));
          pos = end;
       }
    }
-   for (const auto &child : Tag.Children) collect_svg_references(child, IDs, References);
+   for (auto &child : Tag.Children) collect_svg_references(child, Refs);
+}
+
+// A path with children exports its public ID on the group so that feImage can still use the entire branch.
+// Guide paths need just the geometry.  Give it a distinct ID before the optimiser can replace it with a use.
+
+static void resolve_grouped_guides(svg_references &Refs)
+{
+   unsigned serial = 0;
+   for (auto href : Refs.Guides) {
+      auto found = Refs.GroupPaths.find(uri_name(*href));
+      if (found IS Refs.GroupPaths.end()) continue;
+      auto &path = *found->second;
+      auto id = path.attrib("id");
+      if (not id) {
+         std::string name;
+         do { name = "guide-" + std::to_string(++serial); } while (Refs.IDs.contains(name) or
+            Refs.References.contains(name));
+         xml::NewAttrib(path, "id", name);
+         id = path.attrib("id");
+      }
+      Refs.References.insert(*id);
+      *href = "url(#" + *id + ")";
+   }
 }
 
 //*********************************************************************************************************************
@@ -1174,8 +1202,9 @@ static ERR save_svg_optimise(objXML *XML, int Root)
    XTag *root;
    if (auto error = XML->getTag(Root, &root); error != ERR::Okay) return error;
 
-   std::set<std::string> ids, references;
-   collect_svg_references(*root, ids, references);
+   svg_references refs;
+   collect_svg_references(*root, refs);
+   resolve_grouped_guides(refs);
 
    svg_candidates candidates;
    int defs = 0;
@@ -1186,7 +1215,7 @@ static ERR save_svg_optimise(objXML *XML, int Root)
       }
       std::string key;
       size_t size = 0;
-      index_svg_subtree(child, references, candidates, key, size);
+      index_svg_subtree(child, refs.References, candidates, key, size);
    }
 
    // Reverse the intern order so that every enclosing group is considered before its descendants, even when
@@ -1226,7 +1255,7 @@ static ERR save_svg_optimise(objXML *XML, int Root)
    unsigned serial = 0;
    for (const auto *subtree : selected) {
       std::string id;
-      do { id = "def-" + std::to_string(++serial); } while (ids.contains(id) or references.contains(id));
+      do { id = "def-" + std::to_string(++serial); } while (refs.IDs.contains(id) or refs.References.contains(id));
 
       for (auto pos : subtree->Instances) {
          XTag *tag;
@@ -1329,27 +1358,28 @@ static void reset_inherited(objXML *XML, objVector *Vector, XTag *Tag, std::stri
 
 //*********************************************************************************************************************
 
-static ERR save_svg_scan_std(objXML *XML, objVector *Vector, XTag *Tag)
+static ERR save_svg_scan_std(objXML *XML, objVector *Vector, XTag *Tag, XTag *Container = nullptr)
 {
    char buffer[160];
    std::string_view sv;
    FRGB *colour;
    ERR error = ERR::Okay;
 
-   if (Vector->Opacity != 1.0) xml::NewAttrib(Tag, "opacity", (Vector->Opacity));
+   // A path with children shares placement and compositing with its group, but paints only its own geometry.
+   if (not Container) Container = Tag;
+   if (Vector->Opacity != 1.0) xml::NewAttrib(Container, "opacity", (Vector->Opacity));
    if (Vector->FillOpacity != 1.0) xml::NewAttrib(Tag, "fill-opacity", (Vector->FillOpacity));
    else reset_inherited(XML, Vector, Tag, "fill-opacity", "1");
    if (Vector->StrokeOpacity != 1.0) xml::NewAttrib(Tag, "stroke-opacity", (Vector->StrokeOpacity));
    else reset_inherited(XML, Vector, Tag, "stroke-opacity", "1");
 
-   set_vector_colour_space(Tag, Vector);
+   set_vector_colour_space(Container, Vector);
 
    if ((!Vector->getStroke(sv)) and not sv.empty()) {
       xml::NewAttrib(Tag, "stroke", sv);
    }
    else if ((!Vector->getStrokeColour(colour)) and colour->Alpha) {
-      snprintf(buffer, sizeof(buffer), "rgb(%g,%g,%g,%g)", colour->Red, colour->Green, colour->Blue, colour->Alpha);
-      xml::NewAttrib(Tag, "stroke-color", buffer);
+      save_rgb_colour(Tag, "stroke", *colour);
    }
 
    // VectorWave defaults to round joins and caps, so the SVG defaults must be explicit if they are to survive a reload.
@@ -1421,14 +1451,14 @@ static ERR save_svg_scan_std(objXML *XML, objVector *Vector, XTag *Tag)
       }
    }
 
-   if ((Vector->Flags & VF::DISPLAY_NONE) != VF::NIL) xml::NewAttrib(Tag, "display", "none");
-   set_vector_visibility(Tag, Vector);
+   if ((Vector->Flags & VF::DISPLAY_NONE) != VF::NIL) xml::NewAttrib(Container, "display", "none");
+   set_vector_visibility(Container, Vector);
 
-   Unit stroke_width;
+   Unit stroke_width(0, FD_PURE);
    if ((!error) and (!Vector->getStrokeWidth(stroke_width))) {
       if (not stroke_width.defined()) stroke_width = 0;
       if (stroke_width.scaled()) {
-         xml::NewAttrib(Tag, "stroke-width", fmt_num(double(stroke_width)) + "%");
+         xml::NewAttrib(Tag, "stroke-width", fmt_num(double(stroke_width) * 100.0) + "%");
       }
       else if (stroke_width != 1) {
          xml::NewAttrib(Tag, "stroke-width", fmt_num(double(stroke_width)));
@@ -1441,8 +1471,7 @@ static ERR save_svg_scan_std(objXML *XML, objVector *Vector, XTag *Tag)
       else reset_inherited(XML, Vector, Tag, "fill", "rgb(0,0,0)");
    }
    else if ((!error) and (!Vector->getFillColour(colour)) and colour->Alpha) {
-      snprintf(buffer, sizeof(buffer), "rgb(%g,%g,%g,%g)", colour->Red, colour->Green, colour->Blue, colour->Alpha);
-      xml::NewAttrib(Tag, "fill", buffer);
+      save_rgb_colour(Tag, "fill", *colour);
    }
 
    VFR fill_rule;
@@ -1466,22 +1495,22 @@ static ERR save_svg_scan_std(objXML *XML, objVector *Vector, XTag *Tag)
       }
    }
 
-   if ((!error) and (!(error = Vector->getSID(sv))) and not sv.empty()) xml::NewAttrib(Tag, "id", sv);
+   if ((!error) and (!(error = Vector->getSID(sv))) and not sv.empty()) xml::NewAttrib(Container, "id", sv);
 
-   if (!error) set_vector_filter(Tag, Vector);
+   if (!error) set_vector_filter(Container, Vector);
 
    OBJECTPTR mask;
    if ((!error) and (!Vector->getMask(mask)) and mask and (mask->classID() IS CLASSID::VECTORCLIP)) {
       auto clip = (objVectorClip *)mask;
       clip->getSID(sv);
       if (const auto id = scene_reference_id(Vector->Scene, clip, sv); not id.empty()) {
-         xml::NewAttrib(Tag, is_painted_mask(*clip) ? "mask" : "clip-path", std::format("url(#{})", id));
+         xml::NewAttrib(Container, is_painted_mask(*clip) ? "mask" : "clip-path", std::format("url(#{})", id));
       }
    }
 
    VectorMatrix *transform;
    if ((!error) and (!Vector->getMatrices(transform)) and (transform)) {
-      xml::NewAttrib(Tag, "transform", save_svg_transform(transform));
+      xml::NewAttrib(Container, "transform", save_svg_transform(transform));
    }
 
    OBJECTPTR transition;
@@ -1579,6 +1608,27 @@ static ERR save_svg_scan_ellipse(objXML *XML, objVector *Vector, int Parent, int
    }
 
    return error;
+}
+
+//*********************************************************************************************************************
+// SVG paths cannot contain drawable elements.  Paint the path first, then its children in the same coordinate space.
+
+static ERR save_svg_scan_path(objXML *XML, objVector *Vector, int Parent, int &ChildIndex)
+{
+   std::string path;
+   if (auto error = Vector->getSequence(path); error != ERR::Okay) return error;
+
+   XTag *group = nullptr;
+   if (Vector->Child) {
+      if (auto error = XML->insertStatement(Parent, XMI::CHILD_END, "<g/>", &group); error != ERR::Okay) return error;
+      ChildIndex = group->ID;
+   }
+
+   XTag *tag;
+   auto error = XML->insertStatement(group ? ChildIndex : Parent, XMI::CHILD_END, "<path/>", &tag);
+   if (error != ERR::Okay) return error;
+   xml::NewAttrib(tag, "d", path);
+   return save_svg_scan_std(XML, Vector, tag, group);
 }
 
 //*********************************************************************************************************************
@@ -2024,8 +2074,10 @@ static ERR save_svg_viewport_attribs(XTag *Tag, objVectorViewport *Viewport, boo
    if (auto error = Viewport->getViewWidth(width); error != ERR::Okay) return error;
    if (auto error = Viewport->getViewHeight(height); error != ERR::Okay) return error;
 
-   xml::NewAttrib(Tag, "viewBox", Root ? std::format("{:g} {:g} {:g} {:g}", x, y, width, height) :
-      std::format("{} {} {} {}", x, y, width, height));
+   if ((width > 0) and (height > 0)) {
+      xml::NewAttrib(Tag, "viewBox", Root ? std::format("{:g} {:g} {:g} {:g}", x, y, width, height) :
+         std::format("{} {} {} {}", x, y, width, height));
+   }
    set_viewport_aspect_ratio(Tag, Viewport);
 
    Unit unit(0, FD_PURE); // Request original client setting
@@ -2075,8 +2127,7 @@ static ERR save_svg_scan(objXML *XML, objVector *Vector, int Parent)
    log.branch("%s", Vector->Class->ClassName.c_str());
 
    // child_index identifies the XML node that child vectors attach to.  Handlers set it on success, or leave it at -1
-   // if there is no element to hold the children.  The VECTORPATH and default branches return early, so the children
-   // of paths and unrecognised classes are not exported.
+   // if there is no element to hold the children.
 
    int child_index = -1;
    ERR error = ERR::Okay;
@@ -2084,7 +2135,7 @@ static ERR save_svg_scan(objXML *XML, objVector *Vector, int Parent)
    switch (Vector->classID()) {
       case CLASSID::VECTORRECTANGLE: error = save_svg_scan_rectangle(XML, Vector, Parent, child_index); break;
       case CLASSID::VECTORELLIPSE:   error = save_svg_scan_ellipse(XML, Vector, Parent, child_index); break;
-      case CLASSID::VECTORPATH:      return save_vectorpath(XML, Vector, Parent);
+      case CLASSID::VECTORPATH:      error = save_svg_scan_path(XML, Vector, Parent, child_index); break;
       case CLASSID::VECTORPOLYGON:   error = save_svg_scan_polygon(XML, Vector, Parent, child_index); break;
       case CLASSID::VECTORTEXT:      error = save_svg_scan_text(XML, Vector, Parent, child_index); break;
       case CLASSID::VECTORGROUP:     error = save_svg_scan_group(XML, Vector, Parent, child_index); break;
@@ -2100,7 +2151,7 @@ static ERR save_svg_scan(objXML *XML, objVector *Vector, int Parent)
 
    if ((!error) and (child_index != -1)) {
       for (auto scan=Vector->Child; scan; scan=scan->Next) {
-         save_svg_scan(XML, scan, child_index);
+         if (auto result = save_svg_scan(XML, scan, child_index); result != ERR::Okay) return result;
       }
       if (Vector->CreatorMeta IS &glUseGroupMarker) return collapse_use_group(XML, child_index);
    }

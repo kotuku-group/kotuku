@@ -331,6 +331,13 @@ static void reset_animation_matrices(extSVG *SVG)
       record.motions.clear();
       kt::ScopedObjectLock<objVector> vector(id, 1000);
       if (not vector.granted()) continue;
+      if (record.singular_base) {
+         if (auto base = find_svg_transform_matrix(**vector, false)) {
+            vec::ResetMatrix(base);
+            vec::MultiplyMatrix(base, &*record.singular_base);
+         }
+         record.singular_base.reset();
+      }
       for (auto matrix : { record.matrix, record.motion_matrix }) {
          if (not matrix) continue;
          vec::ResetMatrix(matrix);
@@ -592,9 +599,13 @@ static void apply_transform_animations(extSVG *SVG, double Time)
       //
       // Tested in: w3-animate-elem-(24|81)-t.svg
 
-      auto m = (vt.transforms.front()->additive IS ADD::REPLACE) ? find_svg_transform_matrix(**vector, false) : nullptr;
-      if (m) {
-         const double d = 1.0 / (m->ScaleX * m->ScaleY - m->ShearY * m->ShearX);
+      const bool replaces = std::ranges::any_of(vt.transforms, [](auto Anim) {
+         return Anim->additive IS ADD::REPLACE;
+      });
+      auto m = replaces ? find_svg_transform_matrix(**vector, false) : nullptr;
+      const double det = m ? m->ScaleX * m->ScaleY - m->ShearY * m->ShearX : 0;
+      if (m and std::isnormal(det)) {
+         const double d = 1.0 / det;
          vt.matrix->ScaleX = m->ScaleY * d;
          vt.matrix->ScaleY = m->ScaleX * d;
          vt.matrix->ShearY = -m->ShearY * d;
@@ -602,7 +613,14 @@ static void apply_transform_animations(extSVG *SVG, double Time)
          vt.matrix->TranslateX = -m->TranslateX * vt.matrix->ScaleX - m->TranslateY * vt.matrix->ShearX;
          vt.matrix->TranslateY = -m->TranslateX * vt.matrix->ShearY - m->TranslateY * vt.matrix->ScaleY;
       }
-      else vec::ResetMatrix(vt.matrix);
+      else {
+         // A singular transform has no inverse. Suspend it for this sample and restore it before the next one.
+         if (m) {
+            vt.singular_base.emplace(*m);
+            vec::ResetMatrix(m);
+         }
+         vec::ResetMatrix(vt.matrix);
+      }
 
       // Apply the transforms in reverse.
 

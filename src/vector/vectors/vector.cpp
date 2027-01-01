@@ -2435,7 +2435,11 @@ The size of the stroke is also affected by scaling factors imposed by transforms
 
 static ERR VECTOR_GET_StrokeWidth(extVector *Self, Unit &Value)
 {
-   if (Value.scaled()) {
+   if (Value.verbatim()) {
+      Value = Self->StrokeWidth;
+      Value.Type |= FD_PURE;
+   }
+   else if (Value.scaled()) {
       if (Self->StrokeWidth.scaled()) Value = Self->StrokeWidth;
       else {
          const auto diagonal = get_parent_diagonal(Self) * INV_SQRT2;

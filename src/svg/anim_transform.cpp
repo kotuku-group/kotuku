@@ -48,10 +48,8 @@ void anim_transform::perform()
       }
       else defined = false;
    }
-   else if (to.empty() and not by.empty()) { // Placeholder; not correctly implemented
-      t_to = read(by);
-      if (type != AT::SCALE) t_from = t_to;
-   }
+   // A by-only transform adds a range from zero to the supplied components, including for scale.
+   else if (by_only()) t_to = read(by);
    else defined = false; // SVG prohibits the use of a single 'to' value for transforms.
 
    if (defined) {

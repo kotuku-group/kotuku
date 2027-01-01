@@ -2831,6 +2831,11 @@ void SceneRenderer::render_viewport(extVectorViewport *View, VectorState &State,
    if ((State.mVisible IS VIS::VISIBLE) and has_fill) render_viewport_fills(View, State);
    if (not child) return;
 
+   // The private capture viewport clips the target, but percentages in the captured branch still use its
+   // parent viewport.  For feImage this is the temporary viewport set up for the fragment.
+
+   if (capture_root and capture_root->ParentView) mView = capture_root->ParentView;
+
    // Hidden viewports traverse children directly so their visibility overrides still apply.
    if (not View->vpBuffered or (State.mVisible != VIS::VISIBLE)) {
       draw_vectors(child, State, not capture_root);

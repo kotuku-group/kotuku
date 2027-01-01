@@ -79,7 +79,7 @@ static ERR GRADIENTRADIAL_GET_XMLDef(extGradientRadial *Self, std::string &Value
    gradient_xml_attr(stream, "fx", Self->FX);
    gradient_xml_attr(stream, "fy", Self->FY);
    gradient_xml_attr(stream, "r", Self->Radius);
-   if (!Self->ContainFocal) stream << " focal=\"unbound\"";
+   if (!Self->ContainFocal) stream << " focalPoint=\"unbound\"";
    Value = stream.str();
    return ERR::Okay;
 }

@@ -1379,7 +1379,12 @@ template<class Grad> ERR svgState::proc_gradient(XTag &Tag, CSTRING Name) noexce
 
    Grad *gradient;
    if (NewObject(Grad::CLASS_ID, &gradient) != ERR::Okay) return ERR::NewObject;
-   SetOwner(gradient, Self->Scene);
+   auto cleanup = kt::Defer([&] {
+      if (not gradient) return;
+      Self->LiveStyles.erase(gradient->UID);
+      FreeResource(gradient);
+   });
+   if (auto error = SetOwner(gradient, Self->Scene); error != ERR::Okay) return error;
    gradient->setName(Name);
    gradient->setUnits(VUNIT::BOUNDING_BOX);
 
@@ -1408,11 +1413,13 @@ template<class Grad> ERR svgState::proc_gradient(XTag &Tag, CSTRING Name) noexce
       state.parse_stop_gradient(Tag, gradient, id);
    }
 
-   if (InitObject(gradient) != ERR::Okay) return ERR::Init;
    if (id.empty()) return ERR::Okay;
+   if (InitObject(gradient) != ERR::Okay) return ERR::Init;
+   if (auto error = Self->Scene->addDef(id, gradient); error != ERR::Okay) return error;
 
    SetName(gradient, id);
    state.scan_gradient_animations(Tag, gradient);
    track_object(Self, gradient);
-   return Self->Scene->addDef(id, gradient);
+   gradient = nullptr;
+   return ERR::Okay;
 }

@@ -74,6 +74,38 @@ end
 
 ----------------------------------------------------------------------------------------------------------------------
 
+@Test function PaintFallbackAndPercentageStroke()
+   local scene <close> = obj.new('VectorScene', { pageWidth=200, pageHeight=200 })
+   local page = scene.new('VectorViewport', { width=200, height=200 })
+   local rect = page.new('VectorRectangle', { width=80, height=80, strokeWidth='5%' })
+   rect.fillColour = struct<FRGB> { red=1, green=0, blue=0, alpha=0.5 }
+   rect.strokeColour = struct<FRGB> { red=0, green=1, blue=0, alpha=1 }
+   local saved = saveScene(scene, 'temp:svg_percentage_stroke.svg')
+   assertContains(saved, 'stroke-width="5%"', 'The stroke must retain its original percentage')
+   local svg <close> = obj<SVG> { statement=saved }
+   local copy = svg.viewport.child
+   assertNear(copy.fillColour.red, 1, 'Fallback fill red channel')
+   assertNear(copy.fillColour.alpha, 0.5, 'Fallback fill alpha')
+   assertNear(copy.strokeColour.green, 1, 'Fallback stroke green channel')
+end
+
+@Test function SaveRejectsInvalidDestinationAndClass()
+   local svg <close> = obj<SVG> { statement='<svg width="10" height="10"/>' }
+   assert(svg.acSaveToObject(nil, 0) is ERR_NullArgs, 'A destination is required')
+   local file <close> = obj.new('File', { flags=FL_NEW|FL_WRITE|FL_BUFFER })
+   assert(svg.acSaveToObject(file, 0x12345678) is ERR_NoSupport, 'Unknown encoders must be rejected')
+end
+
+@Test function SavePropagatesNestedScanFailure()
+   local svg <close> = obj<SVG> { statement='<svg width="20" height="20"><g><rect width="5" height="5"/></g></svg>' }
+   local dashes = array<double, 100>
+   dashes.fill(1)
+   svg.viewport.child.child.dashArray = dashes
+   local file <close> = obj.new('File', { flags=FL_NEW|FL_WRITE|FL_BUFFER })
+   assert(svg.acSaveToObject(file, 0) is ERR_BufferOverflow, 'Propagate the child dash array export error')
+   assert(file.size is 0, 'A failed export must not write a partial document')
+end
+
 @Test function CompactFilterPaddingRoundTrip()
    local scene <close> = obj.new('VectorScene', { pageWidth=32, pageHeight=32, compliance=VSC_NONE })
    local page = scene.new('VectorViewport', { width=32, height=32 })
@@ -196,6 +228,24 @@ end
             'Expected local distal geometry')
       end
    end
+end
+
+@Test function RadialFocalModeRoundTrip()
+   local svg <close> = obj<SVG> { statement=[[
+<svg width="64" height="64" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="free" focalPoint="unbound" fx="125%">
+      <stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/>
+    </radialGradient>
+    <radialGradient id="bound"><stop offset="0" stop-color="red"/></radialGradient>
+  </defs>
+</svg>]] }
+   local saved = saveScene(svg.scene, 'temp:svg_radial_focal.svg')
+   assert(saved.count('focalPoint="unbound"') is 1, 'Only the unbound gradient should export focalPoint')
+   local restored <close> = obj<SVG> { statement=saved }
+   local _, free = check restored.scene.mtFindDef('free')
+   local _, bound = check restored.scene.mtFindDef('bound')
+   assert(free.containFocal is 0 and bound.containFocal is 1, 'Preserve both radial focal modes')
 end
 
 @Test function GradientGammaSurvivesInheritanceAndExport()
@@ -392,6 +442,69 @@ end
    assert(saved.count('<svg') is 1, 'The internal clip viewport should not add an SVG viewport')
 end
 
+@Test function ClipTransformSurvivesDrawingAndExport()
+   local svg <close> = obj<SVG> { statement=[[
+<svg width="64" height="64" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <clipPath id="shift" transform="translate(24 0)"><rect width="12" height="48"/></clipPath>
+  </defs>
+  <rect width="64" height="64" fill="red" clip-path="url(#shift)"/>
+  <rect width="64" height="12" transform="translate(16 48)" fill="red" clip-path="url(#shift)"/>
+</svg>]] }
+   local bitmap <close> = obj.new('Bitmap', { width=64, height=64, bitsPerPixel=32, bkgd='0,0,0,255' })
+   local function verify(Scene:obj)
+      local _, clip = check Scene.mtFindDef('shift')
+      Scene.bitmap = bitmap
+      for pass in {1 into 2} do
+         check bitmap.acClear()
+         check Scene.acDraw()
+         assert(mGfx.ReadRGBPixel(bitmap, 6, 6).red is 0, 'The original clip origin should be clear')
+         assert(mGfx.ReadRGBPixel(bitmap, 30, 6).red is 255, 'The translated clip should reveal the rectangle')
+         assert(mGfx.ReadRGBPixel(bitmap, 30, 54).red is 0, 'The second consumer must apply its own translation')
+         assert(mGfx.ReadRGBPixel(bitmap, 46, 54).red is 255, 'Compose the clip and consumer translations')
+         assert(clip.viewport.matrices.translateX is 24, f'Draw {pass} changed the clip transform')
+      end
+   end
+   verify(svg.scene)
+   local saved = saveScene(svg.scene, 'temp:svg_clip_transform.svg')
+   local restored <close> = obj<SVG> { statement=saved }
+   verify(restored.scene)
+end
+
+@Test function ShearedClipUsesTransformedPathBounds()
+   -- The shear turns this parallelogram into a 30-pixel-wide rectangle.  Transforming its bounding box
+   -- instead would put the visible pixels more than 8192 pixels from the mask origin.
+   local svg <close> = obj<SVG> { statement=[[
+<svg width="64" height="64" xmlns="http://www.w3.org/2000/svg">
+  <defs><clipPath id="strip"><path d="M0 0 H30 L-9970 100 H-10000 Z"/></clipPath></defs>
+  <rect x="-12000" width="13000" height="100" fill="red" transform="matrix(1 0 100 1 0 0)" clip-path="url(#strip)"/>
+</svg>]] }
+   local bitmap <close> = obj.new('Bitmap', { width=64, height=64, bitsPerPixel=32, bkgd='0,0,0,255' })
+   check bitmap.acClear()
+   svg.scene.bitmap = bitmap
+   check svg.scene.acDraw()
+   assert(mGfx.ReadRGBPixel(bitmap, 29, 50).red is 255, 'The full strip must fit in the mask')
+   assert(mGfx.ReadRGBPixel(bitmap, 30, 50).red is 0, 'The strip must end at column 30')
+end
+
+@Test function BoundingBoxClipTransformUsesBoxUnits()
+   local svg <close> = obj<SVG> { statement=[[
+<svg width="64" height="64" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <clipPath id="half" clipPathUnits="objectBoundingBox" transform="translate(.5 0)">
+      <rect width=".5" height="1"/>
+    </clipPath>
+  </defs>
+  <rect width="40" height="40" transform="translate(10 0)" fill="red" clip-path="url(#half)"/>
+</svg>]] }
+   local bitmap <close> = obj.new('Bitmap', { width=64, height=64, bitsPerPixel=32, bkgd='0,0,0,255' })
+   check bitmap.acClear()
+   svg.scene.bitmap = bitmap
+   check svg.scene.acDraw()
+   assert(mGfx.ReadRGBPixel(bitmap, 25, 10).red is 0, 'The left half should be clipped')
+   assert(mGfx.ReadRGBPixel(bitmap, 35, 10).red is 255, 'Translate by half the box before placing the target')
+end
+
 @Test function PaintedMaskRoundTripPreservesEnabledPaint()
    local cases = {
       { name='fill', flags=VCLF_APPLY_FILLS, fill=255, stroke=0 },
@@ -500,6 +613,22 @@ end
    local restored <close> = obj.new('svg', { statement=saved })
    local _, text = check restored.scene.mtFindDef('guided_text')
    assert(text.guidePath, 'The guide path should be available after reload')
+end
+
+@Test function GuidePathWithChildrenTargetsPathGeometry()
+   local scene <close> = obj.new('VectorScene', { pageWidth=100, pageHeight=100 })
+   local viewport = scene.new('VectorViewport', { width=100, height=100 })
+   local guide = scene.new('VectorPath', { sequence='M10 60 L90 30', sid='original_guide' })
+   guide.new('VectorRectangle', { width=10, height=10, fill='blue' })
+   check scene.mtAddDef('guide_alias', guide)
+   viewport.new('VectorText', { sid='guided_text', string='Guide', fontSize=20, guidePath=guide })
+
+   local saved = saveScene(scene, 'temp:svg_grouped_guide.svg')
+   assert(saved.count('id="guide_alias"') is 1, 'Keep the registered definition ID on the group')
+   assert(saved.count('<rect ') is 1, 'Keep the child with the guide')
+   local restored <close> = obj<SVG> { statement=saved }
+   local _, text = check restored.scene.mtFindDef('guided_text')
+   assert(text.guidePath and text.guidePath.sequence is guide.sequence, 'The guide must reference the path geometry')
 end
 
 @Test function SavesTransitionDefFromXMLDef()
@@ -693,6 +822,20 @@ end
    local loaded = loaded_svg.viewport.child
    assertNear(loaded.tolerance, 0, 'Manual sampling should survive round trip')
    assert(loaded.vertices is 8, 'Manual interval count should survive round trip, got ' .. loaded.vertices)
+end
+
+@Test function ExportOnlyDefinedViewBoxes()
+   local svg <close> = obj<SVG> { statement=[[
+<svg width="96" height="64" xmlns="http://www.w3.org/2000/svg">
+  <svg width="24" height="24"><rect width="12" height="12"/></svg>
+  <svg width="32" height="32" viewBox="-4 2 16 16"/>
+</svg>]] }
+   local saved = saveScene(svg.scene, 'temp:svg_viewboxes.svg')
+   assert(saved.count('viewBox=') is 1, 'Omit unset root and nested view boxes')
+   assertContains(saved, 'viewBox="-4 2 16 16"', 'Keep the nested view box')
+   svg.viewport.{ viewX=1, viewY=2, viewWidth=48, viewHeight=32 }
+   saved = saveScene(svg.scene, 'temp:svg_root_viewbox.svg')
+   assertContains(saved, 'viewBox="1 2 48 32"', 'Keep the root view box')
 end
 
 @Test function ViewportOverflowRoundTrip()
@@ -1237,6 +1380,17 @@ function assertRenderRoundTrip(Scene:obj, Saved:str)
    local svg <close> = obj.new('svg', { target=loaded, statement=Saved })
    local restored = renderCRC(loaded)
    assert(restored is original, f'Optimised SVG changed the rendered pixels from CRC {original} to {restored}')
+end
+
+@Test function PathChildrenSurviveExport()
+   local scene <close> = obj.new('VectorScene', { pageWidth=96, pageHeight=64, flags=VPF_STABLE_RENDER })
+   local page = scene.new('VectorViewport', { width=96, height=64, colourSpace=VCS_SRGB })
+   local path = page.new('VectorPath', { sequence='M0 0 H24 V24 H0 Z', fill='red' })
+   place(path, 12, 6)
+   path.new('VectorRectangle', { x=12, y=8, width=24, height=16, fill='blue' })
+   local saved = saveScene(scene, 'temp:svg_path_children.svg')
+   assert(saved.count('<rect ') is 1, 'Export the rectangle under the path exactly once')
+   assertRenderRoundTrip(scene, saved)
 end
 
 @Test function SharedPathsKeepPlacementAndStacking()

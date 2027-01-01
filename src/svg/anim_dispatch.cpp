@@ -214,6 +214,13 @@ static double anim_reference_length(Object &Target, AnimUnitCtx Context, uint32_
    return std::sqrt(((width * width) + (height * height)) * 0.5);
 }
 
+static bool check_anim_bounds(const AnimAttrDesc &Attr, double &Value) noexcept
+{
+   if (not std::isfinite(Value)) return false;
+   if (Attr.clamp) Value = std::clamp(Value, Attr.min, Attr.max);
+   return (Value >= Attr.min) and (Value <= Attr.max);
+}
+
 // Sample a length animation.  If every keyframe in use is a percentage the result is a scaled Unit, preserving the
 // percentage on the target.  Otherwise percentages are resolved to fixed lengths in the target's unit context.
 
@@ -256,8 +263,7 @@ static bool sample_anim_length(anim_value &Anim, Object &Target, const AnimAttrD
    };
 
    double value = Anim.sample_scalar(parse);
-   if (not std::isfinite(value)) return false;
-   if (Attr.clamp) value = std::clamp(value, Attr.min, Attr.max);
+   if (not check_anim_bounds(Attr, value)) return false;
    Result = scaled ? Unit(value, FD_SCALED) : Unit(value);
    return true;
 }
@@ -377,9 +383,7 @@ static bool apply_anim_field(extSVG *SVG, Object *Target, const AnimTarget &Loc,
       if (anim) Value = anim->sample_scalar(anim_leading_number);
       else if (auto parsed = anim_leading_number(Sample.value)) Value = *parsed;
       else return false;
-      if (not std::isfinite(Value)) return false;
-      if (Attr.clamp) Value = std::clamp(Value, Attr.min, Attr.max);
-      return true;
+      return check_anim_bounds(Attr, Value);
    };
 
    switch (Attr.codec) {
