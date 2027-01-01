@@ -724,6 +724,28 @@ end
    assert(centre.red + centre.green + centre.blue > 0, 'Crossing curves intersection must be non-empty')
 end
 
+@Test function SparseGradientAcrossWordBoundaries()
+   -- With three guard texels, the first two ramps straddle 32-texel boundaries with a whole empty
+   -- word between them. The third occupies the partial word at the end of each row.
+   local curves = {
+      lineCurve(29, 0, 29, 80, RED, RED, BLUE, BLUE),
+      lineCurve(125, 0, 125, 80, BLUE, BLUE, RED, RED),
+      lineCurve(181, 0, 181, 80, RED, RED, BLUE, BLUE)
+   }
+   local scene = newSizedDiffusionScene(183, 80, curves, { resolution=1, colourSpace=VCS_SRGB })
+   local bmp = newBitmap(183, 80)
+   drawScene(scene, bmp)
+
+   for _, x in ipairs({ 29, 125, 181 }) do
+      local left = readPixel(bmp, x - 1, 40)
+      local right = readPixel(bmp, x, 40)
+      local red = x is 125 ? 64 : 191
+      assert(math.abs(left.red - red) <= 1 and math.abs(right.blue - red) <= 1 and
+         math.abs(left.blue - (255 - red)) <= 1 and math.abs(right.red - (255 - red)) <= 1,
+         f"Incorrect normal gradient at x={x}")
+   end
+end
+
 @Test function ThinStructurePreservesInteriorColour()
    -- Two parallel vertical curves separated by 12 pixels, both presenting green toward the narrow interior and
    -- red toward the exterior.

@@ -253,10 +253,14 @@ static ModHeader::STRUCTS glStructures = {
 static void MODTest(std::string_view Options, int *Passed, int *Total)
 {
 #ifdef UNIT_TESTS
+   extern void diffusion_output_unit_tests(int &, int &);
+   extern void diffusion_span_unit_tests(int &, int &);
    extern void vector_input_unit_tests(std::string_view, int &, int &);
    if (Options IS "path-sequence") path_sequence_unit_tests(*Passed, *Total);
    else if (Options IS "polygon-endpoints") polygon_endpoint_unit_tests(*Passed, *Total);
    else if (Options IS "gradient-fields") gradient_field_unit_tests(*Passed, *Total);
+   else if (Options IS "diffusion-output") diffusion_output_unit_tests(*Passed, *Total);
+   else if (Options IS "diffusion-span") diffusion_span_unit_tests(*Passed, *Total);
    else vector_input_unit_tests(Options, *Passed, *Total);
 #endif
 }

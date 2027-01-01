@@ -648,6 +648,9 @@ class extGradientDiffusion : public extGradient {
 
    std::vector<DiffusionCurveRecord> Curves;
    double MaximumBlur = 0;
+   uint64_t CurveGeomHash = 0;
+   uint64_t CurveColourHash = 0;
+   uint64_t CurveBlurHash = 0;
 
    // Cached flattened geometry in solve-grid space.  Invalidated only when control points, units, solve rectangle
    // or grid dimensions change; palette-only edits reuse this stage.

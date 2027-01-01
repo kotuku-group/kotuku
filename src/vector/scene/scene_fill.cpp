@@ -1454,38 +1454,162 @@ void SceneRenderer::render_height_mesh(const TClipRectangle<double> &Bounds, ext
 }
 
 //********************************************************************************************************************
-// Diffusion curves fill.  The gradient's cached colour field (solved in painters/gradient_diffusion.cpp) is sampled
-// as an image through a bilinear span filter with the standard inverse fill transform, reusing the machinery of
-// fill_image().  Unlike the scalar span gradients there is no 1D colour ramp; every pixel receives a full RGBA value
-// from the solved field.
+// Sample the cached premultiplied RGBA16 field using the inverse fill transform.  Interior spans can read
+// both rows directly.  AGG clamps samples at the field edges and handles targets without SSE4.2.
 
 using DiffusionSource = agg::image_accessor_clone<agg::pixfmt_rgba64>;
 using DiffusionBilinear = agg::span_image_filter_rgba_bilinear<DiffusionSource, agg::span_interpolator_linear<>>;
 
-class DiffusionSpan : public DiffusionBilinear {
+class DiffusionSpan {
 public:
    using color_type = agg::rgba8;
 
-   DiffusionSpan(DiffusionSource &Source, agg::span_interpolator_linear<> &Interpolator, bool Linear) :
-      DiffusionBilinear(Source, Interpolator), linear(Linear) { }
+   DiffusionSpan(const agg::pixfmt_rgba64 &Pixels, const agg::trans_affine &Transform, bool Linear) :
+      pixels(Pixels), transform(Transform), linear(Linear) { }
 
-   void generate(agg::rgba8 *Span, int X, int Y, unsigned Length) {
-      DiffusionBilinear::generate(Span, X, Y, Length,
-         [this](uint16_t Red, uint16_t Green, uint16_t Blue, uint16_t Alpha) {
-            const auto alpha = gradient_byte(Alpha);
-            if (alpha IS 0) return agg::rgba8(0, 0, 0, 0);
+   void prepare() { }
 
-            // Divide only after filtering, and keep straight RGB in 16-bit precision through the transfer function.
-            auto rgb = [this, Alpha](uint16_t Value) {
-               if (Alpha != 65535) Value = uint16_t((uint32_t(Value) * 65535 + (Alpha / 2)) / Alpha);
-               return linear ? glLinearRGB.invert16(Value) : gradient_byte(Value);
-            };
-            return agg::rgba8(rgb(Red), rgb(Green), rgb(Blue), alpha);
-         });
+   void generate(agg::rgba8 *Span, int X, int Y, unsigned Length) const {
+      if (linear) generate_span<true>(Span, X, Y, Length);
+      else generate_span<false>(Span, X, Y, Length);
    }
 
 private:
+   const agg::pixfmt_rgba64 &pixels;
+   const agg::trans_affine &transform;
    bool linear;
+
+   template<bool Linear>
+   static agg::rgba8 convert(uint16_t Red, uint16_t Green, uint16_t Blue, uint16_t Alpha) {
+      if (Alpha != 65535) {
+         if (Alpha <= 128) return agg::rgba8(0, 0, 0, 0);
+
+         // Round the multiplier up to preserve exact half-way ties.  With 33 fractional bits the error
+         // is below 65535 / 2^33, less than the smallest non-zero distance to a tie (1 / (2 * Alpha)).
+         const uint64_t scale = ((65535ULL << 33) + Alpha - 1) / Alpha;
+         auto straight = [scale](uint16_t Value) { return uint16_t((Value * scale + (1ULL << 32)) >> 33); };
+         Red   = straight(Red);
+         Green = straight(Green);
+         Blue  = straight(Blue);
+      }
+
+      auto rgb = [](uint16_t Value) { return Linear ? glLinearRGB.invert16(Value) : gradient_byte(Value); };
+      return agg::rgba8(rgb(Red), rgb(Green), rgb(Blue), gradient_byte(Alpha));
+   }
+
+   #ifdef KOTUKU_SSE42
+   // Interleave the two rows by channel and evaluate both vertical sums with signed multiply-adds.
+   // Bias unsigned texels by -32768, then undo the bias and round just once after horizontal interpolation.
+
+   static __m128i row_weights(int Y) {
+      const int fraction = Y & agg::image_subpixel_mask;
+      return _mm_set1_epi32((fraction << 16) | (256 - fraction));
+   }
+
+   static __m128i bilinear(const agg::rgba16 *Top, int Pitch, int X, __m128i Weights) {
+      const auto sign = _mm_set1_epi16(-32768);
+      const auto top = _mm_xor_si128(_mm_loadu_si128((const __m128i *)Top), sign);
+      const auto bottom = _mm_xor_si128(_mm_loadu_si128((const __m128i *)(Top + Pitch)), sign);
+      const auto left = _mm_madd_epi16(_mm_unpacklo_epi16(top, bottom), Weights);
+      const auto right = _mm_madd_epi16(_mm_unpackhi_epi16(top, bottom), Weights);
+      const auto delta = _mm_mullo_epi32(_mm_sub_epi32(right, left), _mm_set1_epi32(X));
+      const auto sum = _mm_add_epi32(_mm_slli_epi32(left, 8), delta);
+      return _mm_srli_epi32(_mm_add_epi32(sum, _mm_set1_epi32(int(0x80008000u))), 16);
+   }
+
+   template<bool Linear>
+   static agg::rgba8 output(__m128i Sample) {
+      return convert<Linear>(_mm_cvtsi128_si32(Sample), _mm_extract_epi32(Sample, 1),
+         _mm_extract_epi32(Sample, 2), _mm_extract_epi32(Sample, 3));
+   }
+
+   template<bool Linear, class NextSample>
+   static void write_span(agg::rgba8 *Span, unsigned Length, NextSample Next) {
+      unsigned i = 0;
+      if constexpr (not Linear) {
+         // Convert two opaque sRGB pixels together.  For n = min(channel + 128, 65535),
+         // (n - (n >> 8)) >> 8 is the exact rounded byte, including the saturated white endpoint.
+         const auto order = _mm_setr_epi8(1, 3, 5, 7, 9, 11, 13, 15, 0, 0, 0, 0, 0, 0, 0, 0);
+         for (; i + 1 < Length; i += 2) {
+            const auto a = Next();
+            const auto b = Next();
+            if (_mm_extract_epi32(_mm_and_si128(a, b), 3) IS 65535) {
+               const auto words = _mm_packus_epi32(a, b);
+               const auto n = _mm_adds_epu16(words, _mm_set1_epi16(128));
+               const auto bytes = _mm_sub_epi16(n, _mm_srli_epi16(n, 8));
+               _mm_storel_epi64((__m128i *)(Span + i), _mm_shuffle_epi8(bytes, order));
+            }
+            else {
+               Span[i] = output<false>(a);
+               Span[i + 1] = output<false>(b);
+            }
+         }
+      }
+      for (; i < Length; i++) Span[i] = output<Linear>(Next());
+   }
+
+   template<bool Linear>
+   bool interior(agg::rgba8 *Span, int X, int Y, unsigned Length) const {
+      // Match span_interpolator_linear::begin(), including its one-past endpoint and half-texel offset.
+      // Both DDAs are monotone, so checking the endpoints covers every 2x2 footprint in the span.
+      constexpr int scale = agg::image_subpixel_scale;
+      static_assert(scale IS 256);
+      auto endpoint = [&](double Tx, int &U, int &V) {
+         double ty = Y + 0.5;
+         transform.transform(&Tx, &ty);
+         if (not ((Tx >= 0) and (ty >= 0) and (Tx < pixels.width()) and (ty < pixels.height()))) return false;
+         U = agg::iround(Tx * scale) - scale / 2;
+         V = agg::iround(ty * scale) - scale / 2;
+         return (unsigned(U) < (pixels.width() - 1) * scale) and (unsigned(V) < (pixels.height() - 1) * scale);
+      };
+      int x0, y0, x1, y1;
+      if (not endpoint(X + 0.5, x0, y0) or not endpoint(X + 0.5 + Length, x1, y1)) return false;
+
+      const auto field = (const agg::rgba16 *)pixels.row_ptr(0);
+      const int pitch = pixels.stride() / int(sizeof(agg::rgba16));
+      if (y0 IS y1) {
+         const auto row = field + (y0 >> 8) * pitch;
+         if ((x1 - x0 IS int64_t(Length) * scale) and (((x0 | y0) & agg::image_subpixel_mask) IS 0)) {
+            // Pixel centres coincide with texel centres at full resolution.
+            auto pixel = row + (x0 >> 8);
+            write_span<Linear>(Span, Length, [&]() {
+               return _mm_cvtepu16_epi32(_mm_loadl_epi64((const __m128i *)pixel++));
+            });
+         }
+         else {
+            const auto weights = row_weights(y0);
+            agg::dda2_line_interpolator u(x0, x1, Length);
+            write_span<Linear>(Span, Length, [&]() {
+               const int x = u.y();
+               ++u;
+               return bilinear(row + (x >> 8), pitch, x & 255, weights);
+            });
+         }
+      }
+      else {
+         agg::dda2_line_interpolator u(x0, x1, Length), v(y0, y1, Length);
+         write_span<Linear>(Span, Length, [&]() {
+            const int x = u.y(), y = v.y();
+            ++u;
+            ++v;
+            const auto top = field + (y >> 8) * pitch + (x >> 8);
+            return bilinear(top, pitch, x & 255, row_weights(y));
+         });
+      }
+      return true;
+   }
+   #endif
+
+   template<bool Linear>
+   void generate_span(agg::rgba8 *Span, int X, int Y, unsigned Length) const {
+      #ifdef KOTUKU_SSE42
+      if (interior<Linear>(Span, X, Y, Length)) return;
+      #endif
+
+      DiffusionSource source(pixels);
+      agg::span_interpolator_linear<> interpolator(transform);
+      DiffusionBilinear(source, interpolator).generate(Span, X, Y, Length, convert<Linear>);
+   }
 };
 
 static void fill_diffusion(const TClipRectangle<double> &Bounds, const TClipRectangle<double> &View,
@@ -1589,10 +1713,8 @@ static void fill_diffusion(const TClipRectangle<double> &Bounds, const TClipRect
    agg::rendering_buffer field_buffer((agg::int8u *)field.data(), grid_width, grid_height,
       grid_width * sizeof(agg::rgba16));
    agg::pixfmt_rgba64 field_pixels(field_buffer);
-   DiffusionSource source(field_pixels);
-   agg::span_interpolator_linear<> interpolator(transform);
    const bool linear = (Gradient.ColourSpace IS VCS::LINEAR_RGB) or (Gradient.Interpolation IS GCI::OKLAB);
-   DiffusionSpan span_gen(source, interpolator, linear);
+   DiffusionSpan span_gen(field_pixels, transform, linear);
 
    with_scanline(Render, [&](auto &Line) {
       drawBitmapRender(Line, RenderBase, Raster, span_gen, Opacity);

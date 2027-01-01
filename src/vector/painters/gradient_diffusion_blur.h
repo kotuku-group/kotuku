@@ -21,7 +21,7 @@ struct FieldFingerprint {
    }
 };
 
-inline uint64_t blur_fingerprint(uint64_t Geometry, const Grid &Domain, std::span<const DiffusionCurveRecord> Curves)
+inline uint64_t blur_fingerprint(uint64_t Geometry, const Grid &Domain, uint64_t CurveBlurHash)
 {
    constexpr uint64_t version = 1;
    FieldFingerprint hash { Geometry };
@@ -31,10 +31,7 @@ inline uint64_t blur_fingerprint(uint64_t Geometry, const Grid &Domain, std::spa
    hash.number(Domain.scale_x);
    hash.number(Domain.scale_y);
    hash.number(Domain.cap);
-   for (const auto &curve : Curves) {
-      hash.number(curve.BlurStart);
-      hash.number(curve.BlurEnd);
-   }
+   hash.mix(CurveBlurHash);
    return hash.value;
 }
 

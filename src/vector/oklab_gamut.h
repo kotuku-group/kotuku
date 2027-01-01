@@ -23,32 +23,29 @@ inline double extended_linear_to_srgb(double V)
    return sign * (1.055 * pow(V, 1.0 / 2.4) - 0.055);
 }
 
+namespace oklab {
+
+inline bool in_srgb_gamut(const LinearRGB &RGB)
+{
+   constexpr double tolerance = 1e-7;
+   return (RGB.r >= -tolerance) and (RGB.r <= 1.0 + tolerance) and
+          (RGB.g >= -tolerance) and (RGB.g <= 1.0 + tolerance) and
+          (RGB.b >= -tolerance) and (RGB.b <= 1.0 + tolerance);
+}
+
 // CSS Color 4, Binary Search Gamut Mapping with Local MINDE.
 // https://www.w3.org/TR/css-color-4/#binsearch
 
 template<class RGBA, class DISTANCE>
-inline RGBA map_oklab_to_linear_rgb(const oklab::Lab &Colour, double Alpha, double JND,
+inline RGBA map_out_of_gamut(const Lab &Colour, const LinearRGB &Initial, double Alpha, double JND,
    const DISTANCE &Distance)
 {
    constexpr double epsilon = 0.0001;
-
-   if (Colour.l >= 1.0) return { 1.0, 1.0, 1.0, Alpha };
-   if (Colour.l <= 0.0) return { 0.0, 0.0, 0.0, Alpha };
-
-   auto in_gamut = [](const oklab::LinearRGB &RGB) {
-      constexpr double tolerance = 1e-7;
-      return (RGB.r >= -tolerance) and (RGB.r <= 1.0 + tolerance) and
-             (RGB.g >= -tolerance) and (RGB.g <= 1.0 + tolerance) and
-             (RGB.b >= -tolerance) and (RGB.b <= 1.0 + tolerance);
-   };
-   auto clip = [Alpha](const oklab::LinearRGB &RGB) -> RGBA {
+   auto clip = [Alpha](const LinearRGB &RGB) -> RGBA {
       return { std::clamp(RGB.r, 0.0, 1.0), std::clamp(RGB.g, 0.0, 1.0),
          std::clamp(RGB.b, 0.0, 1.0), Alpha };
    };
-   const auto rgb = oklab::to_linear_rgb(Colour);
-   if (in_gamut(rgb)) return { rgb.r, rgb.g, rgb.b, Alpha };
-
-   auto clipped = clip(rgb);
+   auto clipped = clip(Initial);
    if (Distance(Colour, clipped, JND, epsilon) < JND) return clipped;
 
    const double chroma = std::hypot(Colour.a, Colour.b);
@@ -59,9 +56,9 @@ inline RGBA map_oklab_to_linear_rgb(const oklab::Lab &Colour, double Alpha, doub
    while (max_chroma - min_chroma > epsilon) {
       const double mid = std::midpoint(min_chroma, max_chroma);
       const double scale = mid / chroma;
-      const oklab::Lab current { Colour.l, Colour.a * scale, Colour.b * scale };
-      const auto candidate = oklab::to_linear_rgb(current);
-      if (min_in_gamut and in_gamut(candidate)) {
+      const Lab current { Colour.l, Colour.a * scale, Colour.b * scale };
+      const auto candidate = to_linear_rgb(current);
+      if (min_in_gamut and in_srgb_gamut(candidate)) {
          min_chroma = mid;
          continue;
       }
@@ -76,6 +73,23 @@ inline RGBA map_oklab_to_linear_rgb(const oklab::Lab &Colour, double Alpha, doub
       else max_chroma = mid;
    }
    return clipped;
+}
+
+} // namespace oklab
+
+// Keep the common in-gamut conversion small enough to inline in pixel loops.
+
+template<class RGBA, class DISTANCE>
+inline RGBA map_oklab_to_linear_rgb(const oklab::Lab &Colour, double Alpha, double JND,
+   const DISTANCE &Distance)
+{
+   if (Colour.l >= 1.0) return { 1.0, 1.0, 1.0, Alpha };
+   if (Colour.l <= 0.0) return { 0.0, 0.0, 0.0, Alpha };
+
+   const auto rgb = oklab::to_linear_rgb(Colour);
+   if (oklab::in_srgb_gamut(rgb)) return { rgb.r, rgb.g, rgb.b, Alpha };
+
+   return oklab::map_out_of_gamut<RGBA>(Colour, rgb, Alpha, JND, Distance);
 }
 
 template<class RGBA>

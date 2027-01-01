@@ -15,8 +15,6 @@ constexpr int DIFFUSION_MAX_AXIS     = 2048;
 namespace diffusion {
 
 inline constexpr size_t DIFFUSION_PARALLEL_MIN_TEXELS = 65536;
-// Scalar Laplace half-sweeps do much less work per texel than the weighted and RGBA kernels.
-inline constexpr size_t DIFFUSION_SCALAR_SWEEP_MIN_TEXELS = 131072;
 
 inline bool parallel_grid(int Width, int Height) noexcept
 {
