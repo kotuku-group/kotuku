@@ -1285,8 +1285,8 @@ bool test_region_clip(kt::Log &Log)
       std::pair{ agg::trans_affine(0.25, 1.0, 0.0, 1.0, translation, 0.0), translated_region }
    };
    for (const auto &[transform, bounds] : cases) {
-      const flow_region_clip full(transform, bounds, width, height, scene_x, scene_y);
-      const flow_region_clip crop(transform, bounds, crop_width, crop_height, scene_x + crop_x, scene_y + crop_y);
+      const filter_region_clip full(transform, bounds, width, height, scene_x, scene_y);
+      const filter_region_clip crop(transform, bounds, crop_width, crop_height, scene_x + crop_x, scene_y + crop_y);
       for (int y = 0; y < height; y++) {
          const auto span = full.span(y);
          std::array<flow_vec2, width> points;
@@ -1342,7 +1342,7 @@ bool test_lic_simd(kt::Log &Log)
    flow_direction_field field { .Map = &map, .Angles = &angles, .ToScene = { 0.7, 0.1, -0.1, 0.7, 1, -1 } };
    auto inverse = field.ToScene;
    inverse.invert();
-   const flow_region_clip clip(inverse, { -100, -100, 100, 100 }, width, height, -4, 0);
+   const filter_region_clip clip(inverse, { -100, -100, 100, 100 }, width, height, -4, 0);
    const flow_base_direction base(0.72);
    const flow_grain_noise grain { .Seed = flow_seed_base(-7305), .OriginX = -1.75, .OriginY = 2,
       .InvSpacingX = 0.75, .InvSpacingY = 0.9, .PeriodX = 11 };
@@ -1415,7 +1415,7 @@ bool test_lic_wide(kt::Log &Log)
    flow_direction_field field { .Map = &map, .ToScene = { 4, 0, 0, 4, -3, 7 } };
    auto inverse = field.ToScene;
    inverse.invert();
-   const flow_region_clip clip(inverse, { -100, -100, 100, 100 }, TILE_WIDTH, TILE_HEIGHT, -17, 9);
+   const filter_region_clip clip(inverse, { -100, -100, 100, 100 }, TILE_WIDTH, TILE_HEIGHT, -17, 9);
    const flow_base_direction base(0.72);
    const flow_grain_noise grain { .Seed = flow_seed_base(38), .InvSpacingX = 0.5, .InvSpacingY = 0.5,
       .PeriodX = 320, .PeriodY = 320 };

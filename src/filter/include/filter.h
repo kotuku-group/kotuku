@@ -1558,6 +1558,7 @@ inline constexpr CSTRING glFilterSurfaceTestClass = "FilterSurfaceTestFX";
 void filter_sampling_unit_tests(int &, int &);
 void filter_composite_unit_tests(int &, int &);
 void filter_cellular_unit_tests(int &, int &);
+void filter_pptbf_unit_tests(int &, int &);
 void filter_periodic_lattice_unit_tests(int &, int &);
 void filter_convolve_unit_tests(int &, int &);
 void filter_motionblur_unit_tests(int &, int &);

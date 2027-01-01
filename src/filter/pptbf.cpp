@@ -1,8 +1,13 @@
 #include "pptbf.h"
 
+#include <bit>
 #include <limits>
 #include <new>
 #include <type_traits>
+
+#ifdef FILTER_SSE2
+#include <emmintrin.h>
+#endif
 
 //********************************************************************************************************************
 // Reference data from Pascal Guehl's semiproctex work (LGPL 2.1)
@@ -291,9 +296,9 @@ template<class T> T wrap_coordinate(T Value, int Period)
    return Value >= period ? T(0) : Value;
 }
 
-int phi(int X)
+constexpr int phi(int X)
 {
-   return reference::glPermutation[wrap(X, 1024)];
+   return reference::glPermutation[X & 1023];
 }
 
 uint32_t seed(int X, int Y)
@@ -318,24 +323,26 @@ pavement regular_tiles(pavement_key Key, const preset &Preset, int PeriodX, int 
    const float rand_y = Preset.Tiling IS tiling::IRREGULAR ? .4f : 0;
    pavement result;
    size_t index = 0;
+   float bottom = rand_y ? first_draw(3, wrap_period(Key.Y - 1, PeriodY) + 10) * rand_y : 0;
    for (int y = Key.Y - 1; y <= Key.Y + 1; ++y) {
       const int wy = wrap_period(y, PeriodY);
       const int wy1 = wrap_period(y + 1, PeriodY);
       const float shift_y = float(y - wy);
       const float row_shift = float(wrap(wy, Preset.Repeat)) / float(Preset.Repeat);
-      const float bottom = first_draw(3, wy + 10) * rand_y;
-      const float top = first_draw(3, wy1 + 10) * rand_y;
+      const float top = rand_y ? first_draw(3, wy1 + 10) * rand_y : 0;
+      float left = rand_x ? first_draw(wrap_period(Key.X - 1, PeriodX) + 5, wy + 10) * rand_x : 0;
       const float hy = .5f * (top + 1 - bottom);
       for (int x = Key.X - 1; x <= Key.X + 1; ++x) {
          const int wx = wrap_period(x, PeriodX);
          const int wx1 = wrap_period(x + 1, PeriodX);
          const float shift_x = float(x - wx);
-         const float left = first_draw(wx + 5, wy + 10) * rand_x;
-         const float right = first_draw(wx1 + 5, wy + 10) * rand_x;
+         const float right = rand_x ? first_draw(wx1 + 5, wy + 10) * rand_x : 0;
          const float hx = .5f * (right + 1 - left);
          result[index++] = { { float(wx) + row_shift + left + hx, float(wy) + bottom + hy }, { hx, hy },
             { shift_x, shift_y } };
+         left = right;
       }
+      bottom = top;
    }
    return result;
 }
@@ -567,6 +574,16 @@ void populate_periodic(pavement_key Key, const point_parameters &P, const preset
    populate(std::span(neighbours).first(count), Preset.Subdivision, Points, Shifts);
 }
 
+// Two distinct squared distances can round to the same float after sqrt.  Only close pairs need the roots
+// to preserve first-in-pavement tie breaking, which is visible in CELL_ID and in the boundary march.
+
+bool squared_less(float A, float B)
+{
+   if (A >= B) return false;
+   constexpr float separation = 1 - 2 * std::numeric_limits<float>::epsilon();
+   return A < B * separation or std::sqrt(A) < std::sqrt(B);
+}
+
 point relax_seed(size_t Index, std::span<const cell> Cells, float Top)
 {
    const auto &cell = Cells[Index];
@@ -575,9 +592,11 @@ point relax_seed(size_t Index, std::span<const cell> Cells, float Top)
    std::array<float, 3> distances{ 1e5f, 1e5f, 1e5f };
    for (size_t i = 0; i < Cells.size(); ++i) {
       if (i IS Index) continue;
-      const float d = length(x - float(Cells[i].Seed.X), y - float(Cells[i].Seed.Y));
+      const float dx = x - float(Cells[i].Seed.X), dy = y - float(Cells[i].Seed.Y);
+      const float d = dx * dx + dy * dy;
+      if (d >= distances.back()) continue;
       for (size_t k = 0; k < indices.size(); ++k) {
-         if (d >= distances[k]) continue;
+         if (not squared_less(d, distances[k])) continue;
          for (size_t j = indices.size() - 1; j > k; --j) {
             distances[j] = distances[j - 1];
             indices[j] = indices[j - 1];
@@ -591,7 +610,9 @@ point relax_seed(size_t Index, std::span<const cell> Cells, float Top)
    float dx = 0, dy = 0;
    for (size_t k = 0; k < indices.size(); ++k) {
       const auto &q = Cells[indices[k]].Seed;
-      const float d = distances[k] > 0 ? distances[k] : 1;
+      // Preserve the two rounded divisions for the three survivors.  A different last bit can change
+      // the random streams seeded from the relaxed position.
+      const float d = distances[k] > 0 ? std::sqrt(distances[k]) : 1;
       dx += (float(q.X) - x) / d / d;
       dy += (float(q.Y) - y) / d / d;
    }
@@ -640,34 +661,206 @@ void populate_relaxed(const pavement &Tiles, const preset &Preset, int PeriodX, 
    }
 }
 
-float value_at(int X, int Y)
-{
-   return reference::glNoise[(phi(X) + 3 * phi(Y) + 5 * phi(0)) % 1024];
-}
+constexpr float INFINITE_DISTANCE = std::numeric_limits<float>::infinity();
 
-float seed_distance(position Q, const cell &Cell, float Norm)
-{
-   return feature_norm(std::abs(Q.X - float(Cell.Seed.X)), std::abs(Q.Y - float(Cell.Seed.Y)), Norm);
-}
+// Distances used only for ranking can remain squared in the Euclidean case.  A strict cut-off preserves the
+// first cell on ties, including when checking an earlier challenger against an owner.
 
-float tile_ratio(float Distance, float Extent)
-{
-   if (Extent != 0) return Distance / Extent;
-   return Distance > 0 ? std::numeric_limits<float>::infinity() : 0;
-}
+struct distance_query {
+   const cell_geometry &Cells;
+   float Norm, InvNorm, Blend;
+   bool Squared;
 
-float owner_distance(position Q, const cell &Cell, float Norm, float TileBlend)
-{
-   const float sx = float(Cell.Seed.X), sy = float(Cell.Seed.Y);
-   const float dx = Q.X - sx, dy = Q.Y - sy;
-   const float r = seed_distance(Q, Cell, Norm);
-   if (TileBlend IS 0) return r;
+   distance_query(const cell_geometry &Cells, const window_parameters &W)
+      : Cells(Cells), Norm(W.Norm), InvNorm(1 / W.Norm), Blend(W.TileBlend),
+        Squared(Norm IS 2 and Blend IS 0) { }
 
-   const float cx = float(Cell.Centre.X), cy = float(Cell.Centre.Y);
-   const float hx = float(Cell.Half.X), hy = float(Cell.Half.Y);
-   const float mx = tile_ratio(std::abs(dx), dx < 0 ? sx - cx + hx : cx + hx - sx);
-   const float my = tile_ratio(std::abs(dy), dy < 0 ? sy - cy + hy : cy + hy - sy);
-   return (1 - TileBlend) * r + TileBlend * std::max(mx, my);
+   float seed_distance(position Q, uint32_t I) const {
+      return feature_norm(std::abs(Q.X - Cells.SeedX[I]), std::abs(Q.Y - Cells.SeedY[I]), Norm, InvNorm);
+   }
+
+   float distance(position Q, uint32_t I, float Limit = INFINITE_DISTANCE) const {
+      const float dx = Q.X - Cells.SeedX[I], dy = Q.Y - Cells.SeedY[I];
+      if (Squared) return dx * dx + dy * dy;
+      const float x = std::abs(dx), y = std::abs(dy);
+      if (Blend < 1 and Norm != 1 and Norm != 2 and Norm != 3 and (1 - Blend) * std::max(x, y) > Limit) {
+         return INFINITE_DISTANCE;
+      }
+      if (Blend IS 0) return feature_norm(x, y, Norm, InvNorm);
+      const float mx = dx IS 0 ? 0 : float(x * (dx < 0 ? Cells.InvNegX[I] : Cells.InvPosX[I]));
+      const float my = dy IS 0 ? 0 : float(y * (dy < 0 ? Cells.InvNegY[I] : Cells.InvPosY[I]));
+      const float tile = std::max(mx, my);
+      if (Blend IS 1) return tile;
+      return (1 - Blend) * feature_norm(x, y, Norm, InvNorm) + Blend * tile;
+   }
+
+   bool less(float A, float B) const {
+      return Squared ? squared_less(A, B) : A < B;
+   }
+
+#ifdef FILTER_SSE2
+   bool vectorisable() const {
+      return Blend IS 1 or Norm IS 1 or Norm IS 2 or Norm IS 3;
+   }
+
+   // Choose the extent on the side of the seed facing the sample.  Multiply in double precision
+   // before rounding each ratio, including in the final partial group.
+   static __m128 ratios(__m128 Delta, const double *Negative, const double *Positive) {
+      auto pair = [](__m128d D, const double *Neg, const double *Pos) {
+         const auto sign = _mm_cmplt_pd(D, _mm_setzero_pd());
+         auto scale = _mm_or_pd(_mm_and_pd(sign, _mm_load_pd(Neg)), _mm_andnot_pd(sign, _mm_load_pd(Pos)));
+         // A collapsed extent has an infinite reciprocal.  On the seed itself the ratio is zero.
+         scale = _mm_andnot_pd(_mm_cmpeq_pd(D, _mm_setzero_pd()), scale);
+         return _mm_cvtpd_ps(_mm_mul_pd(_mm_andnot_pd(_mm_set1_pd(-0.0), D), scale));
+      };
+      const auto low = pair(_mm_cvtps_pd(Delta), Negative, Positive);
+      const auto high = pair(_mm_cvtps_pd(_mm_movehl_ps(Delta, Delta)), Negative + 2, Positive + 2);
+      return _mm_movelh_ps(low, high);
+   }
+
+   __m128 distances(position Q, uint32_t I, bool KeepSquared = false) const {
+      const auto dx = _mm_sub_ps(_mm_set1_ps(Q.X), _mm_load_ps(&Cells.SeedX[I]));
+      const auto dy = _mm_sub_ps(_mm_set1_ps(Q.Y), _mm_load_ps(&Cells.SeedY[I]));
+      __m128 tile = _mm_setzero_ps();
+      if (Blend > 0) {
+         const auto x = ratios(dx, &Cells.InvNegX[I], &Cells.InvPosX[I]);
+         const auto y = ratios(dy, &Cells.InvNegY[I], &Cells.InvPosY[I]);
+         tile = _mm_max_ps(x, y);
+         if (Blend IS 1) return tile;
+      }
+      __m128 d;
+      if (Norm IS 2) {
+         d = _mm_add_ps(_mm_mul_ps(dx, dx), _mm_mul_ps(dy, dy));
+         if (KeepSquared and Squared) return d;
+         d = _mm_sqrt_ps(d);
+      }
+      else {
+         const auto x = _mm_andnot_ps(_mm_set1_ps(-0.f), dx);
+         const auto y = _mm_andnot_ps(_mm_set1_ps(-0.f), dy);
+         d = Norm IS 1 ? _mm_add_ps(x, y) : _mm_max_ps(x, y);
+      }
+      if (Blend IS 0) return d;
+      return _mm_add_ps(_mm_mul_ps(_mm_set1_ps(1 - Blend), d), _mm_mul_ps(_mm_set1_ps(Blend), tile));
+   }
+
+   // Use the rounded roots for ownership.  Find the first match in pavement order even when a
+   // different lane has an equal minimum.  The caller can reuse the distances for window weights.
+   uint32_t nearest(position Q, float *Distances) const {
+      auto best = _mm_set1_ps(INFINITE_DISTANCE);
+      for (uint32_t i = 0; i < Cells.Count; i += 4) {
+         const auto d = distances(Q, i);
+         _mm_store_ps(Distances + i, d);
+         best = _mm_min_ps(best, d);
+      }
+      best = _mm_min_ps(best, _mm_shuffle_ps(best, best, _MM_SHUFFLE(1, 0, 3, 2)));
+      best = _mm_min_ps(best, _mm_shuffle_ps(best, best, _MM_SHUFFLE(2, 3, 0, 1)));
+      for (uint32_t i = 0; i < Cells.Count; i += 4) {
+         const unsigned mask = _mm_movemask_ps(_mm_cmpeq_ps(_mm_load_ps(Distances + i), best));
+         if (mask) return i + std::countr_zero(mask);
+      }
+      return 0;
+   }
+#endif
+
+   uint32_t closest_point(position Q) const {
+#ifdef FILTER_SSE2
+      if (vectorisable()) {
+         alignas(16) float values[PERIODIC_POINTS];
+         return nearest(Q, values);
+      }
+#endif
+      uint32_t owner = 0;
+      float best = distance(Q, 0);
+      for (uint32_t i = 1; i < Cells.Count; ++i) {
+         const float d = distance(Q, i, best);
+         if (less(d, best)) {
+            best = d;
+            owner = i;
+         }
+      }
+      return owner;
+   }
+
+   bool is_owner(position Q, uint32_t Owner, uint32_t &Blocker) const {
+#ifdef FILTER_SSE2
+      if (vectorisable()) {
+         // A scalar multiply-add can round differently from its SIMD counterpart.  Reuse the owner's
+         // vector so neither its own lane nor a padded copy can beat it, even on FMA targets.
+         const auto group = Owner & ~3u;
+         const auto owners = distances(Q, group);
+         alignas(16) float values[4];
+         _mm_store_ps(values, owners);
+         const auto limit = _mm_set1_ps(values[Owner - group]);
+         auto blocks = [&](uint32_t I, __m128 D) {
+            unsigned mask = _mm_movemask_ps(_mm_cmplt_ps(D, limit));
+            if (I < Owner) {
+               const unsigned earlier = (1u << std::min(Owner - I, 4u)) - 1;
+               mask |= _mm_movemask_ps(_mm_cmpeq_ps(D, limit)) & earlier;
+            }
+            if (not mask) return false;
+            Blocker = I + std::countr_zero(mask);
+            return true;
+         };
+         const auto previous = Blocker & ~3u;
+         if (blocks(group, owners)) return false;
+         if (previous != group and blocks(previous, distances(Q, previous))) return false;
+         for (uint32_t i = 0; i < Cells.Count; i += 4) {
+            if (i != group and i != previous and blocks(i, distances(Q, i))) return false;
+         }
+         return true;
+      }
+#endif
+      const float best = distance(Q, Owner);
+      auto closer = [&](uint32_t I) {
+         const float d = distance(Q, I, best);
+         return I < Owner ? not less(best, d) : less(d, best);
+      };
+      if (Blocker != Owner and closer(Blocker)) return false;
+      for (uint32_t i = 0; i < Cells.Count; ++i) {
+         if (i != Owner and i != Blocker and closer(i)) {
+            Blocker = i;
+            return false;
+         }
+      }
+      return true;
+   }
+};
+
+struct neighbour {
+   uint32_t Index;
+   float Distance;
+};
+
+using neighbour_list = std::array<neighbour, NEIGHBOURS>;
+
+size_t order_neighbours(position Q, const distance_query &Query, neighbour_list &List, float Limit)
+{
+   size_t count = 0;
+   auto insert = [&](uint32_t I, float D) {
+      if (D > Limit or (count IS NEIGHBOURS and not Query.less(D, Limit))) return;
+      size_t j = std::min(count, List.size() - 1);
+      while (j and Query.less(D, List[j - 1].Distance)) {
+         List[j] = List[j - 1];
+         --j;
+      }
+      List[j] = { I, D };
+      if (count < NEIGHBOURS) ++count;
+      if (count IS NEIGHBOURS) Limit = List.back().Distance;
+   };
+#ifdef FILTER_SSE2
+   if (Query.vectorisable()) {
+      for (uint32_t i = 0; i < Query.Cells.Count; i += 4) {
+         const auto d = Query.distances(Q, i, true);
+         if (not _mm_movemask_ps(_mm_cmple_ps(d, _mm_set1_ps(Limit)))) continue;
+         alignas(16) float values[4];
+         _mm_store_ps(values, d);
+         for (uint32_t j = 0; j < 4 and i + j < Query.Cells.Count; ++j) insert(i + j, values[j]);
+      }
+      return count;
+   }
+#endif
+   for (uint32_t i = 0; i < Query.Cells.Count; ++i) insert(i, Query.distance(Q, i, Limit));
+   return count;
 }
 
 //********************************************************************************************************************
@@ -689,29 +882,67 @@ float direction_angle(position Unit)
    return Unit.Y < 0 ? TAU - angle : angle;
 }
 
-float boundary_radius(position Start, position Seed, std::span<const cell> Cells, uint32_t Owner,
-   const window_parameters &Window)
-{
-   const auto offset = Seed - Start;
-   const float radius = length(offset);
-   if (radius < .001f) return 0;
+// A forward bisector meets the unit ray at |d|² / (2 * dot(axis, d)).  The owner and any
+// coincident seeds have zero projection.  An unbounded ray falls back to the reference march.
 
+float bisector_radius(position Axis, position Seed, const cell_geometry &Cells)
+{
+#ifdef FILTER_SSE2
+   const auto infinity = _mm_set1_ps(INFINITE_DISTANCE);
+   auto best = infinity;
+   for (uint32_t i = 0; i < Cells.Count; i += 4) {
+      const auto x = _mm_sub_ps(_mm_load_ps(&Cells.SeedX[i]), _mm_set1_ps(Seed.X));
+      const auto y = _mm_sub_ps(_mm_load_ps(&Cells.SeedY[i]), _mm_set1_ps(Seed.Y));
+      const auto dot = _mm_add_ps(_mm_mul_ps(x, _mm_set1_ps(Axis.X)), _mm_mul_ps(y, _mm_set1_ps(Axis.Y)));
+      const auto forward = _mm_cmpgt_ps(dot, _mm_setzero_ps());
+      const auto length2 = _mm_add_ps(_mm_mul_ps(x, x), _mm_mul_ps(y, y));
+      const auto denom = _mm_or_ps(_mm_and_ps(forward, dot), _mm_andnot_ps(forward, _mm_set1_ps(1)));
+      const auto ratio = _mm_div_ps(length2, denom);
+      best = _mm_min_ps(best, _mm_or_ps(_mm_and_ps(forward, ratio), _mm_andnot_ps(forward, infinity)));
+   }
+   alignas(16) float values[4];
+   _mm_store_ps(values, best);
+   return .5f * *std::min_element(values, values + 4);
+#else
+   float best = INFINITE_DISTANCE;
+   for (uint32_t i = 0; i < Cells.Count; ++i) {
+      const float x = Cells.SeedX[i] - Seed.X, y = Cells.SeedY[i] - Seed.Y;
+      const float dot = Axis.X * x + Axis.Y * y;
+      if (dot > 0) best = std::min(best, (x * x + y * y) / dot);
+   }
+   return .5f * best;
+#endif
+}
+
+float boundary_radius(position Axis, position Seed, const distance_query &Query, uint32_t Owner, bool Analytic)
+{
+   if (Analytic and Query.Squared) {
+      const float radius = bisector_radius(Axis, Seed, Query.Cells);
+      if (std::isfinite(radius)) return radius;
+   }
+   const auto start = Seed + Axis * .1f;
+
+   // The reference marches along the rounded displacement.  A different ray can move the final
+   // bisection by a whole step, especially when the lattice origin is far from zero.
+   const auto offset = start - Seed;
+   const float radius = length(offset);
+   uint32_t blocker = Owner;
    position lo, hi;
    for (float step = .2f; ; step *= .5f) {
-      const auto delta = offset * -(step / radius);
-      hi = Start;
+      const auto delta = offset * (step / radius);
+      hi = start;
       int advances = 0;
       do {
          hi = hi + delta;
          ++advances;
-      } while (closest_point(hi, Cells, Window.Norm, Window.TileBlend) IS Owner and advances < 100);
+      } while (advances < 100 and Query.is_owner(hi, Owner, blocker));
       lo = hi - delta;
       if (advances < 100 or step * .5f < .01f) break;
    }
 
    auto middle = (lo + hi) * .5f;
    for (int i = 0; i < 5; ++i) {
-      if (closest_point(middle, Cells, Window.Norm, Window.TileBlend) IS Owner) lo = middle;
+      if (Query.is_owner(middle, Owner, blocker)) lo = middle;
       else hi = middle;
       middle = (lo + hi) * .5f;
    }
@@ -736,6 +967,95 @@ float inside(float Distance, float Radius)
 }
 
 } // namespace
+
+//********************************************************************************************************************
+
+// Signed and positive Gabor mixtures visit every contributing kernel.  Priority and maximum keep
+// the scalar double path, since their early exits depend on the response of the preceding kernel.
+
+double feature_evaluator::gabor(point Q, uint32_t Index, const feature_controls &Control) const
+{
+   const float norm = float(Params.Norm), inv_norm = float(InvNorm);
+   const float rate = float(Control.StripeRate), curvature = float(Params.Curvature);
+   const float stretch = float(Control.Stretch), decay = float(Control.Decay);
+   double sum = 0;
+   if (decay IS 0 and rate IS 0) {
+      for (auto i = Offsets[Index]; i < Offsets[Index + 1]; ++i) {
+         const auto &batch = Batches[i];
+         if (Params.Mixture IS mixture::POSITIVE_GABOR) sum += batch.Count;
+         else for (int k = 0; k < batch.Count; ++k) sum += batch.Weight[k];
+      }
+      return sum;
+   }
+
+   for (auto i = Offsets[Index]; i < Offsets[Index + 1]; ++i) {
+      const auto &batch = Batches[i];
+      alignas(16) float ax[4], ay[4], phase[4], distance[4];
+#ifdef FILTER_SSE2
+      auto displacement = [](double Value, const double *Centre) {
+         const auto q = _mm_set1_pd(Value);
+         const auto lo = _mm_cvtpd_ps(_mm_sub_pd(q, _mm_load_pd(Centre)));
+         const auto hi = _mm_cvtpd_ps(_mm_sub_pd(q, _mm_load_pd(Centre + 2)));
+         return _mm_movelh_ps(lo, hi);
+      };
+      const auto dx = displacement(Q.X, batch.CentreX), dy = displacement(Q.Y, batch.CentreY);
+      auto project = [&](const float *X, const float *Y) {
+         return _mm_add_ps(_mm_mul_ps(dx, _mm_load_ps(X)), _mm_mul_ps(dy, _mm_load_ps(Y)));
+      };
+      const auto x = project(batch.XX, batch.XY);
+      const auto y = _mm_mul_ps(project(batch.YX, batch.YY), _mm_set1_ps(stretch));
+      const auto u = _mm_andnot_ps(_mm_set1_ps(-0.f), x), v = _mm_andnot_ps(_mm_set1_ps(-0.f), y);
+      if (decay > 0) {
+         if (norm IS 1) _mm_store_ps(distance, _mm_add_ps(u, v));
+         else if (norm IS 2) _mm_store_ps(distance, _mm_sqrt_ps(_mm_add_ps(_mm_mul_ps(x, x), _mm_mul_ps(y, y))));
+         else if (norm IS 3) _mm_store_ps(distance, _mm_max_ps(u, v));
+         else {
+            _mm_store_ps(ax, u);
+            _mm_store_ps(ay, v);
+         }
+      }
+      if (rate > 0) {
+         const auto bend = _mm_mul_ps(x, _mm_set1_ps(curvature));
+         const auto radius = curvature IS 0 ? v : _mm_sqrt_ps(_mm_add_ps(_mm_mul_ps(bend, bend), _mm_mul_ps(y, y)));
+         _mm_store_ps(phase, _mm_add_ps(_mm_mul_ps(_mm_set1_ps(rate), radius), _mm_load_ps(batch.Phase)));
+      }
+#else
+      for (int k = 0; k < batch.Count; ++k) {
+         const float dx = float(Q.X - batch.CentreX[k]), dy = float(Q.Y - batch.CentreY[k]);
+         const float x = dx * batch.XX[k] + dy * batch.XY[k];
+         const float y = (dx * batch.YX[k] + dy * batch.YY[k]) * stretch;
+         ax[k] = std::abs(x);
+         ay[k] = std::abs(y);
+         if (decay > 0 and (norm IS 1 or norm IS 2 or norm IS 3)) {
+            distance[k] = feature_norm(ax[k], ay[k], norm, inv_norm);
+         }
+         if (rate > 0) {
+            const float bend = x * curvature;
+            phase[k] = rate * (curvature IS 0 ? ay[k] : std::sqrt(bend * bend + y * y)) + batch.Phase[k];
+         }
+      }
+#endif
+      for (int k = 0; k < batch.Count; ++k) {
+         float envelope = 0;
+         if (decay > 0) {
+            const float scale = decay * batch.DecayScale[k];
+            if (norm != 1 and norm != 2 and norm != 3) {
+               const float major = std::max(ax[k], ay[k]);
+               if (major * scale > 38) continue;
+               const float ratio = major > 0 ? std::min(ax[k], ay[k]) / major : 0;
+               const float power = major * std::pow(1 + std::pow(ratio, norm), inv_norm);
+               distance[k] = norm < 2 ? power : (norm - 2) * major + (3 - norm) * power;
+            }
+            envelope = distance[k] * scale;
+            if (envelope > 38) continue;
+         }
+         const float crest = rate > 0 ? std::pow(.5f + .5f * std::cos(phase[k]), float(StripePower)) : 1.f;
+         const float response = decay > 0 ? crest * std::exp(-envelope) : crest;
+         sum += Params.Mixture IS mixture::SIGNED_GABOR ? response * batch.Weight[k] : response;
+      }
+   }
+   return sum;
+}
 
 //********************************************************************************************************************
 
@@ -790,51 +1110,64 @@ static void generate_points(pavement_key Key, const point_parameters &P, point_s
    }
 }
 
-neighbours order_neighbours(position Q, std::span<const cell> Cells, float Norm, float TileBlend)
+void cell_geometry::prepare(std::span<const cell> Cells, float Sector, bool Tiles)
 {
-   neighbours result;
-   result.Count = std::min(Cells.size(), size_t(NEIGHBOURS));
-   std::array<float, PERIODIC_POINTS> distances;
-   std::array<bool, PERIODIC_POINTS> used{};
-   for (size_t i = 0; i < Cells.size(); ++i) distances[i] = owner_distance(Q, Cells[i], Norm, TileBlend);
-
-   // Keep strict shader comparisons and first-in pavement order on ties.
-   for (size_t i = 0; i < result.Count; ++i) {
-      size_t closest = Cells.size();
-      for (size_t k = 0; k < Cells.size(); ++k) {
-         if (used[k]) continue;
-         if (closest IS Cells.size() or distances[closest] > distances[k]) closest = k;
-      }
-      result.Order[i] = uint32_t(closest);
-      used[closest] = true;
-   }
-   return result;
-}
-
-uint32_t closest_point(position Q, std::span<const cell> Cells, float Norm, float TileBlend)
-{
-   uint32_t index = 0;
-   float best = owner_distance(Q, Cells[0], Norm, TileBlend);
-   for (uint32_t i = 1; i < Cells.size(); ++i) {
-      const float distance = owner_distance(Q, Cells[i], Norm, TileBlend);
-      if (distance < best) {
-         best = distance;
-         index = i;
+   Count = uint32_t(Cells.size());
+   HasExtents = Tiles;
+   auto inverse = [](float D) { return D != 0 ? 1.0 / D : INFINITE_DISTANCE; };
+   for (uint32_t i = 0; i < Count; ++i) {
+      const auto &c = Cells[i];
+      const float x = float(c.Seed.X), y = float(c.Seed.Y);
+      SeedX[i] = x;
+      SeedY[i] = y;
+      Rotation[i] = Sector * (.5f * random_stream{ c.WindowState }.next() + .5f);
+      if (Tiles) {
+         const float cx = float(c.Centre.X), cy = float(c.Centre.Y);
+         const float hx = float(c.Half.X), hy = float(c.Half.Y);
+         InvNegX[i] = inverse(x - cx + hx);
+         InvPosX[i] = inverse(cx + hx - x);
+         InvNegY[i] = inverse(y - cy + hy);
+         InvPosY[i] = inverse(cy + hy - y);
       }
    }
-   return index;
+#ifdef FILTER_SSE2
+   // Duplicate the last cell so padding can never win a first-match tie or introduce a new blocker.
+   static_assert(PERIODIC_POINTS % 4 IS 0);
+   for (uint32_t i = Count; i % 4; ++i) {
+      SeedX[i] = SeedX[i - 1];
+      SeedY[i] = SeedY[i - 1];
+      if (Tiles) {
+         InvNegX[i] = InvNegX[i - 1];
+         InvPosX[i] = InvPosX[i - 1];
+         InvNegY[i] = InvNegY[i - 1];
+         InvPosY[i] = InvPosY[i - 1];
+      }
+   }
+#endif
 }
 
-float value_noise(position Q, int PeriodX, int PeriodY)
+// Both channels share a lattice square.  Preserve the fractional rounding of the two shifted float coordinates.
+
+static position value_noise_pair(position Q, int PeriodX = 0, int PeriodY = 0, int OffsetX = 2, int OffsetY = 5)
 {
+   auto smooth = [](float F) { return F * F * (3 - 2 * F); };
+   auto interpolate = [](int X, int Y, int PX, int PY, float SX, float SY) {
+      auto noise = [](int A, int B) { return reference::glNoise[(A + 3 * B + 5 * phi(0)) & 1023]; };
+      // A periodic phase lies in [0, period] after rounding and its offset is already reduced.
+      if (PX and X >= PX) X -= PX;
+      if (PY and Y >= PY) Y -= PY;
+      const int x0 = phi(X), x1 = phi(PX and X + 1 IS PX ? 0 : X + 1);
+      const int y0 = phi(Y), y1 = phi(PY and Y + 1 IS PY ? 0 : Y + 1);
+      const float left = noise(x0, y0) * (1 - SY) + noise(x0, y1) * SY;
+      const float right = noise(x1, y0) * (1 - SY) + noise(x1, y1) * SY;
+      return left * (1 - SX) + right * SX;
+   };
    const int x = int(std::floor(Q.X)), y = int(std::floor(Q.Y));
    const float fx = Q.X - float(x), fy = Q.Y - float(y);
-   const float sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
-   const int x0 = wrap_period(x, PeriodX), x1 = wrap_period(x + 1, PeriodX);
-   const int y0 = wrap_period(y, PeriodY), y1 = wrap_period(y + 1, PeriodY);
-   const float left = value_at(x0, y0) * (1 - sy) + value_at(x0, y1) * sy;
-   const float right = value_at(x1, y0) * (1 - sy) + value_at(x1, y1) * sy;
-   return left * (1 - sx) + right * sx;
+   const float sx = smooth(fx), sy = smooth(fy);
+   const float shifted_x = (Q.X + 2) - float(x + 2), shifted_y = (Q.Y + 5) - float(y + 5);
+   return { interpolate(x + OffsetX, y, PeriodX, PeriodY, smooth(shifted_x), sy),
+      interpolate(x, y + OffsetY, PeriodX, PeriodY, sx, smooth(shifted_y)) };
 }
 
 //********************************************************************************************************************
@@ -845,74 +1178,71 @@ float window_footprint(window_shape Shape, int Preset)
    return Preset >= 10 ? .4f * radius : radius;
 }
 
-float regular_window(window_shape Shape, float Footprint, float Distance)
+float window_constants::regular(window_shape Shape, float Distance) const
 {
-   if (Footprint <= 0 or Distance > Footprint) return 0;
+   if (Distance > Footprint) return 0;
    if (Shape IS window_shape::BOX) return 1;
-   if (Shape IS window_shape::TRIANGLE) return std::clamp(1 - Distance / Footprint, 0.f, 1.f);
-   const float edge = std::exp(-2 * Footprint);
-   return std::clamp((std::exp(-2 * Distance) - edge) / (1 - edge), 0.f, 1.f);
+   if (Shape IS window_shape::TRIANGLE) return std::clamp(1 - float(Distance * InvFootprint), 0.f, 1.f);
+   return std::clamp(float((std::exp(-2 * Distance) - Edge) * InvDenom), 0.f, 1.f);
 }
 
-float cellular_profile(float Value, float Decay)
+float window_constants::profile(float Value, float Decay) const
 {
    if (Value <= 0) return 0;
    if (Value >= 1) return 1;
    if (Decay IS 0) return Value;
-   return std::exp((Value - 1) * Decay) * std::expm1(-Value * Decay) / std::expm1(-Decay);
+   const float envelope = std::exp((Value - 1) * Decay);
+   // Subtracting two nearly equal exponentials loses precision at the outside of a cell.
+   if (Value * Decay < 2) return float(envelope * std::expm1(-Value * Decay) * InvExpm1NegDecay);
+   return float((ExpNegDecay - envelope) * InvExpm1NegDecay);
 }
 
-float owner_window(position Q, std::span<const cell> Cells, uint32_t Owner, const window_parameters &P,
-   std::span<position> Vertices)
+static float owner_window(position Q, const distance_query &Query, uint32_t Owner, const window_parameters &P,
+   const window_constants &Window, float Rotation, std::span<position> Vertices, bool Analytic)
 {
-   const auto &cell = Cells[Owner];
-   const position seed{ float(cell.Seed.X), float(cell.Seed.Y) };
+   const auto &cells = Query.Cells;
+   const position seed{ cells.SeedX[Owner], cells.SeedY[Owner] };
    const auto delta = Q - seed;
    const float distance = length(delta);
    if (distance < .0001f) return 1; // Centre guard from the later parent revision.
 
    const auto direction = delta / distance;
    const float angle = direction_angle(direction);
-   const float sector = TAU / float(1 << int(P.Arity + .5f));
-   random_stream random{ cell.WindowState };
-   const float rotation = sector * (.5f * random.next() + .5f);
-   const float relative = angle - rotation;
-   const int index = int((relative < 0 ? relative + TAU : relative) / sector);
-   // Rounding can put the index at the sector count, which would overrun the cache.  Steps run from -1 to 2.
-   const bool cached = index >= 0 and size_t(index) * 4 + 4 <= Vertices.size();
-   auto vertex = [&](int Step, float Angle) {
-      position *slot = cached ? &Vertices[size_t(index) * 4 + size_t(Step + 1)] : nullptr;
+   const float relative = angle - Rotation;
+   const int index = int(float((relative < 0 ? relative + TAU : relative) * Window.InvSector));
+   const float start_angle = Window.Sector * float(index);
+   auto vertex = [&](int Step) {
+      const int i = (index + Step) & (Window.Sectors - 1);
+      // Adjacent sectors usually produce the same angle.  When float addition rounds differently,
+      // trace the reference angle without polluting the shared slot or depending on traversal order.
+      const float theta = start_angle + Step * Window.Sector + Rotation;
+      const bool shared = theta IS Window.Sector * float(i) + Rotation;
+      position *slot = Vertices.empty() or not shared ? nullptr : &Vertices[i];
       if (slot and not std::isnan(slot->X)) return *slot;
-      const position axis{ std::cos(Angle), std::sin(Angle) };
-      const float radius = boundary_radius(seed + axis * .1f, seed, Cells, Owner, P);
-      const auto result = seed + axis * radius;
+      const position axis{ std::cos(theta), std::sin(theta) };
+      const auto result = seed + axis * boundary_radius(axis, seed, Query, Owner, Analytic);
       if (slot) *slot = result;
       return result;
    };
-   const float start_angle = sector * float(index);
-   const auto start = vertex(0, start_angle + rotation);
-   const auto end = vertex(1, start_angle + sector + rotation);
+   const auto start = vertex(0);
+   const auto end = vertex(1);
    const float linear = inside(distance, intercept(seed, direction, start, end));
    if (P.Smoothness IS 0) return std::clamp(linear, 0.f, 1.f);
 
    const auto middle = (start + end) * .5f;
    const auto mid_delta = middle - seed;
-   const float mid_length = length(mid_delta);
-   if (mid_length IS 0) return std::clamp(linear, 0.f, 1.f);
-   float mid_angle = direction_angle(mid_delta / mid_length);
-   if (std::abs(angle - mid_angle) > 2 * sector) {
-      if (angle < 2 * sector) mid_angle -= TAU;
-      else if (angle > TAU - 2 * sector) mid_angle += TAU;
-   }
+   if (mid_delta.X IS 0 and mid_delta.Y IS 0) return std::clamp(linear, 0.f, 1.f);
+   bool second = cross(mid_delta, delta) > 0;
+   if (Window.Sectors IS 2) second = angle > direction_angle(mid_delta / length(mid_delta));
 
    position a, b, control;
-   if (angle > mid_angle) {
+   if (second) {
       a = middle;
       control = end;
-      b = (vertex(2, start_angle + 2 * sector + rotation) + end) * .5f;
+      b = (vertex(2) + end) * .5f;
    }
    else {
-      a = (vertex(-1, start_angle - sector + rotation) + start) * .5f;
+      a = (vertex(-1) + start) * .5f;
       control = start;
       b = middle;
    }
@@ -967,59 +1297,95 @@ bool valid_raster_parameters(const raster_parameters &P, raster_domain Raster)
 
 //********************************************************************************************************************
 
+static window_constants prepare_window(const window_parameters &W, float Footprint)
+{
+   const float edge = std::exp(-2 * Footprint);
+   const int sectors = 1 << int(W.Arity + .5f);
+   return { Footprint, edge, 1.0 / Footprint, 1.0 / (1 - edge), W.Decay > 0 ? 1.0 / std::expm1(-W.Decay) : 0,
+      std::exp(-W.Decay), sectors, TAU / sectors, double(sectors) / TAU };
+}
+
 bool raster_sampler::initialise(const raster_parameters &P, raster_domain Raster, orientation_field Orientation)
 {
    Initialised = false;
-   Cached = false;
+   Pavements.reset();
    Kernels.reset();
+   Batches.reset();
    Vertices.reset();
    Slots.reset();
-   SlotCount = Slot = VerticesPerCell = PointsPerPavement = 0;
+   SlotCount = 0;
    if (not valid_raster_parameters(P, Raster)) return false;
 
-   const auto &w = P.Window;
-   const auto &t = P.Transform;
-   const float footprint = window_footprint(w.Shape, P.Points.Preset);
-   auto f = P.Feature;
-   f.Footprint = footprint;
-   PointsPerPavement = LOCAL_POINTS;
-   if (uses_periodic_motif(P.Points)) {
-      const int max_children = glPresets[P.Points.Preset].Subdivision > 0 ? 4 : 1;
-      PointsPerPavement = 9 * periodic_motif(P.Points.Preset).Count * max_children;
+   Params = P;
+   Domain = Raster;
+   Field = Orientation;
+   Window = prepare_window(P.Window, window_footprint(P.Window.Shape, P.Points.Preset));
+   Params.Feature.Footprint = Window.Footprint;
+   const int children = glPresets[P.Points.Preset].Subdivision > 0 ? 4 : 1;
+   PointsPerPavement = 9 * children;
+   if (uses_periodic_motif(P.Points)) PointsPerPavement *= periodic_motif(P.Points.Preset).Count;
+   const bool packed = P.Feature.packed();
+   const auto slots = packed ? (P.Feature.MaxKernels + 3) / 4 : P.Feature.MaxKernels;
+   KernelsPerPavement = uses_kernels(P.Feature.Mixture) ? PointsPerPavement * slots : 0;
+
+   // Each evaluator points into its own slot and kernel slice.  Keep a power of two for direct mapping.
+   constexpr size_t budget = 1024 * 1024;
+   const size_t bytes = sizeof(pavement_slot) + KernelsPerPavement * (packed ? sizeof(gabor_batch) : sizeof(kernel));
+   PavementCount = 1;
+   while (PavementCount < 32 and 2 * PavementCount * bytes <= budget) PavementCount *= 2;
+   Pavements.reset(new (std::nothrow) pavement_slot[PavementCount]);
+   if (not Pavements) return false;
+   if (packed and KernelsPerPavement) {
+      Batches.reset(new (std::nothrow) gabor_batch[PavementCount * KernelsPerPavement]);
+      if (not Batches) return false;
    }
-   if (f.MaxKernels and uses_kernels(f.Mixture)) {
-      Kernels.reset(new (std::nothrow) kernel[PointsPerPavement * f.MaxKernels]);
+   else if (KernelsPerPavement) {
+      Kernels.reset(new (std::nothrow) kernel[PavementCount * KernelsPerPavement]);
       if (not Kernels) return false;
    }
-   const bool periodic = P.Points.PeriodX > 0 or P.Points.PeriodY > 0;
 
-   // The cache is an optimisation, so allocation failure falls back to computing each vertex.
-   const int sectors = 1 << int(w.Arity + .5f);
-   const size_t per_cell = size_t(sectors) * 4;
-   const size_t slot_bytes = PointsPerPavement * per_cell * sizeof(position);
-   if (sectors <= MAX_CACHED_SECTORS and slot_bytes <= VERTEX_CACHE_BYTES) {
-      size_t slots = 1; // A power of two, for the key hash.
-      while (slots * 2 <= MAX_VERTEX_SLOTS and slots * 2 * slot_bytes <= VERTEX_CACHE_BYTES) slots *= 2;
-      Vertices.reset(new (std::nothrow) position[slots * PointsPerPavement * per_cell]);
-      Slots.reset(new (std::nothrow) vertex_slot[slots]);
-      if (Vertices and Slots) {
-         VerticesPerCell = per_cell;
-         SlotCount = slots;
-      }
-      else {
-         Vertices.reset();
-         Slots.reset();
-      }
+   const size_t slot_bytes = PointsPerPavement * Window.Sectors * sizeof(position);
+   if (Window.Sectors <= MAX_CACHED_SECTORS and slot_bytes <= VERTEX_CACHE_BYTES) {
+      SlotCount = 1;
+      while (SlotCount < MAX_VERTEX_SLOTS and 2 * SlotCount * slot_bytes <= VERTEX_CACHE_BYTES) SlotCount *= 2;
    }
 
-   Params = P;
-   Params.Feature = f;
-   Domain = Raster;
+   const auto &t = P.Transform;
+   const int px = P.Points.PeriodX, py = P.Points.PeriodY;
+   const bool periodic = px > 0 or py > 0;
    Zoom = float(Raster.Width) / float(t.Resolution);
    Cos = periodic ? 1.f : std::cos(-t.Rotation);
    Sin = periodic ? 0.f : std::sin(-t.Rotation);
-   Footprint = footprint;
-   Field = Orientation;
+   InvWidth = 1.0 / float(Raster.Width);
+   InvHeight = 1.0 / float(Raster.Height);
+   InvResolution = 1.0 / t.Resolution;
+   InvRescaleX = 1.0 / t.RescaleX;
+   const auto extent = Domain.extent();
+   const double zoom_x = extent.X / t.Resolution, zoom_y = extent.Y / t.Resolution;
+   ShiftZoomX = t.ShiftX * zoom_x;
+   ShiftZoomY = t.ShiftY * zoom_y;
+   InvPeriodScaleX = px > 0 ? 1.0 / (double(t.RescaleX) * px) : 0;
+   InvPeriodY = py > 0 ? 1.0 / py : 0;
+   ValidNoise = true;
+   if (t.Turbulence != 0) {
+      auto period = [&](double Raw) {
+         if (Raw <= 0) return 0;
+         if (Raw > NOISE_LIMIT) {
+            ValidNoise = false;
+            return 0;
+         }
+         return std::max(2, int(std::lround(Raw)));
+      };
+      float scale = .5f, amplitude = t.Turbulence;
+      for (auto &octave : Octaves) {
+         const double freq = double(scale) * t.NoiseFrequency;
+         const int nx = period(freq * px * t.RescaleX), ny = period(freq * py);
+         octave = { nx, ny, wrap_period(2, nx), wrap_period(5, ny), scale, amplitude,
+            amplitude * (Domain.Metric ? 1.0 : zoom_x), amplitude * (Domain.Metric ? 1.0 : zoom_y) };
+         scale *= 2;
+         amplitude *= t.Gain;
+      }
+   }
    Initialised = true;
    return true;
 }
@@ -1034,68 +1400,36 @@ bool raster_sampler::map_pixel(int X, int Y, position &Q) const
 
 bool raster_sampler::map_raster(double X, double Y, position &Q) const
 {
-   if (not Initialised) return false;
+   if (not Initialised or not ValidNoise) return false;
    const auto &t = Params.Transform;
    const int px = Params.Points.PeriodX, py = Params.Points.PeriodY;
    if (px <= 0 and py <= 0 and not Domain.Metric) {
-      const position image{ float(X) / float(Domain.Width) + t.ShiftX, float(Y) / float(Domain.Height) + t.ShiftY };
-      auto warped = image;
+      position warped{ float(float(X) * InvWidth) + t.ShiftX, float(float(Y) * InvHeight) + t.ShiftY };
       if (t.Turbulence != 0) {
-         const position base{ t.NoiseFrequency * image.X * Zoom, t.NoiseFrequency * image.Y * Zoom };
-         float amplitude = t.Turbulence;
-         for (const float scale : { .5f, 1.f, 2.f, 4.f }) {
-            const auto uv = base * scale;
-            if (not (std::abs(uv.X) <= NOISE_LIMIT and std::abs(uv.Y) <= NOISE_LIMIT)) return false;
-            warped.X += amplitude * value_noise({ uv.X + 2, uv.Y });
-            warped.Y += amplitude * value_noise({ uv.X, uv.Y + 5 });
-            amplitude *= t.Gain;
+         const position base{ t.NoiseFrequency * warped.X * Zoom, t.NoiseFrequency * warped.Y * Zoom };
+         if (not (std::abs(base.X) <= NOISE_LIMIT / 4 and std::abs(base.Y) <= NOISE_LIMIT / 4)) return false;
+         for (const auto &octave : Octaves) {
+            warped = warped + value_noise_pair(base * octave.Scale) * octave.Amplitude;
          }
       }
-      Q = { 100 + (warped.X * Cos + warped.Y * Sin) / t.RescaleX * Zoom,
+      Q = { 100 + float((warped.X * Cos + warped.Y * Sin) * InvRescaleX) * Zoom,
          100 + (-warped.X * Sin + warped.Y * Cos) * Zoom };
       return valid_position(Q);
    }
 
-   // A Metric domain measures warp amplitude in lattice units, so that the distortion keeps its proportion to the
-   // cells whatever the size of the region.  Otherwise the amplitude is a fraction of the region.
-
-   const auto extent = Domain.extent();
-   const double zoom_x = extent.X / t.Resolution, zoom_y = extent.Y / t.Resolution;
-   const double warp_x = Domain.Metric ? 1.0 : zoom_x, warp_y = Domain.Metric ? 1.0 : zoom_y;
-   const double ix = X / t.Resolution + t.ShiftX * zoom_x;
-   const double iy = Y / t.Resolution + t.ShiftY * zoom_y;
+   const double ix = X * InvResolution + ShiftZoomX, iy = Y * InvResolution + ShiftZoomY;
    double wx = ix, wy = iy;
    if (t.Turbulence != 0) {
-      const double freq = t.NoiseFrequency;
-      float amplitude = t.Turbulence;
-      for (const float scale : { .5f, 1.f, 2.f, 4.f }) {
-         int npx = 0, npy = 0;
-         double uvx, uvy;
-         if (px > 0 and t.NoiseFrequency > 0) {
-            const double raw = double(scale) * double(t.NoiseFrequency) * double(px) * double(t.RescaleX);
-            if (raw > double(NOISE_LIMIT)) return false;
-            npx = std::max(2, int(std::lround(raw)));
-            const double phase = ix / (double(t.RescaleX) * px);
-            uvx = (phase - std::floor(phase)) * double(npx);
-         }
-         else {
-            uvx = ix * freq * double(scale);
-            if (not (std::abs(uvx) <= NOISE_LIMIT)) return false;
-         }
-         if (py > 0 and t.NoiseFrequency > 0) {
-            const double raw = double(scale) * double(t.NoiseFrequency) * double(py);
-            if (raw > double(NOISE_LIMIT)) return false;
-            npy = std::max(2, int(std::lround(raw)));
-            const double phase = iy / py;
-            uvy = (phase - std::floor(phase)) * double(npy);
-         }
-         else {
-            uvy = iy * freq * double(scale);
-            if (not (std::abs(uvy) <= NOISE_LIMIT)) return false;
-         }
-         wx += (amplitude * warp_x) * value_noise({ float(uvx) + 2, float(uvy) }, npx, npy);
-         wy += (amplitude * warp_y) * value_noise({ float(uvx), float(uvy) + 5 }, npx, npy);
-         amplitude *= t.Gain;
+      auto phase = [](double V) { return V - std::floor(V); };
+      const double u = Octaves[0].PeriodX ? phase(ix * InvPeriodScaleX) : ix * t.NoiseFrequency;
+      const double v = Octaves[0].PeriodY ? phase(iy * InvPeriodY) : iy * t.NoiseFrequency;
+      if (not (std::abs(u) <= NOISE_LIMIT / 4 and std::abs(v) <= NOISE_LIMIT / 4)) return false;
+      for (const auto &octave : Octaves) {
+         const position uv{ float(u * (octave.PeriodX ? octave.PeriodX : octave.Scale)),
+            float(v * (octave.PeriodY ? octave.PeriodY : octave.Scale)) };
+         const auto noise = value_noise_pair(uv, octave.PeriodX, octave.PeriodY, octave.OffsetX, octave.OffsetY);
+         wx += octave.WarpX * noise.X;
+         wy += octave.WarpY * noise.Y;
       }
    }
 
@@ -1108,7 +1442,7 @@ bool raster_sampler::map_raster(double X, double Y, position &Q) const
       wx = rx;
    }
 
-   const double qx = wrap_coordinate(100.0 + wx / t.RescaleX, px);
+   const double qx = wrap_coordinate(100.0 + wx * InvRescaleX, px);
    const double qy = wrap_coordinate(100.0 + wy, py);
    Q = { float(qx), float(qy) };
    return valid_position(Q);
@@ -1119,6 +1453,47 @@ bool raster_sampler::sample_pixel(int X, int Y, float &Value)
    position q;
    return map_pixel(X, Y, q) and sample_lattice(q, Value);
 }
+
+// Multiplicative mixing across rows and subcells, keeping consecutive columns in distinct slots.
+
+static uint32_t pavement_hash(pavement_key Key)
+{
+   uint32_t hash = uint32_t(Key.Y) * 0x9e3779b9u + uint32_t(Key.Row) * 0x85ebca6bu;
+   hash ^= hash >> 16;
+   return hash + uint32_t(Key.X) * 0xc2b2ae35u + uint32_t(Key.Column) * 0x27d4eb2fu;
+}
+
+raster_sampler::pavement_slot * raster_sampler::lookup(pavement_key Key, uint32_t Hash)
+{
+   const size_t index = Hash & (PavementCount - 1);
+   auto &slot = Pavements[index];
+   if (slot.Points.Count and slot.Key IS Key) return &slot;
+
+   generate_points(Key, Params.Points, slot.Points);
+   if (not slot.Points.Count) return nullptr;
+   auto allocate = [&](size_t Count, auto *&Data) {
+      using type = std::remove_reference_t<decltype(Data)>;
+      if constexpr (std::is_same_v<type, uint32_t *>) {
+         Data = slot.Offsets.data();
+         return Count <= slot.Offsets.size();
+      }
+      else {
+         if (Count > KernelsPerPavement) return false;
+         if constexpr (std::is_same_v<type, gabor_batch *>) Data = Batches.get() + index * KernelsPerPavement;
+         else Data = Kernels.get() + index * KernelsPerPavement;
+         return true;
+      }
+   };
+   if (not slot.Features.build(Params.Feature, slot.Points.cells(), allocate, Field)) {
+      slot.Points.Count = 0;
+      return nullptr;
+   }
+   slot.Geometry.prepare(slot.Points.cells(), Window.Sector, Params.Window.TileBlend > 0);
+   slot.Key = Key;
+   return &slot;
+}
+
+//********************************************************************************************************************
 
 bool raster_sampler::sample_lattice(position Q, float &Value, const sample_controls *Controls, diagnostic Diagnostic)
 {
@@ -1134,42 +1509,28 @@ bool raster_sampler::sample_lattice(position Q, float &Value, const sample_contr
       key = { int(std::floor(Q.X + .5f)), int(std::floor(Q.Y + .5f)), 0, 0 };
    }
    else key = local_pavement(Q, Params.Points.Preset);
-   if (not Cached or key != Key) {
-      Cached = false;
-      generate_points(key, Params.Points, Points);
-      if (Points.Count IS 0) return false;
-
-      auto allocate = [&](size_t Count, auto *&Data) {
-         using type = std::remove_reference_t<decltype(Data)>;
-         if constexpr (std::is_same_v<type, uint32_t *>) {
-            Data = Offsets.data();
-            return Count <= Offsets.size();
-         }
-         else {
-            Data = Kernels.get();
-            return Data and Count <= PointsPerPavement * Params.Feature.MaxKernels;
-         }
-      };
-      if (not Features.build(Params.Feature, Points.cells(), allocate, Field)) return false;
-      Key = key;
-      Cached = true;
-      if (SlotCount) {
-         // Points are a pure function of the key, so a slot that matches the key keeps valid vertices.
-         const auto hash = uint32_t(key.X) * 7u + uint32_t(key.Y) * 13u + uint32_t(key.Column) * 3u +
-            uint32_t(key.Row) * 5u;
-         Slot = hash & (SlotCount - 1);
-         auto &slot = Slots[Slot];
-         if (not slot.Used or slot.Key != key) slot = { key, {}, true };
-      }
-   }
-
+   const auto hash = pavement_hash(key);
+   auto slot = lookup(key, hash);
+   if (not slot) return false;
    const auto &w = Controls ? Controls->Window : Params.Window;
-   if (Diagnostic != diagnostic::NONE) {
-      const auto owner = closest_point(Q, Points.cells(), w.Norm, w.TileBlend);
-      if (Diagnostic IS diagnostic::CELL_DISTANCE) {
-         Value = owner_window(Q, Points.cells(), owner, w, owner_vertices(owner, w));
+   const auto &points = slot->Points;
+   auto &cells = slot->Geometry;
+   if (w.TileBlend > 0 and not cells.HasExtents) cells.prepare(points.cells(), Window.Sector, true);
+   const distance_query query(cells, w);
+   auto cellular = [&](uint32_t Owner) {
+      if (w.Arity != Params.Window.Arity) {
+         const auto window = prepare_window(w, Window.Footprint);
+         const float rotation = window.Sector * (.5f * random_stream{ points.Cells[Owner].WindowState }.next() + .5f);
+         return owner_window(Q, query, Owner, w, window, rotation, {}, Params.AnalyticBoundary);
       }
-      else Value = std::min(0.5f + 0.5f * random_stream{ Points.Cells[owner].WindowState }.next(),
+      const bool cache = w.Norm IS Params.Window.Norm and w.TileBlend IS Params.Window.TileBlend;
+      auto vertices = cache ? owner_vertices(key, hash, Owner) : std::span<position>{};
+      return owner_window(Q, query, Owner, w, Window, cells.Rotation[Owner], vertices, Params.AnalyticBoundary);
+   };
+   if (Diagnostic != diagnostic::NONE) {
+      const auto owner = query.closest_point(Q);
+      if (Diagnostic IS diagnostic::CELL_DISTANCE) Value = cellular(owner);
+      else Value = std::min(0.5f + 0.5f * random_stream{ points.Cells[owner].WindowState }.next(),
          std::nextafter(1.f, 0.f));
       return true;
    }
@@ -1179,51 +1540,88 @@ bool raster_sampler::sample_lattice(position Q, float &Value, const sample_contr
    const auto mode = Params.Feature.Mixture;
    const bool weighted = mode != mixture::PRIORITY and mode != mixture::NEIGHBOUR_MAX;
    const bool normalise = w.Shape IS window_shape::NORMALISED_EXPONENTIAL;
-   const auto *feature = Controls ? &Controls->Feature : nullptr;
-
    auto owner_weight = [&](uint32_t Owner) {
-      const float cellular = owner_window(Q, Points.cells(), Owner, w, owner_vertices(Owner, w));
-      return w.Blend * cellular_profile(cellular, w.Decay);
+      const float raw = cellular(Owner);
+      if (w.Decay != Params.Window.Decay) return w.Blend * prepare_window(w, Window.Footprint).profile(raw, w.Decay);
+      return w.Blend * Window.profile(raw, w.Decay);
    };
 
-   // A fully cellular window weights the owner alone, so the neighbour order is not needed.  The owner is the first
-   // neighbour in that order.  Weighted mixtures skip zero windows, which add nothing to the value or the window sum.
    if (weighted and w.Blend >= 1) {
-      const auto owner = closest_point(Q, Points.cells(), w.Norm, w.TileBlend);
-      if (const float window = owner_weight(owner); window != 0) candidates[count++] = { owner, window };
-      Value = float(Features.sample({ Q.X, Q.Y }, std::span(candidates).first(count), normalise, feature));
-      return true;
-   }
-
-   const auto neighbours = order_neighbours(Q, Points.cells(), w.Norm, w.TileBlend);
-   const float owner = (weighted and w.Blend > 0) ? owner_weight(neighbours.Order[0]) : 0;
-
-   for (size_t i = 0; i < neighbours.Count; ++i) {
-      const auto index = neighbours.Order[i];
-      float window = i IS 0 ? owner : 0;
-      if (weighted) {
-         const float distance = seed_distance(Q, Points.Cells[index], w.Norm);
-         window += (1 - w.Blend) * regular_window(w.Shape, Footprint, distance);
-         if (window IS 0) continue;
+      const auto owner = query.closest_point(Q);
+      const float window = owner_weight(owner);
+      if (mode IS mixture::CONSTANT or window IS 0) {
+         Value = normalise and window > 0 ? 1 : window;
+         return true;
       }
-      candidates[count++] = { index, window };
+      candidates[count++] = { owner, window };
    }
-   Value = float(Features.sample({ Q.X, Q.Y }, std::span(candidates).first(count), normalise, feature));
+   else if (mode IS mixture::NEIGHBOUR_MAX and cells.Count <= NEIGHBOURS) {
+      for (uint32_t i = 0; i < cells.Count; ++i) candidates[count++] = { i, 0 };
+   }
+   else if (weighted and cells.Count <= NEIGHBOURS and w.TileBlend IS 0) {
+      // Every cell participates.  Only the owner needs ranking, including when it lies outside the footprint.
+      uint32_t owner = 0;
+      alignas(16) float distances[(NEIGHBOURS + 3) & ~3];
+#ifdef FILTER_SSE2
+      if (query.vectorisable()) owner = query.nearest(Q, distances);
+      else
+#endif
+      {
+         for (uint32_t i = 0; i < cells.Count; ++i) {
+            distances[i] = query.seed_distance(Q, i);
+            if (distances[i] < distances[owner]) owner = i;
+         }
+      }
+      for (uint32_t i = 0; i < cells.Count; ++i) {
+         float window = i IS owner and w.Blend > 0 ? owner_weight(i) : 0;
+         if (distances[i] <= Window.Footprint) window += (1 - w.Blend) * Window.regular(w.Shape, distances[i]);
+         if (window > 0) candidates[count++] = { i, window };
+      }
+   }
+   else {
+      neighbour_list list;
+      const float radius = query.Squared ? Window.Footprint * Window.Footprint : Window.Footprint;
+      const bool trim = weighted and w.TileBlend IS 0 and w.Blend IS 0 and w.Shape != window_shape::BOX;
+      const auto size = order_neighbours(Q, query, list, trim ? radius : INFINITE_DISTANCE);
+      for (size_t i = 0; i < size; ++i) {
+         const auto [index, d] = list[i];
+         float window = 0;
+         if (weighted) {
+            if (i IS 0 and w.Blend > 0) window = owner_weight(index);
+            const float distance = w.TileBlend > 0 ? query.seed_distance(Q, index) : (query.Squared ? std::sqrt(d) : d);
+            window += (1 - w.Blend) * Window.regular(w.Shape, distance);
+            if (window IS 0) continue;
+         }
+         candidates[count++] = { index, window };
+      }
+   }
+   Value = float(slot->Features.sample({ Q.X, Q.Y }, std::span(candidates).first(count), normalise,
+      Controls ? &Controls->Feature : nullptr));
    return true;
 }
 
 //********************************************************************************************************************
-// Returns the owner's vertex cache for the current pavement, cleared on first use.  Window controls that differ from
-// the sampler's own Arity, Norm or TileBlend move the vertices, so they bypass the cache.
+// Allocate only when a cellular window is actually evaluated.  Allocation failure disables this optional cache.
 
-std::span<position> raster_sampler::owner_vertices(uint32_t Owner, const window_parameters &Window)
+std::span<position> raster_sampler::owner_vertices(pavement_key Key, uint32_t Hash, uint32_t Owner)
 {
-   if (not SlotCount or Window.Arity != Params.Window.Arity or Window.Norm != Params.Window.Norm or
-       Window.TileBlend != Params.Window.TileBlend) return {};
-   const std::span<position> result{
-      Vertices.get() + (Slot * PointsPerPavement + Owner) * VerticesPerCell, VerticesPerCell
-   };
-   auto &slot = Slots[Slot];
+   if (not SlotCount) return {};
+   const size_t sectors = Window.Sectors;
+   if (not Vertices) {
+      Vertices.reset(new (std::nothrow) position[SlotCount * PointsPerPavement * sectors]);
+      Slots.reset(new (std::nothrow) vertex_slot[SlotCount]);
+      if (not Vertices or not Slots) {
+         Vertices.reset();
+         Slots.reset();
+         SlotCount = 0;
+         return {};
+      }
+   }
+
+   const size_t index = Hash & (SlotCount - 1);
+   auto &slot = Slots[index];
+   if (not slot.Used or slot.Key != Key) slot = { Key, {}, true };
+   const std::span<position> result{ Vertices.get() + (index * PointsPerPavement + Owner) * sectors, sectors };
    if (not slot.Ready[Owner]) {
       const float empty = std::numeric_limits<float>::quiet_NaN();
       std::ranges::fill(result, position{ empty, empty });

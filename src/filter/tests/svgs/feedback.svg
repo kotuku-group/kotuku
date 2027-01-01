@@ -189,13 +189,16 @@
   <g transform="translate(640 32)">
     <rect width="288" height="222" fill="#120d1c"/>
     <g filter="url(#tunnel)">
-      <animate attributeName="opacity" values="1;0;0;0" calcMode="discrete" dur="0.12s" repeatCount="indefinite"/>
-      <rect x="-14" y="-14" width="28" height="28" rx="5" fill="none" stroke="#ff5f6d" stroke-width="3"
-        transform="translate(144 111)">
-        <animateTransform attributeName="transform" type="rotate" from="0 0 0" to="360 0 0" dur="3s"
-          additive="sum" repeatCount="indefinite"/>
-      </rect>
-      <circle cx="144" cy="111" r="3" fill="#ffe17a"/>
+      <!-- Pulse only the source so the retained echoes stay visible between flashes. -->
+      <g>
+        <animate attributeName="opacity" values="1;0;0;0" calcMode="discrete" dur="0.12s" repeatCount="indefinite"/>
+        <rect x="-14" y="-14" width="28" height="28" rx="5" fill="none" stroke="#ff5f6d" stroke-width="3"
+          transform="translate(144 111)">
+          <animateTransform attributeName="transform" type="rotate" from="0 0 0" to="360 0 0" dur="3s"
+            additive="sum" repeatCount="indefinite"/>
+        </rect>
+        <circle cx="144" cy="111" r="3" fill="#ffe17a"/>
+      </g>
     </g>
   </g>
 

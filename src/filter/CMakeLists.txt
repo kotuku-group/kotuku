@@ -13,6 +13,10 @@ add_library (${MOD})
 
 set_module_defaults (${MOD} "Flt")
 
+option (KOTUKU_PPTBF_FLOAT_GABOR "Use single-precision Gabor kernels in CellStructureFX (changes rounding)" ON)
+target_compile_definitions (${MOD} PRIVATE
+   "$<$<BOOL:${KOTUKU_PPTBF_FLOAT_GABOR}>:KOTUKU_PPTBF_FLOAT_GABOR>")
+
 if (MSVC)
    target_compile_options (${MOD} PRIVATE /GS- /MP /bigobj)
 else ()
@@ -106,7 +110,8 @@ if (UNIT_TESTS)
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_feedback.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_symmetry.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_weave.cpp"
-      "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_cache.cpp")
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_cache.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_pptbf.cpp")
 endif ()
 
 target_sources (${MOD} PRIVATE ${filter_sources})

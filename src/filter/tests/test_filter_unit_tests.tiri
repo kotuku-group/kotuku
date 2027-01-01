@@ -14,6 +14,11 @@ end
    assert((total > 0) and (passed is total), f'Passed {passed} of {total} filter:cellular unit tests.')
 end
 
+@Test function PPTBFUnitTests()
+   local passed, total = mod.test('filter', 'filter:pptbf')
+   assert((total > 0) and (passed is total), f'Passed {passed} of {total} filter:pptbf unit tests.')
+end
+
 @Test function SamplingUnitTests()
    local passed, total = mod.test('filter', 'filter:sampling')
    assert(total > 0, 'No filter:sampling unit tests were run; the module must be built with UNIT_TESTS=ON.')

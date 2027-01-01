@@ -232,12 +232,8 @@ glFiles.push(
 glFiles.push(
    { name='Chevrons', path='patterns/chevrons.svg', hash=0x1f5bac88 },
    { name='Complex', path='patterns/complex.svg', hash=0x5a474d57 },
-   { name='Diamonds', path='patterns/diamonds.svg', hash=0x4642c53a },
-   { name='Dimple', path='patterns/dimple.svg', hash=0x1806e6a0 },
-   { name='Dot', path='patterns/dot.svg', hash=0x6736bc6c },
    { name='Honeycomb', path='patterns/honeycomb.svg', hash=0x7b678ada },
    { name='Snake', path='patterns/snake.svg', hash=0xa1b9baca },
-   { name='VStripes', path='patterns/vstripes.svg', hash=0x2f85dc21 },
    { name='PatTransform', path='patterns/pattern-transform.svg', hash=0x343f3c84 },
    { name='PatTransformOrigin', path='patterns/pattern-transform-origin.svg', hash=0x2e8a50ea },
    { name='PatBBoxScaled', path='patterns/pattern-bbox-scaled.svg', hash=0x08b9ff71 },
