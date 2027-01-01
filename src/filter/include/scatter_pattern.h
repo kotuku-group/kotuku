@@ -1,4 +1,4 @@
-// Copyright Paul Manias (c) 2026.  SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright Paul Manias (c) 2026-2027.  SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // Deterministic candidate generation for ScatterFX.  This header has no dependency on the filter pipeline, so that the
 // placement, selection and ordering rules can be unit tested in isolation.

@@ -1,4 +1,4 @@
-// Copyright Paul Manias (c) 2026.  SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright Paul Manias (c) 2026-2027.  SPDX-License-Identifier: LGPL-3.0-or-later
 // Independent RK2 streamlines share the grain and direction lattices of an output tile.
 
 #pragma once

@@ -1,7 +1,7 @@
 #pragma once
 
 // Name:      xrandr.h
-// Copyright: Paul Manias © 2014-2017
+// Copyright: Paul Manias © 2014-2027
 // Generator: idl-c
 
 #include <kotuku/main.h>

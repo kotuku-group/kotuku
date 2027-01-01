@@ -1,5 +1,5 @@
 // Native array search kernels.
-// Copyright © 2026 Paul Manias.
+// Copyright © 2026-2027 Paul Manias.
 
 #ifndef LJ_ARRAY_SEARCH_H
 #define LJ_ARRAY_SEARCH_H

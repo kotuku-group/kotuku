@@ -11,7 +11,7 @@
     <id>17563394</id>
     <idstring>MATHFX</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2010-2026</copyright>
+    <copyright>Paul Manias © 2010-2027</copyright>
     <description>
 <p>MathFX evaluates mathematical operators pointwise across up to three operands (<code>Input</code>, <code>Mix</code>, and <code>Third</code>, with constant fallbacks <fl>ValueA</fl>, <fl>ValueB</fl>, and <fl>ValueC</fl>).  Operands may be scalar fields (<code>SCALAR_F32</code>), 2D vector fields (<code>VECTOR_F32</code>), or colour images (<code>RGBA8</code> or <code>RGBA_F32</code>).  <fl>OutputMode</fl> selects a scalar field (<code>SCALAR_F32</code>), a vector field (<code>VECTOR_F32</code>) or a colour image.</p>
 <p>Operand A is read from the ordinary <code>Input</code> binding, operand B from <code>Mix</code> and operand C from <fl>Third</fl>.  Setting a binding to <code>NONE</code> selects the matching constant, so a MathFX with <code>SourceType</code> of <code>NONE</code> acts as a generator. Unary operators read A only, and binary operators read A and B.  <code>POSITION</code> and <code>TIME</code> read no inputs and default to the filter region.  Bindings that the <fl>Operator</fl> does not read are ignored, including when they are unset or refer to a removed effect.</p>

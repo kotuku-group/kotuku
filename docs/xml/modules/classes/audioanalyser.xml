@@ -11,7 +11,7 @@
     <id>499e3f3f</id>
     <idstring>AUDIOANALYSER</idstring>
     <category>Audio</category>
-    <copyright>Paul Manias © 2002-2026</copyright>
+    <copyright>Paul Manias © 2002-2027</copyright>
     <description>
 <p>The analyser captures the audio that passes through its position in an effect chain without changing it.  Use it to drive spectrum analysers, oscilloscopes and level displays that follow what the listener hears.</p>
 <p>Create new analysers as a child of an <class name="Audio">Audio</class> object or set the inherited <class name="AudioEffect" field="Audio">AudioEffect.Audio</class> field.  Use <class name="AudioEffect" field="Channel">AudioEffect.Channel</class> to measure one channel set, or leave it at zero to measure the global mix.  Set a high <class name="AudioEffect" field="Order">AudioEffect.Order</class> to measure the output of the other effects in the chain.</p>

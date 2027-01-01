@@ -1,5 +1,5 @@
 // Native Kōtuku object library.
-// Copyright (C) 2025-2026 Paul Manias.
+// Copyright (C) 2025-2027 Paul Manias.
 //
 // Object references are managed through weak pins: a GCobject with GCOBJ_PINNED holds one weak pin on its cached
 // Object pointer, which keeps the header block valid (as a zombie) even after the object is terminated.  Liveness must

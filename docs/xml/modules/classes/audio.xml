@@ -11,7 +11,7 @@
     <id>eb1aa922</id>
     <idstring>AUDIO</idstring>
     <category>Audio</category>
-    <copyright>Paul Manias © 2002-2026</copyright>
+    <copyright>Paul Manias © 2002-2027</copyright>
     <description>
 <p>The Audio class provides a comprehensive audio service that works across multiple platforms and follows a client-server design model. It serves as the foundation for all audio operations in Kōtuku framework, managing hardware resources, sample mixing, and output buffering.</p>
 <p>The Audio class supports 8/16/32 bit output, nearest-neighbour, linear, cubic or band-limited sinc source resampling, fixed output smoothing, streaming for large samples, simultaneous audio channels, and command sequencing for precise timing control.  The internal mixer uses 32-bit floating-point arithmetic regardless of Quality or the hardware bit depth.</p>

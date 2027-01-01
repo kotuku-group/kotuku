@@ -1,5 +1,5 @@
 // AST Builder - Annotation Parsers
-// Copyright © 2025-2026 Paul Manias
+// Copyright © 2025-2027 Paul Manias
 //
 // This file contains parsers for annotations:
 // - Annotation values (strings, numbers, booleans, arrays)

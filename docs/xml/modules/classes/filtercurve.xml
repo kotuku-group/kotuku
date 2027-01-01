@@ -11,7 +11,7 @@
     <id>8830f82c</id>
     <idstring>FILTERCURVE</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2010-2026</copyright>
+    <copyright>Paul Manias © 2010-2027</copyright>
     <description>
 <p>A FilterCurve maps an input value in the range 0 to 1 to an output value in the same range.  Curves shape noise octaves, gradient transitions, bevel cross-sections and tonal adjustments, and a single curve can be shared by any number of effects.  The curve is defined by its <fl>Expression</fl>, which composes curve generators and operations, e.g. <code>Min(rings:Wave(frequency=0.05), falloff:Bias(bias=0.4))</code>.</p>
 <p>A curve can be created without an owner for direct evaluation with <method>Evaluate</method> and <method>Sample</method>.  To assign a curve to an effect, initialise it as a child of the consuming <class name="VectorFilter">VectorFilter</class> or one of its effects.  When sharing an effect-owned curve, initialise the owning effect before assigning the curve to another effect.  The curve retains its owner after initialisation.  Parameter maps require a curve that belongs to a filter, either directly or through an effect.</p>

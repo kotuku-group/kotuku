@@ -7,7 +7,7 @@
     <type>module</type>
     <version>1</version>
     <status>stable</status>
-    <copyright>Paul Manias © 2006-2026</copyright>
+    <copyright>Paul Manias © 2006-2027</copyright>
     <source>
       <file path="src/mp3/">metadata.cpp</file>
     </source>

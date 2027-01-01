@@ -1,5 +1,5 @@
 // Type Analysis for Tiri Parser
-// Copyright © 2025-2026 Paul Manias
+// Copyright © 2025-2027 Paul Manias
 //
 // This module performs semantic type analysis on the Tiri AST after parsing.  It implements:
 //

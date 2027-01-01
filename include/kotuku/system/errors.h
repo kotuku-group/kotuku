@@ -1,7 +1,7 @@
 #pragma once
 
 // Name:      system/errors.h
-// Copyright: Paul Manias © 1996-2026
+// Copyright: Paul Manias © 1996-2027
 // Generator: idl-c
 
 #ifdef __cplusplus

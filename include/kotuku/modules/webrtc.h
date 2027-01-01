@@ -1,7 +1,7 @@
 #pragma once
 
 // Name:      webrtc.h
-// Copyright: Paul Manias © 2026
+// Copyright: Paul Manias © 2026-2027
 // Generator: idl-c
 
 #include <kotuku/main.h>

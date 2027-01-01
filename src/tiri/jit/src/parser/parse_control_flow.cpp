@@ -1,5 +1,5 @@
 // Control flow helpers for parser expression management.
-// Copyright © 2025-2026 Paul Manias
+// Copyright © 2025-2027 Paul Manias
 
 #include "parser/parse_control_flow.h"
 #include <kotuku/main.h>

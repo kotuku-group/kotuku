@@ -11,7 +11,7 @@
     <id>a0b73ba8</id>
     <idstring>TRANSFORMFX</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2010-2026</copyright>
+    <copyright>Paul Manias © 2010-2027</copyright>
     <description>
 <p>TransformFX moves, rotates, scales and shears <class name="FilterEffect" field="Input">FilterEffect.Input</class> with an affine <fl>Matrix</fl>.  The matrix can also be set from an SVG transform list with <fl>Transform</fl>, and its translation is available separately as <fl>XOffset</fl> and <fl>YOffset</fl>. With the default settings the effect behaves like the SVG <code>feOffset</code> primitive, which it implements.</p>
 <p>In HDR filters, colour samples retain their linear floating-point range.  Interpolation weights colour by alpha and returns straight RGBA, so transparent neighbours do not darken highlights.</p>

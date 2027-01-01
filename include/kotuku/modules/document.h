@@ -1,7 +1,7 @@
 #pragma once
 
 // Name:      document.h
-// Copyright: Paul Manias © 2005-2026
+// Copyright: Paul Manias © 2005-2027
 // Generator: idl-c
 
 #include <kotuku/main.h>

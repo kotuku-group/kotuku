@@ -1,7 +1,7 @@
 #pragma once
 
 // keymaptable.h
-// (C) Copyright 2001-2022 Paul Manias
+// (C) Copyright 2001-2027 Paul Manias
 
 #include <kotuku/system/keys.h>
 

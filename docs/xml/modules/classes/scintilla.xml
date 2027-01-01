@@ -12,7 +12,7 @@
     <id>9780a38c</id>
     <idstring>SCINTILLA</idstring>
     <category>Tool</category>
-    <copyright>Paul Manias © 2005-2026</copyright>
+    <copyright>Paul Manias © 2005-2027</copyright>
     <description>
 <p>The Scintilla class provides advanced text editing capabilities that are suitable for modifying text files of any kind, as well as simple user input features for text input boxes.  The code is based on the Scintilla project at http://scintilla.org and it may be useful to study the official Scintilla documentation for further insight into its capabilities.</p>
 <p>The editor is hosted by a <class name="VectorViewport">VectorViewport</class>, which is referenced by <fl>Viewport</fl> and defaults to the Scintilla object's owner.  On initialisation the editor creates a <fl>View</fl> viewport that covers the host and clips the content, and a <fl>Page</fl> viewport within the View that represents the extent of the document.  Scrolling moves the Page within the View, so the View and Page can be passed to a scrollbar such as <code>gui/scrollbar</code> without further integration.  The visible text is painted into an internal bitmap that is drawn as the fill of a rectangle within the Page, and only the regions affected by edits, selection changes and scrolling are repainted.  The editor follows changes to the size of the host.  If the host is freed before the editor, the editor closes its pop-ups and releases its graphics, and operations that display content, such as <method>ShowCompletions</method>, fail with <code>ERR::NotPossible</code>.</p>

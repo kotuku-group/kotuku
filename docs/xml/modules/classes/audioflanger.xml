@@ -11,7 +11,7 @@
     <id>ee2ea85d</id>
     <idstring>AUDIOFLANGER</idstring>
     <category>Audio</category>
-    <copyright>Paul Manias © 2002-2026</copyright>
+    <copyright>Paul Manias © 2002-2027</copyright>
     <description>
 <p>The flanger mixes its input with a copy delayed by a few milliseconds.  Mixing the two cancels a series of evenly spaced frequencies, and a slow oscillator moves the delay so that these notches sweep up and down the spectrum, producing the characteristic jet-plane whoosh.  Feeding part of the delayed signal back into the delay line deepens the effect into a pronounced metallic resonance.</p>
 <p>Create new flanger objects as a child of an <class name="Audio">Audio</class> object or set the inherited <class name="AudioEffect" field="Audio">AudioEffect.Audio</class> field.  Use <class name="AudioEffect" field="Channel">AudioEffect.Channel</class> to process one channel set, or leave it at zero to process the global mix.  Application flangers accept live changes; global flangers become immutable after initialisation.</p>

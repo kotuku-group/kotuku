@@ -11,7 +11,7 @@
     <id>4008139b</id>
     <idstring>FEEDBACKFX</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2010-2026</copyright>
+    <copyright>Paul Manias © 2010-2027</copyright>
     <description>
 <p>FeedbackFX retains a frame of the filter pipeline at the end of each successful draw and outputs it on the next one. This allows stateful effects that evolve over successive draws, such as motion trails, ink diffusion, ripple simulations and progressive reaction-diffusion.</p>
 <p>The frame retained is the result of the <fl>FeedbackSource</fl> effect, or the final result of the filter if <fl>FeedbackSource</fl> is not set.  The source can follow the FeedbackFX in the pipeline, because it is read only once the draw has completed.  A draw that fails or is repeated by the renderer leaves the retained frame unchanged.</p>

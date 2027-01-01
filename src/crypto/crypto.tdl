@@ -1,6 +1,7 @@
 --$TIRI:Include
 
-module({ name="Crypto", copyright="Paul Manias © 2026", version=1.0, timestamp=20240611, src="crypto.cpp" }, function()
+module({ name="Crypto", copyright="Paul Manias © 2026-2027", version=1.0,
+   timestamp=20240611, src="crypto.cpp" }, function()
   enums("CC", { type="int", start=1, comment="Canonical base64 alphabet and padding mode." },
     "STANDARD: Standard base64 alphabet (RFC 4648 section 4), padded to a multiple of four characters.",
     "URL: URL and filename safe base64url alphabet (RFC 4648 section 5), without padding.")

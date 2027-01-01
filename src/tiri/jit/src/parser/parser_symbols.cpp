@@ -1,5 +1,5 @@
 // Parser symbol metadata collection for validation and LSP tooling.
-// Copyright © 2025-2026 Paul Manias
+// Copyright © 2025-2027 Paul Manias
 
 #include "parser_symbols.h"
 

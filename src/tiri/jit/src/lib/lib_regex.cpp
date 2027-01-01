@@ -1,5 +1,5 @@
 // Compiler-owned regex callable registration.
-// Copyright (C) 2026 Paul Manias
+// Copyright (C) 2026-2027 Paul Manias
 
 #define lib_regex_c
 #define LUA_LIB

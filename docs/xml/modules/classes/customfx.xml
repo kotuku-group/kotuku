@@ -11,7 +11,7 @@
     <id>cedc21f2</id>
     <idstring>CUSTOMFX</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2010-2026</copyright>
+    <copyright>Paul Manias © 2010-2027</copyright>
     <description>
 <p>The CustomFX class produces its result by calling a client function, allowing a way to implement effects that the standard filter primitives do not provide.  Assign the function to <fl>DrawCallback</fl> before initialisation.  It is called each time the filter is rendered, with read access to the effect's input image and a target <class name="Bitmap">Bitmap</class> that receives the result.  Like other effects, a CustomFX must be owned by a <class name="VectorFilter">VectorFilter</class>.</p>
 <p>The input is selected with <class name="FilterEffect" field="Input">FilterEffect.Input</class> and follows the normal rules for an implicit input: the result of the previous effect, or <code>SourceGraphic</code> for the first effect.  The input must be an RGBA image.  A numerical map, such as the <code>HEIGHT</code> output of <class name="TurbulenceFX">TurbulenceFX</class>, causes the filter to fail.  Unlike most effects, the input does not contribute to the default primitive subregion, which therefore covers the entire filter region.</p>

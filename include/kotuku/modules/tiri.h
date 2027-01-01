@@ -1,7 +1,7 @@
 #pragma once
 
 // Name:      tiri.h
-// Copyright: Paul Manias © 2006-2026
+// Copyright: Paul Manias © 2006-2027
 // Generator: idl-c
 
 #include <kotuku/main.h>

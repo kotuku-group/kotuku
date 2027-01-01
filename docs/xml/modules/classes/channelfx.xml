@@ -11,7 +11,7 @@
     <id>50654649</id>
     <idstring>CHANNELFX</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2010-2026</copyright>
+    <copyright>Paul Manias © 2010-2027</copyright>
     <description>
 <p>ChannelFX separates a colour image into the channels of a colour model, builds a colour image from separate channels, or replaces one channel of an image.  Channels are exchanged as floating-point scalar fields (<code>SCALAR_F32</code>) in the native units of the model, so that they can be processed with <class name="MathFX">MathFX</class>, <class name="PercentileFX">PercentileFX</class>, <class name="EdgeFX">EdgeFX</class>, <class name="LookupFX">LookupFX</class>, <class name="GradientMapFX">GradientMapFX</class> and other effects that accept scalar fields.  Typical uses include rotating hue, adjusting lightness without changing chroma, boosting saturation from a mask, and packing independent fields into the channels of an image.</p>
 <p>In HDR filters the RGB channels use linear light and retain signed values and highlights above 1.  Alpha remains in the range 0 to 1.  The hue-based models use the unit sRGB gamut.</p>

@@ -1,6 +1,6 @@
 --$TIRI:Include
 
-module({ name="Core", copyright="Paul Manias 1996-2026", timestamp=20241015,
+module({ name="Core", copyright="Paul Manias 1996-2027", timestamp=20241015,
   src={ "../core.cpp", "../lib_objects.cpp", "../lib_events.cpp", "../lib_fields_read.cpp", "../lib_fields_write.cpp", "../lib_filesystem.cpp",
         "../lib_functions.cpp", "../lib_locking.cpp", "../lib_log.cpp", "../lib_messages.cpp", "../lib_memory.cpp", "../fs_folders.cpp",
         "../fs_identify.cpp", "../fs_resolution.cpp", "../fs_volumes.cpp"

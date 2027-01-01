@@ -2,7 +2,7 @@
 
 //  types.h
 //
-//  (C) Copyright 1996-2026 Paul Manias
+//  (C) Copyright 1996-2027 Paul Manias
 
 #include <type_traits>
 #include <utility>

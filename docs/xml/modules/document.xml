@@ -6,7 +6,7 @@
     <name>Document</name>
     <type>module</type>
     <version>1</version>
-    <copyright>Paul Manias © 2005-2026</copyright>
+    <copyright>Paul Manias © 2005-2027</copyright>
     <source>
       <file path="src/document/">document.cpp</file>
     </source>

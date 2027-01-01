@@ -11,7 +11,7 @@
     <id>490f4565</id>
     <idstring>AUDIOLOUDNESS</idstring>
     <category>Audio</category>
-    <copyright>Paul Manias © 2002-2026</copyright>
+    <copyright>Paul Manias © 2002-2027</copyright>
     <description>
 <p>The loudness leveller measures the perceived loudness of the audio passing through it and adjusts its gain so that material from different sources plays at a consistent level.  A quiet recording is raised and a loud one lowered, each within a configurable limit, and the gain changes slowly enough that the dynamics within a recording are preserved.</p>
 <p>Create new leveller objects as a child of an <class name="Audio">Audio</class> object or set the inherited <class name="AudioEffect" field="Audio">AudioEffect.Audio</class> field.  Use <class name="AudioEffect" field="Channel">AudioEffect.Channel</class> to process one channel set, or leave it at zero to process the global mix.  Application levellers accept live changes; global levellers become immutable after initialisation.</p>

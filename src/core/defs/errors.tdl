@@ -223,7 +223,7 @@ constexpr bool operator!(ERR Error) noexcept {
 end
 
    if (glProgram is "idl-c") then
-      header({ path="system/errors", copyright="Paul Manias © 1996-2026" }, declareErrors)
+      header({ path="system/errors", copyright="Paul Manias © 1996-2027" }, declareErrors)
    elseif (glProgram is "idl-compile") then
       declareErrors()
    end

@@ -1,4 +1,4 @@
-// Copyright Paul Manias (c) 2026.  SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright Paul Manias (c) 2026-2027.  SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // Composable 1D curve profiles for FilterCurve.  This header is independent of the scene graph: it parses the curve
 // expression language, formats it canonically, resolves parameter key paths, and evaluates curves either directly or

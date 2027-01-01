@@ -11,7 +11,7 @@
     <id>6e30bc98</id>
     <idstring>AUDIOREVERB</idstring>
     <category>Audio</category>
-    <copyright>Paul Manias © 2002-2026</copyright>
+    <copyright>Paul Manias © 2002-2027</copyright>
     <description>
 <p>The reverberator is a feedback-delay network of eight delay lines mixed by an orthogonal matrix, with an optional early-reflection stage that simulates the first distinct echoes from the walls of the room.</p>
 <p>Create new reverberator objects as a child of an <class name="Audio">Audio</class> object or set the inherited <class name="AudioEffect" field="Audio">AudioEffect.Audio</class> field. Use <class name="AudioEffect" field="Channel">AudioEffect.Channel</class> to process one channel set, or leave it at zero to process the global mix.  Application reverberators accept live changes; global reverberators become immutable after initialisation.</p>

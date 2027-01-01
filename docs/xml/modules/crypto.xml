@@ -7,7 +7,7 @@
     <type>module</type>
     <comment>Provides cryptographic primitives for binary data.</comment>
     <version>1</version>
-    <copyright>Paul Manias © 2026</copyright>
+    <copyright>Paul Manias © 2026-2027</copyright>
     <description>
 <p>BETA: This module is not finalised for production use.</p>
 <p>The Crypto module provides a small set of cryptographic primitives for binary data.  All inputs are treated as raw byte arrays and may contain null bytes.  Hashing and signature verification use BearSSL on Linux and CNG on Windows. Certificate generation uses OpenSSL on Linux and CNG on Windows.  Random data is obtained from the host platform. MD5 and SHA-1 are available only for compatibility uses such as checksums, ETags, git object identifiers, UUID version 5 and HTTP digest authentication.  They are not suitable for security purposes; use SHA-256 or SHA-512 for new designs.</p>

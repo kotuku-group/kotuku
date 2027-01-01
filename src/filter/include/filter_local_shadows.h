@@ -1,4 +1,4 @@
-// Copyright Paul Manias (c) 2026.  SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright Paul Manias (c) 2026-2027.  SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // Shadows of a positioned (point or spot) light over a height field.  The header has no framework dependencies so
 // that the unit test can compare the sweep with an independent ray march.

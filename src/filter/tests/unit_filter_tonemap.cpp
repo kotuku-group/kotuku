@@ -1,4 +1,4 @@
-// Copyright Paul Manias (c) 2026.  SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright Paul Manias (c) 2026-2027.  SPDX-License-Identifier: LGPL-3.0-or-later
 
 #include "filter_tonemap.h"
 #include "unit_filter_check.h"

@@ -13,7 +13,7 @@
     <id>56332d91</id>
     <idstring>TASK</idstring>
     <category>System</category>
-    <copyright>Paul Manias © 1996-2026</copyright>
+    <copyright>Paul Manias © 1996-2027</copyright>
     <description>
 <p>Tasks, also known as processes, form the basis of process execution in an operating system.  By creating a task object, it is possible to execute a program from within the host system.</p>
 <p>To execute a compiled program, set the <fl>Location</fl> field to point to the executable file before initialising the task.  Arguments can be passed to the executable by setting the <fl>Parameters</fl> field.  After initialising the task, use the <action>Activate</action> action to run the executable.  If the program executes successfully, the task object can be removed and this will not impact the running program.</p>

@@ -11,7 +11,7 @@
     <id>278cca32</id>
     <idstring>EDGEFX</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2010-2026</copyright>
+    <copyright>Paul Manias © 2010-2027</copyright>
     <description>
 <p>EdgeFX treats <class name="FilterEffect" field="Input">FilterEffect.Input</class> as a height field and measures how steeply it rises at each pixel.  A floating-point input, such as the output of an effect with an <code>OutputMode</code> of <code>HEIGHT</code>, is read directly.  For a colour input, <fl>Channel</fl> selects the component that supplies the height.  The slope is measured with the kernel selected by <fl>Method</fl>, from neighbouring samples spaced by <fl>UnitX</fl> and <fl>UnitY</fl>, and multiplied by <fl>Strength</fl>.</p>
 <p><fl>OutputMode</fl> selects what is produced from the slope:</p>

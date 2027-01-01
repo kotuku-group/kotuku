@@ -1,6 +1,6 @@
 --$TIRI:Include
 
-module({ name="XML", src="xml.cpp", copyright="Paul Manias © 2001-2026", version=1.0, timestamp=20240611 }, function()
+module({ name="XML", src="xml.cpp", copyright="Paul Manias © 2001-2027", version=1.0, timestamp=20240611 }, function()
   cpp_include("<functional>", "<iomanip>", "<limits>", "<memory>", "<sstream>", "<type_traits>", "<kotuku/strings.hpp>")
 
   loadFile('./constants.tdl')

@@ -11,7 +11,7 @@
     <id>9409870a</id>
     <idstring>VECTORSHAPE</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2010-2026</copyright>
+    <copyright>Paul Manias © 2010-2027</copyright>
     <description>
 <p>The VectorShape class extends the Vector class with support for generating paths with the Superformula algorithm by Johan Gielis.  Formula parameters must be finite; A, B and N1 must also be non-zero.  Parameter combinations that produce singular or overflowing geometry generate an empty path.  Degenerate zero-extent shapes collapse to the centre.</p>
 <p>This feature is not part of the SVG standard and therefore should not be used in cases where SVG compliance is a strict requirement.</p>

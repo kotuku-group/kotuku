@@ -11,7 +11,7 @@
     <id>177166ee</id>
     <idstring>POINTER</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2003-2026</copyright>
+    <copyright>Paul Manias © 2003-2027</copyright>
     <description>
 <p>The Pointer class represents the active pointing device used by the display system.  It tracks global pointer coordinates, the surface and object under the hot spot, button state, drag state and the cursor image currently being shown to the user.</p>
 <p>On hosted systems such as Windows and X11, pointer movement and cursor images are synchronised with the host windowing system.  On native displays, the display module is responsible for drawing and managing the cursor directly.</p>

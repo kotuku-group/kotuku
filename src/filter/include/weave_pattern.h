@@ -1,4 +1,4 @@
-// Copyright Paul Manias (c) 2026.  SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright Paul Manias (c) 2026-2027.  SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // Analytic yarn geometry and interlacing for WeaveFX. Coordinates and pixel footprints are in yarn pitches,
 // with crossings at half-integer cell centres.

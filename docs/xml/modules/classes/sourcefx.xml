@@ -11,7 +11,7 @@
     <id>04f3ecaf</id>
     <idstring>SOURCEFX</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2010-2026</copyright>
+    <copyright>Paul Manias © 2010-2027</copyright>
     <description>
 <p>SourceFX renders a vector branch into the filter primitive subregion.  The branch is selected with <fl>Source</fl>, or with <fl>SourceName</fl> for a definition registered in the scene.  The vector must belong to the same <class name="VectorScene">VectorScene</class> as the filter.  Either field can be set at any time, including after initialisation, to replace the branch.</p>
 <p>Technically the SourceFX object is represented by a new viewport, the bounds of which are defined by the primitive subregion set by the <code>X</code>, <code>Y</code>, <code>Width</code> and <code>Height</code> fields.  By default the branch is drawn at its original size with its origin at the top-left corner of the subregion, and it is clipped to the subregion.  The viewport has no view box in this case, so the <fl>AspectRatio</fl> field does not scale the vector.  This is how web browsers place an element referenced by the SVG <code>feImage</code> primitive.</p>

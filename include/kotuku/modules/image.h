@@ -1,7 +1,7 @@
 #pragma once
 
 // Name:      image.h
-// Copyright: Paul Manias © 2001-2026
+// Copyright: Paul Manias © 2001-2027
 // Generator: idl-c
 
 #include <kotuku/main.h>

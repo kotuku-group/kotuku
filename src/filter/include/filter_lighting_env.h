@@ -1,4 +1,4 @@
-// Copyright Paul Manias (c) 2026.  SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright Paul Manias (c) 2026-2027.  SPDX-License-Identifier: LGPL-3.0-or-later
 // Scene-independent environment filtering in the caller's working colour space.  Each texel holds premultiplied
 // RGB and a zero fourth component, matching the LightingFX matcap layout.
 

@@ -11,7 +11,7 @@
     <id>f687137b</id>
     <idstring>HALFTONEFX</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2010-2026</copyright>
+    <copyright>Paul Manias © 2010-2027</copyright>
     <description>
 <p>HalftoneFX reproduces the tones of <class name="FilterEffect" field="Input">FilterEffect.Input</class> as a regular screen of dots, in the manner of a printed halftone.  Dot centres lie on the lattice selected by <fl>Lattice</fl>.  The lattice is <fl>Spacing</fl> apart and rotated by <fl>Angle</fl> around an origin at <fl>OriginX</fl>, <fl>OriginY</fl>.  Each dot reads a tone from the input at its centre and is sized according to that tone.  By default, dark areas produce large dots and light areas produce small dots.</p>
 <p>The tone of each dot is computed as follows:</p>

@@ -11,7 +11,7 @@
     <id>bd199e20</id>
     <idstring>RADIALBLURFX</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2010-2026</copyright>
+    <copyright>Paul Manias © 2010-2027</copyright>
     <description>
 <p>RadialBlurFX averages each pixel of <class name="FilterEffect" field="Input">FilterEffect.Input</class> along a path that is defined relative to a centre point at <fl>CX</fl>, <fl>CY</fl>.  The <fl>Mode</fl> selects the path:</p>
 <list type="bullet">

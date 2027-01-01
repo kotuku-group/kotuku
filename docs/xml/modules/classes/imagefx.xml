@@ -11,7 +11,7 @@
     <id>1208408a</id>
     <idstring>IMAGEFX</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2010-2026</copyright>
+    <copyright>Paul Manias © 2010-2027</copyright>
     <description>
 <p>The ImageFX class will render a source image into a given rectangle within the current user coordinate system.  The client has the option of providing a pre-allocated <class name="Bitmap">Bitmap</class> or the path to an image file as the source.</p>
 <p>A pre-allocated bitmap is assigned to the <fl>Bitmap</fl> field, or it can be created as a child of the uninitialised ImageFX. The bitmap must be initialised before it is assigned, or before the ImageFX is initialised in the case of a child. The default <code>IMAGE</code> mode requires 32 bits per pixel with an alpha channel.  The ImageFX keeps the bitmap alive until it is replaced or the ImageFX is freed; an attempt to free it earlier is deferred.  Source images loaded from a <fl>Path</fl> are converted to the required format automatically.</p>

@@ -7,7 +7,7 @@
     <type>module</type>
     <comment>Sample mixing and playback system with a floating-point mixer and platform audio output.</comment>
     <version>1</version>
-    <copyright>Paul Manias © 2002-2026</copyright>
+    <copyright>Paul Manias © 2002-2027</copyright>
     <description>
 <p>The Audio module manages the audio pipeline from sample loading through to hardware output.  It provides three class interfaces:</p>
 <list type="bullet">

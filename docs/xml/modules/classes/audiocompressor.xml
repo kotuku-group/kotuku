@@ -11,7 +11,7 @@
     <id>7fb1a909</id>
     <idstring>AUDIOCOMPRESSOR</idstring>
     <category>Audio</category>
-    <copyright>Paul Manias © 2002-2026</copyright>
+    <copyright>Paul Manias © 2002-2027</copyright>
     <description>
 <p>The compressor reduces the level of audio that exceeds a threshold, making quiet and loud passages more consistent. It is commonly used to improve the intelligibility of dialogue and to control the dynamics of mixed playback.</p>
 <p>Create new compressor objects as a child of an <class name="Audio">Audio</class> object or set the inherited <class name="AudioEffect" field="Audio">AudioEffect.Audio</class> field.  Use <class name="AudioEffect" field="Channel">AudioEffect.Channel</class> to process one channel set, or leave it at zero to process the global mix.  Application compressors accept live changes; global compressors become immutable after initialisation.</p>

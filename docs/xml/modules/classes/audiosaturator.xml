@@ -11,7 +11,7 @@
     <id>63508959</id>
     <idstring>AUDIOSATURATOR</idstring>
     <category>Audio</category>
-    <copyright>Paul Manias © 2002-2026</copyright>
+    <copyright>Paul Manias © 2002-2027</copyright>
     <description>
 <p>The saturator amplifies its input by the <code>drive</code> level and passes the result through a fixed transfer curve that compresses large values, which adds harmonics to the sound.  Mild settings give warmth and density; high drive produces strong distortion.  The processed signal can be blended with the unprocessed input for parallel saturation.</p>
 <p>Create new saturator objects as a child of an <class name="Audio">Audio</class> object or set the inherited <class name="AudioEffect" field="Audio">AudioEffect.Audio</class> field.  Use <class name="AudioEffect" field="Channel">AudioEffect.Channel</class> to process one channel set, or leave it at zero to process the global mix.  Application saturators accept live changes; global saturators become immutable after initialisation.</p>

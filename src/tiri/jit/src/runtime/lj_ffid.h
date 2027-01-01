@@ -1,5 +1,5 @@
 // Fast-function and built-in callable identities shared with bootstrap host tools.
-// Copyright (C) 2026 Paul Manias
+// Copyright (C) 2026-2027 Paul Manias
 
 #pragma once
 

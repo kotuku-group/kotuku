@@ -1,4 +1,4 @@
-// Copyright Paul Manias (c) 2026.  SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright Paul Manias (c) 2026-2027.  SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // Pipeline-free direction-field, streamline integration, cross-section profile and deterministic seeding math for
 // FlowFX.  Isolated from the filter pipeline so that the noise derivatives, curl divergence, RK2 stepping, profiles

@@ -11,7 +11,7 @@
     <id>59c96d49</id>
     <idstring>ISOLINEFX</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2010-2026</copyright>
+    <copyright>Paul Manias © 2010-2027</copyright>
     <description>
 <p>IsoLineFX traces the scalar field in <class name="FilterEffect" field="Input">FilterEffect.Input</class> at one or more levels and draws the resulting contours as anti-aliased vector geometry.  Unlike a threshold ramp from <class name="GradientMapFX">GradientMapFX</class>, whose bands grow thin where the field is steep and wide where it is flat, the contour lines drawn by IsoLineFX keep a constant width, can be dashed and can be filled as clean, nested regions.</p>
 <p>The input is normally a floating-point scalar field, such as the output of <class name="ContourFX">ContourFX</class>, <class name="TurbulenceFX">TurbulenceFX</class> or <class name="MathFX">MathFX</class> in a scalar output mode.  For a colour input, <fl>Channel</fl> selects the component that supplies the field.</p>

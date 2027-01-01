@@ -11,7 +11,7 @@
     <id>1f0f86d9</id>
     <idstring>GRADIENTGOURAUD</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2010-2026</copyright>
+    <copyright>Paul Manias © 2010-2027</copyright>
     <description>
 <p>GradientGouraud interpolates colour barycentrically across a caller-supplied mesh of coloured triangles.  The mesh is defined by <fl>Vertices</fl> and optional <fl>Indices</fl>.</p>
 <p>The inherited colour-ramp fields <code>Stops</code>, <code>ColourMap</code>, <code>SpreadMethod</code> and <code>Colour</code> are not supported by this class. Per-vertex colour values are supplied directly through <fl>Vertices</fl>.</p></description>

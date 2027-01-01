@@ -11,7 +11,7 @@
     <id>07c3da5b</id>
     <idstring>GRADIENTRADIAL</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2010-2026</copyright>
+    <copyright>Paul Manias © 2010-2027</copyright>
     <description>
 <p>GradientRadial draws a colour ramp from a centre point to a radius.  Optional focal coordinates and a focal radius support displaced radial gradients.</p></description>
     <source>

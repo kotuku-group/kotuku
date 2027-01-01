@@ -9,7 +9,7 @@
     <version>1</version>
     <status>stable</status>
     <prefix>net</prefix>
-    <copyright>Paul Manias © 2005-2026</copyright>
+    <copyright>Paul Manias © 2005-2027</copyright>
     <description>
 <p>The Network module exports a few miscellaneous networking functions.  For core network functionality surrounding sockets and HTTP, please refer to the <class name="NetSocket">NetSocket</class>, <class name="NetServer">NetServer</class> and <class name="HTTP">HTTP</class> classes.</p></description>
     <source>

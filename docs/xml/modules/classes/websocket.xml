@@ -11,7 +11,7 @@
     <id>657193dc</id>
     <idstring>WEBSOCKET</idstring>
     <category>Network</category>
-    <copyright>Paul Manias © 2026</copyright>
+    <copyright>Paul Manias © 2026-2027</copyright>
     <description>
 <p>The WebSocket class opens a client connection to a <code>ws://</code> or <code>wss://</code> URL and exchanges messages with the server. Set the <fl>Location</fl>, optionally the <fl>Protocols</fl> to request and an <fl>Incoming</fl> callback, then call <action>Activate</action> to start the opening handshake.  The handshake is performed by a privately owned <class name="HTTP">HTTP</class> object, which transfers its connection to the WebSocket once the server's <code>101 Switching Protocols</code> response has been validated.  The connection's TLS state, including certificate verification, is preserved through the transfer.</p>
 <p>Progress is reported through the <fl>StateChanged</fl> callback.  The <fl>State</fl> moves from <code>CONNECTING</code> to <code>OPEN</code> once the handshake is accepted, to <code>CLOSING</code> when the closing handshake starts, and to <code>CLOSED</code> when the connection ends or the handshake fails.  When the handshake fails, the <fl>Error</fl>, <fl>Status</fl>, <fl>CloseReason</fl> and <fl>Redirect</fl> fields describe the reason. Redirects are never followed automatically.</p>

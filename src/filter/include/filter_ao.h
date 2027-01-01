@@ -1,4 +1,4 @@
-// Copyright Paul Manias (c) 2026.  SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright Paul Manias (c) 2026-2027.  SPDX-License-Identifier: LGPL-3.0-or-later
 // Horizon-based ambient occlusion of a height field.  The field may include a halo around the region to be shaded.
 // Pixels whose full sampling footprints agree produce identical results regardless of crop or row scheduling.
 

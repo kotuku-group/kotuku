@@ -1,6 +1,7 @@
 --$TIRI:Include
 
-module({ name='Filter', copyright='Paul Manias © 2010-2026', version=1.0, timestamp=20240611, src='filter_module.cpp', doc=true }, function()
+module({ name='Filter', copyright='Paul Manias © 2010-2027', version=1.0,
+   timestamp=20240611, src='filter_module.cpp', doc=true }, function()
   c_include('<kotuku/modules/vector.h>')
 
   restrict(function()

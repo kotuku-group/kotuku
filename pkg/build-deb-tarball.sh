@@ -389,7 +389,7 @@ Upstream-Contact: Kotuku Open Group <team@kotuku.dev>
 Source: https://github.com/kotuku-group/kotuku
 
 Files: *
-Copyright: Paul Manias
+Copyright: 1996-2027 Paul Manias
 License: Custom
  This package is distributed under the terms described in the LICENSE.TXT file
  that is distributed with this package. Please refer to it for further
@@ -446,7 +446,7 @@ Upstream-Contact: Kotuku Open Group <team@kotuku.dev>
 Source: https://github.com/kotuku-group/kotuku
 
 Files: *
-Copyright: Paul Manias
+Copyright: 1996-2027 Paul Manias
 License: Custom
  This package is distributed under the terms described in the LICENSE.TXT file
  that is distributed with this package. Please refer to it for further

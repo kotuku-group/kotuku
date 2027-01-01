@@ -12,7 +12,7 @@
     <id>6e56d1fb</id>
     <idstring>COMPRESSEDSTREAM</idstring>
     <category>Data</category>
-    <copyright>Paul Manias © 1996-2026</copyright>
+    <copyright>Paul Manias © 1996-2027</copyright>
     <description>
 <p>Use the CompressedStream class to compress and decompress data on the fly without the need for a temporary storage area.  The default compression algorithm is DEFLATE with gzip header data.  It is compatible with common command-line tools such as gzip.</p>
 <p>To decompress data, set the <fl>Input</fl> field with a source object that supports the Read() action, such as a <class name="File">File</class>. Repeatedly reading from the CompressedStream will automatically handle the decompression process.  The <fl>Finished</fl> field becomes true only after the complete compressed stream, including its checksum, has been verified.  The <fl>Size</fl> field remains unknown until that point.</p>

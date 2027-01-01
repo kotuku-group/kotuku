@@ -11,7 +11,7 @@
     <id>a3c36399</id>
     <idstring>GRADIENTCONTOUR</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2010-2026</copyright>
+    <copyright>Paul Manias © 2010-2027</copyright>
     <description>
 <p>GradientContour follows the contours of the target vector path.  <code>Floor</code> controls the colour ramp floor and <code>Multiplier</code> controls the ramp scale.</p>
 <p>This gradient operates exclusively in <code>BOUNDING_BOX</code> space.  If <class name="Gradient" field="Units">Gradient.Units</class> is set to <code>USERSPACE</code> it will be reset to <code>BOUNDING_BOX</code> during initialisation.</p></description>

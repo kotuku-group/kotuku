@@ -1,4 +1,4 @@
-// Copyright Paul Manias (c) 2026.  SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright Paul Manias (c) 2026-2027.  SPDX-License-Identifier: LGPL-3.0-or-later
 // Pipeline-level DAG step cache: deterministic 128-bit step keys, content hashing and cost-aware retention.
 
 #pragma once

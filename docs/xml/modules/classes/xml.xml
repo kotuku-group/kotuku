@@ -13,7 +13,7 @@
     <id>6293d85f</id>
     <idstring>XML</idstring>
     <category>Data</category>
-    <copyright>Paul Manias © 2001-2026</copyright>
+    <copyright>Paul Manias © 2001-2027</copyright>
     <description>
 <p>The XML class creates and maintains parsed XML data as a hierarchy of <st>XTag</st> structures.  It accepts both strictly well-formed XML and the module's default relaxed parsing mode, depending on the <fl>Flags</fl> supplied by the caller.  Parsed documents can be queried with XPath/XQuery expressions, modified with XML methods and validated against an XML Schema loaded with <method>LoadSchema</method>.</p>
 <p>XML data can be loaded from a file path, from an in-memory XML statement or from another object that supports the Read action.  Set <fl>Path</fl> to load from the file system, <fl>Statement</fl> to parse an XML string, or <fl>Source</fl> to read from another object.  When <fl>Path</fl> or <fl>Statement</fl> is changed after initialisation, the object clears the previous document and parses the new source.</p>

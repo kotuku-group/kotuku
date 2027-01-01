@@ -11,7 +11,7 @@
     <id>585dccaf</id>
     <idstring>GRADIENTLINEAR</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2010-2026</copyright>
+    <copyright>Paul Manias © 2010-2027</copyright>
     <description>
 <p>GradientLinear draws a colour ramp along the line defined by <code>(X1, Y1)</code> and <code>(X2, Y2)</code>.  The object must be registered with a <class name="VectorScene">VectorScene</class> via <class name="VectorScene" method="AddDef">VectorScene.AddDef()</class> before it can be referenced by vector fill or stroke attributes.</p></description>
     <source>

@@ -1,7 +1,7 @@
 #pragma once
 
 // Name:      system/keys.h
-// Copyright: Paul Manias 1996-2016
+// Copyright: Paul Manias 1996-2027
 // Generator: idl-c
 
 // Special qualifier flags

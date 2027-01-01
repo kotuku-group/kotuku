@@ -1,4 +1,4 @@
-// Copyright Paul Manias (c) 2026.  SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright Paul Manias (c) 2026-2027.  SPDX-License-Identifier: LGPL-3.0-or-later
 // Included by filter_lighting.cpp.  Keep the budget decision outside the full-frame row and pixel loops.
 
 #ifdef UNIT_TESTS

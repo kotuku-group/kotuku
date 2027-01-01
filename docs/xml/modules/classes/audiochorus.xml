@@ -11,7 +11,7 @@
     <id>0250d19b</id>
     <idstring>AUDIOCHORUS</idstring>
     <category>Audio</category>
-    <copyright>Paul Manias © 2002-2026</copyright>
+    <copyright>Paul Manias © 2002-2027</copyright>
     <description>
 <p>The chorus delays its input by a short interval that a sine oscillator moves back and forth.  The moving delay shifts the pitch of the delayed copy slightly up and down, and mixing that copy with the original produces the shimmering, widened sound of several performers playing together.</p>
 <p>Create new chorus objects as a child of an <class name="Audio">Audio</class> object or set the inherited <class name="AudioEffect" field="Audio">AudioEffect.Audio</class> field.  Use <class name="AudioEffect" field="Channel">AudioEffect.Channel</class> to process one channel set, or leave it at zero to process the global mix.  Application choruses accept live changes; global choruses become immutable after initialisation.</p>

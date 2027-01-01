@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Paul Manias
+// Copyright (C) 2026-2027 Paul Manias
 //
 // Permission to copy, use, modify, sell and distribute this software is granted provided this copyright notice
 // appears in all copies.  This software is provided "as is" without express or implied warranty, and with no

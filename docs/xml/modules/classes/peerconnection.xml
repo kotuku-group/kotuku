@@ -11,7 +11,7 @@
     <id>c09651c4</id>
     <idstring>PEERCONNECTION</idstring>
     <category>Network</category>
-    <copyright>Paul Manias © 2026</copyright>
+    <copyright>Paul Manias © 2026-2027</copyright>
     <description>
 <p>The PeerConnection class negotiates and maintains a WebRTC transport between the local process and one remote peer. All traffic is carried by a single bundled data section over ICE, DTLS and SCTP.  Application data is exchanged through <class name="WebChannel">WebChannel</class> objects, which are created with <method>CreateWebChannel</method> or announced by the remote peer through <fl>OnWebChannel</fl>.  Audio and video tracks are not supported.</p>
 <p>Signalling is the responsibility of the client.  Session descriptions and candidates must be relayed to the remote peer through an independent channel such as a WebSocket.  A typical exchange is as follows:</p>

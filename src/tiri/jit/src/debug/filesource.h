@@ -1,5 +1,5 @@
 // FileSource tracking for accurate error reporting in imported files.
-// Copyright © 2025-2026 Paul Manias
+// Copyright © 2025-2027 Paul Manias
 
 #pragma once
 

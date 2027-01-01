@@ -11,7 +11,7 @@
     <id>64b2de85</id>
     <idstring>SCATTERFX</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2010-2026</copyright>
+    <copyright>Paul Manias © 2010-2027</copyright>
     <description>
 <p>ScatterFX is a source effect that places copies of one or more pre-rendered motifs across its primitive subregion. Each copy, or particle, can vary in motif choice, position, size, rotation, aspect ratio and opacity, and can be tinted.  Use it for aggregate, terrazzo, foliage, flakes, confetti, debris, scratches and worn-surface overlays that cannot be produced cleanly by continuous noise or regular tiling.</p>
 <p>Motifs are declared in <fl>Particles</fl>.  Each entry names an earlier effect in the same filter, such as <class name="SourceFX">SourceFX</class>, <class name="ImageFX">ImageFX</class> or <class name="FloodFX">FloodFX</class>, or a standard source such as <code>SourceGraphic</code>, optionally cropped to a rectangle.  The motif is read from the rendered result of that source, so every particle of an entry shares the same image.  Entries are selected at random in proportion to their weights.</p>

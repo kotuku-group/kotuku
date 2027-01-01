@@ -1,4 +1,4 @@
-// Copyright © 2025-2026 Paul Manias
+// Copyright © 2025-2027 Paul Manias
 // IR emitter implementation for checkall...end blocks.
 
 ParserResult<IrEmitUnit> IrEmitter::emit_checkall_stmt(const CheckallStmtPayload &Payload)

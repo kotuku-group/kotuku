@@ -11,7 +11,7 @@
     <id>c03eff6a</id>
     <idstring>WEBSOCKETSERVER</idstring>
     <category>Network</category>
-    <copyright>Paul Manias © 2026</copyright>
+    <copyright>Paul Manias © 2026-2027</copyright>
     <description>
 <p>The WebSocketServer class listens for WebSocket clients on a TCP port and represents each accepted connection as a <class name="WebSocket">WebSocket</class> object.  Set the <fl>Port</fl> (zero selects an ephemeral port, which can be read back after initialisation), optionally the <fl>Path</fl> and <fl>Protocols</fl> to serve, and a <fl>Connected</fl> callback, then initialise the object to start listening. Set the <code>SSL</code> flag to accept <code>wss://</code> connections; the <fl>SSLCertificate</fl> and <fl>SSLPrivateKey</fl> fields select the certificate, otherwise a localhost development certificate is used.</p>
 <p>Each client's opening handshake is validated before it is accepted.  Malformed requests are answered with <code>400 Bad Request</code>, a <code>Sec-WebSocket-Version</code> other than 13 with <code>426 Upgrade Required</code>, a request for a path other than <fl>Path</fl> with <code>404 Not Found</code>, and a request that exceeds 16 KiB with <code>431 Request Header Fields Too Large</code>.  A client that does not complete its request within <fl>HandshakeTimeout</fl> seconds is disconnected.  The <fl>Accept</fl> callback can inspect a valid request and reject it with <code>403 Forbidden</code>, for example to enforce an <code>Origin</code> policy.  The first subprotocol from <fl>Protocols</fl> that the client requested is selected and reported in the connection's <class name="WebSocket" field="Protocol">WebSocket.Protocol</class> field.</p>

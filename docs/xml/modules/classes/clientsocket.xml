@@ -11,7 +11,7 @@
     <id>84601faf</id>
     <idstring>CLIENTSOCKET</idstring>
     <category>Network</category>
-    <copyright>Paul Manias © 2005-2026</copyright>
+    <copyright>Paul Manias © 2005-2027</copyright>
     <description>
 <p>When a <class name="NetServer">NetServer</class> accepts a TCP connection, it creates a new ClientSocket object for that connection.  This is a very simple class that assists in the management of I/O between the accepted client and the server.</p></description>
     <source>

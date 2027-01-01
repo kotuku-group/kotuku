@@ -11,7 +11,7 @@
     <id>0f38a930</id>
     <idstring>GRADIENTMAPFX</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2010-2026</copyright>
+    <copyright>Paul Manias © 2010-2027</copyright>
     <description>
 <p>GradientMapFX maps an upstream scalar field (<code>SCALAR_F32</code>) or a selected channel or luminance of a colour image through a colour ramp supplied by explicit <fl>Stops</fl>, a named <fl>ColourMap</fl>, or the horizontal centre row of an upstream colour <fl>Gradient</fl> filter effect, producing a colour image.  When no ramp source is active, a default black-to-white ramp from <code>(0, 0, 0, 1)</code> to <code>(1, 1, 1, 1)</code> is used.</p>
 <p>An HDR filter reads input and ramp images in linear light.  Interpolated strips and bands weight RGB by alpha without clipping radiance to one.  With default interpolation, stops with any RGB component outside the range zero to one supply linear RGB directly, as in <class name="FloodFX">FloodFX</class>.</p>

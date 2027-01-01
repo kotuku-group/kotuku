@@ -11,7 +11,7 @@
     <id>ca45edbc</id>
     <idstring>CONTOURFX</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2010-2026</copyright>
+    <copyright>Paul Manias © 2010-2027</copyright>
     <description>
 <p>ContourFX measures how far each pixel lies from the outline of the shape in <class name="FilterEffect" field="Input">FilterEffect.Input</class>.  The input is a mask: pixels at or above <fl>Threshold</fl> are inside the shape, and other pixels are outside it.  For a colour input, <fl>Channel</fl> selects the component that supplies the mask, which is alpha by default.  A floating-point input, such as the output of an effect with an <code>OutputMode</code> of <code>HEIGHT</code>, is read directly.</p>
 <p>The result is a signed distance field.  By default distances are negative inside the shape, zero on its boundary and positive outside it.  <fl>Mode</fl> can restrict the field to one side of the boundary, or make it unsigned.  Distances are measured in render pixels and are clamped to <fl>Range</fl>, and <fl>Units</fl> can normalise them to a fraction of the range.</p>

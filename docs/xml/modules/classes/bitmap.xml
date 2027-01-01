@@ -11,7 +11,7 @@
     <id>ff557b59</id>
     <idstring>BITMAP</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2003-2026</copyright>
+    <copyright>Paul Manias © 2003-2027</copyright>
     <description>
 <p>The Bitmap class describes a rectangular block of pixel data together with its dimensions, colour format, palette, clipping region and drawing state.  Bitmaps are used directly by <class name="Display">Display</class> and <class name="Image">Image</class> objects and provide the low-level pixel storage behind much of Kōtuku's 2D graphics pipeline.</p>
 <p>To create a bitmap, set <fl>Width</fl> and <fl>Height</fl> before initialisation.  The pixel format can be selected explicitly with <fl>BitsPerPixel</fl>, <fl>BytesPerPixel</fl>, <fl>AmtColours</fl> and <fl>Type</fl>, or left for <action>Query</action> and <action>Init</action> to derive from the current display environment.  <fl>MemType</fl> controls whether the bitmap uses regular CPU-accessible memory or a platform-specific video or texture resource where supported.</p>

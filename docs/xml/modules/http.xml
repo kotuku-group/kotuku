@@ -6,7 +6,7 @@
     <name>HTTP</name>
     <type>module</type>
     <version>1</version>
-    <copyright>Paul Manias © 2005-2026</copyright>
+    <copyright>Paul Manias © 2005-2027</copyright>
     <classes>
       <class>HTTP</class>
     </classes>

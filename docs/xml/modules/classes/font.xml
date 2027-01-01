@@ -13,7 +13,7 @@
     <id>58644726</id>
     <idstring>FONT</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 1998-2026</copyright>
+    <copyright>Paul Manias © 1998-2027</copyright>
     <description>
 <p>The Font class renders fixed-size bitmap fonts to a <class name="Bitmap">Bitmap</class> and exposes metrics for the selected font face.  It supports bold, italic and underlined text, as well as adjustable glyph spacing, line spacing, tab width and alignment. Bitmap fonts are loaded from Windows <code>.fon</code> files.  Scalable TrueType rendering is provided by <class name="VectorText">VectorText</class> instead.</p>
 <p>Bitmap fonts must be stored in the <code>fonts:fixed/</code> directory to be recognised during font database refreshes.  Use the Font module's query and refresh functions to inspect or rebuild the installed font list.</p>

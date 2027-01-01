@@ -1,5 +1,5 @@
 // Validate the destinations of fresh @NoDiscard results before bytecode emission.
-// Copyright © 2026 Paul Manias
+// Copyright © 2026-2027 Paul Manias
 
 #include "no_discard_analysis.h"
 

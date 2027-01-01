@@ -1,6 +1,6 @@
 // Compile-time field type lookup for object field accesses.
 //
-// Copyright (C) 2026 Paul Manias
+// Copyright (C) 2026-2027 Paul Manias
 
 #include "field_type_lookup.h"
 #include <kotuku/main.h>

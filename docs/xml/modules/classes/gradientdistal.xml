@@ -11,7 +11,7 @@
     <id>e8d90a9c</id>
     <idstring>GRADIENTDISTAL</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2010-2026</copyright>
+    <copyright>Paul Manias © 2010-2027</copyright>
     <description>
 <p>GradientDistal shades inward and outward from the target vector path outline.  The path outline is pinned to the centre of the colour ramp, <code>Radius</code> controls exterior padding, and <code>InnerRadius</code> controls interior fade-out.</p>
 <p>The base <class name="Gradient" field="SpreadMethod">Gradient.SpreadMethod</class> field selects how the exterior fade behaves beyond the first cycle, where one cycle spans the <code>Radius</code> distance:</p>

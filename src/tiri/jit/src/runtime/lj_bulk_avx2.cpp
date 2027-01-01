@@ -1,5 +1,5 @@
 // AVX2 bulk TValue operations.
-// Copyright (C) 2026 Paul Manias
+// Copyright (C) 2026-2027 Paul Manias
 
 #define lj_bulk_avx2_c
 #define LUA_CORE

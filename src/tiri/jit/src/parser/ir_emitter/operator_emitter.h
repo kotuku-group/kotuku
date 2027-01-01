@@ -1,4 +1,4 @@
-// Copyright © 2025-2026 Paul Manias
+// Copyright © 2025-2027 Paul Manias
 //
 // Operator emission facade that translates AST operator payloads into allocator/CFG-aware bytecode emission.
 //

@@ -11,7 +11,7 @@
     <id>bef37ba7</id>
     <idstring>CELLSTRUCTUREFX</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2010-2026</copyright>
+    <copyright>Paul Manias © 2010-2027</copyright>
     <description>
 <p>CellStructureFX is a source effect that takes no input.  It implements the point process texture basis function (PPTBF) of Guehl et al. (2020) and follows the arithmetic of the authors' reference implementation, so parameter sets taken from that work reproduce the reference values.  The function is built from three parts:</p>
 <list type="bullet">

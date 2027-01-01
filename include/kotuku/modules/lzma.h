@@ -1,7 +1,7 @@
 #pragma once
 
 // Name:      lzma.h
-// Copyright: Paul Manias © 2024-2026
+// Copyright: Paul Manias © 2024-2027
 // Generator: idl-c
 
 #include <kotuku/main.h>

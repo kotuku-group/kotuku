@@ -7,7 +7,7 @@
     <type>module</type>
     <comment>Filter effects for vector graphics.</comment>
     <version>1</version>
-    <copyright>Paul Manias © 2010-2026</copyright>
+    <copyright>Paul Manias © 2010-2027</copyright>
     <description>
 <p>The Filter module provides the <class name="VectorFilter">VectorFilter</class> class and the effect classes that build its pipelines, such as <class name="BlurFX">BlurFX</class>, <class name="CompositeFX">CompositeFX</class> and <class name="LightingFX">LightingFX</class>.  It exports no functions.  Filters are used by setting the Filter field of a <class name="Vector">Vector</class> to the name of a <class name="VectorFilter">VectorFilter</class> that is registered with the <class name="VectorScene">VectorScene</class>.</p></description>
     <source>

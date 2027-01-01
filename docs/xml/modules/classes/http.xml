@@ -11,7 +11,7 @@
     <id>8ab62046</id>
     <idstring>HTTP</idstring>
     <category>Network</category>
-    <copyright>Paul Manias © 2005-2026</copyright>
+    <copyright>Paul Manias © 2005-2027</copyright>
     <description>
 <p>The HTTP class provides a way of interacting with servers that support the HTTP protocol.  Supported HTTP methods include <code>GET</code>, <code>POST</code>, <code>PUT</code>, <code>DELETE</code>, <code>COPY</code>, <code>MOVE</code>, <code>MKCOL</code> and more.  The following features are included:</p>
 <list type="bullet">

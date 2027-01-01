@@ -11,7 +11,7 @@
     <id>b58a423b</id>
     <idstring>NETSOCKET</idstring>
     <category>Network</category>
-    <copyright>Paul Manias © 2005-2026</copyright>
+    <copyright>Paul Manias © 2005-2027</copyright>
     <description>
 <p>The NetSocket class provides a simple way of managing outbound TCP/IP socket communications.  It can connect to remote TCP servers, exchange UDP datagrams when the <code>UDP</code> flag is set, and optionally use SSL.  Inbound listening and accepted client management are provided by the <class name="NetServer">NetServer</class> subclass, with each accepted TCP connection represented by a <class name="ClientSocket">ClientSocket</class>.</p>
 <p>The design of the NetSocket class caters to asynchronous (non-blocking) communication.  This is achieved primarily through callback fields - connection alerts are managed by <fl>Feedback</fl>, incoming data is received through <fl>Incoming</fl> and readiness for outgoing data is supported by <fl>Outgoing</fl>.</p>

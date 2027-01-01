@@ -1,5 +1,5 @@
 // Unit tests for JIT frame management abstractions and upvalue range guards.
-// Copyright © 2025-2026 Paul Manias
+// Copyright © 2025-2027 Paul Manias
 //
 // These tests verify the correctness of the FrameManager class and FRC constants used in the JIT trace recorder. They
 // complement the existing Tiri integration tests by providing low-level verification of frame arithmetic operations.

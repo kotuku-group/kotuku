@@ -11,7 +11,7 @@
     <id>cdfab118</id>
     <idstring>PAVINGFX</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2010-2026</copyright>
+    <copyright>Paul Manias © 2010-2027</copyright>
     <description>
 <p>PavingFX is a source effect that takes no primary input.  It partitions the pattern plane into elements separated by joints according to <fl>Layout</fl> and evaluates each sample solely from its position in primitive units.  Clipped, partial and full redraws therefore produce identical values.</p>
 <p>Element dimensions are given by <fl>ElementWidth</fl> and <fl>ElementHeight</fl>, positioned by <fl>OriginX</fl> and <fl>OriginY</fl>, and rotated about the origin by <fl>Angle</fl>.  Percentages in <fl>ElementWidth</fl> and <fl>OriginX</fl> refer to the width of the filter region, and percentages in <fl>ElementHeight</fl> and <fl>OriginY</fl> refer to its height.  Percentages in <fl>JointWidth</fl>, <fl>BevelWidth</fl>, <fl>CornerRadius</fl> and <fl>EdgeSoftness</fl> refer to the normalised diagonal of the filter region (<code>sqrt((width^2 + height^2) / 2)</code>), so horizontal and vertical joints, bevels, rounded corners and edge fringes share the same scale on non-square regions.</p>

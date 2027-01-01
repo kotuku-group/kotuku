@@ -1,7 +1,7 @@
 // Bytecode-level try-except runtime functions.
 // These are called by the BC_TRYENTER and BC_TRYLEAVE handlers and by the error unwinding system.
 //
-// Copyright (C) 2025-2026 Paul Manias.
+// Copyright (C) 2025-2027 Paul Manias.
 
 #define PRV_SCRIPT
 #define PRV_TIRI

@@ -11,7 +11,7 @@
     <id>d73672f4</id>
     <idstring>VECTORLIGHTING</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2010-2026</copyright>
+    <copyright>Paul Manias © 2010-2027</copyright>
     <description>
 <p>VectorLighting holds a lighting configuration that is shared by every vector in a <class name="VectorScene">VectorScene</class>.  An application or theme defines its preferred lights once, and the lit effects of the scene follow them, so that highlights and shading are consistent across all widgets.  Changes to the lighting at run-time are reflected by every vector that relies on it.</p>
 <p>A VectorLighting object must be created as a child of the <class name="VectorScene">VectorScene</class> that it serves, and each scene can have no more than one.  Once initialised it is permanently bound to its scene, which refers to it through the <class name="VectorScene" field="Lighting">VectorScene.Lighting</class> field.  Freeing the object detaches it from the scene.</p>

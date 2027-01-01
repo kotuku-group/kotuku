@@ -11,7 +11,7 @@
     <id>39445ed8</id>
     <idstring>AUDIOSPLITTER</idstring>
     <category>Audio</category>
-    <copyright>Paul Manias © 2002-2026</copyright>
+    <copyright>Paul Manias © 2002-2027</copyright>
     <description>
 <p>AudioSplitter divides an effect chain into parallel paths.  It sends an identical copy of its input through each of its branches, where every branch is an ordinary chain of effects, and adds the branch outputs together.  The splitter is a single node in its own chain, so effects can run before and after it.  Typical uses include:</p>
 <list type="bullet">

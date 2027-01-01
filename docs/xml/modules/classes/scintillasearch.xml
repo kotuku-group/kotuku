@@ -11,7 +11,7 @@
     <id>159ed89f</id>
     <idstring>SCINTILLASEARCH</idstring>
     <category>Tool</category>
-    <copyright>Paul Manias © 2005-2026</copyright>
+    <copyright>Paul Manias © 2005-2027</copyright>
     <description>
 <p>A ScintillaSearch object scans the document of a <class name="Scintilla">Scintilla</class> object for the <fl>Text</fl> string.  Call <method>Find</method> to locate the first match, then the <action>Next</action> and <action>Prev</action> actions to step through the matches that follow or precede it.  The <fl>Flags</fl> determine the direction of the search, whether it is case sensitive or a regular expression, whether it wraps at the end of the document and whether it is limited to the user's selection.</p>
 <p>Each match is selected in the Scintilla object, unless <code>STF::MOVE_CURSOR</code> is set, in which case the cursor is moved to the start of the match.  The <fl>Start</fl> and <fl>End</fl> fields record the position of the most recent match.</p></description>

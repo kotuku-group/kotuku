@@ -11,7 +11,7 @@
     <id>61231fb4</id>
     <idstring>NETSERVER</idstring>
     <category>Network</category>
-    <copyright>Paul Manias © 2005-2026</copyright>
+    <copyright>Paul Manias © 2005-2027</copyright>
     <description>
 <p>The NetServer class extends NetSocket with local bind, listen and accepted-client management.  For TCP listeners, each accepted connection is represented by a ClientSocket and grouped by client IP address in NetClient records. For UDP listeners, incoming datagrams are received through the inherited <code>Incoming</code> callback and can be read with <code>RecvFrom()</code>.</p>
 <p>Set the inherited <code>Port</code> field to zero to request an ephemeral port from the operating system.  After initialisation, <code>Port</code> contains the selected port and can be used to construct a callback or discovery address.</p>

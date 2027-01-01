@@ -11,7 +11,7 @@
     <id>36f3b651</id>
     <idstring>BLURFX</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2010-2026</copyright>
+    <copyright>Paul Manias © 2010-2027</copyright>
     <description>
 <p>The BlurFX class performs a Gaussian blur, or approximation thereof, on the input source.  The Gaussian blur kernel is an approximation of the normalized convolution <code>G(x,y) = H(x)I(y)</code> where <code>H(x) = exp(-x2/ (2s2)) / sqrt(2* pi*s2)</code> and <code>I(y) = exp(-y2/ (2t2)) / sqrt(2* pi*t2)</code> with 's' being the standard deviation in the x direction and 't' being the standard deviation in the y direction, as specified by <fl>SX</fl> and <fl>SY</fl>.</p>
 <p>If both <fl>SX</fl> and <fl>SY</fl> are zero, the effect copies its input.  With <class name="VectorFilter" field="Precision">VectorFilter.Precision</class> set to <code>HDR</code>, image blurs use a separable Gaussian in linear light.  Each axis extends to three standard deviations, up to 254 pixels. The blur weights colour by alpha and returns straight colour, preserving highlights above one.</p>

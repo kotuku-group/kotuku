@@ -1,7 +1,7 @@
 #pragma once
 
 // Name:      display.h
-// Copyright: Paul Manias © 2003-2026
+// Copyright: Paul Manias © 2003-2027
 // Generator: idl-c
 
 #include <kotuku/main.h>

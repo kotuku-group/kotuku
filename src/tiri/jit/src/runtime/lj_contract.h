@@ -1,5 +1,5 @@
 // Runtime type-contract descriptor shared by the parser and VM.
-// Copyright © 2026 Paul Manias
+// Copyright © 2026-2027 Paul Manias
 
 #pragma once
 

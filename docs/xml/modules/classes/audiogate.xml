@@ -11,7 +11,7 @@
     <id>6b7c75e7</id>
     <idstring>AUDIOGATE</idstring>
     <category>Audio</category>
-    <copyright>Paul Manias © 2002-2026</copyright>
+    <copyright>Paul Manias © 2002-2027</copyright>
     <description>
 <p>The gate attenuates audio whose level falls below a threshold, reducing background noise, hiss and spill in the pauses between sounds.  It does not remove noise that is present at the same time as louder material, such as hiss beneath speech.</p>
 <p>Create new gate objects as a child of an <class name="Audio">Audio</class> object or set the inherited <class name="AudioEffect" field="Audio">AudioEffect.Audio</class> field.  Use <class name="AudioEffect" field="Channel">AudioEffect.Channel</class> to process one channel set, or leave it at zero to process the global mix.  Application gates accept live changes; global gates become immutable after initialisation.</p>

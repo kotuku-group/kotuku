@@ -1,5 +1,5 @@
 // Unit tests for Tiri garbage-collector lifecycle behaviour.
-// Copyright (C) 2026 Paul Manias
+// Copyright (C) 2026-2027 Paul Manias
 
 #include <kotuku/main.h>
 

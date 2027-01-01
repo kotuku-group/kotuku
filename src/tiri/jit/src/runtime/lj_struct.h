@@ -1,5 +1,5 @@
 // Native struct handling.
-// Copyright (C) 2026 Paul Manias
+// Copyright (C) 2026-2027 Paul Manias
 
 #pragma once
 

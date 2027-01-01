@@ -11,7 +11,7 @@
     <id>e3c51df2</id>
     <idstring>DISPLACEMENTFX</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2010-2026</copyright>
+    <copyright>Paul Manias © 2010-2027</copyright>
     <description>
 <p>Each output pixel samples <class name="FilterEffect" field="Input">FilterEffect.Input</class> at its own position plus a displacement taken from <class name="FilterEffect" field="Mix">FilterEffect.Mix</class> or <fl>VectorMap</fl>. For a colour map, the X and Y components are the selected channels in the range 0 to 1, minus <fl>NeutralX</fl> and <fl>NeutralY</fl> respectively.  Multiply the components by <fl>ScaleX</fl> and <fl>ScaleY</fl>, transform the resulting vector with the client, and add it to the output position to obtain the input sample position.</p>
 <p>The filter colour space applies to the RGB components of <class name="FilterEffect" field="Mix">FilterEffect.Mix</class>.  Alpha is read unchanged and colour channels are read in straight-alpha form.  The source image is sampled in its own colour space with alpha-weighted bilinear interpolation by default.</p>

@@ -11,7 +11,7 @@
     <id>ecf78098</id>
     <idstring>VECTORPATH</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2010-2026</copyright>
+    <copyright>Paul Manias © 2010-2027</copyright>
     <description>
 <p>VectorPath provides support for parsing SVG styled path strings.</p>
 <p>The generated path can be placed with the <fl>X</fl>, <fl>Y</fl>, <fl>XOffset</fl> and <fl>YOffset</fl> fields and sized with the <fl>Width</fl> and <fl>Height</fl> fields.  These are applied as a post-transform, so the authored path commands are never modified.</p>

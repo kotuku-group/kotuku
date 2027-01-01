@@ -1,7 +1,7 @@
 #pragma once
 
 // Name:      vector.h
-// Copyright: Paul Manias © 2010-2026
+// Copyright: Paul Manias © 2010-2027
 // Generator: idl-c
 
 #include <kotuku/main.h>

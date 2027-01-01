@@ -1,5 +1,5 @@
 // Side-effect-free evaluation of primitive constant AST expressions.
-// Copyright © 2026 Paul Manias
+// Copyright © 2026-2027 Paul Manias
 
 #pragma once
 

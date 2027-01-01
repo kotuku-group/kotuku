@@ -1,7 +1,7 @@
 #pragma once
 
 // Name:      font.h
-// Copyright: Paul Manias © 1998-2026
+// Copyright: Paul Manias © 1998-2027
 // Generator: idl-c
 
 #include <kotuku/main.h>

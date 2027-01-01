@@ -2,7 +2,7 @@
 
 module({
   name="Tiri",
-  copyright="Paul Manias © 2006-2026",
+  copyright="Paul Manias © 2006-2027",
   version=1.0, -- This is the module version number, NOT the Tiri language version number.
   prefix="ti",
   status="stable",

@@ -1,5 +1,5 @@
 // Native array handling.
-// Copyright (C) 2025-2026 Paul Manias
+// Copyright (C) 2025-2027 Paul Manias
 
 #pragma once
 

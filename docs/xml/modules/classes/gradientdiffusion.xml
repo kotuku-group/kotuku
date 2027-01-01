@@ -11,7 +11,7 @@
     <id>1e4b184d</id>
     <idstring>GRADIENTDIFFUSION</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2010-2026</copyright>
+    <copyright>Paul Manias © 2010-2027</copyright>
     <description>
 <p>GradientDiffusion implements diffusion curves, a vector representation for smooth-shaded images (Orzan et al., SIGGRAPH 2008).  The client supplies a sparse set of cubic Bezier curves through <fl>Curves</fl>, with an independent colour assigned to each side of every curve.  The colours diffuse outward from the curves until they meet, producing smooth, organic shading across the fill region; each curve acts simultaneously as a colour source and as a barrier that prevents the colours of other curves from bleeding across it.</p>
 <p>&quot;Left&quot; and &quot;right&quot; are relative to the direction of travel from the curve's start point to its end point, i.e. the left side is the side pointed to by the normal <code>(-dy, dx)</code>.  Colours are interpolated linearly along the length of each curve from its start colour to its end colour.  Multi-segment curves are expressed as consecutive records that share endpoints and colours.</p>

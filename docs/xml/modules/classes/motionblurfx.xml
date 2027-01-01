@@ -11,7 +11,7 @@
     <id>c1c480fe</id>
     <idstring>MOTIONBLURFX</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2010-2026</copyright>
+    <copyright>Paul Manias © 2010-2027</copyright>
     <description>
 <p>MotionBlurFX spreads each pixel of <class name="FilterEffect" field="Input">FilterEffect.Input</class> along a line of <fl>Length</fl> at <fl>Angle</fl>.  A <fl>Spread</fl> above zero also blurs across that line, from a narrow streak up to equal support lengths on both axes.  Typical uses include:</p>
 <list type="bullet">

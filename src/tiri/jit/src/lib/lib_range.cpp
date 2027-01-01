@@ -1,5 +1,5 @@
 // Range library for Tiri.
-// Copyright © 2025-2026 Paul Manias.
+// Copyright © 2025-2027 Paul Manias.
 //
 // Implements a Range type as userdata with support for:
 // - Exclusive (default) and inclusive ranges

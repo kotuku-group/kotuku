@@ -1,7 +1,7 @@
 --$TIRI:Include
 
 module({
-    name="Display", copyright="Paul Manias © 2003-2026", version=1.0, status="stable", prefix="gfx", timestamp=20240611,
+    name="Display", copyright="Paul Manias © 2003-2027", version=1.0, status="stable", prefix="gfx", timestamp=20240611,
     src={ "display.cpp", "lib_bitmap.cpp", "lib_display.cpp", "lib_cursor.cpp", "lib_input.cpp", "lib_surfaces.cpp",
           "lib_keyboard.cpp" }
   }, function()

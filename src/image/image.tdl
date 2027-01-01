@@ -1,6 +1,6 @@
 --$TIRI:Include
 
-module({ name="Image", copyright="Paul Manias © 2001-2026", version=1.0, timestamp=20240611 }, function()
+module({ name="Image", copyright="Paul Manias © 2001-2027", version=1.0, timestamp=20240611 }, function()
   c_include("<kotuku/modules/display.h>")
 
   flags("PCF", { comment="Flags for the Image class." },

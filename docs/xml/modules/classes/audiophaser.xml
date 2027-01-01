@@ -11,7 +11,7 @@
     <id>ac0ebb17</id>
     <idstring>AUDIOPHASER</idstring>
     <category>Audio</category>
-    <copyright>Paul Manias © 2002-2026</copyright>
+    <copyright>Paul Manias © 2002-2027</copyright>
     <description>
 <p>The phaser passes its input through a cascade of six all-pass filters, which leave every frequency at the same level but delay each by a different phase.  Mixing the filtered copy with the dry input cancels the frequencies where the two are out of phase, giving three notches, and a slow oscillator sweeps the filters so that the notches glide up and down the spectrum.  Unlike a flanger, whose notches are evenly spaced, the phaser's notches are spread unevenly and fewer in number, giving a softer, swirling sound.  Feeding part of the filtered signal back into the cascade sharpens the peaks between the notches into a vocal resonance.</p>
 <p>Create new phaser objects as a child of an <class name="Audio">Audio</class> object or set the inherited <class name="AudioEffect" field="Audio">AudioEffect.Audio</class> field.  Use <class name="AudioEffect" field="Channel">AudioEffect.Channel</class> to process one channel set, or leave it at zero to process the global mix.  Application phasers accept live changes; global phasers become immutable after initialisation.</p>

@@ -11,7 +11,7 @@
     <id>323f9a01</id>
     <idstring>AUDIOCROSSFEED</idstring>
     <category>Audio</category>
-    <copyright>Paul Manias © 2002-2026</copyright>
+    <copyright>Paul Manias © 2002-2027</copyright>
     <description>
 <p>When stereo recordings are played through loudspeakers, each ear hears both speakers: the far speaker arrives slightly later and with its treble shaded by the head.  Headphones remove that acoustic crosstalk, so sounds that are panned hard to one side are heard in one ear only, which can be fatiguing and places the image inside the head.  The crossfeed effect restores a simplified form of the crosstalk by mixing a low-passed and slightly delayed copy of each channel into the other.</p>
 <p>This is a simple crossfeed and not HRTF spatialisation: it does not model the outer ear, room reflections or elevation, and it does not externalise sound the way a binaural renderer can.</p>

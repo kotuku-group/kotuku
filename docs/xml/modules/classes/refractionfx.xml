@@ -11,7 +11,7 @@
     <id>f8126d5f</id>
     <idstring>REFRACTIONFX</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2010-2026</copyright>
+    <copyright>Paul Manias © 2010-2027</copyright>
     <description>
 <p>RefractionFX models a transparent layer resting on the image supplied by <class name="FilterEffect" field="Input">FilterEffect.Input</class>, viewed from directly above.  The upper surface of the layer is shaped by the height field selected with <fl>HeightMap</fl> or <fl>HeightMapType</fl>.  At each output pixel the slope of the surface bends the viewing ray by Snell's law, according to the ratio of <fl>OutsideIOR</fl> to <fl>InsideIOR</fl>.  The ray then travels through the layer to the image beneath, which is sampled where the ray arrives.  Rays are bent towards higher ground, so a raised dome magnifies like a convex lens and ripples distort the image like the surface of water.</p>
 <p>The depth of the layer at each pixel is <fl>Thickness</fl> plus the height sample multiplied by <fl>HeightScale</fl>.  Deeper layers carry the bent ray further, so increasing either field strengthens the effect.  The slope is measured from neighbouring height samples, spaced by <fl>UnitX</fl> and <fl>UnitY</fl>.  The input passes through unchanged wherever the surface is flat, the depth is zero, or the height field has no coverage.</p>

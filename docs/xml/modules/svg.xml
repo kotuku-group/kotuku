@@ -6,7 +6,7 @@
     <name>SVG</name>
     <type>module</type>
     <version>1</version>
-    <copyright>Paul Manias © 2010-2026</copyright>
+    <copyright>Paul Manias © 2010-2027</copyright>
     <source>
       <file path="src/svg/">svg.cpp</file>
     </source>

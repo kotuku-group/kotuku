@@ -1,5 +1,5 @@
 // Trace recorder (bytecode -> SSA IR).
-// Copyright © 2025-2026 Paul Manias
+// Copyright © 2025-2027 Paul Manias
 // Copyright (C) 2005-2022 Mike Pall. See Copyright Notice in luajit.h
 
 #define lj_record_c

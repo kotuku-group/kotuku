@@ -11,7 +11,7 @@
     <id>4ac5c2e7</id>
     <idstring>GRADIENT</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2010-2026</copyright>
+    <copyright>Paul Manias © 2010-2027</copyright>
     <description>
 <p>Gradient stores the common state shared by all gradient paint servers.  Concrete gradient classes such as <class name="GradientLinear">GradientLinear</class>, <class name="GradientRadial">GradientRadial</class> and <class name="GradientGouraud">GradientGouraud</class> provide the fields that describe a specific gradient shape.</p>
 <p>Gradient objects are definition objects and should normally be registered with a <class name="VectorScene">VectorScene</class> via <class name="VectorScene" method="AddDef">VectorScene.AddDef()</class> before being referenced by vector fill or stroke attributes.</p></description>

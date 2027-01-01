@@ -1,6 +1,6 @@
 #pragma once
 
-// Copyright: Paul Manias © 2023-2026
+// Copyright: Paul Manias © 2023-2027
 // Generator: idl-c
 
 #define HASH_a 0xc1d04330UL

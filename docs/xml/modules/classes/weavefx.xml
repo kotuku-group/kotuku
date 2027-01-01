@@ -11,7 +11,7 @@
     <id>e1bfd8a4</id>
     <idstring>WEAVEFX</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2010-2026</copyright>
+    <copyright>Paul Manias © 2010-2027</copyright>
     <description>
 <p>WeaveFX is a source effect that takes no primary input.  It models cloth as vertical warp yarns, spaced by <fl>WarpSpacing</fl>, interlaced with horizontal weft yarns, spaced by <fl>WeftSpacing</fl>.  <fl>Pattern</fl> selects which yarn lies on top at each crossing: <code>PLAIN</code> tabby, <code>TWILL</code>, <code>HERRINGBONE</code>, <code>SATIN</code>, <code>BASKET</code>, or a <code>CUSTOM</code> lift matrix given by <fl>Draft</fl>.  <fl>FloatOver</fl>, <fl>FloatUnder</fl>, <fl>TwillStep</fl> and <fl>ChevronWidth</fl> tune the selected pattern, and their default of 0 selects an idiomatic weave for each pattern.  Every sample is evaluated from its position alone, so clipped, partial and full redraws produce identical values.</p>
 <p>Lengths are in primitive units.  Percentages in <fl>WarpSpacing</fl> and <fl>OriginX</fl> refer to the width of the filter region, percentages in <fl>WeftSpacing</fl> and <fl>OriginY</fl> refer to its height, and percentages in <fl>WarpWidth</fl> and <fl>WeftWidth</fl> refer to the resolved spacing of their yarns.  Percentages in <fl>WobbleScale</fl> refer to the normalised diagonal of the filter region (<code>sqrt((width^2 + height^2) / 2)</code>).  <fl>Angle</fl> rotates the cloth about its origin.</p>

@@ -11,7 +11,7 @@
     <id>21613d4d</id>
     <idstring>HASH</idstring>
     <category>Data</category>
-    <copyright>Paul Manias © 2026</copyright>
+    <copyright>Paul Manias © 2026-2027</copyright>
     <description>
 <p>BETA: This class is not finalised for production use.</p>
 <p>Hash objects process data in independently bounded chunks, allowing messages larger than the one-shot Crypto function limit of 1 MiB.  Select <fl>Algorithm</fl> before initialisation.  To compute an HMAC, also set <fl>Key</fl> before initialisation; leaving the key unset selects an ordinary digest.  An explicitly supplied empty key selects HMAC with an empty key.</p>

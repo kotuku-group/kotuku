@@ -1,5 +1,5 @@
 // Unit tests for native array type.
-// Copyright (C) 2025-2026 Paul Manias
+// Copyright (C) 2025-2027 Paul Manias
 
 #include <kotuku/main.h>
 

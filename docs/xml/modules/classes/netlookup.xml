@@ -11,7 +11,7 @@
     <id>e6f0a23c</id>
     <idstring>NETLOOKUP</idstring>
     <category>Network</category>
-    <copyright>Paul Manias © 2005-2026</copyright>
+    <copyright>Paul Manias © 2005-2027</copyright>
     <description>
 <p>Use the NetLookup class for resolving network names to IP addresses and vice versa.</p></description>
     <source>

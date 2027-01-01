@@ -11,7 +11,7 @@
     <id>b227c685</id>
     <idstring>REMAPFX</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2010-2026</copyright>
+    <copyright>Paul Manias © 2010-2027</copyright>
     <description>
 <p>The transfer fields implement SVG <code>feComponentTransfer</code>.  A <fl>Profile</fl> can instead remap RGB channels or a scalar field through a shared <class name="FilterCurve">FilterCurve</class>.  Use <fl>PreserveColour</fl> to adjust luminance or luma.</p>
 <p>Internally the pixel rendering process is implemented using pixel lookup tables.  As such this particular effect carries minimal overhead compared to most other effect classes.</p></description>

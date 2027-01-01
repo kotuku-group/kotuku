@@ -11,7 +11,7 @@
     <id>84291cb0</id>
     <idstring>AUDIOPITCHSHIFT</idstring>
     <category>Audio</category>
-    <copyright>Paul Manias © 2002-2026</copyright>
+    <copyright>Paul Manias © 2002-2027</copyright>
     <description>
 <p>The pitch shifter raises or lowers the frequencies of its input by a fixed musical interval while the audio continues to play at its original speed and duration.  Typical uses include transposing music into another key, creative vocal effects and adding a shifted copy of a sound for thickening or harmony.</p>
 <p>Create new pitch shift objects as a child of an <class name="Audio">Audio</class> object or set the inherited <class name="AudioEffect" field="Audio">AudioEffect.Audio</class> field.  Use <class name="AudioEffect" field="Channel">AudioEffect.Channel</class> to process one channel set, or leave it at zero to process the global mix.  Application effects accept live changes; global effects become immutable after initialisation.</p>

@@ -1,5 +1,5 @@
 // Native struct handling.
-// Copyright (C) 2026 Paul Manias
+// Copyright (C) 2026-2027 Paul Manias
 
 #define lj_struct_c
 #define LUA_CORE

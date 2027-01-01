@@ -11,7 +11,7 @@
     <id>d2428553</id>
     <idstring>WEBCHANNEL</idstring>
     <category>Network</category>
-    <copyright>Paul Manias © 2026</copyright>
+    <copyright>Paul Manias © 2026-2027</copyright>
     <description>
 <p>A WebChannel is a bidirectional message channel that is carried by a <class name="PeerConnection">PeerConnection</class>.  Messages are always delivered whole, and each is flagged as either text or binary.  A connection can carry many channels, each with its own label, ordering and reliability settings.</p>
 <p>WebChannel objects cannot be created directly.  A local channel is created with <class name="PeerConnection" method="CreateWebChannel">PeerConnection.CreateWebChannel()</class>, and a channel that is announced by the remote peer is delivered through <class name="PeerConnection" field="OnWebChannel">PeerConnection.OnWebChannel</class>.  In both cases the channel is owned by the PeerConnection and is destroyed with it.  The <fl>Label</fl>, <fl>Protocol</fl>, <fl>Negotiated</fl>, <fl>Ordered</fl>, <fl>MaxRetransmits</fl> and <fl>MaxPacketLifeTime</fl> fields are set on creation and cannot be changed.</p>

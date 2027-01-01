@@ -1,6 +1,6 @@
 --$TIRI:Include
 
-module({ name="WebRTC", copyright="Paul Manias © 2026", version=1.0, timestamp=20240611,
+module({ name="WebRTC", copyright="Paul Manias © 2026-2027", version=1.0, timestamp=20240611,
     src="webrtc.cpp"
   }, function()
    enums("RTCS", { type="int", start=0, comment="PeerConnection transport states." },

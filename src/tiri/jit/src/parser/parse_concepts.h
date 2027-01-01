@@ -1,5 +1,5 @@
 // C++20 Concepts for LuaJIT Parser Type Constraints
-// Copyright © 2025-2026 Paul Manias
+// Copyright © 2025-2027 Paul Manias
 
 #pragma once
 

@@ -11,7 +11,7 @@
     <id>88f7c5ff</id>
     <idstring>SYMMETRYFX</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2010-2026</copyright>
+    <copyright>Paul Manias © 2010-2027</copyright>
     <description>
 <p>SymmetryFX forms kaleidoscopic textures by reflecting a fragment of its <class name="FilterEffect" field="Input">FilterEffect.Input</class> across a lattice of mirrors.  The output plane is folded onto a single fundamental chamber of the lattice, and every output pixel samples the input at the corresponding position within that chamber.  Every crossing of a mirror is an exact reflection, so the pattern is continuous across mirror lines whatever the content of the input.</p>
 <p>The <fl>Shape</fl> selects one of the four Euclidean reflection groups, which are the only lattices of mirrors that fold the plane continuously:</p>

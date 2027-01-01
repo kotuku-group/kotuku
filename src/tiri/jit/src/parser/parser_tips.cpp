@@ -1,5 +1,5 @@
 // Parser tip system for Tiri.
-// Copyright © 2025-2026 Paul Manias
+// Copyright © 2025-2027 Paul Manias
 
 #include "parser_tips.h"
 

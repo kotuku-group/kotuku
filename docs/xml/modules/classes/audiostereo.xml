@@ -11,7 +11,7 @@
     <id>43a78c0e</id>
     <idstring>AUDIOSTEREO</idstring>
     <category>Audio</category>
-    <copyright>Paul Manias © 2002-2026</copyright>
+    <copyright>Paul Manias © 2002-2027</copyright>
     <description>
 <p>The stereo effect separates its input into a mid signal, which is the part common to both channels, and a side signal, which is the difference between them.  Scaling the side signal narrows or widens the stereo image without changing sounds at the centre: zero width collapses the image to mono, 100 percent leaves it unchanged and 200 percent doubles the difference between the channels.  Balance then attenuates one channel, and a final trim sets the output level.</p>
 <p>The width can optionally be split at a crossover frequency, so that bass and treble receive different widths.  The most common use is mono bass, which keeps low frequencies centred for speakers, subwoofers and vinyl mastering while the upper frequencies keep their width.  The opposite arrangement widens only the upper frequencies, giving a broader image without a diffuse bass.</p>

@@ -11,7 +11,7 @@
     <id>c6a69b5c</id>
     <idstring>SURFACE</idstring>
     <category>GUI</category>
-    <copyright>Paul Manias © 2003-2026</copyright>
+    <copyright>Paul Manias © 2003-2027</copyright>
     <description>
 <p>The Surface class represents a rectangular region in the display hierarchy.  It manages positioning, visibility, redraws, backing storage and focus for layered user interfaces.  Surfaces work with <class name="Bitmap">Bitmap</class> objects for rendered pixel data and with the <class name="Pointer">Pointer</class> class for pointer interaction.</p>
 <p>A top-level surface is normally backed by an application window on hosted platforms such as Windows and Linux.  For full screen displays and Android, a top-level surface can cover the display without a separate host window.  Child surfaces are attached to a parent surface, creating a hierarchy whose ordering, clipping, redraw and input behaviour is managed by this class.</p>

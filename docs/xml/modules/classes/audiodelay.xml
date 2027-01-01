@@ -11,7 +11,7 @@
     <id>59aecf80</id>
     <idstring>AUDIODELAY</idstring>
     <category>Audio</category>
-    <copyright>Paul Manias © 2002-2026</copyright>
+    <copyright>Paul Manias © 2002-2027</copyright>
     <description>
 <p>The delay repeats its input after a fixed interval.  Each repeat is fed back into the delay at a reduced level, so the echoes fade away over time, and a low-pass filter in the feedback path softens each repeat in turn.</p>
 <p>Create new delay objects as a child of an <class name="Audio">Audio</class> object or set the inherited <class name="AudioEffect" field="Audio">AudioEffect.Audio</class> field.  Use <class name="AudioEffect" field="Channel">AudioEffect.Channel</class> to process one channel set, or leave it at zero to process the global mix.  Application delays accept live changes; global delays become immutable after initialisation.</p>

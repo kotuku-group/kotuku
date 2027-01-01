@@ -3,7 +3,7 @@
 module({
   name="MP3",
   src="metadata.cpp",
-  copyright="Paul Manias © 2006-2026",
+  copyright="Paul Manias © 2006-2027",
   version=1.0,
   status="stable",
   timestamp=20240611

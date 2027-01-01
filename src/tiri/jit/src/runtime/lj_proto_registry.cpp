@@ -1,5 +1,5 @@
 // Function Prototype Registry
-// Copyright (C) 2026 Paul Manias
+// Copyright (C) 2026-2027 Paul Manias
 //
 // Stores type signatures for registered C functions and interface methods.
 // Arena-style allocation for efficient memory management.

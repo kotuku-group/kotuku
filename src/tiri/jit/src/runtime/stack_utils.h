@@ -1,5 +1,5 @@
 // Stack management utilities for LuaJIT.
-// Copyright © 2025-2026 Paul Manias.
+// Copyright © 2025-2027 Paul Manias.
 //
 // RAII helpers for automatic stack management in library and API functions.
 

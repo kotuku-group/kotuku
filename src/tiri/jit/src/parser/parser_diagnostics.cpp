@@ -1,6 +1,6 @@
 // Parser Diagnostics - Error collection and reporting for the Tiri parser.
 //
-// Copyright © 2025-2026 Paul Manias
+// Copyright © 2025-2027 Paul Manias
 //
 // This module provides infrastructure for collecting and reporting parser diagnostics during
 // compilation. It supports multiple severity levels (Info, Warning, Error) and implements a

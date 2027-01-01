@@ -11,7 +11,7 @@
     <id>39413236</id>
     <idstring>DISPLAY</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2003-2026</copyright>
+    <copyright>Paul Manias © 2003-2027</copyright>
     <description>
 <p>A Display object owns the bitmap-backed area that is presented to the user.  Depending on the active display driver, the object may represent a hosted desktop window, a native full-screen video mode or a platform-managed rendering surface.</p>
 <p>Display is a low-level interface for display mode, window and bitmap management.  Most application code should create and manipulate <class name="Surface">Surface</class> objects instead, using Display directly only when it needs to configure the underlying window, display mode, palette, gamma or hardware-facing bitmap.</p></description>

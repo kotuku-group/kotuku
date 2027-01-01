@@ -1,5 +1,5 @@
 // Native array library.
-// Copyright © 2025-2026 Paul Manias.
+// Copyright © 2025-2027 Paul Manias.
 //
 // TODO: Allow array lifetimes to be linked to Kotuku objects.  This would allow external array data to be managed
 // safely without having to be cached.  In the event that the object is destroyed, the array should be marked as invalid

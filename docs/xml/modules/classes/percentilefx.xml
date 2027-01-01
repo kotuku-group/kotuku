@@ -11,7 +11,7 @@
     <id>a792c29b</id>
     <idstring>PERCENTILEFX</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2010-2026</copyright>
+    <copyright>Paul Manias © 2010-2027</copyright>
     <description>
 <p>By default PercentileFX replaces each pixel of <class name="FilterEffect" field="Input">FilterEffect.Input</class> with a ranked value from its neighbourhood.  A <fl>Percentile</fl> of 0 selects the minimum, 50 the median and 100 the maximum.  The neighbourhood is defined by <fl>RadiusX</fl>, <fl>RadiusY</fl> and <fl>KernelShape</fl>, and defaults to the 3 × 3 block of device pixels around each pixel.</p>
 <p>Set <fl>Scope</fl> to <code>IMAGE</code> to rank the entire input once.  A constant percentile produces one value across the output. A mapped percentile selects a different rank at each pixel from the same distribution.  For automatic levels in sRGB, extract the third HSY channel with <class name="ChannelFX">ChannelFX</class> and feed low and high scalar percentiles into <class name="GradeFX" field="BlackPoint">GradeFX.BlackPoint</class> and <class name="GradeFX" field="WhitePoint">GradeFX.WhitePoint</class>.  The default luminance channel of a colour map uses linear light and would give different bounds from encoded HSY luma.</p>

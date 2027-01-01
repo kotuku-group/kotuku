@@ -1,4 +1,4 @@
-// Copyright Paul Manias (c) 2026.  SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright Paul Manias (c) 2026-2027.  SPDX-License-Identifier: LGPL-3.0-or-later
 
 // Light configuration that is shared by VectorLighting in the Vector module and LightingFX in the Filter module.
 // This header is private to vector.h, which includes it after fast_inv_sqrt(), DEG2RAD and glLinearRGB are declared.

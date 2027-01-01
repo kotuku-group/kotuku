@@ -1,4 +1,4 @@
-// Copyright © 2025-2026 Paul Manias
+// Copyright © 2025-2027 Paul Manias
 // IR emitter implementation: table and range expression emission
 // #included from ir_emitter.cpp
 

@@ -11,7 +11,7 @@
     <id>93ba38b3</id>
     <idstring>AUDIOEFFECT</idstring>
     <category>Audio</category>
-    <copyright>Paul Manias © 2002-2026</copyright>
+    <copyright>Paul Manias © 2002-2027</copyright>
     <description>
 <p>AudioEffect is a support class for audio processors.  Use a derived class to perform DSP; the AudioEffect class itself passes samples through unchanged.</p>
 <p>A zero <fl>Channel</fl> applies the effect universally.  Otherwise use the complete handle returned by <class name="Audio" method="OpenChannels">Audio.OpenChannels()</class>. Application chains process their channel set before it is added to the master mix.  The global chain processes the master mix before the built-in output filter.  Lower <fl>Order</fl> values run first; ties retain attachment order.</p>

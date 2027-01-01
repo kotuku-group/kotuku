@@ -11,7 +11,7 @@
     <id>4115c401</id>
     <idstring>GABORFX</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2010-2026</copyright>
+    <copyright>Paul Manias © 2010-2027</copyright>
     <description>
 <p>GaborFX is a source effect that takes no input.  It scatters random impulses across the primitive and places a Gabor kernel at each one: a sinusoid of a set wavelength and direction inside a Gaussian window.  The sum of the kernels is band-limited noise with a controlled frequency and orientation.  For a given <fl>Seed</fl> and scene time, clipped, partial and full redraws produce identical samples at the same position in primitive units.</p>
 <p><fl>Wavelength</fl> sets the spacing between crests and <fl>Angle</fl> sets the direction along the stripes, in degrees clockwise from the positive X axis.  <fl>KernelCycles</fl> sets the radius of each window in wavelengths: low values give short, broken grain and high values give long, coherent stripes.  <fl>Density</fl> is the mean number of kernels that overlap each point.  <fl>AngleJitter</fl> and <fl>WavelengthJitter</fl> vary the direction and frequency of each impulse, and <fl>Phase</fl> shifts every crest along its wave.  Set <fl>PhaseRate</fl> to move the crests as scene time advances.  The impulses are positioned relative to <fl>OriginX</fl> and <fl>OriginY</fl>, and <fl>PeriodX</fl> and <fl>PeriodY</fl> make the pattern tile seamlessly.</p>

@@ -11,7 +11,7 @@
     <id>57298168</id>
     <idstring>LOOKUPFX</idstring>
     <category>Graphics</category>
-    <copyright>Paul Manias © 2010-2026</copyright>
+    <copyright>Paul Manias © 2010-2027</copyright>
     <description>
 <p>LookupFX samples its <class name="FilterEffect" field="Input">FilterEffect.Input</class> at absolute coordinates that are supplied for each output pixel.  Where <class name="DisplacementFX">DisplacementFX</class> offsets the output position, LookupFX replaces it, which makes coordinate remaps such as polar transforms, swirls and lenses practical.  The coordinates are read from a pair of scalar maps, <fl>XMap</fl> and <fl>YMap</fl>, or from the two components of a vector map, <fl>Coordinates</fl>.  An axis without a map uses the position of the output pixel, so a LookupFX without maps resamples its input through <fl>ScaleX</fl>, <fl>ScaleY</fl>, <fl>OffsetX</fl>, <fl>OffsetY</fl> and <fl>EdgeMode</fl>.</p>
 <p>In HDR filters, colour samples retain their linear floating-point range.  Interpolation weights colour by alpha and returns straight RGBA, so transparent neighbours do not darken highlights.</p>

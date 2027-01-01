@@ -1,4 +1,4 @@
-// Copyright © 2025-2026 Paul Manias
+// Copyright © 2025-2027 Paul Manias
 // Shared helper functions used by AST parser
 
 #include <cctype>

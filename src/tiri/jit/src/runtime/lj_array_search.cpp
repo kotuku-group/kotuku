@@ -1,5 +1,5 @@
 // Native array search runtime.
-// Copyright © 2026 Paul Manias.
+// Copyright © 2026-2027 Paul Manias.
 
 #define find_forward_contiguous runtime_find_forward_contiguous
 #define contains_contiguous runtime_contains_contiguous

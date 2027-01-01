@@ -1,5 +1,5 @@
 // AST Builder - Literal and Composite Parsers
-// Copyright © 2025-2026 Paul Manias
+// Copyright © 2025-2027 Paul Manias
 //
 // This file contains parsers for literals and composite constructs:
 // - Function literals

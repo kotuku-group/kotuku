@@ -1,6 +1,6 @@
 --$TIRI:Include
 
-module({ name="WebSocket", copyright="Paul Manias © 2026", version=1.0, timestamp=20240611 }, function()
+module({ name="WebSocket", copyright="Paul Manias © 2026-2027", version=1.0, timestamp=20240611 }, function()
   c_include("<kotuku/modules/network.h>")
 
   enums("WSS", { type="int", start=0, comment="WebSocket connection states." },

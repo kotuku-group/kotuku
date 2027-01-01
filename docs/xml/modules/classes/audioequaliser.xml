@@ -11,7 +11,7 @@
     <id>594edf92</id>
     <idstring>AUDIOEQUALISER</idstring>
     <category>Audio</category>
-    <copyright>Paul Manias © 2002-2026</copyright>
+    <copyright>Paul Manias © 2002-2027</copyright>
     <description>
 <p>Create as a child of an Audio object or set the inherited Audio field.  Use Channel to process one channel set, or leave it at zero to process the global mix.  Bands run in list order.</p>
 <p>The <fl>Bands</fl> and <fl>Gain</fl> form one configuration that is applied to every channel of the processing layout, with independent filter history for each channel.  The equaliser does not perform bass management and is not an automatic crossover for an LFE channel.  Application equalisers accept live changes; global equalisers become immutable after initialisation.</p>
