@@ -1647,7 +1647,7 @@ if (not OpenDir(path, RDF::FILE|RDF::FOLDER, &amp;info)) {
   <function>
     <name>SetDefaultPermissions</name>
     <category>Files</category>
-    <comment>Forces the user and group permissions to be applied to new files and folders.</comment>
+    <comment>Sets the current thread's default ownership and permissions for new files and folders.</comment>
     <prototype>void SetDefaultPermissions(INT User, INT Group, PERMIT Permissions)</prototype>
     <tiriPrototype>SetDefaultPermissions(User:num, Group:num, Permissions:num)</tiriPrototype>
     <input>
@@ -1656,7 +1656,7 @@ if (not OpenDir(path, RDF::FILE|RDF::FOLDER, &amp;info)) {
       <param type="PERMIT" name="Permissions" lookup="PERMIT">Permission flags to be applied to new files.</param>
     </input>
     <description>
-<p>By default, user, group and permission information for new files is inherited either from the system defaults or from the file source in copy operations.  Use this function to override this behaviour with new default values.  All threads of the process will be affected.</p>
+<p>By default, user, group and permission information for new files is inherited either from the system defaults or from the file source in copy operations.  Use this function to override this behaviour for the current thread. An explicit non-zero <class name="File" field="Permissions">File.Permissions</class> field takes precedence over the default permission flags.</p>
 <p>To revert behaviour to the default settings, set the <code>User</code> and/or <code>Group</code> values to <code>-1</code> and the <code>Permissions</code> value to zero.</p>
     </description>
   </function>
@@ -2378,6 +2378,7 @@ identifier has no effect.</li>
       <const name="READ">User/Owner has read access.  This will not allow compiled code to be executed</const>
       <const name="USER">Synonym for <code>READ | WRITE | EXEC | DELETE</code></const>
       <const name="USERID">Allows executables to run with a set user id</const>
+      <const name="USER_DEFINED">The client defined these permissions explicitly.  They take precedence over <function module="Core">SetDefaultPermissions</function></const>
       <const name="USER_EXEC">Synonym for <code>EXEC</code></const>
       <const name="USER_READ">Synonym for <code>READ</code></const>
       <const name="USER_WRITE">Synonym for <code>WRITE</code></const>

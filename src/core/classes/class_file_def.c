@@ -59,6 +59,7 @@ static const struct FieldDef clFilePermissions[] = {
    { "Offline", 0x00040000 },
    { "Network", 0x00080000 },
    { "Meta", 0x000c5000 },
+   { "UserDefined", 0x00100000 },
    { nullptr, 0 }
 };
 
@@ -100,6 +101,7 @@ static const struct FieldDef clFilePERMIT[] = {
    { "Offline", 0x00040000 },
    { "Network", 0x00080000 },
    { "Meta", 0x000c5000 },
+   { "UserDefined", 0x00100000 },
    { nullptr, 0 }
 };
 

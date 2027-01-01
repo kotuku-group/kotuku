@@ -656,7 +656,9 @@ static ERR FILE_Init(extFile *Self)
 
    if (Self->Path.empty()) return log.warning(ERR::MissingPath);
 
-   if (glDefaultPermissions != PERMIT::NIL) Self->Permissions = glDefaultPermissions;
+   if ((glDefaultPermissions != PERMIT::NIL) and ((Self->Permissions & PERMIT::USER_DEFINED) IS PERMIT::NIL)) {
+      Self->Permissions = glDefaultPermissions;
+   }
 
    auto volume = get_volume(Self->Path);
 
@@ -2204,12 +2206,20 @@ static ERR SET_Path(extFile *Self, std::string_view &Value)
 -FIELD-
 Permissions: Manages the permissions of a file.
 Lookup: PERMIT
+
+When creating a file or folder, a non-zero value takes precedence over the current thread's default permissions
+set by ~Core.SetDefaultPermissions().  Use `PERMIT::INHERIT` to request inheritance explicitly.
 -END-
 *********************************************************************************************************************/
 
 static ERR GET_Permissions(extFile *Self, PERMIT *Value)
 {
    kt::Log log;
+
+   if (not Self->initialised()) {
+      *Value = Self->Permissions & (~PERMIT::USER_DEFINED);
+      return ERR::Okay;
+   }
 
    *Value = PERMIT::NIL;
 
@@ -2259,7 +2269,7 @@ static ERR GET_Permissions(extFile *Self, PERMIT *Value)
 static ERR SET_Permissions(extFile *Self, PERMIT Value)
 {
    if (not Self->initialised()) {
-      Self->Permissions = Value;
+      Self->Permissions = (Value != PERMIT::NIL) ? (Value | PERMIT::USER_DEFINED) : PERMIT::NIL;
       return ERR::Okay;
    }
    else return set_permissions(Self, Value);
