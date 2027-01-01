@@ -734,6 +734,22 @@ end
    end
 end
 
+@Test function GradientMapLinearAdjustmentPrecision()
+   local scene <close>, filter = newFilter(4, 4)
+   filter.colourSpace = VCS_LINEAR_RGB
+   local input = filter.new('FloodFX', { colour='#0b0b0b' })
+   local ramp = filter.new('GradientMapFX', { input=input })
+   -- The default ramp should recover sRGB byte 11 before applying the matrix.
+   local matrix = array<double> { 2550000,0,0,0,-109999, 0,1,0,0,0, 0,0,1,0,0, 0,0,0,1,0 }
+   for channel in values(array<int> { MCH_LUMINANCE, MCH_RED }) do
+      ramp.channel = channel
+      check ramp.mtSetAdjustment(CM_MATRIX, matrix)
+      assert(gradientPixel(filter).red is 255, 'A high gain must not amplify sRGB table error')
+      check ramp.mtSetAdjustment(CM_BRIGHTNESS, array<double> { 0.50001 })
+      assert(gradientPixel(filter).red is 12, 'Brightness near a half byte must round after the exact transfer')
+   end
+end
+
 @Test function GradientMapProfileAndPrecision()
    local scene <close>, filter = newFilter(4, 4)
    local map = filter.new('MathFX', { name='curve_min', sourceType=VSF_NONE, valueA={0.25}, valueB={0} })

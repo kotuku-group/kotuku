@@ -31,6 +31,7 @@ class extColourFX : public extFilterEffect {
 
    CM Mode = CM::NONE;
    std::array<double,CM_SIZE> Values = {};
+   MATRIX CompiledValues = {}; // The Values getter exposes a writable span, so keep the compiled inputs separately.
    MATRIX Matrix = colour_adjustment::IDENTITY;
    int TotalValues;
 
@@ -200,7 +201,9 @@ static ERR COLOURFX_Draw(extColourFX *Self, struct acDraw *Args)
 static ERR COLOURFX_Init(extColourFX *Self)
 {
    if (Self->SourceType IS VSF::NIL) return ERR::FieldNotSet;
-   return colour_adjustment::build(Self->Mode, Self->Values, Self->Matrix);
+   if (auto error = colour_adjustment::build(Self->Mode, Self->Values, Self->Matrix); error != ERR::Okay) return error;
+   Self->CompiledValues = Self->Values;
+   return ERR::Okay;
 }
 
 //********************************************************************************************************************
@@ -208,19 +211,29 @@ static ERR COLOURFX_Init(extColourFX *Self)
 static ERR set_colour_adjustment(extColourFX *Self, CM Mode, std::span<const double> Values, bool ValidateCount)
 {
    MATRIX values;
-   if (auto error = colour_adjustment::validate(Mode, Values, ValidateCount, values); error != ERR::Okay) {
-      return error;
+   auto error = colour_adjustment::validate(Mode, Values, ValidateCount, values);
+   const bool initialised = Self->initialised();
+   if (error IS ERR::Okay) {
+      if (initialised and (Self->Mode IS Mode) and (size_t(Self->TotalValues) IS Values.size()) and
+          (Self->CompiledValues IS values)) {
+         Self->Values = values;
+         return ERR::Okay;
+      }
+      if (ValidateCount) error = colour_adjustment::build(Mode, values, Self->Matrix);
    }
 
-   if (ValidateCount) {
-      auto error = colour_adjustment::build(Mode, values, Self->Matrix);
-      if (error != ERR::Okay) return error;
+   if (error != ERR::Okay) {
+      if (initialised) Self->Values = Self->CompiledValues;
+      return error;
    }
 
    Self->Mode = Mode;
    Self->Values = values;
    Self->TotalValues = Values.size();
-   effect_modified(Self);
+   if (initialised) {
+      Self->CompiledValues = values;
+      effect_modified(Self);
+   }
    return ERR::Okay;
 }
 

@@ -523,6 +523,35 @@ bool same_pixel(RGB8 A, RGB8 B)
 }
 
 //********************************************************************************************************************
+
+bool test_colour_values_span(kt::Log &Log)
+{
+   lookup_tests::lookup_scene scene;
+   CHECK(scene.ready(), "Create colour matrix fixture");
+   auto source = objFloodFX::create::local(scene.owner());
+   auto colour = objColourFX::create::local(scene.owner(), kt::FieldValue("Mode", int(CM::MATRIX)));
+   CHECK(source and colour, "Create colour matrix graph");
+   CHECK(source->setColour({ 1, 0, 0 }) IS ERR::Okay, "Use opaque red");
+   auto render = [&] { return scene.Filter->renderTo(scene.Bitmap.get(), nullptr); };
+   CHECK((render() IS ERR::Okay) and (read_pixel(scene.Bitmap.get(), 4, 4).Red IS 255), "Cache the identity matrix");
+
+   std::span<double> values;
+   CHECK((colour->getValues(values) IS ERR::Okay) and (values.size() IS 20), "Read the matrix span");
+   values[0] = 0.5;
+   CHECK(colour->setValues(values) IS ERR::Okay, "Write the edited span back");
+   CHECK((render() IS ERR::Okay) and (read_pixel(scene.Bitmap.get(), 4, 4).Red IS 128),
+      "An in-place edit must rebuild the matrix and invalidate the cached result");
+
+   const auto draws = ((extFilterEffect *)colour)->TestDrawCount;
+   CHECK((colour->setValues(values) IS ERR::Okay) and (render() IS ERR::Okay), "Resubmit the same span");
+   CHECK(((extFilterEffect *)colour)->TestDrawCount IS draws, "An unchanged span must keep the cached result");
+   values[0] = std::numeric_limits<double>::max();
+   CHECK(colour->setValues(values) IS ERR::OutOfRange, "Reject an overflowing matrix edited in place");
+   CHECK(values[0] IS 0.5, "A rejected edit must restore the compiled values");
+   return true;
+}
+
+//********************************************************************************************************************
 // Select a non-contiguous branch.  Its input must survive pruning, and the authored graph and its cache must
 // remain intact across map requests, including a failed selection.
 
@@ -770,7 +799,8 @@ void filter_cache_unit_tests(int &Passed, int &Total)
    kt::Log log("FilterCacheTests");
    for (auto test : { test_hasher_canonicalisation, test_step_key_sensitivity, test_scene_time, test_normal_output_key,
          test_lru_cache_operations, test_cache_retention, test_deep_cache_chain, test_surface_view_hashing,
-         test_surface_map_plan, test_surface_map_normals, test_grey16_render, test_grey16_occlusion }) {
+         test_colour_values_span, test_surface_map_plan, test_surface_map_normals, test_grey16_render,
+         test_grey16_occlusion }) {
       ++Total;
       if (test(log)) ++Passed;
    }

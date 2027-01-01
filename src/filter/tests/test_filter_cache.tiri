@@ -262,6 +262,9 @@ end
    ramp.colourValues = array<double> { 32 }
    ramp.colourMode = CM_BRIGHTNESS
    check ramp.mtSetAdjustment(CM_BRIGHTNESS, array<double> { 32 })
+   local cfx = steps[4]
+   cfx.values = cfx.values
+   check cfx.mtSetAdjustment(CM_DESATURATE, cfx.values)
    assert(ramp.mtSetAdjustment(CM_MATRIX, array<double> { 1 }) is ERR_Mismatch, 'Short matrix')
    assert(ramp.mtSetAdjustment(CM_LUMINANCE_ALPHA, array<double>) is ERR_NoSupport, 'Changing alpha')
    local unchanged <close> = render(filter)
