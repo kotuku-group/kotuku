@@ -57,6 +57,13 @@ Compressed SVG files (SVGZ) work in the same way as plain ones throughout the ap
 <p>Turn on Tile Mode to repeat a centred image or SVG into the empty space around it.  Tiling pauses when the
 image is too large to fit.  Tiling, rotating and flipping change the view only.  Save As writes the original image.</p>
 
+<p>Scaling on the toolbar chooses the algorithm used to draw images that are rescaled.  Automatic picks one to suit
+the zoom level, and draws SVG documents as vectors so that they stay sharp.  With any other choice, an SVG document
+is drawn at its actual size and then scaled like an image; for example, Nearest Neighbour shows its individual
+pixels when zoomed in.  Vuepoint uses Automatic if either dimension exceeds 16,384 pixels or the bitmap needs more
+than 256 MiB.  Interactive parts of an SVG document respond to the pointer only with Automatic.  The choice is
+remembered, and does not change the files written by Save As.</p>
+
 <h2>Browsing</h2>
 
 <p indent="1em"><table collapsed="true" cell-padding="0.2em" columns="30%,70%" width="90%">
@@ -336,6 +343,7 @@ ffmpeg -f image2pipe -framerate 60 -c:v png -i pipe:0 -c:v libx264 -pix_fmt yuv4
    ITEM_SOURCE       <const> = 21
    ITEM_OUTPUT       <const> = 22
    ITEM_TILE_MODE    <const> = 23
+   ITEM_SCALING      <const> = 24
 
    BACKGROUND_LABELS <const> = {
       checkerboard = 'Checkerboard', theme = 'Theme Background', black = 'Black', white = 'White'
@@ -445,6 +453,11 @@ function setViewer(Constructor:func!)
 
       for id in values(TRANSFORM_ITEMS) do
          if glViewer.transform then glAppBar.enableItem(id) else glAppBar.disableItem(id) end
+      end
+      if glViewer.setSampleMethod then
+         glAppBar.enableItem(ITEM_SCALING)
+      else
+         glAppBar.disableItem(ITEM_SCALING)
       end
       updateTileItem()
    end
@@ -608,6 +621,7 @@ function displayFile(Path:str, Browse:bool, Reload:bool)
                frameRate = glFrameRate,
                loop      = glRepeat,
                tileMode  = glTileMode,
+               sampleMethod = vpcfg.scalingMethod(glSettings.scaling),
                -- Pausing at the end of a document that does not repeat leaves glPlaying alone, so that the next
                -- document still plays.
                stateChanged = function(Viewer:table!, Reason:str)
@@ -1209,6 +1223,27 @@ function backgroundMenu(Bar, Item)
    end)
 end
 
+-- The scaling algorithm applies to images and SVG documents.  Automatic draws an SVG as vectors at each zoom level; the
+-- other choices draw it at its native size and scale the result (see viewers.tiri).
+
+function scalingMenu(Bar, Item)
+   glViewer?.setSampleMethod ?! return
+
+   items = array<table>
+   for entry in values(vpcfg.SCALING) do
+      items.push({ id=entry.id, label=entry.label, checkable=true, checked=(entry.id is glSettings.scaling) })
+   end
+
+   popupMenu(Item, items, function(Config)
+      local method = vpcfg.scalingMethod(Config.id)
+      if method is nil then return end
+      glSettings.scaling = Config.id
+      if glViewer?.setSampleMethod then glViewer.setSampleMethod(method) end
+      glViewArea.scene.surface.mtScheduleRedraw()
+      saveSettings()
+   end)
+end
+
 function recentMenu(Bar, Item)
    items = array<table>
    for path in values(glSettings.recent) do
@@ -1446,6 +1481,7 @@ end
          Bar.addBreak()
          Bar.addItem(ITEM_TILE_MODE, 'Tile Mode', 'Tile Mode - Repeat the Centred Image', 'layout/tiles_nine',
             toggleTileMode)
+         Bar.addItem(ITEM_SCALING, 'Scaling', 'Scaling Algorithm', 'tools/image_focus', scalingMenu)
          Bar.addItem(ITEM_BACKGROUND, 'Background', 'Background for Transparent Images', 'layout/grid',
             backgroundMenu)
          Bar.addItem(ITEM_FULLSCREEN, 'Full Screen', 'Full Screen (F11)', 'items/fullscreen', function()

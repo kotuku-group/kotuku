@@ -1,0 +1,466 @@
+-- $TIRI
+-- Vuepoint Tile Mode and image scaling.  Uneven margins expose anchoring errors, and the transparent quarter exposes
+-- double draws.
+
+   import '../vuepoint/viewers', '../vuepoint/export', '../vuepoint/settings'
+   include 'svg', 'vector', 'image'
+   module display as mGfx
+
+SVG_FILE <const> = 'temp:vuepoint_tiles.svg'
+PNG_FILE <const> = 'temp:vuepoint_tiles.png'
+TILE <const> = [[<svg xmlns="http://www.w3.org/2000/svg" width="12" height="8">
+   <rect width="6" height="8" fill="red"/>
+   <rect x="6" width="6" height="4" fill="blue"/>
+   <rect x="6" y="4" width="6" height="4" fill="white" opacity="0.5"/>
+</svg>]]
+
+local glScene:obj, glBitmap:obj
+
+@BeforeAll function setup()
+   io.writeAll(SVG_FILE, TILE)
+   vpe.convert(SVG_FILE, PNG_FILE)
+end
+
+@AfterAll function cleanup()
+   mSys.DeleteFile(PNG_FILE)
+   mSys.DeleteFile(SVG_FILE)
+end
+
+@BeforeEach function newScene()
+   glBitmap = obj<Bitmap> { width=53, height=39, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL }
+   glScene = obj<VectorScene> { pageWidth=53, pageHeight=39, bitmap=glBitmap }
+   glScene.new('VectorViewport', { width='100%', height='100%', buffered=true })
+end
+
+@AfterEach function freeScene()
+   glScene.free()
+   glBitmap.free()
+end
+
+function draw()
+   check glBitmap.mtDrawRectangle(0, 0, 53, 39, 0, BAF_FILL)
+   check glScene.acDraw()
+end
+
+function pixel(X:num!, Y:num!)
+   return mGfx.ReadRGBPixel(glBitmap, X, Y)
+end
+
+function checkTiling(Kind:str!, Path:str!)
+   local viewer = vpv.create(Kind, glScene.viewport, Path)
+   defer viewer.free() end
+   local tf = viewer.transform
+   draw()
+   assert(pixel(8, 7).alpha is 0 and pixel(20, 15).red is 255, 'A single centred image is the default')
+
+   tf.setTileMode(true)
+   draw()
+   for y in {0 to 39} do
+      for x in {0 to 53} do
+         local p = pixel(x, y)
+         if (x + 4) % 12 < 6 then
+            assert(p.red is 255 and p.blue is 0, f'Expected red at {x},{y}')
+         elseif (y + 1) % 8 < 4 then
+            assert(p.blue is 255 and p.red is 0, f'Expected blue at {x},{y}')
+         else
+            assert(math.abs(p.alpha - 128) <= 1, f'Expected half opacity at {x},{y}, got {p.alpha}')
+         end
+      end
+   end
+
+   tf.rotate(90)
+   tf.flip(true)
+   draw()
+   assert(pixel(8, 1).red is 255 and pixel(8, 10).blue is 255, 'The repeats follow rotation and flipping')
+   tf.setTileMode(false)
+   draw()
+   assert(pixel(8, 1).alpha is 0 and pixel(24, 15).red is 255, 'Disabling preserves the transformed centre')
+   tf.setTileMode(true)
+   local pic <close> = viewer.image()
+   assert(pic.bitmap.width is 12 and pic.bitmap.height is 8, 'Copy retains native dimensions')
+end
+
+@Test function RasterTiles()
+   checkTiling('image', PNG_FILE)
+end
+
+@Test function VectorTiles()
+   checkTiling('svg', SVG_FILE)
+end
+
+@Test function TileCache()
+   local viewer = vpv.create('svg', glScene.viewport, SVG_FILE, { tileMode=true })
+   defer viewer.free() end
+   local draws = 0
+   check viewer.svg.scene.subscribe('Draw', function() draws++ end)
+   draw()
+   assert(draws is 1, f'Expected a single tile draw, got {draws}')
+   check glScene.viewport.acRefresh()
+   draw()
+   assert(draws is 1, 'A view redraw should reuse the same tile')
+   viewer.view.width = 51
+   draw()
+   draw() -- Resize feedback is delivered after drawing
+   assert(draws is 1 and pixel(19, 15).red is 255, 'Resizing should reposition the cached tile')
+   viewer.transform.setScale(2)
+   draw()
+   assert(draws is 2 and viewer.svg.scene.bitmap.width is 24, 'Zoom should render one tile at the display scale')
+   viewer.transform.setScale(4.5)
+   draw()
+   assert(pixel(3, 0).alpha is 0, 'No repeats when the image needs scrolling')
+   viewer.transform.actualSize()
+   draw()
+   assert(pixel(8, 7).red is 255, 'Tiling resumes when the image fits again')
+end
+
+@Test function ResizeAndFit()
+   local viewer = vpv.create('svg', glScene.viewport, SVG_FILE, { tileMode=true })
+   defer viewer.free() end
+   draw()
+   viewer.view.width = 12
+   draw()
+   draw()
+   assert(pixel(2, 1).red is 255 and pixel(12, 1).alpha is 0, 'Only vertical whitespace should be filled')
+   viewer.view.height = 8
+   draw()
+   draw()
+   assert(viewer.content.child is nil, 'An exact fit needs no tiling rectangle')
+   viewer.view.height = 39
+   viewer.view.width = 10
+   draw()
+   draw()
+   assert(pixel(2, 1).alpha is 0, 'An oversized image must not tile')
+   viewer.view.width = 48
+   viewer.transform.fitToView()
+   draw()
+   assert(pixel(2, 0).red is 255 and pixel(2, 38).red is 255, 'Fit should tile into the remaining margins')
+end
+
+@Test function FitRoundsToViewBounds()
+   local path = 'temp:vuepoint_tile_fit.svg'
+   defer mSys.DeleteFile(path) end
+   io.writeAll(path, [[<svg xmlns="http://www.w3.org/2000/svg" width="50" height="25">
+      <rect width="50" height="25" fill="red"/>
+   </svg>]])
+   local viewer = vpv.create('svg', glScene.viewport, path, { tileMode=true })
+   defer viewer.free() end
+
+   -- (28 / 50) * 50 is slightly greater than 28 in floating point.
+   viewer.view.width = 28
+   viewer.transform.fitToView()
+   draw()
+   assert(viewer.page.width is 28 and pixel(10, 1).red is 255, 'Fit should tile without a horizontal scrollbar')
+
+   viewer.view.width = 53
+   viewer.view.height = 28
+   viewer.transform.rotate(90)
+   draw()
+   assert(viewer.page.height is 28 and pixel(1, 10).red is 255, 'Rotated Fit should tile without a vertical scrollbar')
+   viewer.transform.setScale(0.561)
+   draw()
+   assert(viewer.page.height is 29 and pixel(1, 10).alpha is 0, 'A genuine fractional overflow must pause tiling')
+end
+
+@Test function OutputUpdatesTile()
+   local path = 'temp:vuepoint_tile_output.svg'
+   defer mSys.DeleteFile(path) end
+   io.writeAll(path, [[<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+      width="12" height="8">
+      <filter id="f" x="0" y="0" width="100%" height="100%">
+         <xvg:maps diffuse="paint"/>
+         <feFlood flood-color="blue" result="paint"/>
+         <feFlood flood-color="red"/>
+      </filter>
+      <rect width="12" height="8" filter="url(#f)"/>
+   </svg>]])
+   local viewer = vpv.create('svg', glScene.viewport, path, { tileMode=true })
+   defer viewer.free() end
+   draw()
+   assert(pixel(2, 1).red is 255, 'The final output should tile by default')
+   viewer.setOutputMode(SVGM_DIFFUSE)
+   draw()
+   assert(pixel(2, 1).blue is 255 and pixel(24, 17).blue is 255, 'The new output should replace the cached tile')
+end
+
+@Test function AnimationUpdatesTile()
+   local path = 'temp:vuepoint_tile_animation.svg'
+   defer mSys.DeleteFile(path) end
+   io.writeAll(path, [[<svg xmlns="http://www.w3.org/2000/svg" width="12" height="8">
+      <rect width="6" height="8" fill="red">
+         <animate attributeName="x" from="0" to="6" dur="1s" fill="freeze"/>
+      </rect>
+   </svg>]])
+   local viewer = vpv.create('svg', glScene.viewport, path, { tileMode=true })
+   defer viewer.free() end
+   draw()
+   assert(pixel(9, 7).red is 255 and pixel(16, 7).alpha is 0, 'Expected the initial frame')
+   viewer.seek(0.75)
+   draw()
+   assert(pixel(9, 7).alpha is 0 and pixel(16, 7).red is 255, 'Seeking must refresh all tiles')
+   viewer.transform.setTileMode(false)
+   draw()
+   assert(pixel(16, 7).alpha is 0 and pixel(28, 15).red is 255, 'Disabling must keep the animation frame')
+end
+
+-- Procedural filters sample the document clock even when no vector attributes change between frames.
+
+@Test function FilterTimeAcrossTileModes()
+   local path = 'temp:vuepoint_tile_clock.svg'
+   defer mSys.DeleteFile(path) end
+   io.writeAll(path, [[<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+      width="12" height="8">
+      <defs><filter id="clock"><xvg:feMath operator="time" outputMode="image"/></filter></defs>
+      <rect width="12" height="8" filter="url(#clock)"/>
+   </svg>]])
+   glScene.time = 0.125
+   local viewer = vpv.create('svg', glScene.viewport, path)
+   defer viewer.free() end
+
+   function sample(Time:num!):num
+      viewer.seek(Time)
+      draw()
+      return pixel(24, 17).red
+   end
+
+   local first = sample(0.25)
+   local second = sample(0.75)
+   assert(second > first, f'Normal view must advance the filter clock, got {first} then {second}')
+   viewer.transform.setTileMode(true)
+   assert(sample(0.25) is first and sample(0.75) is second, 'Tiling must sample the same frames')
+   viewer.transform.setTileMode(false)
+   draw()
+   assert(pixel(24, 17).red is second and sample(0.25) is first, 'Normal view must resume at the current time')
+   assert(glScene.time is 0.125, 'The document must leave the window clock unchanged')
+end
+
+-- The red and blue areas of the image meet at its horizontal centre.  Returns the number of pixels near that edge
+-- that are neither colour.
+
+function blendedPixels():num
+   local count = 0
+   for x in {18 to 36} do
+      local p = pixel(x, 10)
+      if not ((p.red is 255 and p.blue is 0) or (p.red is 0 and p.blue is 255)) then count++ end
+   end
+   return count
+end
+
+@Test function ImageScaling()
+   local viewer = vpv.create('image', glScene.viewport, PNG_FILE, { sampleMethod=VSM_NEIGHBOUR })
+   defer viewer.free() end
+   viewer.transform.setScale(4)
+   draw()
+   assert(blendedPixels() is 0, 'The initial method should keep a hard edge')
+
+   -- The view is buffered, so these also check that a change of method redraws it.
+   viewer.setSampleMethod(VSM_BILINEAR)
+   draw()
+   assert(blendedPixels() > 0, 'Bilinear should blend the edge')
+   viewer.setSampleMethod(VSM_NEIGHBOUR)
+   draw()
+   assert(blendedPixels() is 0, 'Nearest neighbour should restore the hard edge')
+   assert(glScene.sampleMethod is VSM_AUTO, 'The window scene must keep its own method')
+end
+
+-- Copy the red, blue and alpha values of the whole view.
+
+function viewPixels():array<int>
+   local result = array<int>
+   draw()
+   for y in {0 to 39} do
+      for x in {0 to 53} do
+         local p = pixel(x, y)
+         result.push((p.red << 16) | (p.blue << 8) | p.alpha)
+      end
+   end
+   return result
+end
+
+function samePixels(A:array<int>!, B:array<int>!):bool
+   for i, value in A do
+      if value != B[i] then return false end
+   end
+   return true
+end
+
+-- Automatic draws an SVG as vectors.  Any other method must match the same view of the image that Save As writes, which
+-- is the document at its native size.
+
+@Test function SVGScaling()
+   local image = vpv.create('image', glScene.viewport, PNG_FILE)
+   defer image.free() end
+   image.view.visibility = VIS_HIDDEN
+   local viewer = vpv.create('svg', glScene.viewport, SVG_FILE)
+   defer viewer.free() end
+
+   function compare(Label:str!, Method:num!)
+      viewer.setSampleMethod(Method)
+      local actual = viewPixels()
+      viewer.view.visibility = VIS_HIDDEN
+      image.view.visibility = VIS_VISIBLE
+      image.setSampleMethod(Method)
+      local expected = viewPixels()
+      image.view.visibility = VIS_HIDDEN
+      viewer.view.visibility = VIS_VISIBLE
+      assert(samePixels(actual, expected), f'{Label} should match the scaled image')
+   end
+
+   for scale in values(array<double> { 0.5, 1, 1.5, 4 }) do
+      for tiled in values(array<any> { false, true }) do
+         for tf in values(array<table> { viewer.transform, image.transform }) do
+            tf.setScale(scale)
+            tf.setTileMode(tiled)
+         end
+         viewer.setSampleMethod(VSM_AUTO)
+         local vectors = viewPixels()
+         compare(f'Nearest neighbour at {scale}, tiled {tiled}', VSM_NEIGHBOUR)
+         compare(f'Bilinear at {scale}, tiled {tiled}', VSM_BILINEAR)
+         viewer.setSampleMethod(VSM_AUTO)
+         assert(samePixels(viewPixels(), vectors), f'Automatic should restore the vectors at {scale}, tiled {tiled}')
+      end
+   end
+   assert(glScene.sampleMethod is VSM_AUTO, 'The window scene must keep its own method')
+end
+
+-- A curve is smooth when drawn as vectors, and made of native pixels when it is scaled as a bitmap.
+
+@Test function SVGScalesNativePixels()
+   local path = 'temp:vuepoint_scaling.svg'
+   defer mSys.DeleteFile(path) end
+   io.writeAll(path, [[<svg xmlns="http://www.w3.org/2000/svg" width="12" height="8">
+      <circle cx="6" cy="4" r="4" fill="red"/>
+   </svg>]])
+
+   function wholeBlocks():bool -- The image is drawn at (2, 3), in blocks of 4 x 4
+      for y in {4 to 36} do
+         for x in {3 to 50} do
+            if pixel(x, y).alpha != pixel(x - ((x - 2) % 4), y - ((y - 3) % 4)).alpha then return false end
+         end
+      end
+      return true
+   end
+
+   local viewer = vpv.create('svg', glScene.viewport, path, { sampleMethod=VSM_NEIGHBOUR })
+   defer viewer.free() end
+   viewer.transform.setScale(4)
+   draw()
+   assert(pixel(26, 19).red is 255 and wholeBlocks(), 'The initial method should scale native pixels')
+   viewer.setSampleMethod(VSM_AUTO)
+   draw()
+   assert(pixel(26, 19).red is 255 and not wholeBlocks(), 'Automatic should draw a smooth curve')
+   viewer.setSampleMethod(VSM_NEIGHBOUR)
+   draw()
+   assert(wholeBlocks(), 'Switching while zoomed in should scale native pixels')
+end
+
+@Test function SVGScalingFollowsDocument()
+   local path = 'temp:vuepoint_scaling_live.svg'
+   defer mSys.DeleteFile(path) end
+   io.writeAll(path, [[<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+      width="12" height="8">
+      <filter id="f" x="0" y="0" width="100%" height="100%">
+         <xvg:maps diffuse="paint"/>
+         <feFlood flood-color="blue" result="paint"/>
+         <feFlood flood-color="red"/>
+      </filter>
+      <rect width="6" height="8" filter="url(#f)">
+         <animate attributeName="x" from="0" to="6" dur="1s" fill="freeze"/>
+      </rect>
+   </svg>]])
+   local viewer = vpv.create('svg', glScene.viewport, path, { sampleMethod=VSM_NEIGHBOUR })
+   defer viewer.free() end
+   viewer.transform.setScale(4)
+   draw()
+   assert(pixel(10, 20).red is 255 and pixel(44, 20).alpha is 0, 'Expected the initial frame')
+   viewer.seek(1)
+   draw()
+   assert(pixel(10, 20).alpha is 0 and pixel(44, 20).red is 255, 'Seeking should draw the new frame')
+   viewer.setOutputMode(SVGM_DIFFUSE)
+   draw()
+   assert(pixel(44, 20).blue is 255 and pixel(44, 20).red is 0, 'The new output should be drawn')
+end
+
+-- At 4x the half-pixel edge falls exactly between pixels 9 and 10 only if the viewer kept the vector document.
+
+@Test function OversizedSVGUsesVectors()
+   local path = 'temp:vuepoint_scaling_large.svg'
+   defer mSys.DeleteFile(path) end
+
+   function checkSize(Width:num!, Height:num!)
+      io.writeAll(path, f'<svg xmlns="http://www.w3.org/2000/svg" width="{Width}" height="{Height}">' ..
+         '<rect width="2.5" height="16" fill="red"/></svg>')
+      local viewer = vpv.create('svg', glScene.viewport, path, { sampleMethod=VSM_NEIGHBOUR })
+      defer viewer.free() end
+      viewer.transform.setScale(4, 0, 0)
+      draw()
+      assert(pixel(9, 5).alpha is 255 and pixel(10, 5).alpha is 0, 'Expected vector rendering on open')
+      viewer.setSampleMethod(VSM_AUTO)
+      viewer.setSampleMethod(VSM_BILINEAR)
+      draw()
+      assert(pixel(9, 5).alpha is 255 and pixel(10, 5).alpha is 0, 'Changing scaling must respect the same limits')
+   end
+
+   checkSize(16385, 64)
+   checkSize(64, 16385)
+   checkSize(8193, 8192) -- Both dimensions fit, but the bitmap would exceed 256 MiB
+end
+
+-- Feedback halves the opacity after the seed frame, making extra draws visible.
+
+@Test function SVGScalingDrawsFirstFrameOnce()
+   local path = 'temp:vuepoint_scaling_feedback.svg'
+   defer mSys.DeleteFile(path) end
+   io.writeAll(path, [[<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+      width="12" height="8">
+      <filter id="fade" x="0" y="0" width="100%" height="100%">
+         <xvg:feFeedback in="SourceGraphic" decay="0.5"/>
+      </filter>
+      <rect width="12" height="8" fill="red" filter="url(#fade)"/>
+   </svg>]])
+
+   for animate in values(array<any> { false, true }) do
+      local viewer = vpv.create('svg', glScene.viewport, path, { sampleMethod=VSM_NEIGHBOUR, animate=animate })
+      defer viewer.free() end
+      draw()
+      assert(pixel(24, 17).alpha is 255, 'The first display must show the seed frame')
+      viewer.seek(0.25)
+      draw()
+      assert(math.abs(pixel(24, 17).alpha - 128) <= 1, 'Seeking should advance feedback once')
+   end
+
+   local viewer = vpv.create('svg', glScene.viewport, path)
+   defer viewer.free() end
+   draw()
+   viewer.setSampleMethod(VSM_NEIGHBOUR)
+   draw()
+   assert(math.abs(pixel(24, 17).alpha - 128) <= 1, 'Switching from Automatic should draw the bitmap once')
+   viewer.setSampleMethod(VSM_BILINEAR)
+   draw()
+   assert(math.abs(pixel(24, 17).alpha - 128) <= 1, 'Changing the sampler should reuse the bitmap')
+end
+
+@Test function ScalingMethods()
+   local viewer = vpv.create('image', glScene.viewport, PNG_FILE)
+   defer viewer.free() end
+   viewer.transform.setScale(4)
+   for entry in values(vpcfg.SCALING) do
+      viewer.setSampleMethod(entry.method)
+      draw()
+      -- The wider filters ring on an image this small, so the flat areas are not at full strength.
+      assert(pixel(10, 10).red > 150 and pixel(44, 10).blue > 150, f'{entry.label} should draw the image')
+   end
+end
+
+@Test function ScalingSetting()
+   local path = 'temp:vuepoint_scaling.cfg'
+   defer mSys.DeleteFile(path) end
+   local settings = vpcfg.defaults()
+   assert(vpcfg.scalingMethod(settings.scaling) is VSM_AUTO, 'The default should be automatic')
+   for entry in values(vpcfg.SCALING) do
+      settings.scaling = entry.id
+      vpcfg.save(settings, path)
+      assert(vpcfg.load(path).scaling is entry.id, f'{entry.id} should be restored')
+   end
+   io.writeAll(path, '[View]\nScaling = unknown\n')
+   assert(vpcfg.load(path).scaling is 'auto', 'An unknown name should give the default')
+end

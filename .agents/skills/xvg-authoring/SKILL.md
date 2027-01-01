@@ -61,7 +61,7 @@ Prefix rules, which are a common source of silent failures:
 | Shapes or text that follow and morph along a path | `xvg:guidePath`, `xvg:transition` |
 | Physically based lighting and materials | `xvg:feLighting`, `xvg:` lighting attributes, normal/roughness/occlusion maps |
 | Procedural textures | `xvg:feCellular`, `xvg:feFractalNoise`, `xvg:feGabor`, `xvg:feFlow`, `xvg:fePaving`, `xvg:feWeave`, `xvg:feScatter`, `xvg:feCellStructure` |
-| Thick, raised brush strokes | `xvg:feFlow` strands lit by `xvg:feLighting` (see [Thick Brushwork](#thick-brushwork)) |
+| Thick, raised brush strokes | `xvg:feFlow` strands, or `xvg:feMath` grids for short dabs, lit by `xvg:feLighting` (see [Thick Brushwork](#thick-brushwork)) |
 | Colour grading and tone | `xvg:feGrade`, `xvg:feGradientMap`, `xvg:feChannel`, `xvg:feHalftone`, extended `feColorMatrix` types |
 | Highlights above white, bloom and display curves | `xvg:precision="hdr"`, `xvg:feToneMap`, light `xvg:intensity` (see [HDR Filters](#hdr-filters)) |
 | Numerical field processing | `xvg:outputMode="height"/"vector"`, `xvg:feMath`, `xvg:feLookup`, `xvg:fePercentile` |
@@ -207,6 +207,7 @@ Attributes are unprefixed.  They accept the usual `x`, `y`, `width`, `height`, `
 - `xvg:feChannel` – extracts, assembles or replaces channels in RGB, HSL, HSV, HSY and CIE Lab.
 - `xvg:feGrade` – levels, contrast and colour grading in one pass (compliance `NONE` only).
 - `xvg:feGradientMap` – maps a scalar field or channel through a colour ramp.
+  See [Adjusting a colour ramp](#adjusting-a-colour-ramp) for hue, saturation and other SDR controls.
 - `xvg:feHalftone` – halftone screening.
 - `xvg:feToneMap` – maps linear HDR colour to the display range with a chosen curve and exposure.
 
@@ -224,6 +225,30 @@ Attributes are unprefixed.  They accept the usual `x`, `y`, `width`, `height`, `
 - `xvg:feRadialBlur` – zoom and spin blur.
 - `xvg:feSlopeBlur` – blur, erode or expand along slopes of a height field: weathered edges, drips.
 - `xvg:feSymmetry` – kaleidoscope folding.
+
+### Adjusting a colour ramp
+
+Use the unprefixed `colourMode` and `colourValues` on `xvg:feGradientMap` to recolour one layer in an SDR filter.
+The adjustment acts on straight sRGB after interpolation and before banding and `alphaMode`.  It leaves the stops
+and any shared gradient unchanged.  Keep masks, height fields and ramps that encode material properties untouched.
+
+For a fixed 60° rotation, use `colourMode="hueRotate" colourValues="60"`.  For a Vuepoint control, declare a
+numeric `xvg:param` and omit both attributes at the neutral value by returning the empty sequence `()` from each
+template.  [Opal](../../../data/patterns/Stone/Opal.svg) uses a `fireHueShift` parameter with a default of 0°.
+
+```xml
+<xvg:feGradientMap in="fireHue" href="#opalSpectrum" result="fireColour"
+  colourMode="{if ($fireHueShift = 0) then () else 'hueRotate'}"
+  colourValues="{if ($fireHueShift = 0) then () else $fireHueShift}"/>
+```
+
+For `saturate`, use a multiplier of 1 as neutral and 0 for greyscale.
+[Riverbed](../../../data/patterns/Stone/Riverbed.svg) applies `rockSaturation` to both rock palettes and leaves
+the `traits` ramp alone because its channels control surface detail.
+
+Invalid settings, alpha-changing matrices and adjustments in HDR filters cause a warning and leave the ramp
+unadjusted.  See the [XVG reference](../../../docs/wiki/XVG-Reference-Manual.md#xvgfegradientmap) for all modes
+and their value formats.  When adding a control, compare the default and explicit neutral renders with the original.
 
 ## Surface Maps and Materials
 
@@ -352,12 +377,42 @@ Rendering to PNG (see [Workflow](#workflow)) shows only the tone-mapped result. 
 
 ## Thick Brushwork
 
-Use `data/patterns/Stylise/OilPaint.svg` as the model for impasto, palette-knife work and other thick paint.  It
-repaints an image with thousands of overlapping strokes.  For a few dozen large strokes of plaster or paste, use
-`data/patterns/Surfaces/Stucco.svg`, which lays each one in `xvg:feMath`.
-
 Paint looks thick when each stroke is a separate object with its own colour, edges and shadow.  Dragging noise along a
-direction field over the whole picture only combs the surface.  The model works as follows:
+direction field over the whole picture only combs the surface.  Choose a model by the length and number of the strokes:
+
+| Strokes | Model | Method |
+|:-|:-|:-|
+| Long and curved, in thousands | `data/patterns/Stylise/OilPaint.svg` | `xvg:feFlow` strands |
+| Short dabs, in any number | `data/patterns/Stylise/Pointillism.svg` | `xvg:feMath` grids with one dab in a cell |
+| A few dozen large ones, in plaster or paste | `data/patterns/Surfaces/Stucco.svg` | `xvg:feMath` for each stroke |
+
+### Shape of a realistic stroke
+
+A stroke is not symmetrical.  It starts thin where the brush touches, thickens along its length, and ends in a ridge
+where the brush lifts off.  Build the height from separate parts, with `along` and `across` running from -1 to 1 and
+`inner` as the distance inside the outline:
+
+- **Flat sheet.**  Keep the body level across its width and increase its thickness with `along`, from about a third or
+  less at the start.  Do not round the height off towards every edge, as with `smoothstep(0, 0.35, inner)` alone.  The
+  stroke then swells into a bulb at its end.
+- **Narrow ridge.**  Add a lip that is highest at the outline and falls away inwards, `smoothstep(lip, 0, inner)`.
+  Multiply it by a pressure that favours the far end and one side, such as
+  `smoothstep(-0.5, 0.8, 0.75 * along + side * across)`, with `side` chosen at random as -0.55 or 0.55.  Feather out the
+  opposite side.  Keep the lip more than a pixel wide, or it is lost on small strokes.
+- **Blunt ends and straight sides.**  A start that tapers to a point looks like a leaf, and a shape that widens along
+  its whole length looks like a drop.  Narrow the start to about 70% of the width and reach the full width before the
+  middle.  Square off an ellipse by blending `abs(along)` towards its square before `hypot`.
+- **Ragged, dry start.**  Subtract the bristle pattern from `inner` near the start only, so that the bristles touch down
+  at different points.  Run faint grooves along the rest of the stroke, as a smooth sheet looks like plastic.
+- **Paint beneath.**  Keep about 65% of the height below under the thin start and about 10% under the thick end.  More
+  than that makes the top stroke look translucent, because the ridges of buried strokes show through it.
+
+Judge the shape on a render with large strokes (30 pixels wide or more) and enlarge a crop of it.  At 8 pixels, a bulb
+and a ridge look much the same.  Then check the default size, where the relief may need to be lower.
+
+### Long strokes with `xvg:feFlow`
+
+`OilPaint.svg` works as follows:
 
 - **One stroke, many properties.**  `xvg:feFlow` in `streamlines` mode reads its parameter maps once per strand, at
   the seed.  Repeat the element with the same seed and geometry to draw each property of the same strokes: colour
@@ -366,8 +421,8 @@ direction field over the whole picture only combs the surface.  The model works 
 - **Direction.**  Map `angle` from the outlines of the image, smoothed as a
   [direction field](#field-and-image-techniques).
 - **Raised lips.**  Draw the cross-section with `profile="linear"` and shape it in `xvg:feMath`.  A profile that dips
-  in the middle leaves ladder marks at every step of the strand.  Pile paint up at the end of the stroke and thin it at
-  the start, using the `distance` vector.
+  in the middle leaves ladder marks at every step of the strand.  Use the `distance` vector to thin the paint at the
+  start and raise it at the end.
 - **Rough outlines.**  Clean edges look like plastic ribbon and round caps like sausages.  Use `lineCap="butt"`, then
   read the colour and height through one `xvg:feLookup` map that adds noise and a slip along the stroke for each
   bristle.
@@ -381,6 +436,27 @@ Large pages reach the strand limit of `xvg:feFlow` and the read limit of `xvg:fe
 [Hard limits](#hard-limits)), so widen the cells and reduce `samples` as the page grows.  A height-output
 `feGaussianBlur` clamps to 0 to 1, so store relief as a fraction of its highest point.  The model peaks at 228 MB of
 filter storage at 2560 × 1440, which leaves little room for more full-size fields.
+
+### Short strokes on grids
+
+`Pointillism.svg` has no limit on the number of strokes, so small dabs can cover a large page.  Each layer is a grid
+at its own angle, with the rows shifted and some of the cells empty to hide the pattern.
+
+- **One dab in a cell.**  Make the cell about 1.18 times the length of the dab.  The dab then has room to move, turn and
+  have an uneven edge without reaching the next cell, so neighbouring cells need not be searched.
+- **Random numbers.**  Hash the cell once with `fract(sin(...) * 43758.5453)` and derive the rest as
+  `fract(dice * 57.1)`, `fract(dice * 113.3)` and so on.
+- **Coverage.**  If a dab fills `share` of its cell, `n` layers cover `1 - (1 - share)^n`.  Calculate the number of
+  layers from that, and confirm it by rendering black dabs on white.
+- **One colour for each dab.**  Read the image at the middle of the dab with `xvg:feLookup` and `antialias="false"`.
+  Place this lookup after the shape is calculated.  It splits the maths where few fields are in use, which took the
+  model from over the storage limit to 240 MB at 2560 × 1440.
+- **Direction.**  Read headings with `image-rendering="optimizeSpeed"`.  A blend of 0 and 180 degrees has no direction,
+  and the dab fills its whole cell as a stray square.
+- **Colours that mix in the eye.**  Store the image in OKLab, then vary the hue, chroma and lightness of each dab evenly
+  in both directions.  Raise the chroma slightly to make up for the average of many hues, which is paler.
+- **Long formulas.**  Group the steps of a layer in parentheses, or the list exceeds the
+  [expression depth limit](#filter-regions-resolution-scale-and-textures).
 
 ## Field and Image Techniques
 

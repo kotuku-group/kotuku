@@ -4,10 +4,10 @@
 --   { kind, path, view, page, transform, stats, free(), save(Path, ClassID), image(), activate(), deactivate() }
 --
 -- SVG viewers add `svg`, `paramNames`, `paramSchema`, `params`, `maps`, `outputMode`, `setOutputMode(Mode)`,
--- `animated`, `playing`, `state`, `loop`, `play()`, `pause()`, `stop()`,
+-- `animated`, `playing`, `state`, `loop`, `play()`, `pause()`, `stop()`, `setSampleMethod(Method)`,
 -- `togglePlay()`, `restart()`, `seek(Seconds)`, `position()`, `duration()` and `setFrameRate(Rate)`.  Text viewers add
--- `editor`, `scrollState()` and `restoreScroll(State)`.  Audio viewers add `sound`, `state`, `play()`, `pause()`,
--- `stop()` and `togglePlay()`.
+-- `editor`, `scrollState()` and `restoreScroll(State)`.  Image viewers add `setSampleMethod(Method)`.  Audio viewers
+-- add `sound`, `state`, `play()`, `pause()`, `stop()` and `togglePlay()`.
 --
 -- `view` is the clipping viewport and `page` the content viewport inside it, as the scrollbar requires.  Images and
 -- SVG documents have a `transform` for zooming, rotating, flipping and tiling (see transform.tiri).  `save()`
@@ -55,32 +55,78 @@ function newTransform(View:obj!, Page:obj!, Stage:obj!, Content:obj!, Width:num!
 end
 
 ----------------------------------------------------------------------------------------------------------------------
--- Images are drawn as a rectangle filled with the image.  Fit does not enlarge images beyond their native size.
+-- Fill Content with a bitmap, drawn with a VSM sampling method.  Source is the VectorImage field that supplies the
+-- bitmap, e.g. `{ image = pic }`.  Width and Height are the bitmap's size, and the size of Content.
+--
+-- The sampling method is a property of the scene, so the bitmap is hosted by a pattern with a scene of its own.
+-- Setting the method in the window's scene would also change how the icons and theme textures are drawn.  A single
+-- 100% pattern on a viewport renders its vectors directly, so the bitmap is only sampled once.
+--
+-- The caller redraws the view after calling setMethod(), refresh() or tileBounds() (see transform.tiri).
+
+function newBitmapLayer(Content:obj!, Source:table!, Width:num!, Height:num!, Method:num):table
+   local host = Content.scene
+   local pattern = host.new('VectorPattern', { spreadMethod=VSPREAD_CLIP })
+   try
+      local name = f'vuepoint_image_{pattern.id}'
+      check host.mtAddDef(name, pattern)
+
+      local scene = pattern.scene
+      scene.sampleMethod = Method ?? VSM_AUTO
+      local img = scene.new('VectorImage', table.merge({ units = VUNIT_USERSPACE }, Source))
+      check scene.mtAddDef('Image', img)
+
+      local target = pattern.viewport.new('VectorViewport', { width=Width, height=Height, overflow='visible' })
+      local rect = target.new('VectorRectangle', { x=0, y=0, width=Width, height=Height, fill='url(#Image)' })
+      Content.fill = f'url(#{name})'
+
+      local layer:table
+      layer = {
+         -- The pattern scene has no surface of its own, so changes must refresh the view buffer.
+         refresh = function()
+            target.acRefresh()
+            Content.acRefresh()
+         end,
+         setMethod = function(Value:num!)
+            scene.sampleMethod = Value
+            layer.refresh()
+         end,
+         -- User space stays the size of the bitmap.  The image offset is relative to the rectangle.
+         tileBounds = function(X:num, Y:num, W:num, H:num)
+            if X != nil then
+               img.{ spreadMethod=VSPREAD_REPEAT, x=-X, y=-Y }
+               rect.{ x=X, y=Y, width=W, height=H }
+            else
+               img.{ spreadMethod=VSPREAD_CLIP, x=0, y=0 }
+               rect.{ x=0, y=0, width=Width, height=Height }
+            end
+            layer.refresh()
+         end,
+         -- Content must have been freed, or given another fill.
+         free = function()
+            pattern.free()
+         end
+      }
+      return layer
+   except
+      pattern.free()
+      raise
+   end
+end
+
+----------------------------------------------------------------------------------------------------------------------
+-- Images are drawn by a bitmap layer.  Fit does not enlarge images beyond their native size.
+-- Options.sampleMethod is the initial VSM sampling method, VSM_AUTO by default.
 
 function newImageViewer(Target:obj!, Path:str!, Options:table):table
-   local pic:obj, img:obj, view:obj
+   local pic:obj, view:obj, layer:table
    try
       pic = vpe.loadImage(Path)
-      img = Target.scene.new('VectorImage', { image = pic, units = VUNIT_USERSPACE })
-      Target.scene.mtAddDef('Image', img)
-
       width  = pic.bitmap.width
       height = pic.bitmap.height
 
       view, page, stage, content = newZoomableView(Target, width, height)
-      local rect = content.new('VectorRectangle', { x=0, y=0, width=width, height=height, fill='url(#Image)' })
-
-      -- User space stays the size of the decoded bitmap.  The image offset is relative to the rectangle.
-
-      function tileBounds(X:num, Y:num, W:num, H:num)
-         if X != nil then
-            img.{ spreadMethod=VSPREAD_REPEAT, x=-X, y=-Y }
-            rect.{ x=X, y=Y, width=W, height=H }
-         else
-            img.{ spreadMethod=VSPREAD_CLIP, x=0, y=0 }
-            rect.{ x=0, y=0, width=width, height=height }
-         end
-      end
+      layer = newBitmapLayer(content, { image = pic }, width, height, Options?.sampleMethod)
 
       return {
          kind      = 'image',
@@ -88,13 +134,14 @@ function newImageViewer(Target:obj!, Path:str!, Options:table):table
          view      = view,
          page      = page,
          content   = content,
-         transform = newTransform(view, page, stage, content, width, height, false, Options, tileBounds),
+         transform = newTransform(view, page, stage, content, width, height, false, Options, layer.tileBounds),
          stats     = { width = width, height = height },
          free      = function()
             view.free()
-            img.free()
+            layer.free()
             pic.free()
          end,
+         setSampleMethod = layer.setMethod, -- The caller redraws the view
          save  = function(Output:str!, ClassID:num!)
             vpe.saveImage(pic, Output, ClassID)
          end,
@@ -104,7 +151,7 @@ function newImageViewer(Target:obj!, Path:str!, Options:table):table
       }
    except
       view?.free()
-      img?.free()
+      layer?.free()
       pic?.free()
       raise
    end
@@ -144,15 +191,23 @@ end
 -- a surface texture.  A document without that output shows its final image.  Saving and image() render the selected
 -- output.
 --
+-- Options.sampleMethod is the initial VSM sampling method.  With VSM_AUTO, the default, the document is drawn as
+-- vectors at the display's scale.  Any other method draws the document to a bitmap at its native size and then scales
+-- the bitmap, so that it zooms like an image.  Oversized documents keep the vector view.  The bitmap is drawn
+-- again for each animation frame.  As with a tiled document, shapes in the bitmap do not receive pointer input.
+-- Saving and image() do not use the method.
+--
 -- Options.stateChanged(Viewer, Reason) is called after the state changes; Reason is 'end' when playback paused at the
 -- end of the document, else nil.  The viewer's `onUpdate(Viewer)` member, if set, is called after each animation
 -- frame and each state change; the animation bar uses it.
 
 DEFAULT_FRAME_RATE <const> = 60
 END_TOLERANCE      <const> = 0.001 -- Seconds before the end of a document that count as the end
+MAX_RASTER_SIZE    <const> = 16384 -- Match the SVG source limits in ImageFX
+MAX_RASTER_BYTES   <const> = 256 * 1024 * 1024
 
 function newSVGViewer(Target:obj!, Path:str!, Options:table):table
-   local view:obj, pattern:obj
+   local view:obj, pattern:obj, raster:table
    try
       view, page, stage, content = newZoomableView(Target, 0, 0)
 
@@ -187,29 +242,115 @@ function newSVGViewer(Target:obj!, Path:str!, Options:table):table
       content.height = height
       target.{ width=width, height=height }
 
+      -- Draws the document at its native size for a bitmap layer.  The scene is hosted so that it can use the pattern,
+      -- which it draws directly.  Drawing the pattern itself would retain the transform of its last use in the view.
+
+      function newRaster(Method:num!):table
+         -- Check both dimensions before computing the 32-bit bitmap's byte count.
+         if not ((width > 0) and (width <= MAX_RASTER_SIZE) and (height > 0) and (height <= MAX_RASTER_SIZE)
+            and (width * height * 4 <= MAX_RASTER_BYTES)) then return nil end
+
+         local bmp:obj
+         try
+            bmp = obj.new('bitmap', { width=width, height=height, bitsPerPixel=32, flags=BMF_ALPHA_CHANNEL })
+         except e when ERR_AllocMemory
+            return nil
+         end
+
+         local scene:obj
+         try
+            scene = Target.scene.new('VectorScene', {
+               hostScene=Target.scene, pageWidth=width, pageHeight=height, bitmap=bmp
+            })
+            local page = scene.new('VectorViewport', { x=0, y=0, width=width, height=height, fill=fill })
+            local layer = newBitmapLayer(content, { bitmap = bmp }, width, height, Method)
+            return {
+               layer = layer,
+               draw = function()
+                  page.acRefresh()
+                  bmp.mtDrawRectangle(0, 0, width, height, 0, BAF_FILL)
+                  check scene.acDraw()
+               end,
+               free = function()
+                  layer.free()
+                  scene.free()
+                  bmp.free()
+               end
+            }
+         except
+            scene?.free()
+            bmp.free()
+            raise
+         end
+      end
+
       -- The pattern scene has no surface of its own.  Changes must refresh both the tile and the view buffer.
 
       function refreshContent()
          target.acRefresh()
-         content.acRefresh()
+         if raster then
+            raster.draw()
+            raster.layer.refresh()
+         else
+            content.acRefresh()
+         end
+      end
+
+      local bounds:table -- The area to tile, or nil
+
+      function stopTiles()
+         tiles ?! return
+         tiles.free()
+         tiles = nil
+         pattern.{ units=VUNIT_BOUNDING_BOX, width='100%', height='100%' }
+      end
+
+      function updateTiles()
+         if raster then
+            raster.layer.tileBounds(bounds?.x, bounds?.y, bounds?.width, bounds?.height)
+         elseif bounds then
+            if not tiles then
+               content.fill = 'none'
+               pattern.{ units=VUNIT_USERSPACE, width=width, height=height }
+               tiles = content.new('VectorRectangle', { fill=fill })
+            end
+            tiles.{ x=bounds.x, y=bounds.y, width=bounds.width, height=bounds.height }
+         else
+            stopTiles()
+            content.fill = fill
+         end
       end
 
       function tileBounds(X:num, Y:num, W:num, H:num)
-         if X is nil then
-            tiles.free()
-            tiles = nil
-            pattern.{ units=VUNIT_BOUNDING_BOX, width='100%', height='100%' }
-            content.fill = fill
-            return
-         end
-
-         if not tiles then
-            content.fill = 'none'
-            pattern.{ units=VUNIT_USERSPACE, width=width, height=height }
-            tiles = content.new('VectorRectangle', { fill=fill })
-         end
-         tiles.{ x=X, y=Y, width=W, height=H }
+         bounds = (X is nil) ? nil : { x=X, y=Y, width=W, height=H }
+         updateTiles()
       end
+
+      function setSampleMethod(Method:num!)
+         if Method is VSM_AUTO then
+            if not raster then return end
+            content.fill = fill
+            raster.free()
+            raster = nil
+         elseif raster then
+            raster.layer.setMethod(Method)
+            return
+         else
+            raster = newRaster(Method)
+            if not raster then return end -- Keep the current vector view, including any tiles
+            stopTiles()
+         end
+         updateTiles()
+         refreshContent()
+      end
+
+      -- Prepare the initial scene before installing the frame callback.  Each raster draw advances feedback
+      -- filters, so only setSampleMethod() should draw the first bitmap.
+
+      local animated = svg.duration != 0 -- A duration of -1 means the end is indefinite.
+      local method = Options?.sampleMethod ?? VSM_AUTO
+      if animated and (not Options?.animate or (method != VSM_AUTO)) then check svg.acSeek(0, SEEK_START) end
+      setSampleMethod(method)
 
       local names = array<str>
       local param_values = { }
@@ -236,13 +377,14 @@ function newSVGViewer(Target:obj!, Path:str!, Options:table):table
          params     = param_values,
          maps       = maps,
          outputMode = svg.outputMode,
-         animated   = svg.duration != 0, -- A duration of -1 means the end is indefinite.
+         animated   = animated,
          playing    = false,
          state      = 'stopped',
          loop       = Options?.loop != false,
          stats = { width = width, height = height },
          free  = function()
             view.free()
+            raster?.free()
             pattern.free()
          end,
          save  = function(Output:str!, ClassID:num!)
@@ -258,6 +400,7 @@ function newSVGViewer(Target:obj!, Path:str!, Options:table):table
             viewer.outputMode = svg.outputMode
             refreshContent()
          end,
+         setSampleMethod = setSampleMethod, -- The caller redraws the view
          position = function():num
             return svg.position
          end,
@@ -345,15 +488,12 @@ function newSVGViewer(Target:obj!, Path:str!, Options:table):table
             viewer.onUpdate?(viewer)
          end
 
-         if Options?.animate then
-            viewer.play()
-         else
-            svg.acSeek(0, SEEK_START) -- Show the first frame
-         end
+         if Options?.animate then viewer.play() end
       end
       return viewer
    except
       view?.free()
+      raster?.free()
       pattern?.free()
       raise
    end
@@ -725,9 +865,9 @@ CONSTRUCTORS <const> = {
 @Doc(text=[[
 @desc Create a viewer of the given Kind for Path inside Target.  Options may contain `animate` (start SVG
 animation), `frameRate`, `loop` (repeat SVG animation, true by default), `stateChanged(Viewer, Reason)` and `params`
-(SVG parameters as a name = value table), `palette` and `dpi` for the text viewer, and `tileMode`, `keys` and
-`transformChanged` for zoomable viewers (passed to vpt.new() as `tileMode`, `keys` and `changed`).  Raises an
-exception if the file cannot be displayed.
+(SVG parameters as a name = value table), `sampleMethod` (VSM) for images and SVG documents, `palette` and `dpi`
+for the text viewer, and `tileMode`, `keys` and `transformChanged` for zoomable viewers (passed to vpt.new() as
+`tileMode`, `keys` and `changed`).  Raises an exception if the file cannot be displayed.
 ]])
 vpv.create = function(Kind:str!, Target:obj!, Path:str!, Options:table):table
    constructor = CONSTRUCTORS[Kind]

@@ -43,7 +43,7 @@
       </xvg:group>
 
       <xvg:group label="Lighting">
-        <xvg:param name="relief" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Relief"/>
+        <xvg:param name="relief" type="number" default="1.4" min="0" max="2" step="0.05" clamp="true" label="Relief"/>
         <xvg:param name="environment" type="string" default="Studio" strict="false"
           label="Environment" desc="Bundled environment name or path, or none for neutral lighting."/>
         <xvg:param name="brightness" type="number" default="1" min="0" max="3" label="Brightness"/>
@@ -248,11 +248,11 @@
 
     <rect id="neutralEnvironment" width="512" height="256" fill="#777"/>
 
-    <!-- The region extends 16 units beyond the tile on every side.  Stones are found from the position alone and their
-         cells repeat after 512 units, so the margin holds the stones of the neighbouring tiles. -->
+    <!-- The region extends 32 units beyond the tile on every side so neighbouring stones can cast shadows across the
+         join.  Stones are found from the position alone and their cells repeat after 512 units. -->
 
     <filter id="riverBed" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
-      x="-16" y="-16" width="544" height="544" color-interpolation-filters="sRGB">
+      x="-32" y="-32" width="576" height="576" color-interpolation-filters="sRGB">
       <xvg:maps diffuse="albedoMap" bump="bedMap" bumpScale="{$depth * $relief}" normal="normalMap" ao="exposureMap"
         roughness="roughnessMap" metallic="metallic" reflectivity="reflectivity"/>
 
@@ -267,9 +267,9 @@
       <xvg:feMath in="bendX" in2="bendY" outputMode="vector" expression="vec2(a, b) * {7 div $sizeFactor}"
         color-interpolation-filters="linearRGB" result="bend"/>
       <xvg:feMath operator="position" outputMode="vector" result="user" color-interpolation-filters="linearRGB"/>
-      <xvg:feMath in="user" outputMode="vector" expression="a * 544" color-interpolation-filters="linearRGB"
+      <xvg:feMath in="user" outputMode="vector" expression="a * 576" color-interpolation-filters="linearRGB"
         result="user"/>
-      <xvg:feMath in="user" outputMode="vector" expression="a - 16" color-interpolation-filters="linearRGB"
+      <xvg:feMath in="user" outputMode="vector" expression="a - 32" color-interpolation-filters="linearRGB"
         result="user"/>
       <xvg:feMath in="user" in2="bend" outputMode="vector" expression="a + b" color-interpolation-filters="linearRGB"
         result="user"/>
@@ -449,17 +449,32 @@
       <feFlood flood-color="black" result="metallic"/>
       <feFlood flood-color="#808080" result="reflectivity"/>
 
-      <xvg:feLighting in="bed" in2="albedo" surfaceScale="{0.5 * $depth * $relief}" normalMap="normal"
+      <!-- Direct light casts soft shadows from taller stones onto neighbouring ones, while occlusionMap darkens
+           indirect environment light in the gaps.  Lighting runs in linear RGB so shadows do not crush to black. -->
+
+      <xvg:feLighting in="bed" in2="albedo" surfaceScale="{$depth * $relief}" normalMap="normal"
+        features="specular-aa shadows" penumbra="6"
         materialModel="standard" occlusionMap="exposure" roughnessMap="roughness"
         reflectivityMap="reflectivity" matcap="#panorama" matcapProjection="equirectangular"
-        matcapMode="environment" matcapRotation="{$rotation}" matcapBrightness="0.65" result="lit">
-        <feDistantLight azimuth="232" elevation="50" xvg:intensity="1.25"/>
+        matcapMode="environment" matcapRotation="{$rotation}" matcapBrightness="0.95"
+        color-interpolation-filters="linearRGB" result="direct">
+        <feDistantLight azimuth="232" elevation="45" xvg:intensity="1.25"/>
       </xvg:feLighting>
 
-      <!-- The gaps also lose direct light.  This is multiplied in linear light, because the same factor applied to sRGB
-           values turns the shadows black. -->
+      <!-- Stones packed together reflect light onto each other's steep flanks and into cast shadows.  Sample blurred
+           radiance from the direction each flank faces across the periodic tile. -->
 
-      <xvg:feMath in="lit" in2="exposure" outputMode="image" expression="a * b"
+      <feGaussianBlur in="direct" x="0" y="0" width="512" height="512" stdDeviation="{14 div $sizeFactor}"
+        edgeMode="wrap" xvg:resolutionScale="0.5" color-interpolation-filters="linearRGB" result="nearLight"/>
+      <xvg:feMath in="unitX" in2="unitY" outputMode="vector"
+        expression="pos * 1.125 - 0.0625 + vec2(a, b) * {18 div ($sizeFactor * 512)}" result="facing"/>
+      <xvg:feLookup in="nearLight" coordinates="facing" edgeMode="repeat" antialias="false"
+        color-interpolation-filters="linearRGB" result="neighbourLight"/>
+      <xvg:feMath in="unitZ" in2="exposure" expression="(0.28 + (1 - a) * 0.75) * mix(0.4, 1, b)"
+        result="bounceWeight"/>
+      <xvg:feMath in="albedo" in2="neighbourLight" outputMode="image" expression="a * b"
+        color-interpolation-filters="linearRGB" result="bounceLight"/>
+      <xvg:feMath in="direct" in2="bounceLight" in3="bounceWeight" outputMode="image" expression="a + b * c"
         color-interpolation-filters="linearRGB" result="shaded"/>
 
       <!-- Antialiasing.  A pixel close to a rim is partly covered by the stone beyond it.  Reading a finished image
@@ -487,7 +502,7 @@
       <xvg:feMath in="rim" in2="steep" in3="px" expression="a / b * c" result="distance"/>
       <xvg:feMath in="lean" in2="distance" expression="max((a + 1) * 0.5 - b, 0)" result="cut"/>
       <xvg:feMath in="cut" in2="lean" expression="a > b ? a - b * 0.5 : 0.5 * a^2 / b" result="coverage"/>
-      <xvg:feMath in="coverage" in2="px" expression="-a / b / 544" result="share"/>
+      <xvg:feMath in="coverage" in2="px" expression="-a / b / 576" result="share"/>
       <xvg:feMath in="gx" in2="across" expression="sign(a) * b" result="gx"/>
       <xvg:feMath in="gy" in2="across" expression="sign(a) * (1 - b)" result="gy"/>
       <xvg:feMath in="gx" in2="gy" expression="vec2(a, b)" outputMode="vector" result="shift"/>

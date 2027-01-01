@@ -1,7 +1,7 @@
 -- Persisted settings for Vuepoint, stored as a config file in `user:config/vuepoint.cfg`:
 --
 --   [Window]  Width, Height, BrowserWidth, ParamHeight (percentage of the file view's column)
---   [View]    Background, LiveReload (1 or 0)
+--   [View]    Background, LiveReload (1 or 0), Scaling (an id from vpcfg.SCALING)
 --   [Browser] Folder
 --   [Recent]  0, 1, 2 ...  Most recent first
 --
@@ -10,11 +10,32 @@
 
    import 'config'
 
+   include 'vector'
+
    namespace vpcfg { }
 
 vpcfg.PATH        = 'user:config/vuepoint.cfg'
 vpcfg.MAX_RECENT  = 10
 vpcfg.BACKGROUNDS = array<str> { 'checkerboard', 'theme', 'black', 'white' }
+
+-- The sampling methods for drawing images that are rescaled, in menu order.
+
+vpcfg.SCALING = array<table> {
+   { id = 'auto',      method = VSM_AUTO,      label = 'Automatic' },
+   { id = 'neighbour', method = VSM_NEIGHBOUR, label = 'Nearest Neighbour' },
+   { id = 'bilinear',  method = VSM_BILINEAR,  label = 'Bilinear' },
+   { id = 'bicubic',   method = VSM_BICUBIC,   label = 'Bicubic' },
+   { id = 'spline16',  method = VSM_SPLINE16,  label = 'Spline 16' },
+   { id = 'mitchell',  method = VSM_MITCHELL,  label = 'Mitchell' },
+   { id = 'lanczos',   method = VSM_LANCZOS,   label = 'Lanczos' },
+   { id = 'sinc',      method = VSM_SINC,      label = 'Sinc' },
+   { id = 'blackman',  method = VSM_BLACKMAN,  label = 'Blackman' },
+   { id = 'kaiser',    method = VSM_KAISER,    label = 'Kaiser' },
+   { id = 'quadric',   method = VSM_QUADRIC,   label = 'Quadric' },
+   { id = 'gaussian',  method = VSM_GAUSSIAN,  label = 'Gaussian' },
+   { id = 'bessel',    method = VSM_BESSEL,    label = 'Bessel' }
+}
+
 vpcfg.MIN_PARAM_HEIGHT = 5 -- Limits of ParamHeight, a percentage
 vpcfg.MAX_PARAM_HEIGHT = 80
 
@@ -34,6 +55,16 @@ function sizeValue(Value:str, Default:num!):num
 end
 
 @Doc(text=[[
+@desc Return the VSM sampling method for an id from vpcfg.SCALING, or nil if the id is not recognised.
+]])
+vpcfg.scalingMethod = function(ID:str):num
+   for entry in values(vpcfg.SCALING) do
+      if entry.id is ID then return entry.method end
+   end
+   return nil
+end
+
+@Doc(text=[[
 @desc Return a settings table holding the default values.
 ]])
 vpcfg.defaults = function():table
@@ -43,6 +74,7 @@ vpcfg.defaults = function():table
       browserWidth = DEFAULT_BROWSER_WIDTH,
       paramHeight  = DEFAULT_PARAM_HEIGHT,
       background   = 'checkerboard',
+      scaling      = 'auto',
       liveReload   = true,
       folder       = nil,
       recent       = array<str>
@@ -76,6 +108,7 @@ vpcfg.load = function(Path:str):table
 
    background = data.View?.Background
    if background and (background in vpcfg.BACKGROUNDS) then settings.background = background end
+   if vpcfg.scalingMethod(data.View?.Scaling) != nil then settings.scaling = data.View.Scaling end
    if data.View?.LiveReload is '0' then settings.liveReload = false end
 
    folder = data.Browser?.Folder
@@ -107,6 +140,7 @@ vpcfg.save = function(Settings:table!, Path:str)
       },
       View = {
          Background = Settings.background ?? 'checkerboard',
+         Scaling    = Settings.scaling ?? 'auto',
          LiveReload = (Settings.liveReload is false) ? '0' : '1'
       }
    }
