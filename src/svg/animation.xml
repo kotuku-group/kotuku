@@ -766,6 +766,25 @@
       <auto-fields ns="any" unit-context="primitive-diag" exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance"/>
     </element>
 
+    <element name="feDiffusion" class="DiffusionFX" base-class="FilterEffect" ns="xvg" spec="xvg"
+      target-kind="object" eval-order="definition">
+      <include group="filter-primitive"/>
+      <include group="filter-in"/>
+      <auto-fields ns="any" unit-context="primitive-diag"
+        exclude="XMLDef,Next,Prev,Target,Input,Mix,Compliance,BorderPin,
+                 EdgeMap,MaskMap,BarrierMap,EdgeMapType,MaskMapType,BarrierMapType"/>
+      <attr name="borderPin" field="BorderPin" codec="bool" ns="any"/>
+      <attr name="edgeMap" codec="filter-input" ns="any">
+        <input type-field="EdgeMapType" ref-field="EdgeMap" allow-none="true"/>
+      </attr>
+      <attr name="maskMap" codec="filter-input" ns="any">
+        <input type-field="MaskMapType" ref-field="MaskMap" allow-none="true"/>
+      </attr>
+      <attr name="barrierMap" codec="filter-input" ns="any">
+        <input type-field="BarrierMapType" ref-field="BarrierMap" allow-none="true"/>
+      </attr>
+    </element>
+
     <element name="feEdge" class="EdgeFX" base-class="FilterEffect" ns="xvg" spec="xvg" target-kind="object" eval-order="definition">
       <include group="filter-primitive"/>
       <include group="filter-in"/>

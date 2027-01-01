@@ -23,6 +23,7 @@
       <class>ContourFX</class>
       <class>ConvolveFX</class>
       <class>CustomFX</class>
+      <class>DiffusionFX</class>
       <class>DisplacementFX</class>
       <class>EdgeFX</class>
       <class>FeedbackFX</class>

@@ -4236,6 +4236,95 @@ ERR svgState::parse_fe_isoline(objVectorFilter *Filter, XTag &Tag) noexcept
 }
 
 //********************************************************************************************************************
+// <xvg:feDiffusion> reconstructs edges, fills masked regions or smooths across weighted barriers.
+// Each optional map accepts a standard source, an earlier result or 'none'.
+
+ERR svgState::parse_fe_diffusion(objVectorFilter *Filter, XTag &Tag) noexcept
+{
+   svg_log log(__FUNCTION__);
+   objDiffusionFX *fx;
+
+   if (auto error = create_effect(Filter, fx); error != ERR::Okay) return error;
+
+   auto set_map = [&](std::string_view Value, auto SetType, auto SetMap) {
+      const auto source = effect_map_input(Value);
+      if (source != VSF::REFERENCE) return (fx->*SetType)(source) IS ERR::Okay;
+      const auto input = Self->Effects.find(Value);
+      return (input != Self->Effects.end()) and ((fx->*SetMap)(input->second) IS ERR::Okay);
+   };
+
+   std::string result_name;
+   for (int a = 1; a < std::ssize(Tag.Attribs); a++) {
+      auto &val = Tag.Attribs[a].Value;
+      if (val.empty()) continue;
+
+      auto name = std::string_view(Tag.Attribs[a].Name);
+      if (kotuku_attrib(Self, Tag, name) IS "outputMode") name = "outputMode";
+
+      const auto text = kt::font_traits::trim(val);
+      bool valid = true;
+      const auto hash = strhash(name);
+      if (parse_effect_region_attrib(fx, hash, val, result_name)) continue;
+
+      switch (hash) {
+         case SVF_in: parse_input_source(Self, fx, val); break;
+
+         case strhash("edgeMap"):
+            valid = set_map(text, &objDiffusionFX::setEdgeMapType, &objDiffusionFX::setEdgeMap);
+            break;
+         case strhash("maskMap"):
+            valid = set_map(text, &objDiffusionFX::setMaskMapType, &objDiffusionFX::setMaskMap);
+            break;
+         case strhash("barrierMap"):
+            valid = set_map(text, &objDiffusionFX::setBarrierMapType, &objDiffusionFX::setBarrierMap);
+            break;
+
+         case SVF_mode:
+         case strhash("blurMode"):
+         case SVF_interpolation:
+         case strhash("outputMode"):
+            valid = set_effect_choice(fx, name, text);
+            break;
+
+         case SVF_edgeMode: valid = set_effect_edge(fx, text); break;
+
+         case SVF_channel: {
+            const auto channel = read_map_channel(text);
+            valid = channel and (fx->setChannel(*channel) IS ERR::Okay);
+            break;
+         }
+
+         case strhash("borderPin"):
+            if (iequals("true", text) or (text IS "1")) fx->setBorderPin(1);
+            else if (iequals("false", text) or (text IS "0")) fx->setBorderPin(0);
+            else valid = false;
+            break;
+
+         case SVF_radius:                valid = set_effect_unit(fx, text, &objDiffusionFX::setRadius); break;
+         case strhash("blur"):           valid = set_effect_unit(fx, text, &objDiffusionFX::setBlur); break;
+         case strhash("edgeScale"):      valid = set_effect_unit(fx, text, &objDiffusionFX::setEdgeScale); break;
+         case strhash("sampleDistance"): valid = set_effect_unit(fx, text, &objDiffusionFX::setSampleDistance); break;
+
+         case strhash("threshold"):     valid = set_effect_number(fx, text, &objDiffusionFX::setThreshold); break;
+         case strhash("lowThreshold"):  valid = set_effect_number(fx, text, &objDiffusionFX::setLowThreshold); break;
+         case strhash("maskThreshold"): valid = set_effect_number(fx, text, &objDiffusionFX::setMaskThreshold); break;
+         case strhash("gradientPower"): valid = set_effect_number(fx, text, &objDiffusionFX::setGradientPower); break;
+         case strhash("gradientGain"):  valid = set_effect_number(fx, text, &objDiffusionFX::setGradientGain); break;
+         case strhash("barrierStrength"):
+            valid = set_effect_number(fx, text, &objDiffusionFX::setBarrierStrength);
+            break;
+         case strhash("barrierSharpness"):
+            valid = set_effect_number(fx, text, &objDiffusionFX::setBarrierSharpness);
+            break;
+      }
+
+      if (not valid) log.warning("Invalid %s '%s' on %s.", Tag.Attribs[a].Name.c_str(), val.c_str(), Tag.name());
+   }
+
+   return finish_effect(Filter, fx, Tag, result_name, { .ParamMaps = true, .DetailedError = true });
+}
+
+//********************************************************************************************************************
 // <xvg:feEdge> measures the slope of a height field with EdgeFX.  Class attributes are unprefixed, and the shared
 // outputMode attribute also accepts the Kōtuku namespace.  Invalid values are reported and leave the field's default
 // in place.  'kernelUnitLength' sets both sample spacings; 'unitX' and 'unitY' set one each.
@@ -5881,6 +5970,7 @@ ERR svgState::dispatch_filter_primitive(objVectorFilter *Filter, XTag &Child, fi
          case SVF_kotuku_feSlopeBlur:        return parse_fe_slopeblur(Filter, Child);
          case SVF_kotuku_feSymmetry:         return parse_fe_symmetry(Filter, Child);
          case SVF_kotuku_feContour:          return parse_fe_contour(Filter, Child);
+         case SVF_kotuku_feDiffusion:        return parse_fe_diffusion(Filter, Child);
          case SVF_kotuku_feIsoLine:          return parse_fe_isoline(Filter, Child);
          case SVF_kotuku_feEdge:             return parse_fe_edge(Filter, Child);
          case SVF_kotuku_feFeedback: {

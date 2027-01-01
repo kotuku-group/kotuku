@@ -31,6 +31,7 @@ ERR init_tonemapfx(OBJECTPTR &);
 ERR init_colourfx(OBJECTPTR &);
 ERR init_compositefx(OBJECTPTR &);
 ERR init_contourfx(OBJECTPTR &);
+ERR init_diffusionfx(OBJECTPTR &);
 ERR init_convolvefx(OBJECTPTR &);
 ERR init_customfx(OBJECTPTR &);
 ERR init_displacementfx(OBJECTPTR &);
@@ -94,6 +95,7 @@ static struct filter_class_registration {
    { init_cellularfx },
    { init_cellstructurefx },
    { init_contourfx },
+   { init_diffusionfx },
    { init_channelfx },
    { init_gradefx },
    { init_tonemapfx },

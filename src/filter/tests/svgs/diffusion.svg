@@ -1,0 +1,170 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+DiffusionFX through xvg:feDiffusion.  Read each row from left to right.
+
+Edges.  The low threshold keeps the faint bands on the planet.  The high threshold loses the bands but keeps
+the silhouette.  Compare the third panel with the first for OKLab shading.  In the fourth, only interior
+crests supply large blur radii, so the bands soften while the outer rim and moon stay sharp.
+
+Inpaint.  The bright diagonal and circular rims fade inwards.  The far side of each wall must stay dark.
+Two holes show the original transparency on the left and the repaired gradient on the right.  The final
+panel floods four sparse strokes up to a winding wall, with warm and cool colours on opposite sides.
+
+Barrier.  Increasing radius suppresses grain and broadens the wash without erasing the sharp planet outline.
+The third panel displays signed detail about mid-grey.  The last lights a smoothed floating-point terrain.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg" width="920" height="852"
+  viewBox="0 0 920 852">
+  <defs>
+    <rect id="tile" width="200" height="200" fill="#071023"/>
+    <linearGradient id="sky" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0" stop-color="#ffdb72"/>
+      <stop offset=".38" stop-color="#ff645a"/>
+      <stop offset=".7" stop-color="#b32791"/>
+      <stop offset="1" stop-color="#465aff"/>
+    </linearGradient>
+    <g id="planet">
+      <use href="#tile"/>
+      <circle cx="100" cy="100" r="78" fill="url(#sky)"/>
+      <g fill="none" stroke="#fff4bc" stroke-opacity=".34" stroke-linecap="round">
+        <path d="M55 63 Q82 90 136 54" stroke-width="8"/>
+        <path d="M44 88 Q94 127 157 78" stroke-width="5"/>
+        <path d="M54 116 Q99 150 152 107" stroke-width="12"/>
+        <path d="M82 148 Q108 156 134 137" stroke-width="4"/>
+      </g>
+      <circle cx="168" cy="30" r="11" fill="#fff0bd"/>
+    </g>
+
+    <filter id="low" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <xvg:feDiffusion in="SourceGraphic" mode="edges" threshold=".04"/>
+    </filter>
+    <filter id="high" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <xvg:feDiffusion in="SourceGraphic" mode="edges" threshold=".55"/>
+    </filter>
+    <filter id="lab" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <xvg:feDiffusion in="SourceGraphic" mode="edges" threshold=".04" interpolation="oklab"/>
+    </filter>
+    <filter id="soft" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <xvg:feMath expression="smoothstep(.37, .29, length(pos - .5))" result="interior"/>
+      <xvg:feDiffusion in="SourceGraphic" mode="edges" threshold=".04" interpolation="oklab" blurMode="edges">
+        <xvg:param target="blur" in="interior" min="0" max="7"/>
+      </xvg:feDiffusion>
+    </filter>
+
+    <!-- The rim and the dark core are fixed.  All other samples are free, including the unseeded exterior. -->
+    <linearGradient id="glow">
+      <stop offset="0" stop-color="#071023"/>
+      <stop offset=".55" stop-color="#2340bd"/>
+      <stop offset=".9" stop-color="#14dffc"/>
+      <stop offset="1" stop-color="#e4fffa"/>
+    </linearGradient>
+    <filter id="diagonal" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <xvg:feMath expression="u + v - 1" result="d"/>
+      <xvg:feMath in="d" expression="lt(abs(a), .004)" result="wall"/>
+      <xvg:feMath in="d" expression="lt(abs(a - .01), .007)" result="rim"/>
+      <xvg:feMath in="rim" in2="d" expression="max(a, step(.55,b))" result="pins"/>
+      <xvg:feDiffusion in="rim" mode="inpaint" maskMap="pins" barrierMap="wall" outputMode="native"/>
+      <xvg:feGradientMap href="#glow"/>
+    </filter>
+    <filter id="circle" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <xvg:feMath expression=".4 - length(pos - .5)" result="d"/>
+      <xvg:feMath in="d" expression="lt(abs(a), .004)" result="wall"/>
+      <xvg:feMath in="d" expression="lt(abs(a - .01), .006)" result="rim"/>
+      <xvg:feMath in="rim" in2="d" expression="max(a, step(.27,b))" result="pins"/>
+      <xvg:feDiffusion in="rim" mode="inpaint" maskMap="pins" barrierMap="wall" outputMode="native"/>
+      <xvg:feGradientMap href="#glow"/>
+    </filter>
+
+    <linearGradient id="sunset" x1="0" y1="0" x2="0.35" y2="1">
+      <stop offset="0" stop-color="#ffbd49"/>
+      <stop offset="1" stop-color="#9a38e9"/>
+    </linearGradient>
+    <path id="holes" fill="url(#sunset)" fill-rule="evenodd" d="M0 0H200V200H0Z
+      M88 100a38 38 0 1 0 -76 0a38 38 0 1 0 76 0 M188 100a38 38 0 1 0 -76 0a38 38 0 1 0 76 0"/>
+    <filter id="repair" filterUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"
+      color-interpolation-filters="sRGB">
+      <xvg:feDiffusion in="SourceGraphic" mode="inpaint" maskThreshold="1" result="filled"/>
+      <feOffset in="filled" x="100" y="0" width="100" height="200" result="right"/>
+      <feMerge><feMergeNode in="right"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+
+    <g id="strokes">
+      <rect width="200" height="200" fill="none"/>
+      <path d="M0 0H200" stroke="#ffdc55" stroke-width="16"/>
+      <path d="M0 67H200" stroke="#ff423a" stroke-width="6"/>
+      <path d="M0 133H200" stroke="#44ffd2" stroke-width="6"/>
+      <path d="M0 200H200" stroke="#3532c4" stroke-width="16"/>
+    </g>
+    <filter id="flood" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <xvg:feMath expression="lt(abs(v - .5 - .12 * sin(tau * u)), .005)" result="wall"/>
+      <xvg:feDiffusion in="SourceGraphic" mode="inpaint" maskThreshold="1" barrierMap="wall" interpolation="oklab"/>
+    </filter>
+
+    <!-- The same noisy source drives both washes and the signed residual. -->
+    <filter id="small" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" seed="7" baseFrequency=".09" numOctaves="3" xvg:outputMode="height"
+        result="grain"/>
+      <xvg:feMath in="SourceGraphic" in2="grain" expression="a + .45 * (b - .5)" outputMode="image"/>
+      <xvg:feDiffusion mode="barrier" radius="2" edgeScale="0" threshold=".14" barrierSharpness="4"/>
+    </filter>
+    <filter id="large" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" seed="7" baseFrequency=".09" numOctaves="3" xvg:outputMode="height"
+        result="grain"/>
+      <xvg:feMath in="SourceGraphic" in2="grain" expression="a + .45 * (b - .5)" outputMode="image"/>
+      <xvg:feDiffusion mode="barrier" radius="18" edgeScale="0" threshold=".14" barrierSharpness="4"/>
+    </filter>
+    <filter id="detail" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" seed="7" baseFrequency=".09" numOctaves="3" xvg:outputMode="height"
+        result="grain"/>
+      <xvg:feMath in="SourceGraphic" in2="grain" expression="a + .45 * (b - .5)" outputMode="image"
+        result="noisy"/>
+      <xvg:feDiffusion in="noisy" mode="barrier" radius="18" edgeScale="0" threshold=".14" barrierSharpness="4"
+        result="base"/>
+      <xvg:feMath in="noisy" in2="base" expression=".5 + 2 * (a - b)" outputMode="image"/>
+    </filter>
+    <filter id="relief" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" seed="9" baseFrequency=".025" numOctaves="6" xvg:outputMode="height"/>
+      <xvg:feDiffusion mode="barrier" radius="4" threshold=".014" outputMode="scalar" result="height"/>
+      <feFlood flood-color="#76cabe" result="albedo"/>
+      <xvg:feLighting in="height" in2="albedo" surfaceScale="62" specularConstant=".3" ambient="#28334a">
+        <feDistantLight azimuth="225" elevation="35"/>
+      </xvg:feLighting>
+    </filter>
+  </defs>
+
+  <rect width="920" height="852" fill="#161f31"/>
+  <g font-family="Noto Sans" font-size="16" font-weight="bold" fill="#f4f6ff">
+    <text x="24" y="32">EDGES</text>
+    <text x="24" y="312">INPAINT</text>
+    <text x="24" y="592">BARRIER</text>
+  </g>
+  <g transform="translate(24 48)"><use href="#planet" filter="url(#low)"/></g>
+  <g transform="translate(248 48)"><use href="#planet" filter="url(#high)"/></g>
+  <g transform="translate(472 48)"><use href="#planet" filter="url(#lab)"/></g>
+  <g transform="translate(696 48)"><use href="#planet" filter="url(#soft)"/></g>
+
+  <g transform="translate(24 328)"><use href="#tile" filter="url(#diagonal)"/></g>
+  <g transform="translate(248 328)"><use href="#tile" filter="url(#circle)"/></g>
+  <g transform="translate(472 328)"><use href="#tile"/><use href="#holes" filter="url(#repair)"/></g>
+  <g transform="translate(696 328)"><use href="#tile"/><use href="#strokes" filter="url(#flood)"/></g>
+
+  <g transform="translate(24 608)"><use href="#planet" filter="url(#small)"/></g>
+  <g transform="translate(248 608)"><use href="#planet" filter="url(#large)"/></g>
+  <g transform="translate(472 608)"><use href="#planet" filter="url(#detail)"/></g>
+  <g transform="translate(696 608)"><use href="#tile" filter="url(#relief)"/></g>
+
+  <g font-family="Noto Sans" font-size="13" text-anchor="middle" fill="#bfd0e8">
+    <text x="124" y="270">sRGB / 0.04</text>
+    <text x="348" y="270">sRGB / 0.55</text>
+    <text x="572" y="270">OKLab / 0.04</text>
+    <text x="796" y="270">OKLab / interior blur</text>
+    <text x="124" y="550">45° rim</text>
+    <text x="348" y="550">Curved rim</text>
+    <text x="572" y="550">Hole / repaired</text>
+    <text x="796" y="550">Sealed colour flood</text>
+    <text x="124" y="830">Wash / radius 2</text>
+    <text x="348" y="830">Wash / radius 18</text>
+    <text x="572" y="830">WLS detail / 2×</text>
+    <text x="796" y="830">Float height / lighting</text>
+  </g>
+</svg>
