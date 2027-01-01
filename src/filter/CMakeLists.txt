@@ -106,7 +106,8 @@ if (UNIT_TESTS)
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_feedback.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_symmetry.cpp"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_weave.cpp"
-      "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_cache.cpp")
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_cache.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_filter_pptbf.cpp")
 endif ()
 
 target_sources (${MOD} PRIVATE ${filter_sources})

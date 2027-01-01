@@ -74,6 +74,7 @@ varied per pixel through parameter maps configured with @FilterEffect.SetKey() o
 #include "pptbf.h"
 #include "filter_colour_ramp.h"
 #include "flow_direction_field.h"
+#include "filter_region_clip.h"
 
 #include <atomic>
 
@@ -275,13 +276,13 @@ static bool cellstructure_raster(const extCellStructureFX &Effect, const filter_
 struct cellstructure_direction {
    flow_direction_field Field;
    agg::trans_affine ToPrimitive, ToLattice;
-   double Strength;
+   double Strength, BaseX, BaseY;
    int PeriodX = 0, PeriodY = 0;
    double OriginX = 0, OriginY = 0;
 
-   static double angle(const void *Context, const pf::cell &Cell, pf::point Centre, double BaseAngle) {
+   static double angle(const void *Context, const pf::cell &Cell, pf::point Centre, double) {
       const auto &source = *(const cellstructure_direction *)Context;
-      double bx = std::cos(BaseAngle) * Cell.Half.X, by = -std::sin(BaseAngle) * Cell.Half.Y;
+      double bx = source.BaseX * Cell.Half.X, by = source.BaseY * Cell.Half.Y;
       source.ToPrimitive.transform_2x2(&bx, &by);
       if (source.PeriodX > 0) {
          const double period = source.PeriodX;
@@ -292,8 +293,10 @@ struct cellstructure_direction {
          Centre.Y -= std::floor((Centre.Y - source.OriginY) / period) * period;
       }
       source.ToPrimitive.transform(&Centre.X, &Centre.Y);
-      const auto direction = source.Field(Centre.X, Centre.Y, flow_base_direction(std::atan2(by, bx)),
-         source.Strength);
+      flow_base_direction base(0);
+      const double length = flow_direction_length({ bx, by });
+      if (length > 0) base.Unit = { bx / length, by / length };
+      const auto direction = source.Field(Centre.X, Centre.Y, base, source.Strength);
       double lx = direction.X, ly = direction.Y;
       source.ToLattice.transform_2x2(&lx, &ly);
       return -std::atan2(ly / Cell.Half.Y, lx / Cell.Half.X);
@@ -325,6 +328,31 @@ static agg::trans_affine cellstructure_affine(const TClipRectangle<double> &Doma
    }
    affine.translate(100, 100);
    return affine;
+}
+
+//********************************************************************************************************************
+// Steering reads the field once per kernel when a pavement enters the worker's cache.  Estimate the number of
+// pavements from the covered area in the unwarped lattice, allowing for reuse across pixels in large cells.
+// Each basic pavement contains nine cells.  Subdivision, warping and cache misses can increase the actual count.
+
+static size_t cellstructure_field_samples(const filter_region_clip &Coverage, int Height,
+   const agg::trans_affine &ToLattice, const pf::parameters &Feature)
+{
+   size_t pixels = 0;
+   if (Coverage.AxisAligned) {
+      pixels = size_t(Coverage.XSpan.Right - Coverage.XSpan.Left) * (Coverage.YSpan.Right - Coverage.YSpan.Left);
+   }
+   else {
+      for (int y = 0; y < Height; ++y) {
+         const auto span = Coverage.span(y);
+         pixels += span.Right - span.Left;
+      }
+   }
+
+   const double area = std::abs(Coverage.Transform.determinant() * ToLattice.determinant());
+   const double pavements = std::ceil(pixels * std::min(1.0, area));
+   const double kernels = 0.5 * (Feature.MinKernels + Feature.MaxKernels);
+   return size_t(pavements * 9 * kernels);
 }
 
 //********************************************************************************************************************
@@ -396,6 +424,12 @@ static ERR CELLSTRUCTUREFX_Draw(extCellStructureFX *Self, struct acDraw *Args)
    if (not finite_region(region) or not invert_filter_transform(sampling)) return ERR::InvalidValue;
    if (not region.valid() or not domain.valid()) return ERR::Okay;
 
+   // Project absolute pixel centres so the sampling arithmetic is independent of the scratch origin and row span.
+   auto from_scene = to_scene;
+   const bool use_scene_coords = invert_filter_transform(from_scene);
+   const filter_region_clip coverage(use_scene_coords ? from_scene : sampling, region, width, height,
+      use_scene_coords ? render.VectorClip.left : 0, use_scene_coords ? render.VectorClip.top : 0);
+
    pf::raster_domain raster;
    if (not cellstructure_raster(*Self, render, frame, domain, to_scene, raster)) return ERR::OutOfRange;
    const auto extent = raster.extent();
@@ -412,6 +446,8 @@ static ERR CELLSTRUCTUREFX_Draw(extCellStructureFX *Self, struct acDraw *Args)
    }
 
    filter_map_view field_map;
+   flow_angle_table angles;
+   auto release_angles = kt::Defer([&]() { release_filter_surface(Self->Filter, angles.Storage); });
    cellstructure_direction direction;
    pf::orientation_field orientation;
    if (Self->uses_field()) {
@@ -422,6 +458,8 @@ static ERR CELLSTRUCTUREFX_Draw(extCellStructureFX *Self, struct acDraw *Args)
       direction.Field = { .Map = &field_map, .ToScene = to_scene, .Angle = Self->FieldMode IS GBF::ANGLE,
          .Encoded = is_colour_format(field_map.Source.Format) };
       direction.Strength = Self->FieldStrength;
+      direction.BaseX = std::cos(params.Feature.BaseAngle);
+      direction.BaseY = -std::sin(params.Feature.BaseAngle);
       direction.PeriodX = Self->PeriodX;
       direction.PeriodY = Self->PeriodY;
       direction.OriginX = 100.0 + double(params.Transform.ShiftX) * extent.X /
@@ -430,6 +468,11 @@ static ERR CELLSTRUCTUREFX_Draw(extCellStructureFX *Self, struct acDraw *Args)
       direction.ToLattice = cellstructure_affine(domain, raster, params.Transform, Self->periodic());
       direction.ToPrimitive = direction.ToLattice;
       if (not invert_filter_transform(direction.ToPrimitive)) return ERR::InvalidValue;
+      if (direction.Field.Angle) {
+         const auto samples = cellstructure_field_samples(coverage, height, direction.ToLattice, params.Feature);
+         prepare_flow_angles(Self->Filter, field_map, samples, angles, true);
+         if (angles.active()) direction.Field.Angles = &angles;
+      }
       orientation = { &direction, cellstructure_direction::angle };
    }
 
@@ -445,6 +488,17 @@ static ERR CELLSTRUCTUREFX_Draw(extCellStructureFX *Self, struct acDraw *Args)
    }
 
    const bool antialias = structure and not scalar and Self->ThresholdSoftness IS 0;
+   pf::point taps[] = { { -.375, -.125 }, { .125, -.375 }, { .375, .125 }, { -.125, .375 } };
+   if (antialias) {
+      for (auto &tap : taps) {
+         coverage.Transform.transform_2x2(&tap.X, &tap.Y);
+         tap.X *= scale_x;
+         tap.Y *= scale_y;
+      }
+   }
+
+   const bool mapped_features = mapped and pf::uses_kernels(params.Feature.Mixture) and
+      (maps[CS_DECAY].Bound or maps[CS_ANISOTROPY].Bound or maps[CS_CYCLES].Bound);
    const auto target = Self->Target;
    uint8_t r = 0, g = 0, b = 0, a = 0;
    if (not scalar) {
@@ -470,61 +524,64 @@ static ERR CELLSTRUCTUREFX_Draw(extCellStructureFX *Self, struct acDraw *Args)
       for (int y = Start; y < End and failure.load(std::memory_order_relaxed) IS ERR::Okay; ++y) {
          const auto height_row = scalar ? heights + std::ptrdiff_t(y) * (layout.Stride / sizeof(float)) : nullptr;
          const auto pixel_row = scalar ? nullptr : target->Data + std::ptrdiff_t(y) * target->LineWidth;
-         for (int x = 0; x < width; ++x) {
-            double px, py;
-            map_filter_pixel_centre(sampling, x, y, px, py);
-            const bool covered = px >= region.left and px < region.right and py >= region.top and py < region.bottom;
-            double value = 0;
-            if (covered) {
-               double cutoff = Self->Threshold;
-               if (mapped) {
-                  const int sx = render.VectorClip.left + x, sy = render.VectorClip.top + y;
-                  controls.Window.Blend = float(maps[CS_BLEND].sample_pixel(sx, sy));
-                  controls.Window.Smoothness = float(maps[CS_SMOOTHNESS].sample_pixel(sx, sy));
-                  controls.Feature = pf::feature_controls(maps[CS_DECAY].sample_pixel(sx, sy),
-                     maps[CS_ANISOTROPY].sample_pixel(sx, sy), 2 * maps[CS_CYCLES].sample_pixel(sx, sy));
-                  cutoff = maps[CS_THRESHOLD].sample_pixel(sx, sy);
-               }
+         const auto span = coverage.span(y);
+         auto clear = [&](int Left, int Right) {
+            if (scalar) std::fill(height_row + Left, height_row + Right, 0.f);
+            else std::memset(pixel_row + std::ptrdiff_t(Left) * 4, 0, size_t(Right - Left) * 4);
+         };
+         clear(0, span.Left);
+         clear(span.Right, width);
 
-               auto sample = [&](double X, double Y) {
-                  pf::position lattice;
-                  float raw = 0;
-                  const double rx = (X - domain.left) * scale_x - 0.5;
-                  const double ry = (Y - domain.top) * scale_y - 0.5;
-                  if (not sampler.map_raster(rx, ry, lattice) or
-                      not sampler.sample_lattice(lattice, raw, mapped ? &controls : nullptr, diagnostic)) {
-                     failure.store(ERR::OutOfRange, std::memory_order_relaxed);
-                  }
-                  return raw;
-               };
-
-               if (antialias) {
-                  constexpr pf::point taps[] = {
-                     { -0.375, -0.125 }, { 0.125, -0.375 }, { 0.375, 0.125 }, { -0.125, 0.375 }
-                  };
-                  for (auto tap : taps) {
-                     sampling.transform_2x2(&tap.X, &tap.Y);
-                     if (sample(px + tap.X, py + tap.Y) >= cutoff) value += 0.25;
+         coverage.sample_row(y, span, [&](int Column, double PX, double PY) {
+            const double rx = (PX - domain.left) * scale_x - 0.5;
+            const double ry = (PY - domain.top) * scale_y - 0.5;
+            double cutoff = Self->Threshold;
+            if (mapped) {
+               const int sx = render.VectorClip.left + Column, sy = render.VectorClip.top + y;
+               controls.Window.Blend = float(maps[CS_BLEND].sample_pixel(sx, sy));
+               controls.Window.Smoothness = float(maps[CS_SMOOTHNESS].sample_pixel(sx, sy));
+               if (mapped_features) {
+                  controls.Feature.Decay = maps[CS_DECAY].sample_pixel(sx, sy);
+                  controls.Feature.StripeRate = CELLSTRUCTURE_TAU * maps[CS_CYCLES].sample_pixel(sx, sy);
+                  if (maps[CS_ANISOTROPY].Bound) {
+                     controls.Feature.Stretch = std::exp2(-maps[CS_ANISOTROPY].sample_pixel(sx, sy));
                   }
                }
-               else {
-                  value = sample(px, py);
-                  if (structure) value = structure_value(value, cutoff, Self->ThresholdSoftness);
-               }
+               if (structure) cutoff = maps[CS_THRESHOLD].sample_pixel(sx, sy);
             }
 
-            if (scalar) height_row[x] = float(value);
+            auto sample = [&](double X, double Y) {
+               pf::position lattice;
+               float raw = 0;
+               if (not sampler.map_raster(X, Y, lattice) or
+                   not sampler.sample_lattice(lattice, raw, mapped ? &controls : nullptr, diagnostic)) {
+                  failure.store(ERR::OutOfRange, std::memory_order_relaxed);
+               }
+               return raw;
+            };
+
+            double value = 0;
+            if (antialias) {
+               for (const auto &tap : taps) {
+                  if (sample(rx + tap.X, ry + tap.Y) >= cutoff) value += 0.25;
+               }
+            }
             else {
-               auto pixel = pixel_row + std::ptrdiff_t(x) * 4;
-               if (not covered) pixel[r] = pixel[g] = pixel[b] = pixel[a] = 0;
-               else if (colours) write_colour_ramp_pixel(*colours, value, pixel, r, g, b, a);
+               value = sample(rx, ry);
+               if (structure) value = structure_value(value, cutoff, Self->ThresholdSoftness);
+            }
+
+            if (scalar) height_row[Column] = float(value);
+            else {
+               auto pixel = pixel_row + std::ptrdiff_t(Column) * 4;
+               if (colours) write_colour_ramp_pixel(*colours, value, pixel, r, g, b, a);
                else {
-                  const auto level = uint8_t(std::lround(std::clamp(value, 0.0, 1.0) * 255));
+                  const auto level = uint8_t(std::clamp(value, 0.0, 1.0) * 255.0 + 0.5);
                   pixel[r] = pixel[g] = pixel[b] = linear_rgb ? glLinearRGB.invert(level) : level;
                   pixel[a] = 255;
                }
             }
-         }
+         });
       }
    }, PROCEDURAL_PIXEL_COST);
 

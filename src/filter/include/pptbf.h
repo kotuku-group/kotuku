@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <numbers>
 #include <span>
@@ -61,7 +62,8 @@ struct candidate {
 
 struct kernel {
    point Centre;
-   double Cos, Sin, DecayScale, CarrierPhase;
+   point AxisX, AxisY, StretchedY;
+   double DecayScale, Decay, CarrierPhase;
    float Priority, Weight;
 };
 
@@ -123,19 +125,19 @@ inline int cell_kernel_count(const parameters &P, const cell &Cell)
    return kernel_count(P.MinKernels, P.MaxKernels, stream.next());
 }
 
-// Interpolates Manhattan, Euclidean and Chebyshev distances for non-negative X and Y.  The float form serves the
-// shader's window distances, whose Euclidean case is a plain square root; the double form keeps hypot's accuracy.
-template<class T> inline T feature_norm(T X, T Y, T Norm)
+// Non-negative components.  Factoring out the larger term saves one power per kernel.
+template<class T> inline T feature_norm(T X, T Y, T Norm, T InvNorm)
 {
    if (Norm IS 1) return X + Y;
-   if (Norm IS 2) {
-      if constexpr (std::is_same_v<T, float>) return std::sqrt(X * X + Y * Y);
-      else return std::hypot(X, Y);
-   }
-   if (Norm IS 3) return std::max(X, Y);
-   const T power = std::pow(std::pow(X, Norm) + std::pow(Y, Norm), 1 / Norm);
+   if (Norm IS 2) return std::sqrt(X * X + Y * Y);
+   const T major = std::max(X, Y);
+   if (Norm IS 3 or major IS 0) return major;
+   // Window distances also decide ties and the reference marcher's bisections.  Keep their float rounding.
+   T power;
+   if constexpr (std::is_same_v<T, float>) power = std::pow(std::pow(X, Norm) + std::pow(Y, Norm), InvNorm);
+   else power = major * std::pow(1 + std::pow(std::min(X, Y) / major, Norm), InvNorm);
    if (Norm < 2) return power;
-   return (Norm - 2) * std::max(X, Y) + (3 - Norm) * power;
+   return (Norm - 2) * major + (3 - Norm) * power;
 }
 
 // Build once in point order, then share the read-only view among workers. The caller owns the cells and scratch
@@ -146,7 +148,7 @@ class feature_evaluator {
    std::span<const uint32_t> Offsets;
    std::span<const kernel> Kernels;
    feature_controls Controls{ parameters{} };
-   double StripePower = 1, CosPhase = 1, SinPhase = 0;
+   double InvNorm = 1, StripePower = 1, CosPhase = 1, SinPhase = 0;
    bool Ready = false;
 
 public:
@@ -173,6 +175,8 @@ public:
          kernel *kernels = nullptr;
          if (not Allocate(Input.size() + 1, offsets) or (total > 0 and not Allocate(total, kernels))) return false;
 
+         Controls = feature_controls(P);
+         InvNorm = 1 / P.Norm;
          uint32_t offset = 0;
          for (size_t i = 0; i < Input.size(); ++i) {
             const auto &cell = Input[i];
@@ -196,13 +200,30 @@ public:
                double phase = P.CarrierPhase;
                if (P.CarrierPhaseJitter != 0) phase += P.CarrierPhaseJitter * phase_stream.next();
                const float weight = (amplitude < 0 ? -0.25f : 0.25f) + 0.75f * amplitude;
-               kernels[offset++] = { centre, std::cos(angle), std::sin(angle), decay_scale, phase, priority, weight };
+               const double c = std::cos(angle), s = std::sin(angle);
+               const point axis_x{ c / cell.Half.X, -s / cell.Half.Y };
+               const point axis_y{ s / cell.Half.X, c / cell.Half.Y };
+               const point stretched{ axis_y.X * Controls.Stretch, axis_y.Y * Controls.Stretch };
+               kernels[offset++] = { centre, axis_x, axis_y, stretched, decay_scale, P.Decay * decay_scale,
+                  phase, priority, weight };
+            }
+
+            // At most twenty kernels.  Stable insertion keeps the first draw on ties and needs no scratch.
+            if (P.Mixture IS mixture::PRIORITY) {
+               for (uint32_t k = offsets[i] + 1; k < offset; ++k) {
+                  const auto item = kernels[k];
+                  auto j = k;
+                  while (j > offsets[i] and kernels[j - 1].Priority < item.Priority) {
+                     kernels[j] = kernels[j - 1];
+                     --j;
+                  }
+                  kernels[j] = item;
+               }
             }
          }
          offsets[Input.size()] = offset;
          Offsets = { offsets, Input.size() + 1 };
          if (total) Kernels = { kernels, total };
-         Controls = feature_controls(P);
          StripePower = 1 / (0.0001 + P.Thickness);
       }
       if (P.Mixture != mixture::CONSTANT) {
@@ -229,50 +250,85 @@ public:
    {
       if (not Ready) return 0;
 
-      const bool priority = Params.Mixture IS mixture::PRIORITY;
-      const bool maximum = Params.Mixture IS mixture::NEIGHBOUR_MAX;
-      const bool constant = not uses_kernels(Params.Mixture);
-      const bool signed_gabor = Params.Mixture IS mixture::SIGNED_GABOR;
-      const auto &controls = Mapped ? *Mapped : Controls;
+      switch (Params.Mixture) {
+         case mixture::PRIORITY: return evaluate<mixture::PRIORITY>(Q, Candidates, false, Mapped);
+         case mixture::NEIGHBOUR_MAX: return evaluate<mixture::NEIGHBOUR_MAX>(Q, Candidates, false, Mapped);
+         case mixture::SIGNED_GABOR:
+            return evaluate<mixture::SIGNED_GABOR>(Q, Candidates, NormaliseWindows, Mapped);
+         case mixture::POSITIVE_GABOR:
+            return evaluate<mixture::POSITIVE_GABOR>(Q, Candidates, NormaliseWindows, Mapped);
+         default: return evaluate<mixture::CONSTANT>(Q, Candidates, NormaliseWindows, nullptr);
+      }
+   }
+
+private:
+   template<mixture Mode>
+   double evaluate(point Q, std::span<const candidate> Candidates, bool NormaliseWindows,
+      const feature_controls *Mapped) const
+   {
+      constexpr bool priority = Mode IS mixture::PRIORITY;
+      constexpr bool maximum = Mode IS mixture::NEIGHBOUR_MAX;
+      constexpr bool signed_gabor = Mode IS mixture::SIGNED_GABOR;
+      const double rate = Mapped ? Mapped->StripeRate : Controls.StripeRate;
       double value = 0, window_sum = 0;
+      // A crest cannot exceed one.  Beyond 38 the Gabor envelope is below 3.2e-17.
+      double limit = priority ? 1.0 : (maximum ? std::numeric_limits<double>::infinity() : 38.0);
       float best_priority = -1;
 
       for (const auto &candidate : Candidates) {
-         double feature = constant ? 1 : 0;
-         if (Params.Mixture IS mixture::RESERVED_PLACEHOLDER) {
-            feature = cell_kernel_count(Params, Cells[candidate.CellIndex]) > 0 ? 1 : 0;
+         double feature = 0;
+         if constexpr (Mode IS mixture::CONSTANT) {
+            feature = 1;
+            if (Params.Mixture IS mixture::RESERVED_PLACEHOLDER) {
+               feature = cell_kernel_count(Params, Cells[candidate.CellIndex]) > 0 ? 1 : 0;
+            }
          }
-         if (not constant) {
-            const auto &half = Cells[candidate.CellIndex].Half;
+         else {
             for (const auto &kernel : cell_kernels(candidate.CellIndex)) {
-               const double dx = (Q.X - kernel.Centre.X) / half.X;
-               const double dy = (Q.Y - kernel.Centre.Y) / half.Y;
-               // The shader's angle is applied with the negative sign inside its rotation matrix.
-               const double x = dx * kernel.Cos - dy * kernel.Sin;
-               const double y = (dx * kernel.Sin + dy * kernel.Cos) * controls.Stretch;
-               const double distance = controls.Decay > 0 ?
-                  feature_norm(std::abs(x), std::abs(y), Params.Norm) * (controls.Decay * kernel.DecayScale) : 0;
-               if (priority and (distance >= 1 or kernel.Priority <= best_priority)) continue;
-               const double radius = std::hypot(x * Params.Curvature, y);
-               const double crest = controls.StripeRate > 0 ?
-                  std::pow(0.5 + 0.5 * std::cos(controls.StripeRate * radius + kernel.CarrierPhase), StripePower) : 1;
-               if (priority) {
+               if (priority and kernel.Priority <= best_priority) break;
+               const double dx = Q.X - kernel.Centre.X, dy = Q.Y - kernel.Centre.Y;
+               const double x = dx * kernel.AxisX.X + dy * kernel.AxisX.Y;
+               const double y = Mapped ? (dx * kernel.AxisY.X + dy * kernel.AxisY.Y) * Mapped->Stretch :
+                  dx * kernel.StretchedY.X + dy * kernel.StretchedY.Y;
+               const double decay = Mapped ? Mapped->Decay * kernel.DecayScale : kernel.Decay;
+               double distance = 0;
+               if (decay > 0) {
+                  const double ax = std::abs(x), ay = std::abs(y);
+                  if (std::max(ax, ay) * decay > limit) continue;
+                  distance = feature_norm(ax, ay, Params.Norm, InvNorm) * decay;
+                  if (priority or maximum ? distance >= limit : distance > limit) continue;
+               }
+
+               double crest = 1;
+               if (rate > 0) {
+                  const double bend = x * Params.Curvature;
+                  const double radius = Params.Curvature IS 0 ? std::abs(y) : std::sqrt(bend * bend + y * y);
+                  crest = std::pow(0.5 + 0.5 * std::cos(rate * radius + kernel.CarrierPhase), StripePower);
+               }
+               if constexpr (priority) {
                   if (crest > 0.5) {
                      best_priority = kernel.Priority;
                      value = 2 * (crest - 0.5) * std::exp(-distance);
+                     break;
                   }
                }
                else {
                   const double response = crest * std::exp(-distance);
-                  if (maximum) value = std::max(value, response);
+                  if constexpr (maximum) {
+                     if (response > value) {
+                        value = response;
+                        if (value >= 1) return 1;
+                        limit = -std::log(value);
+                     }
+                  }
                   else feature += signed_gabor ? response * kernel.Weight : response;
                }
             }
          }
-         if (priority or maximum) continue;
+         if constexpr (priority or maximum) continue;
 
          if (signed_gabor) feature = 0.5 + 0.5 * feature;
-         else if (Params.Mixture IS mixture::POSITIVE_GABOR) feature /= std::max(1, Params.MaxKernels / 2);
+         else if (Mode IS mixture::POSITIVE_GABOR) feature /= std::max(1, Params.MaxKernels / 2);
          if (Params.Mixture != mixture::CONSTANT) feature = feature * CosPhase + (1 - feature) * SinPhase;
          value += candidate.Window * feature;
          window_sum += candidate.Window;
@@ -317,19 +373,21 @@ struct point_parameters {
    int PeriodX = 0, PeriodY = 0;
 };
 
-struct neighbours {
-   std::array<uint32_t, NEIGHBOURS> Order{};
-   size_t Count = 0;
+// Aligned distance inputs for the hot neighbour scans.  Only tile-blended samples need reciprocal extents.
+struct cell_geometry {
+   alignas(16) std::array<float, PERIODIC_POINTS> SeedX, SeedY, Rotation;
+   // Round only after scaling.  Float reciprocals can break a tile-edge tie and move the bisection.
+   alignas(16) std::array<double, PERIODIC_POINTS> InvNegX, InvPosX, InvNegY, InvPosY;
+   uint32_t Count = 0;
+   bool HasExtents = false;
+
+   void prepare(std::span<const cell> Cells, float Sector, bool Tiles);
 };
 
 bool valid_position(position Q);
 bool valid_period(int Preset, int PeriodX, int PeriodY);
 // Call with a valid position and preset. A generated key belongs to that preset's pavement.
 pavement_key local_pavement(position Q, int Preset);
-// The cell span comes from a non-empty local point set.
-neighbours order_neighbours(position Q, std::span<const cell> Cells, float Norm, float TileBlend);
-uint32_t closest_point(position Q, std::span<const cell> Cells, float Norm, float TileBlend);
-float value_noise(position Q, int PeriodX = 0, int PeriodY = 0);
 
 //********************************************************************************************************************
 // Raw sampling.
@@ -385,12 +443,18 @@ struct sample_controls {
 };
 
 float window_footprint(window_shape Shape, int Preset);
-float regular_window(window_shape Shape, float Footprint, float Distance);
-float cellular_profile(float Value, float Decay);
-// Vertices optionally caches the owner's boundary vertices: four entries per sector, NaN until computed.  The vertices
-// depend on the cells, the owner, Arity, Norm and TileBlend, but not on Q.
-float owner_window(position Q, std::span<const cell> Cells, uint32_t Owner, const window_parameters &P,
-   std::span<position> Vertices = {});
+
+struct window_constants {
+   float Footprint, Edge;
+   double InvFootprint, InvDenom, InvExpm1NegDecay;
+   float ExpNegDecay;
+   int Sectors;
+   float Sector;
+   double InvSector;
+
+   float regular(window_shape Shape, float Distance) const;
+   float profile(float Value, float Decay) const;
+};
 
 bool valid_raster_parameters(const raster_parameters &P, raster_domain Raster);
 
@@ -410,22 +474,37 @@ class raster_sampler {
       bool Used = false;
    };
 
+   struct pavement_slot {
+      pavement_key Key{};
+      point_set Points;
+      cell_geometry Geometry;
+      feature_evaluator Features;
+      std::array<uint32_t, PERIODIC_POINTS + 1> Offsets;
+   };
+
+   struct octave {
+      int PeriodX, PeriodY, OffsetX, OffsetY;
+      float Scale, Amplitude;
+      double WarpX, WarpY;
+   };
+
    raster_parameters Params;
    raster_domain Domain{};
-   float Zoom = 0, Cos = 0, Sin = 0, Footprint = 0;
-   point_set Points;
-   pavement_key Key{};
-   bool Initialised = false, Cached = false;
-   feature_evaluator Features;
-   std::array<uint32_t, PERIODIC_POINTS + 1> Offsets;
+   window_constants Window{};
+   float Zoom = 0, Cos = 0, Sin = 0;
+   double InvWidth, InvHeight, InvResolution, InvRescaleX, ShiftZoomX, ShiftZoomY, InvPeriodScaleX, InvPeriodY;
+   std::array<octave, 4> Octaves;
+   bool Initialised = false, ValidNoise = true;
+   std::unique_ptr<pavement_slot[]> Pavements;
    std::unique_ptr<kernel[]> Kernels;
+   size_t PavementCount = 0, PointsPerPavement = 0, KernelsPerPavement = 0;
    orientation_field Field;
-   // Cellular boundary vertices, direct-mapped by pavement key.  Slot is the entry for the current pavement.
    std::unique_ptr<position[]> Vertices;
    std::unique_ptr<vertex_slot[]> Slots;
-   size_t SlotCount = 0, Slot = 0, VerticesPerCell = 0, PointsPerPavement = 0;
+   size_t SlotCount = 0;
 
-   std::span<position> owner_vertices(uint32_t Owner, const window_parameters &Window);
+   pavement_slot * lookup(pavement_key Key, uint32_t Hash);
+   std::span<position> owner_vertices(pavement_key Key, uint32_t Hash, uint32_t Owner);
 
 public:
    raster_sampler() = default;

@@ -27,7 +27,7 @@ inline void set_flow_field_contract(filter_input_contract &Contract, bool Angle,
 //********************************************************************************************************************
 // Unit vectors of decoded INPUT_ANGLE samples, which keep trigonometry out of the tracing loops.  Straight RGBA8
 // channels are decoded through a table of the 256 byte values.  Other maps are decoded once per source pixel.  The
-// dense table stores float components.  Invalid samples are NaN and are skipped.
+// dense table uses doubles when steering phase-sensitive kernels.  Invalid samples are NaN and are skipped.
 
 constexpr double FLOW_ANGLE_INDEX_LIMIT = 0x1p40; // Lattice coordinates indexed exactly by the decoded table
 
@@ -37,6 +37,7 @@ struct flow_angle_table {
    std::array<flow_vec2, 256> Units;        // Unit vector of each channel byte, for RGBA8 Data
    flow_vec2 Fallback;                      // Unit vector of the contract fallback, for empty RGBA8 pixels
    const flow_angle_pixel *Pixels = nullptr;// Decoded unit vectors over the valid region, row by row
+   const flow_vec2 *Precise = nullptr;      // Double precision alternative for oscillating carriers
    filter_surface *Storage = nullptr;       // Checked-out storage for Pixels
    const uint8_t *Data = nullptr;           // RGBA8 source pixels decoded through Units
    std::ptrdiff_t Stride = 0;               // Source row stride in bytes
@@ -45,15 +46,17 @@ struct flow_angle_table {
    TClipRectangle<int> Valid = { 0 };       // Half-open source region, in local source pixels
    int64_t OriginX = 0, OriginY = 0;        // Scene position of source pixel (0, 0)
 
-   bool active() const { return Pixels or Data; }
+   bool active() const { return Pixels or Precise or Data; }
 
    // Source pixel (X, Y), clamped to the valid region in the manner of FEM::CLAMP.
 
    flow_vec2 unit(int64_t X, int64_t Y) const {
       const int x = int(std::clamp(X, int64_t(Valid.left), int64_t(Valid.right) - 1));
       const int y = int(std::clamp(Y, int64_t(Valid.top), int64_t(Valid.bottom) - 1));
-      if (Pixels) {
-         const auto &p = Pixels[std::ptrdiff_t(y - Valid.top) * Valid.width() + (x - Valid.left)];
+      if (Pixels or Precise) {
+         const auto index = std::ptrdiff_t(y - Valid.top) * Valid.width() + (x - Valid.left);
+         if (Precise) return Precise[index];
+         const auto &p = Pixels[index];
          return { p.X, p.Y };
       }
       const uint8_t *pixel = Data + (std::ptrdiff_t(y) * Stride) + (std::ptrdiff_t(x) * 4);
@@ -61,6 +64,9 @@ struct flow_angle_table {
       return Units[pixel[Channel]];
    }
 };
+
+void prepare_flow_angles(extVectorFilter *Filter, const filter_map_view &Map, size_t Evaluations,
+   flow_angle_table &Table, bool Precise = false);
 
 //********************************************************************************************************************
 // Unit flow direction at a point in primitive coordinates, from the built-in noise field or an external map.  The

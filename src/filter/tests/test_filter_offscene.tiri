@@ -206,6 +206,25 @@ end
    assert(isNaN(vectors[8]) and isNaN(vectors[9]), 'Vector resolve preserves the clipping value')
 end
 
+-- The fractional width puts the sample at x=134 on a rounding boundary between two cell owners.
+
+@Test function CellStructureSubregionPreservesCellIDs()
+   local scene <close> = makeScene()
+   local w, h = 256, 4
+   local filter = makeFilter(scene, 255.99998547862535, h)
+   local cells = filter.new('CellStructureFX', { resolution=1, jitter=0, mode=CSM_CELL_ID, outputMode=FOM_HEIGHT })
+   local full, crop = floats(w * h), floats(w * h)
+   check filter.mtEvaluate(w, h, nil, full)
+   cells.{ x=134, y=0, width=64, height=h }
+   check filter.mtEvaluate(w, h, nil, crop)
+   for y in {0 to h} do
+      for x in {134 to 198} do
+         local i = y * w + x
+         assert(crop[i] is full[i], f'Cell ID at {x},{y} changed with the subregion')
+      end
+   end
+end
+
 @Test function FlowSubregionPreservesCrossingStrands()
    local scene <close> = makeScene()
    local w, h = 120, 80

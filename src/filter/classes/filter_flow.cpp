@@ -63,6 +63,7 @@ In SVG, the effect is declared with the `xvg:feFlow` element and its parameter m
 
 #include "../../link/simd_avx2.h"
 #include "flow_lic_simd.h"
+#include "filter_region_clip.h"
 #include "filter_colour_ramp.h"
 #include <atomic>
 #include <numeric>
@@ -267,94 +268,7 @@ struct flow_segment {
 };
 
 //********************************************************************************************************************
-// FlowFX pixels sample the half-open primitive region at their centres.  Each affine coordinate is monotonic along
-// a scanline, so its accepted range can be found using the same comparisons as an individual pixel test.
-
-struct flow_span {
-   int Left, Right;
-};
-
-template<class Fn>
-static flow_span flow_clip_axis(int Size, double Low, double High, bool Increasing, const Fn &Project)
-{
-   if (not (Low < High)) return { 0, 0 };
-   const double left = Project(0), right = Project(Size - 1);
-   auto first = [&](const auto &Test) {
-      if (Test(left)) return 0;
-      if (not Test(right)) return Size;
-      int lo = 1, hi = Size - 1;
-      while (lo < hi) {
-         const int mid = lo + (hi - lo) / 2;
-         if (Test(Project(mid))) hi = mid;
-         else lo = mid + 1;
-      }
-      return lo;
-   };
-
-   if (Increasing) {
-      return { first([&](double P) { return P >= Low; }), first([&](double P) { return P >= High; }) };
-   }
-   return { first([&](double P) { return P < High; }), first([&](double P) { return P < Low; }) };
-}
-
 constexpr int FLOW_SCAN_BLOCK = 32;
-
-struct flow_region_clip {
-   agg::trans_affine Transform;
-   TClipRectangle<double> Region;
-   int Width;
-   int SceneX, SceneY;
-   bool AxisAligned;
-   flow_span XSpan{}, YSpan{};
-
-   flow_region_clip(const agg::trans_affine &Inverse, const TClipRectangle<double> &Bounds, int Width, int Height,
-      int SceneX, int SceneY) : Transform(Inverse), Region(Bounds), Width(Width), SceneX(SceneX), SceneY(SceneY),
-      AxisAligned((Inverse.shx IS 0.0) and (Inverse.shy IS 0.0)) {
-      if (AxisAligned) {
-         XSpan = flow_clip_axis(Width, Region.left, Region.right, Transform.sx >= 0.0,
-            [&](int X) { return (centre(X, SceneX) * Transform.sx) + Transform.tx; });
-         YSpan = flow_clip_axis(Height, Region.top, Region.bottom, Transform.sy >= 0.0,
-            [&](int Y) { return (centre(Y, SceneY) * Transform.sy) + Transform.ty; });
-      }
-   }
-
-   static double centre(int Pixel, int Origin) { return double(int64_t(Origin) + Pixel) + 0.5; }
-
-   static double project(double X, double Scale, double Row, double Translation) {
-      return ((X * Scale) + Row) + Translation;
-   }
-
-   flow_span span(int Y) const {
-      if (AxisAligned) return ((Y >= YSpan.Left) and (Y < YSpan.Right)) ? XSpan : flow_span{ 0, 0 };
-
-      const double qy = centre(Y, SceneY);
-      const double row_x = qy * Transform.shx, row_y = qy * Transform.sy;
-      const auto x_span = flow_clip_axis(Width, Region.left, Region.right, Transform.sx >= 0.0,
-         [&](int X) { return project(centre(X, SceneX), Transform.sx, row_x, Transform.tx); });
-      const auto y_span = flow_clip_axis(Width, Region.top, Region.bottom, Transform.shy >= 0.0,
-         [&](int X) { return project(centre(X, SceneX), Transform.shy, row_y, Transform.ty); });
-      const int left = std::max(x_span.Left, y_span.Left);
-      return { left, std::max(left, std::min(x_span.Right, y_span.Right)) };
-   }
-
-   template<class Fn>
-   void sample_row(int Y, flow_span Span, const Fn &Visit) const {
-      const double qy = centre(Y, SceneY);
-      if (AxisAligned) {
-         const double py = (qy * Transform.sy) + Transform.ty;
-         for (int x = Span.Left; x < Span.Right; x++) {
-            Visit(x, (centre(x, SceneX) * Transform.sx) + Transform.tx, py);
-         }
-      }
-      else {
-         const double row_x = qy * Transform.shx, row_y = qy * Transform.sy;
-         for (int x = Span.Left; x < Span.Right; x++) {
-            const double qx = centre(x, SceneX);
-            Visit(x, project(qx, Transform.sx, row_x, Transform.tx), project(qx, Transform.shy, row_y, Transform.ty));
-         }
-      }
-   }
-};
 
 //********************************************************************************************************************
 // Numerical rows are zero outside the primitive region.  Image rows are transparent there.
@@ -879,8 +793,8 @@ static double flow_min_width_for_ss(const filter_step &Step, const filter_param_
 // number of field samples, exceeds a quarter of the map's pixels and the storage fits comfortably in the budget.
 // Table is left inactive if neither applies, and sample_angle() then decodes each tap itself.
 
-static void prepare_flow_angles(extFlowFX *Self, const filter_map_view &Map, size_t Evaluations,
-   flow_angle_table &Table)
+void prepare_flow_angles(extVectorFilter *Filter, const filter_map_view &Map, size_t Evaluations,
+   flow_angle_table &Table, bool Precise)
 {
    if (Table.active()) return;
    const auto &source = Map.Source;
@@ -935,34 +849,36 @@ static void prepare_flow_angles(extFlowFX *Self, const filter_map_view &Map, siz
    const size_t pixels = size_t(width) * size_t(height);
    if (Evaluations < pixels / 4) return;
 
-   const size_t bytes = pixels * sizeof(flow_angle_pixel);
-   const size_t live = Self->Filter->Render->LiveBytes;
+   const size_t bytes = pixels * (Precise ? sizeof(flow_vec2) : sizeof(flow_angle_pixel));
+   const size_t live = Filter->Render->LiveBytes;
    if ((live > MAX_FILTER_SURFACE_BYTES) or (bytes > (MAX_FILTER_SURFACE_BYTES - live) / 4)) return;
 
-   if (acquire_filter_surface(Self->Filter, bytes, Table.Storage) != ERR::Okay) return;
-   auto *units = (flow_angle_pixel *)Table.Storage->Data.get();
+   if (acquire_filter_surface(Filter, bytes, Table.Storage) != ERR::Okay) return;
+   auto *data = Table.Storage->Data.get();
 
    // Pixel centres map to whole local indices in the view, so each tap reads exactly one source pixel.
 
    filter_rows(width, 0, height, [&](int Y0, int Y1) {
       for (int y = Y0; y < Y1; y++) {
          const double sy = double(int64_t(source.OriginY) + source.Valid.top + y) + 0.5;
-         auto *row = units + (std::ptrdiff_t(y) * width);
+         const auto offset = std::ptrdiff_t(y) * width;
          for (int x = 0; x < width; x++) {
             const double sx = double(int64_t(source.OriginX) + source.Valid.left + x) + 0.5;
             const auto unit = flow_angle_unit(Map.sample(sx, sy)[0]);
-            row[x] = { float(unit.X), float(unit.Y) };
+            if (Precise) ((flow_vec2 *)data)[offset + x] = unit;
+            else ((flow_angle_pixel *)data)[offset + x] = { float(unit.X), float(unit.Y) };
          }
       }
    }, PROCEDURAL_PIXEL_COST);
-   Table.Pixels = units;
+   if (Precise) Table.Precise = (flow_vec2 *)data;
+   else Table.Pixels = (flow_angle_pixel *)data;
 }
 
 //********************************************************************************************************************
 // Clears the rows Top to Bottom.  Empty numeric and colour rows are zero.  Greyscale image rows remain opaque inside
 // the subregion.
 
-static void clear_flow_rows(const flow_writer &Writer, const flow_region_clip &RegionClip, int Width, int Top,
+static void clear_flow_rows(const flow_writer &Writer, const filter_region_clip &RegionClip, int Width, int Top,
    int Bottom)
 {
    Writer.dispatch([&]<flow_output Output>() {
@@ -987,7 +903,7 @@ struct flow_draw_context {
    const filter_render_context &Render;
    const filter_step &Step;
    const flow_writer &Writer;
-   const flow_region_clip &RegionClip;
+   const filter_region_clip &RegionClip;
    const std::array<filter_param_sampler, glFlowParams.size()> &Maps;
    const flow_field_params &FieldParams;
    const flow_field_sampler &Sampler;
@@ -1008,7 +924,7 @@ struct flow_draw_context {
 
    // Clears the pixels of Row outside of Span.
 
-   template <flow_output Output> void clear_outside(auto *Row, flow_span Span) const {
+   template <flow_output Output> void clear_outside(auto *Row, filter_row_span Span) const {
       Writer.clear<Output>(Row, 0, Span.Left);
       Writer.clear<Output>(Row, Span.Right, Width);
    }
@@ -1027,7 +943,7 @@ struct flow_draw_context {
 
    void prepare_angles(size_t Evaluations) {
       if (not ReadsAngles) return;
-      prepare_flow_angles(Self, FieldMap, Evaluations, AngleTable);
+      prepare_flow_angles(Self->Filter, FieldMap, Evaluations, AngleTable);
       if (AngleTable.active()) Field.Angles = &AngleTable;
    }
 };
@@ -1165,7 +1081,7 @@ static ERR draw_flow_folds(flow_draw_context &Ctx)
 // a band that used to exceed the float lattice budget still produces the same samples.
 
 template <flow_output Output, class Tile>
-static bool draw_flow_lic_band(const flow_draw_context &Ctx, int Top, std::span<const flow_span> Rows,
+static bool draw_flow_lic_band(const flow_draw_context &Ctx, int Top, std::span<const filter_row_span> Rows,
    const flow_grain_noise &Grain, const flow_lic_kernel &Kernel, Tile &Cache)
 {
    using namespace flow_lic_simd;
@@ -1182,7 +1098,7 @@ static bool draw_flow_lic_band(const flow_draw_context &Ctx, int Top, std::span<
       // The float tile budget selects the precision of the entire band, even for a crop.  Once that pass
       // fails, the wide and scalar samplers agree and we can skip all tiles outside the visible spans.
       if constexpr (wide) {
-         if (std::ranges::none_of(Rows, [&](flow_span Span) {
+         if (std::ranges::none_of(Rows, [&](filter_row_span Span) {
             return std::max(left, Span.Left) < std::min(right, Span.Right);
          })) continue;
       }
@@ -1332,7 +1248,7 @@ static ERR draw_flow_lic(flow_draw_context &Ctx)
                      std::unique_ptr<flow_lic_simd::wide_tile> wide;
                      for (int y = Start; y < End; y += flow_lic_simd::TILE_HEIGHT) {
                         const int bottom = std::min(y + flow_lic_simd::TILE_HEIGHT, End);
-                        std::array<flow_span, flow_lic_simd::TILE_HEIGHT> spans;
+                        std::array<filter_row_span, flow_lic_simd::TILE_HEIGHT> spans;
                         bool visible = false;
                         for (int row = y; row < bottom; row++) {
                            const auto span = region_clip.span(row);
@@ -2499,7 +2415,7 @@ static ERR FLOWFX_Draw(extFlowFX *Self, struct acDraw *Args)
 
    auto from_scene = to_scene;
    const bool use_scene_coords = invert_filter_transform(from_scene);
-   const flow_region_clip region_clip(use_scene_coords ? from_scene : to_primitive, region, width, height,
+   const filter_region_clip region_clip(use_scene_coords ? from_scene : to_primitive, region, width, height,
       use_scene_coords ? render.VectorClip.left : 0, use_scene_coords ? render.VectorClip.top : 0);
 
    const double domain_w = domain.width();
