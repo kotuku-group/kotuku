@@ -777,7 +777,7 @@ template <int Channels, class Allocator>
 inline float diffusion_max_residual(DiffusionSolverLevel<Channels, Allocator> &Level, BS::thread_pool<> *Pool = nullptr)
 {
    const auto &data = Level.planes();
-   auto measure = [&](auto Weighted) {
+   auto measure = [&]<bool Weighted>(std::bool_constant<Weighted>) {
       diffusion_parallel_rows(Level.height, Level.width, [&](int Start, int End) {
          for (int y = Start; y < End; y++) {
             const size_t row = Level.row(y);
