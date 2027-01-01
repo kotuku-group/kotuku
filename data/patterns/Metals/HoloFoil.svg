@@ -1,0 +1,253 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2027-01-01 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="640" height="640" viewBox="0 0 640 640" preserveAspectRatio="xMidYMid slice">
+  <title>Holographic Foil</title>
+  <desc>Mirror-bright foil whose colours shift like a hologram.</desc>
+
+  <defs>
+    <rect id="holographicFoilNeutral" width="512" height="256" fill="#777"/>
+
+    <xvg:params>
+      <xvg:group label="Colours">
+        <xvg:param name="palette" type="string" default="rainbow" label="Palette">
+          <xvg:option value="rainbow" label="Rainbow"/>
+          <xvg:option value="pastel" label="Pastel"/>
+          <xvg:option value="silver" label="Silver"/>
+          <xvg:option value="gold" label="Gold"/>
+          <xvg:option value="mermaid" label="Mermaid"/>
+        </xvg:param>
+        <xvg:param name="baseColour" type="colour" default="#ffffff" alpha="false" label="Foil Tint"/>
+        <xvg:param name="patches" type="int" default="4" min="2" max="8" step="1" clamp="true" label="Patches"
+          desc="Patches of colour across the tile."/>
+        <xvg:param name="irregular" type="number" default="0.6" min="0" max="1" step="0.05" clamp="true"
+          label="Irregular"/>
+        <xvg:param name="seed" type="int" default="1" min="0" max="9999" step="1" label="Seed"/>
+      </xvg:group>
+
+      <xvg:group label="Surface">
+        <xvg:param name="crinkle" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Crinkle"/>
+        <xvg:param name="folds" type="number" default="0.5" min="0" max="2" step="0.05" clamp="true" label="Folds"/>
+        <xvg:param name="shift" type="number" default="1" min="0" max="3" step="0.05" clamp="true"
+          label="Colour Shift"/>
+        <xvg:param name="facets" type="int" default="0" min="0" max="24" step="1" clamp="true" label="Facets"
+          desc="Number across the tile, or 0 for none."/>
+        <xvg:param name="grain" type="number" default="0.3" min="0" max="2" step="0.05" clamp="true" label="Grain"/>
+        <xvg:param name="grooves" type="number" default="0" min="0" max="2" step="0.05" clamp="true" label="Grooves"/>
+      </xvg:group>
+
+      <xvg:group label="Lighting">
+        <xvg:param name="reflectivity" type="number" default="0.8" min="0" max="1" step="0.05" clamp="true"
+          label="Reflectivity"/>
+        <xvg:param name="polish" type="number" default="0.8" min="0" max="1" step="0.05" clamp="true" label="Polish"/>
+        <xvg:param name="environment" type="string" default="Studio" strict="false" label="Environment"
+          desc="Bundled environment name or path, or none for neutral lighting."/>
+        <xvg:param name="rotation" type="number" default="120" min="0" max="360" step="1" label="Rotation"/>
+        <xvg:param name="brightness" type="number" default="1" min="0" max="4" step="0.05" clamp="true"
+          label="Brightness"/>
+      </xvg:group>
+    </xvg:params>
+
+    <xvg:let name="scene" expr="if (lower-case($environment) = ('', 'none')) then '#holographicFoilNeutral'
+      else if (contains($environment, ':') or contains($environment, '.')) then $environment
+      else concat('environments:', $environment, '.svg')"/>
+
+    <!-- The depth of a height of 1, in units. -->
+
+    <xvg:let name="depth" expr="2 * $crinkle + 0.3 * $grain + 0.5 * $grooves + 0.5"/>
+
+    <!-- The colours are a mesh gradient, whose corners are placed and coloured at random.  The mesh extends two patches
+         beyond the tile on every side, and repeats, so that the smoothing of its colours matches at the edges. -->
+
+    <xvg:prolog><![CDATA[
+      (: A number from 0 to 1 for column $i, which repeats after each tile. :)
+
+      declare function local:random($i, $k) {
+        let $h := math:sin((($i + $patches) mod $patches) * 12.9898 + $k * 78.233 + ($seed + 1) * 37.719)
+          * 43758.5453
+        return $h - floor($h)
+      };
+
+      (: The colour of a corner. :)
+
+      declare function local:shade($i, $j) {
+        let $r := local:random($i, 5 + 3 * (($j + $patches) mod $patches))
+        let $list := if ($palette = 'pastel') then
+            ('#73e8fd', '#8fb4fa', '#b8b0f2', '#f0c6b0', '#ece2ae', '#bff0c4', '#e492da', '#9e98e6')
+          else if ($palette = 'silver') then
+            ('#f4f6f8', '#aab2bd', '#d9e6ea', '#8e93a4', '#e9dfe8', '#c3cdc9', '#ffffff', '#b9b4c4')
+          else if ($palette = 'gold') then
+            ('#ffe9a0', '#d99a2e', '#ffd05a', '#f7b48a', '#b8701c', '#fff4cf', '#e8d27a', '#e88f70')
+          else if ($palette = 'mermaid') then
+            ('#35d0c0', '#2b7fc4', '#7a5cc8', '#8df0d0', '#1f9aa8', '#b58cf0', '#d2fbe8', '#4058b8')
+          else
+            ('#f0707c', '#ffb45e', '#ffe96a', '#fbf6d4', '#58dcc6', '#6cd6f6', '#4a78d6', '#7a4fc0', '#ee64c4',
+             '#f2ccf8')
+        return $list[1 + floor($r * count($list))]
+      };
+
+      (: The position of a corner, as a line to it. :)
+
+      declare function local:place($i, $j) {
+        let $cell := 640 div $patches
+        let $n := 3 * (($j + $patches) mod $patches)
+        return concat('L ', $cell * ($i + 0.7 * $irregular * (local:random($i, 6 + $n) - 0.5)), ' ',
+          $cell * ($j + 0.7 * $irregular * (local:random($i, 7 + $n) - 0.5)))
+      };
+
+      (: Patches share their edges, so only the first row has top edges and only the first column has left ones. :)
+
+      declare function local:row($j) {
+        <meshrow>{
+          for $i in -2 to xs:integer($patches + 1)
+          return <meshpatch>{
+            if ($j = -2) then <stop path="{local:place($i + 1, $j)}" stop-color="{local:shade($i, $j)}"/> else (),
+            <stop path="{local:place($i + 1, $j + 1)}" stop-color="{local:shade($i + 1, $j)}"/>,
+            <stop path="{local:place($i, $j + 1)}" stop-color="{local:shade($i + 1, $j + 1)}"/>,
+            if ($i = -2) then <stop path="{local:place($i, $j)}" stop-color="{local:shade($i, $j + 1)}"/> else ()
+          }</meshpatch>
+        }</meshrow>
+      };
+    ]]></xvg:prolog>
+
+    <meshgradient id="holographicFoilMesh" type="bicubic" gradientUnits="userSpaceOnUse"
+      color-interpolation="oklab" x="{substring-before(substring-after(local:place(-2, -2), 'L '), ' ')}"
+      y="{substring-after(substring-after(local:place(-2, -2), 'L '), ' ')}">
+      <xvg:query expr="for $j in -2 to xs:integer($patches + 1) return local:row($j)"/>
+    </meshgradient>
+    <rect id="holographicFoilColours" width="640" height="640" fill="url(#holographicFoilMesh)"/>
+
+    <!-- The filter region extends 16 units beyond the tile on every side, so that the lighting sees the neighbouring
+         tiles.  Every generator repeats after 640 units. -->
+
+    <filter id="metalsHoloFoilFX" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="-16" y="-16" width="672" height="672" color-interpolation-filters="sRGB">
+
+      <xvg:maps diffuse="albedo" bump="height" bumpScale="{$depth}" normalScale="{0.5 * $depth}" normalEdge="repeat"
+        roughness="finishRoughness" metallic="finishMetallic" reflectivity="finishReflectivity"/>
+
+      <!-- The panorama comes first because it needs a lot of storage, which would otherwise run out at large display
+           scales. -->
+
+      <feImage href="{$scene}" x="0" y="0" width="384" height="192" preserveAspectRatio="none" xvg:outputMode="hdr"
+        result="scene"/>
+
+      <feGaussianBlur in="scene" x="0" y="0" width="384" height="192" stdDeviation="{16 - 13 * $polish}"
+        edgeMode="wrap" xvg:outputMode="native" result="panorama"/>
+
+      <!-- Fine crinkles, stronger in some places than in others.  Rounding the relief in stages keeps the slopes
+           used for the colour lookup stable. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{50 div 640} {60 div 640}" period="50 60" numOctaves="3"
+        persistence="0.4" seed="{$seed + 3}" outputMode="height" result="crinkle0"/>
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{3 div 640}" period="3" numOctaves="2" persistence="0.4"
+        seed="{$seed + 7}" outputMode="height" result="calm0"/>
+
+      <xvg:feMath in="calm0" expression="smoothstep(0.25, 0.7, a)" result="calm1"/>
+      <xvg:feMath in="calm1" expression="a * {1.7 * $crinkle}" result="calm2"/>
+      <xvg:feMath in="calm2" expression="a + {0.3 * $crinkle}" result="calm"/>
+      <xvg:feMath in="crinkle0" in2="calm" expression="(a - 0.5) * b" result="crinkle2"/>
+      <xvg:feMath in="crinkle2" expression="a + {$crinkle}" result="relief0"/>
+
+      <!-- Brushed grain, and the parallel grooves of a diffraction grating. -->
+
+      <xvg:query>
+        if ($grain > 0) then (
+          <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.05 0.35" period="32 224" numOctaves="3"
+            persistence="0.6" angle="36.87" seed="{$seed + 11}" outputMode="height" result="grain0"/>,
+          <xvg:feMath in="grain0" expression="a * {0.3 * $grain}" result="grain"/>
+        ) else ()
+      </xvg:query>
+
+      <xvg:query>
+        if ($grooves > 0) then (
+          <xvg:feGabor wavelength="4" angle="25" kernelCycles="16" density="12"
+            period="640" seed="{$seed + 13}" outputMode="height" result="groove0"/>,
+          <xvg:feMath in="groove0" expression="a * {0.25 * $grooves}" result="groove1"/>,
+          <xvg:feMath in="groove1" expression="a + {0.25 * $grooves}" result="groove"/>
+        ) else ()
+      </xvg:query>
+
+      <xvg:feMath in="relief0" in2="{if ($grain = 0) then 'none' else 'grain'}" valueB="0" result="relief1" expression="a + b"/>
+      <xvg:feMath in="relief1" in2="{if ($grooves = 0) then 'none' else 'groove'}" valueB="0" result="relief" expression="a + b"/>
+      <xvg:feMath in="relief" expression="a * {1 div $depth}" result="height"/>
+
+      <!-- Broad folds turn the foil towards different parts of the panorama.  They are left out of the exported height,
+           because they would leave little of its range for the detail. -->
+
+      <xvg:feMath in="calm0" expression="a * {36 * $folds div $depth}" result="fold"/>
+      <xvg:feMath in="height" in2="fold" expression="a + b" result="surface"/>
+
+      <!-- The slope of the foil decides which part of the gradient it reflects, so each crinkle carries the colours of
+           its surroundings. -->
+
+      <xvg:feEdge in="relief" outputMode="gradient" method="scharr" kernelUnitLength="1" result="slope"/>
+      <xvg:feMath outputMode="vector" result="user" expression="pos * 672 - 16"/>
+      <xvg:feMath in="slope" outputMode="vector" expression="a * {320 * $shift}" result="bend"/>
+      <xvg:feMath in="user" in2="bend" outputMode="vector" expression="a + b" result="at0"/>
+
+      <!-- Each facet reflects another part of the gradient. -->
+
+      <xvg:query>
+        if ($facets > 0) then (
+          <xvg:feCellular mode="cell" cellSize="{640 div $facets}" period="{$facets}" origin="16"
+            jitter="1" seed="{$seed + 17}" outputMode="height" result="facet"/>,
+          <xvg:feMath in="facet" expression="a * 5" result="turn"/>,
+          <xvg:feMath in="turn" expression="cos(a)" result="turnX"/>,
+          <xvg:feMath in="turn" expression="a * 1.7" result="turn2"/>,
+          <xvg:feMath in="turn2" expression="sin(a)" result="turnY"/>,
+          <xvg:feMath in="turnX" in2="turnY" outputMode="vector" result="facetBend" expression="vec2(a, b) * 160"/>,
+          <xvg:feMath in="at0" in2="facetBend" outputMode="vector" expression="a + b" result="at"/>
+        ) else ()
+      </xvg:query>
+
+      <feImage href="#holographicFoilColours" x="0" y="0" width="640" height="640" result="mesh"/>
+
+      <!-- The gradient is smooth enough to need one sample for each pixel, until the slopes are steep or facets jump
+           across it. -->
+
+      <xvg:feLookup in="mesh" coordinates="{if ($facets = 0) then 'at0' else 'at'}"
+        scaleX="{1 div 640}" scaleY="{1 div 640}" edgeMode="repeat"
+        antialias="{$facets > 0 or $shift * ($crinkle + $grain + 2 * $grooves) > 1.5}" result="colours"/>
+
+      <feFlood flood-color="{$baseColour}" result="tint"/>
+
+      <feBlend in="tint" in2="colours" mode="multiply" result="albedo"/>
+
+      <!-- Exported for documents that light the maps themselves. -->
+
+      <xvg:feMath expression="{0.6 - 0.55 * $polish}" result="finishRoughness"/>
+      <xvg:feMath expression="1" result="finishMetallic"/>
+      <xvg:feMath expression="{$reflectivity}" result="finishReflectivity"/>
+
+      <!-- The surface is lit at half strength and the tone map doubles it again, which keeps highlights of up to twice
+           white in an 8-bit result.  Diffraction spreads light towards the viewer from every direction, so the foil
+           also keeps some of its colour where the panorama is dark. -->
+
+      <xvg:feLighting in="surface" in2="albedo" surfaceScale="{0.5 * $depth}" materialModel="standard" features="none"
+        roughness="{0.7 - 0.45 * $polish}" metalness="1" reflectivity="{$reflectivity}" matcap="#panorama"
+        matcapMode="environment" matcapProjection="equirectangular" matcapRotation="{180 + $rotation}"
+        matcapBrightness="{0.9 * $reflectivity * $brightness}" matcapSaturation="0.2"
+        color-interpolation-filters="linearRGB" result="lit0">
+        <feDistantLight azimuth="{115 + $rotation}" elevation="68" xvg:intensity="{0.45 * $brightness}"/>
+      </xvg:feLighting>
+
+      <xvg:feMath in="lit0" in2="albedo" color-interpolation-filters="linearRGB" outputMode="image" result="lit"
+        expression="a + min(b * {(0.52 - 0.2 * $reflectivity) * $brightness}, 1)"/>
+
+      <xvg:feToneMap in="lit" operator="pbrNeutral" exposure="1"/>
+    </filter>
+
+    <pattern id="pidMetalsHoloFoil" patternUnits="userSpaceOnUse" width="640" height="640"
+      viewBox="0 0 640 640">
+      <rect x="-16" y="-16" width="672" height="672" fill="#fff" filter="url(#metalsHoloFoilFX)"/>
+    </pattern>
+  </defs>
+
+  <!-- Drawn with the filter itself, because surface maps are not available from within a pattern. -->
+
+  <rect x="-16" y="-16" width="672" height="672" fill="#fff" filter="url(#metalsHoloFoilFX)"/>
+</svg>

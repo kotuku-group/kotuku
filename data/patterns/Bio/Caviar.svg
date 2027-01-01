@@ -1,0 +1,145 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2027-01-01 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid slice">
+  <title>Caviar</title>
+  <desc>Glossy eggs with fine surface grain and contact shadows between them.</desc>
+
+  <xvg:params>
+    <xvg:group label="Pattern">
+      <xvg:param name="seed" type="int" default="1" min="1" max="99999" label="Seed"/>
+    </xvg:group>
+
+    <xvg:group label="Roe">
+      <xvg:param name="sliminess" type="number" default="0.1" min="0" max="1" step="0.01" clamp="true" label="Sliminess"/>
+      <xvg:param name="noise" type="colour" default="#b4b89b" label="Noise"/>
+    </xvg:group>
+
+    <xvg:group label="Finish">
+      <xvg:param name="height" type="number" default="0.04" min="0" max="1" step="0.01" label="Height" expr="512 * $height"/>
+      <xvg:param name="reflectivity" type="number" default="1" min="0" max="1" step="0.01" clamp="true"
+        label="Reflectivity" desc="Strength of the environment reflections on each egg."/>
+      <xvg:param name="reflectionBlur" type="number" default=".1" min="0" max="1" step="0.01" clamp="true" label="Reflection Blur"/>
+    </xvg:group>
+
+    <xvg:group label="Lighting">
+      <xvg:param name="environment" type="string" default="Bridge" strict="false" label="Environment" desc="Bundled environment name or path."/>
+      <xvg:param name="rotation" type="number" default="38.5" min="0" max="360" step="1" label="Rotation"/>
+      <xvg:param name="diffuseStrength" type="number" default="0.3" min="0" max="1" step="0.01" clamp="true"
+        label="Diffuse Light" desc="How strongly the environment lights the colour of the eggs."/>
+      <xvg:param name="ambientOcclusion" type="number" default="1" min="0" max="1" step="0.01" clamp="true"
+        label="Ambient Occlusion" desc="Reduce to lighten the joints without changing the height of the eggs."/>
+      <xvg:param name="brightness" type="number" default="1" min="0" max="4" step="0.05" label="Brightness" expr="max((0, $brightness))"/>
+      <xvg:param name="saturation" type="number" default="1" min="0" max="2" step="0.01" label="Saturation"/>
+    </xvg:group>
+  </xvg:params>
+
+  <xvg:let name="cellSize" expr="512 div 31"/>
+  <xvg:let name="scene" expr="if (contains($environment, ':') or contains($environment, '.')) then $environment
+    else concat('environments:', $environment, '.svg')"/>
+
+  <defs>
+    <filter id="caviar" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="0" y="0" width="512" height="512" color-interpolation-filters="sRGB">
+
+      <!-- Derived normals apply twice normalScale to the gradient. Match the lighting strength below. -->
+
+      <xvg:maps diffuse="albedo" bump="height" bumpScale="{$height}" normalScale="{0.5 * $height}"
+        normalEdge="repeat"
+        ao="ambientVisibility" reflectivity="finishReflectivity" roughness="finishRoughness"/>
+
+      <!-- Exported for documents that light the maps themselves. -->
+
+      <xvg:feMath expression="{$reflectivity}" result="finishReflectivity"/>
+      <feFlood flood-color="rgb({100 * $reflectionBlur}%, {100 * $reflectionBlur}%, {100 * $reflectionBlur}%)"
+        result="finishRoughness"/>
+
+      <!-- At 0.1 persistence, the sixth octave contributes at most 0.001% of the base amplitude.
+        Sample the broad colour variation at half resolution, keeping the cell boundaries at full resolution. -->
+
+      <xvg:feFractalNoise type="fractalNoise" seed="{$seed}" baseFrequency="{3.6 div 512}"
+        period="3.6" blend="true" persistence="0.1" numOctaves="5"
+        normalise="true" resolutionScale="0.5" xvg:outputMode="height" result="noise"/>
+
+      <xvg:feCellular mode="f1" metric="euclidean" cellSize="{$cellSize}" period="31"
+        seed="{$seed}" jitter="1" smoothness="0.25" xvg:outputMode="height" result="soft"/>
+
+      <feFlood flood-color="param(noise)" result="pigment"/>
+
+      <xvg:feMath in="soft" expression="mix(0.702, 0.242, a)" result="mask"/>
+      <xvg:feMath in="noise" expression="mix(-0.29, 1.29, a)" result="perlin"/>
+      <xvg:feMath in="mask" in2="perlin" expression="a * b" result="amount"/>
+      <xvg:feMath in="pigment" operator="multiply" in2="amount" outputMode="image" result="albedo"/>
+
+      <!-- Round the squared radius and depth separately so that the slopes sample the same highlights in the
+           panorama. -->
+      <xvg:feMath in="soft" expression="a^2" result="radius2"/>
+      <xvg:feMath in="radius2" expression="-0.35 * a" result="depth"/>
+      <xvg:feMath in="depth" expression="a + 0.574" result="dome"/>
+      <feGaussianBlur in="dome" stdDeviation="{10 * $sliminess}" edgeMode="wrap"
+        xvg:outputMode="height" result="height"/>
+
+      <!-- Measure the joint profile before scaling the relief to keep contact shadows the same width. -->
+      <feGaussianBlur in="height" stdDeviation="1.5" edgeMode="wrap"
+        xvg:outputMode="height" result="localHeight"/>
+      <xvg:feMath in="height" in2="localHeight" expression="a - b" result="elevation"/>
+
+      <!-- Fade in occlusion with height relative to the egg spacing. A flat surface stays fully exposed. -->
+      <xvg:feMath in="elevation" result="ambientVisibility"
+        expression="mix(1, smoothstep(-0.017, -0.002, a), {$ambientOcclusion * $height div ($height + $cellSize)})"/>
+
+      <!-- Sharp reflections still depend on the scaled depth of the recess. -->
+      <xvg:feMath in="elevation" expression="smoothstep(-0.1, 0, a * {$height})" result="reflectionVisibility"/>
+
+      <!-- Wrapped differences keep the normals continuous. Fine periodic noise breaks up the reflections. -->
+      <xvg:feEdge in="height" method="central" kernelUnitLength="1" edgeMode="repeat" strength="{$height}"
+        outputMode="gradient" result="slope"/>
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.25" period="128"
+        seed="{$seed + 1}" numOctaves="2" normalise="true" xvg:outputMode="height" result="xGrain"/>
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.25" period="128"
+        seed="{$seed + 2}" numOctaves="2" normalise="true" xvg:outputMode="height" result="yGrain"/>
+
+      <xvg:feMath in="slope" in2="xGrain" in3="yGrain" outputMode="vector" result="slopes"
+        expression="a + (vec2(b, c) - 0.5) * {0.015 * $height * (1 - $reflectionBlur)}"/>
+
+      <!-- Encode the perturbed normal (-dx, -dy, 1) for panorama lighting. -->
+      <xvg:feMath in="slopes" expression="length(a)" result="tilt"/>
+      <xvg:feMath in="tilt" expression="hypot(a, 1)" result="normalLength"/>
+      <xvg:feMath in="normalLength" expression="0.5 / a" result="halfZ"/>
+      <xvg:feMath in="slopes" in2="halfZ" outputMode="vector" expression="a * b" result="halfSlope"/>
+      <xvg:feMath in="halfSlope" outputMode="vector" expression="0.5 - a" result="normalXY"/>
+      <xvg:feMath in="halfZ" expression="a + 0.5" result="normalZ"/>
+      <xvg:feMath in="normalXY" in2="normalZ" valueC="0 0 1 0" outputMode="image" expression="mix(a, b, c)"
+        result="lightingNormal"/>
+
+      <feImage href="{$scene}" width="512" height="256" preserveAspectRatio="none"
+        xvg:outputMode="hdr" result="panorama"/>
+      <xvg:feLighting in="SourceAlpha" in2="albedo" normalMap="lightingNormal" materialModel="standard"
+        color-interpolation-filters="linearRGB" features="none" diffuseConstant="{$diffuseStrength}"
+        roughness="{$reflectionBlur}" reflectivity="{$reflectivity}" occlusionMap="ambientVisibility"
+        matcap="#panorama" matcapMode="environment" matcapProjection="equirectangular"
+        matcapRotation="{$rotation + 180}" matcapBrightness="{1.6 * $brightness}" matcapSaturation="{$saturation}"
+        result="lit"/>
+
+      <!-- Limit recessed reflections to the local average without brightening the contact shadows. -->
+      <feGaussianBlur in="lit" stdDeviation="3" edgeMode="wrap"
+        result="localLight"/>
+      <xvg:feMath in="lit" in2="localLight" in3="reflectionVisibility" outputMode="image" result="shaded"
+        expression="mix(min(a, b), a, c)"/>
+
+      <!-- Keep the body colour visible where neighbouring eggs block the environment. -->
+      <xvg:feMath in="albedo" in2="shaded" outputMode="image" result="surface"
+        expression="hypot(min(a * {0.87 * math:pow($brightness, 0.40)}, 1), b)"/>
+    </filter>
+
+    <pattern id="pidBioCaviar" patternUnits="userSpaceOnUse" width="512" height="512" viewBox="0 0 512 512">
+      <rect width="512" height="512" filter="url(#caviar)"/>
+    </pattern>
+  </defs>
+
+  <rect width="512" height="512" filter="url(#caviar)"/>
+</svg>

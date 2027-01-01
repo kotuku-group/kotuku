@@ -1,0 +1,226 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2027-01-01 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="640" height="640" viewBox="0 0 640 640" preserveAspectRatio="xMidYMid slice">
+  <title>Damascus</title>
+  <desc>Pattern-welded steel, whose bright and dark layers were hammered and then etched with acid.</desc>
+
+  <defs>
+    <rect id="damascusNeutral" width="512" height="256" fill="#777"/>
+
+    <xvg:params>
+      <xvg:group label="Colours">
+        <xvg:param name="baseColour" type="colour" default="#e2e4e9" label="Bright Steel"/>
+        <xvg:param name="accent" type="colour" default="#7d808c" label="Etched Steel"/>
+      </xvg:group>
+
+      <xvg:group label="Layers">
+        <xvg:param name="pattern" type="string" default="random" label="Pattern">
+          <xvg:option value="random" label="Random"/>
+          <xvg:option value="ladder" label="Ladder"/>
+          <xvg:option value="raindrop" label="Raindrop"/>
+        </xvg:param>
+        <xvg:param name="repeats" type="int" default="3" min="1" max="8" step="1" clamp="true" label="Repeats"
+          desc="Rungs or rows of drops along the tile."/>
+        <xvg:param name="layers" type="int" default="34" min="6" max="80" step="1" clamp="true" label="Layers"
+          desc="Approximate number of bright layers across the tile."/>
+        <xvg:param name="distortion" type="number" default="1" min="0" max="2" step="0.05" clamp="true"
+          label="Distortion"/>
+        <xvg:param name="balance" type="number" default="0.6" min="0.1" max="0.9" step="0.05" clamp="true"
+          label="Balance"/>
+        <xvg:param name="crisp" type="number" default="0.5" min="0" max="1" step="0.05" clamp="true"
+          label="Crispness"/>
+        <xvg:param name="ragged" type="number" default="0.8" min="0" max="2" step="0.05" clamp="true" label="Ragged"/>
+        <xvg:param name="seed" type="int" default="1" min="0" max="9999" step="1" label="Seed"/>
+      </xvg:group>
+
+      <xvg:group label="Finish">
+        <xvg:param name="etch" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Etch"/>
+        <xvg:param name="wear" type="number" default="0.5" min="0" max="1" step="0.05" clamp="true" label="Wear"/>
+        <xvg:param name="grain" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Grain"/>
+        <xvg:param name="waves" type="number" default="0.6" min="0" max="2" step="0.05" clamp="true" label="Waves"/>
+        <xvg:param name="polish" type="number" default="0.6" min="0" max="1" step="0.05" clamp="true" label="Polish"/>
+      </xvg:group>
+
+      <xvg:group label="Lighting">
+        <xvg:param name="environment" type="string" default="Studio" strict="false" label="Environment"
+          desc="Bundled environment name or path, or none for neutral lighting."/>
+        <xvg:param name="rotation" type="number" default="120" min="0" max="360" step="1" label="Rotation"/>
+        <xvg:param name="brightness" type="number" default="1" min="0" max="4" step="0.05" clamp="true"
+          label="Brightness"/>
+      </xvg:group>
+    </xvg:params>
+
+    <xvg:let name="scene" expr="if (lower-case($environment) = ('', 'none')) then '#damascusNeutral'
+      else if (contains($environment, ':') or contains($environment, '.')) then $environment
+      else concat('environments:', $environment, '.svg')"/>
+
+    <!-- The distance from one bright layer to the next, in units. -->
+
+    <xvg:let name="pitch" expr="640 div $layers"/>
+
+    <!-- The number of layers that the hammering and the smith's grooves push through the surface. -->
+
+    <xvg:let name="cut" expr="if ($pattern = 'ladder') then $layers div $repeats
+      else if ($pattern = 'raindrop') then 0.8 * $layers div $repeats else 0"/>
+    <xvg:let name="push" expr="0.36 * $layers * $distortion * (if ($cut = 0) then 1 else 0.4)"/>
+    <xvg:let name="turns" expr="$push + $cut"/>
+    <xvg:let name="share" expr="if ($turns > 0) then $cut div $turns else 0"/>
+
+    <!-- Half the width of the change from etched to bright steel, as a share of the space between layers. -->
+
+    <xvg:let name="soft" expr="0.6 - 0.5 * $crisp"/>
+
+    <!-- The depth of a height of 1, in units. -->
+
+    <xvg:let name="depth" expr="1.6 * $etch + 0.55 * $grain + 0.5"/>
+
+    <!-- The filter region extends 16 units beyond the tile on every side, so that the lighting sees the neighbouring
+         tiles.  Every generator repeats after 640 units. -->
+
+    <filter id="metalsDamascusFX" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="-16" y="-16" width="672" height="672" color-interpolation-filters="sRGB">
+
+      <xvg:maps diffuse="albedo" bump="height" bumpScale="{$depth}" normalScale="{0.5 * $depth}" normalEdge="repeat"
+        roughness="finishRoughness" metallic="finishMetallic" reflectivity="finishReflectivity"/>
+
+      <!-- The panorama is softened, more so for satin steel.  It comes first because it needs a lot of storage, which
+           would otherwise run out at large display scales. -->
+
+      <feImage href="{$scene}" x="0" y="0" width="384" height="192" preserveAspectRatio="none" xvg:outputMode="hdr"
+        result="scene"/>
+      <feGaussianBlur in="scene" x="0" y="0" width="384" height="192" stdDeviation="{20 - 16 * $polish}"
+        edgeMode="wrap" xvg:outputMode="native" result="panorama"/>
+
+      <!-- The steel is a stack of layers, and its face shows where they reach the surface.  Hammering pushes the stack
+           up and down, which bends the layers and leaves rings around the high and low places. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{8 div 640} {5 div 640}" period="8 5" numOctaves="4"
+        persistence="0.4" seed="{$seed}" outputMode="height" result="hammer"/>
+
+      <!-- Grooves cut across the billet, or dimples drilled into it, before it is forged flat again. -->
+
+      <xvg:query>
+        if ($cut > 0) then (
+          <xvg:feMath outputMode="vector" result="angle0" expression="pos * {672 * 6.2831853 div 640}"/>,
+          <xvg:feMath in="angle0" outputMode="vector" expression="a - {16 * 6.2831853 div 640}" result="angle"/>,
+          <xvg:feMath in="angle" expression="a.x" result="angleX"/>,
+          <xvg:feMath in="angle" expression="a.y" result="angleY"/>,
+          <xvg:feMath in="angleX" expression="a * {if ($pattern = 'raindrop') then $repeats else 0}" result="ax"/>,
+          <xvg:feMath in="angleY" expression="a * {$repeats}" result="ay"/>,
+          <xvg:feMath in="ax" expression="cos(a)" result="cx"/>,
+          <xvg:feMath in="ay" expression="cos(a)" result="cy"/>,
+          <xvg:feMath in="cx" in2="cy" expression="0.5 * a * b + 0.5" result="groove"/>,
+          <xvg:feMath in="hammer" in2="groove" expression="mix(a, b, {$share})" result="phase"/>
+        ) else ()
+      </xvg:query>
+
+      <!-- The layers run down the tile, wandering slightly, and are thicker in some places than in others.  Each one is
+           a stripe that rises from 0 to 1 in its middle. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{4 div 640}" period="4" numOctaves="2" persistence="0.5"
+        seed="{$seed + 5}" outputMode="height" result="flow"/>
+      <xvg:feMath in="flow" expression="a * 0.5" result="turn"/>
+      <xvg:feGabor mode="phasor" seed="{$seed}" wavelength="{$pitch}" kernelCycles="10" density="12" angle="90"
+        field="turn" fieldMode="angle" fieldStrength="0.25" profile="linear" stripeWidth="1" period="640"
+        outputMode="height" result="stack">
+        <xvg:param target="phase" in="{if ($cut = 0) then 'hammer' else 'phase'}" min="0" max="{$turns}"/>
+        <xvg:param target="wavelength" in="flow" min="{0.6 * $pitch}" max="{1.4 * $pitch}"/>
+      </xvg:feGabor>
+
+      <!-- Cutting the stripes off at some height separates the bright layers from the dark ones.  A soft cut and two
+           sizes of noise leave narrow layers as sharp lines, and wide ones cloudy with ragged edges. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{100 div 640} {40 div 640}" period="100 40" numOctaves="4"
+        persistence="0.7" seed="{$seed + 11}" outputMode="height" result="rag"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{20 div 640} {12 div 640}" period="20 12" numOctaves="5"
+        persistence="0.6" seed="{$seed + 17}" outputMode="height" result="patch"/>
+      <xvg:feMath in="rag" expression="(a - 0.5) * {1.2 * $ragged}" result="ragged"/>
+      <xvg:feMath in="stack" in2="ragged" expression="a + b" result="edge0"/>
+      <xvg:feMath in="patch" expression="(a - 0.5) * {0.8 * $ragged}" result="patchOffset"/>
+      <xvg:feMath in="edge0" in2="patchOffset" expression="a + b" result="edge"/>
+      <xvg:feMath in="edge" result="bright0"
+        expression="smoothstep({1 - $balance - $soft}, {1 - $balance + $soft}, a)"/>
+
+      <!-- Wear rubs the etched steel bright in patches, and dulls the bright steel in streaks. -->
+
+      <xvg:feMath in="bright0" in2="rag" result="rubbed"
+        expression="a * mix({1 - 0.6 * $wear}, 1, smoothstep(0.3, 0.62, b))"/>
+
+      <xvg:feMath in="patch" in2="rag" expression="smoothstep(0.3, 0.75, a) * b * {1.5 * $wear}" result="worn"/>
+      <xvg:feMath in="rubbed" in2="worn" expression="clamp(max(a, b), 0, 1)" result="bright"/>
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{240 div 640} {80 div 640}" period="240 80" numOctaves="3"
+        persistence="0.6" seed="{$seed + 23}" outputMode="height" result="grit"/>
+
+      <!-- Colour, with fine streaks and cloudy stains. -->
+
+      <xvg:feGradientMap in="bright" interpolation="oklab" result="colour">
+        <stop offset="0" stop-color="{$accent}"/>
+        <stop offset="1" stop-color="{$baseColour}"/>
+      </xvg:feGradientMap>
+      <xvg:feMath in="grit" in2="flow" result="tone"
+        expression="clamp(0.82 + (a - 0.5) * {0.7 * $grain} + (b - 0.5) * {0.7 * $wear}, 0, 1)"/>
+      <xvg:feMath in="colour" in2="tone" outputMode="image" expression="a * b" result="albedo"/>
+
+      <!-- The bright steel resists the acid and stands above the rest. -->
+
+      <xvg:feMath in="bright0" expression="a * {1.6 * $etch div $depth}" result="step"/>
+      <xvg:feMath in="grit" expression="a * {0.55 * $grain div $depth}" result="rough"/>
+      <xvg:feMath in="step" in2="rough" expression="a + b" result="height"/>
+
+      <!-- Exported for documents that light the maps themselves. -->
+
+      <xvg:feMath in="bright" result="finishRoughness"
+        expression="mix({0.85 - 0.4 * $polish}, {0.6 - 0.5 * $polish}, a)"/>
+      <xvg:feMath in="bright" expression="mix(0.7, 1, a)" result="finishMetallic"/>
+      <xvg:feMath in="bright" expression="mix(0.5, 1, a)" result="finishReflectivity"/>
+
+      <!-- The blade undulates slowly, which turns parts of it towards the light.  This is left out of the exported
+           height, because it would leave little of its range for the detail. -->
+
+      <xvg:query>
+        if ($waves > 0) then (
+          <xvg:feFractalNoise type="fractalNoise" baseFrequency="{2 div 640}" period="2" numOctaves="2"
+            persistence="0.4" seed="{$seed + 41}" outputMode="height" result="wave0"/>,
+          <xvg:feMath in="wave0" expression="a * {75 * $waves div $depth}" result="wave"/>,
+          <xvg:feMath in="height" in2="wave" expression="a + b" result="surface"/>
+        ) else ()
+      </xvg:query>
+
+      <!-- The surface is lit at half strength and the tone map doubles it again, which keeps highlights of up to twice
+           white in an 8-bit result.  The etched steel is duller and rougher than the bright steel.  Highlights stretch
+           across the grain, which turns with the steel.  Taking the finish from the bright layers, instead of from the
+           exported maps of the same values, saves storage. -->
+
+      <xvg:feLighting in="{if ($waves = 0) then 'height' else 'surface'}" in2="albedo"
+        surfaceScale="{0.5 * $depth}" materialModel="standard" features="none"
+        roughness="{0.7 - 0.45 * $polish}" anisotropy="0.6" matcap="#panorama" matcapMode="environment"
+        matcapProjection="equirectangular" matcapRotation="{180 + $rotation}" matcapBrightness="{1.2 * $brightness}"
+        matcapSaturation="0.3" color-interpolation-filters="linearRGB" result="lit0">
+        <feDistantLight azimuth="{115 + $rotation}" elevation="55" xvg:intensity="{0.45 * $brightness}"/>
+        <xvg:param target="anisotropyAngle" in="flow" min="0" max="180"/>
+        <xvg:param target="reflectionBlur" in="bright" min="{0.85 - 0.4 * $polish}" max="{0.6 - 0.5 * $polish}"/>
+        <xvg:param target="metalness" in="bright" min="0.7" max="1"/>
+        <xvg:param target="reflectivity" in="bright" min="0.5" max="1"/>
+      </xvg:feLighting>
+
+      <!-- A little light everywhere stands in for the reflections of the surroundings that the panorama leaves
+           dark. -->
+
+      <xvg:feMath in="lit0" in2="albedo" color-interpolation-filters="linearRGB" outputMode="image" result="lit"
+        expression="a + b * {0.15 * $brightness}"/>
+      <xvg:feToneMap in="lit" operator="pbrNeutral" exposure="1"/>
+    </filter>
+
+    <pattern id="pidMetalsDamascus" patternUnits="userSpaceOnUse" width="640" height="640" viewBox="0 0 640 640">
+      <rect x="-16" y="-16" width="672" height="672" fill="#fff" filter="url(#metalsDamascusFX)"/>
+    </pattern>
+  </defs>
+
+  <!-- Drawn with the filter itself, because surface maps are not available from within a pattern. -->
+
+  <rect x="-16" y="-16" width="672" height="672" fill="#fff" filter="url(#metalsDamascusFX)"/>
+</svg>

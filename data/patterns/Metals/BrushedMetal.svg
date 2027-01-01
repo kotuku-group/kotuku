@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2027-01-01 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid slice">
+  <title>Brushed Metal</title>
+  <desc>This is a simple and effective model of brushed steel with seamless tiling and renders quickly.  For a
+    photo-realistic version with full lighting, see the Chrome texture.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Scratches">
+        <xvg:param name="seed" type="int" default="61549" min="1" max="99999" label="Seed"/>
+        <xvg:param name="seamless" type="bool" default="true" label="Seamless Tiling"/>
+        <xvg:param name="tint" type="colour" default="#c4c9cc" label="Tint"/>
+        <xvg:param name="scratchContrast" type="number" default="0.224899" min="0" max="1" step="0.01" clamp="true" label="Contrast"/>
+        <xvg:param name="scratchDirection" type="number" default="0" min="-180" max="180" step="1" label="Direction"/>
+        <xvg:param name="scratchLength" type="number" default="0.53" min="0" max="1" step="0.01" clamp="true" label="Length" expr="0.5 + 0.5 * $scratchLength"/>
+        <xvg:param name="scratchRoughness" type="number" default="0.767286" min="0" max="1" step="0.01" clamp="true" label="Roughness"/>
+        <xvg:param name="streaks" type="number" default="0.6" min="0" max="1" step="0.01" clamp="true" label="Streaks" expr="0.35 - 0.25 * $streaks"/>
+      </xvg:group>
+
+      <xvg:group label="Lighting">
+        <xvg:param name="lightingAmount" type="number" default="0.783049" min="0" max="1" step="0.01" clamp="true"
+          label="Amount"/>
+        <xvg:param name="lightingDirection" type="number" default="300" min="0" max="360" step="1" label="Direction"/>
+        <xvg:param name="lightingFrequency" type="number" default="0.89" min="0" max="1" step="0.01" clamp="true"
+          label="Frequency" expr="3 * $lightingFrequency"/>
+      </xvg:group>
+
+      <!-- Project the phase onto the normal so rotating or rescaling the light keeps the origin fixed. -->
+
+      <xvg:param name="bandPhase" type="number" hidden="true" expr="($bandPhase, 0)[1]"/>
+      <xvg:param name="bandFrequency" type="number" hidden="true"
+        expr="if ($bandFrequency > 0) then $bandFrequency else 1"/>
+      <xvg:param name="bandGain" type="number" hidden="true" expr="($bandGain, 1.4)[1]"/>
+      <xvg:param name="bandBias" type="number" hidden="true" expr="($bandBias, 0)[1]"/>
+    </xvg:params>
+
+    <xvg:let name="along" expr="0.66 * math:exp10(-2 * $scratchLength) * (1 - math:pow($scratchLength, 4.4))"/>
+    <!-- Rotated periodic noise needs a frequency above zero.  The longest scratches have none. -->
+    <xvg:let name="grain" expr="if ($seamless) then fn:max(($along, 0.000001)) else $along"/>
+    <!-- Half a pixel keeps the row where all octaves share their gradients from standing out at the join. -->
+    <xvg:let name="grainOrigin" expr="if ($seamless) then '0.5' else '0'"/>
+    <xvg:let name="grainPeriod" expr="if ($seamless) then fn:concat(512 * $grain, ' ', 512 * 0.66) else '0'"/>
+    <xvg:let name="gain"
+      expr="(0.60 + 0.75 * $scratchContrast) * math:sqrt(1 - 0.85 * $scratchRoughness * $scratchRoughness)"/>
+    <xvg:let name="frequency" expr="$bandFrequency * 8.476 * math:pow(3.055 - $lightingFrequency, 1.446) div 512"/>
+    <xvg:let name="shift" expr="$bandPhase div $frequency"/>
+
+    <!-- Straight bands tile only if they cross each side of the tile a whole number of times.  Choose the crossings
+      (-3 to 3 on each axis) that best balance the requested direction against the number of noise cells per repeat.
+      Only the direction is adjusted; the bands keep their width and their position at the centre of the tile. -->
+
+    <xvg:let name="crossing" expr="(for $i in 0 to 48
+      let $x := $i idiv 7 - 3
+      let $y := $i mod 7 - 3
+      let $length := math:sqrt($x * $x + $y * $y)
+      where $length > 0
+      order by 45 * (1 - ($y * math:cos(xvg:rad($lightingDirection)) - $x * math:sin(xvg:rad($lightingDirection)))
+        div $length) + 0.64 * math:pow($length div (512 * $frequency), 2)
+      return $i)[1]"/>
+    <xvg:let name="crossX" expr="$crossing idiv 7 - 3"/>
+    <xvg:let name="crossY" expr="$crossing mod 7 - 3"/>
+    <xvg:let name="cells" expr="512 * $frequency div math:sqrt($crossX * $crossX + $crossY * $crossY)"/>
+    <xvg:let name="fade" expr="fn:min((1, 1.25 div $cells))"/>
+    <xvg:let name="profileOrigin" expr="256 * (1 - $fade) - 512 div $cells * ($bandPhase
+      + 256 * $frequency * (math:cos(xvg:rad($lightingDirection)) - math:sin(xvg:rad($lightingDirection))))"/>
+
+    <filter id="metalsBrushedMetalFX" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="0" y="0" width="512" height="512" color-interpolation-filters="sRGB">
+      <!-- The finer grain is the upper endpoint of the scratch field. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{$grain} 0.66" period="{$grainPeriod}"
+        origin="{$grainOrigin}" angle="{$scratchDirection}" seed="{$seed + 17316}" numOctaves="7"
+        persistence="{0.9 * $scratchRoughness}" amplitude="{$gain * (1 + $scratchContrast)}"
+        offset="{0.5 - 0.5 * $gain * (1 + $scratchContrast)}" outputMode="height" result="fine"/>
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{$grain} 0.66" period="{$grainPeriod}"
+        origin="{$grainOrigin}" angle="{$scratchDirection}" seed="{$seed + 4146}" numOctaves="7"
+        persistence="{$scratchRoughness}" amplitude="{$gain}" offset="{0.5 - 0.5 * $gain}"
+        outputMode="height" result="scratches"/>
+
+      <xvg:feMath in="fine" in2="scratches" expression="mix(0.64, mix(0.75, 0.8, a), b)" outputMode="image"
+        result="steel"/>
+
+      <feFlood flood-color="param(tint)" result="tint"/>
+
+      <feBlend mode="color" in="tint" in2="steel" result="tinted"/>
+
+      <!-- The seamless bands are drawn once as a narrow strip.  Its end fades into the noise that precedes its start,
+        so the strip can be repeated along the chosen direction.  Sine and cosine weights keep the contrast during the
+        fade. -->
+
+      <xvg:query><![CDATA[
+        if ($lightingAmount = 0) then ()
+        else if ($seamless) then (
+          for $end in 0 to 1
+          return <xvg:feFractalNoise width="8" type="fractalNoise" baseFrequency="0 {$cells div 512}"
+            origin="0 {$profileOrigin + 512 * $end}" seed="{$seed + 11219}" amplitude="{$bandGain}"
+            offset="{0.5 + $bandBias - 0.5 * $bandGain}" outputMode="height" result="profile{$end}"/>,
+
+          <xvg:feMath width="8" expression="smoothstep({1 - $fade}, 1, v) * (pi / 2)" result="turn"/>,
+          <xvg:feMath in="profile0" in2="profile1" in3="turn" width="8" result="profile"
+            expression="(a - {0.5 + $bandBias}) * cos(c) + (b - {0.5 + $bandBias}) * sin(c) + {0.5 + $bandBias}"/>,
+
+          <xvg:feMath expression="u * {$crossX} + v * {$crossY}" result="across"/>,
+          <xvg:feLookup in="profile" yMap="across" edgeMode="repeat" antialias="false"
+            offsetY="{0.5 * (1 - $fade - $crossX - $crossY)}" result="bands"/>
+        )
+        else <xvg:feFractalNoise type="fractalNoise" baseFrequency="0 {$frequency}" angle="{$lightingDirection}"
+          origin="{$shift * math:sin(xvg:rad($lightingDirection))} {-$shift * math:cos(xvg:rad($lightingDirection))}"
+          seed="{$seed + 11219}" amplitude="{$bandGain}" offset="{0.5 + $bandBias - 0.5 * $bandGain}"
+          outputMode="height" result="bands"/>
+      ]]></xvg:query>
+
+      <!-- Bright streaks are added after a soft light blend of the bands. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{$grain} 0.66" period="{$grainPeriod}"
+        origin="{$grainOrigin}" angle="{$scratchDirection}" seed="{$seed + 8049}" numOctaves="2"
+        persistence="{0.9 * $scratchRoughness}" normalise="true" amplitude="1.14" offset="-0.07"
+        outputMode="height" result="lines"/>
+
+      <xvg:feMath in="lines" result="mask"
+        expression="smoothstep({$streaks - 0.23}, {$streaks + 0.43}, pow(a, 6.91831))"/>
+
+      <xvg:feMath xvg:if="$lightingAmount = 0" in="tinted" in3="mask" outputMode="image" expression="a + c"/>
+      <xvg:feMath xvg:if="$lightingAmount > 0" in="tinted" in2="bands" in3="mask" outputMode="image"
+        expression="mix(a, b &lt;= 0.5 ? a - (1 - 2 * clamp(b, 0, 1)) * a * (1 - a)
+          : a + (2 * clamp(b, 0, 1) - 1) * ((a &lt;= 0.25 ? ((16 * a - 12) * a + 4) * a : sqrt(a)) - a),
+          {$lightingAmount}) + c"/>
+    </filter>
+
+    <pattern id="pidMetalsBrushedMetal" patternUnits="userSpaceOnUse" width="512" height="512" viewBox="0 0 512 512">
+      <rect width="512" height="512" filter="url(#metalsBrushedMetalFX)"/>
+    </pattern>
+  </defs>
+
+  <rect width="100%" height="100%" fill="url(#pidMetalsBrushedMetal)"/>
+</svg>

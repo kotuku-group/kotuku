@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2027-01-01 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="712" height="400" viewBox="0 0 712 400" preserveAspectRatio="xMidYMid slice">
+  <title>Foil</title>
+  <desc>Highly reflective foil.  The look is dependent on the environment lighting configuration.</desc>
+
+  <xvg:params>
+    <xvg:group label="Folds">
+      <xvg:param name="seed" type="int" default="49" min="1" max="99999" label="Seed"/>
+      <xvg:param name="foldSize" type="number" default="45" min="16" max="180" step="0.01" clamp="true" label="Fold Size"/>
+    </xvg:group>
+
+    <xvg:group label="Finish">
+      <xvg:param name="relief" type="number" default="0.35" min="0.1" max="2" step="0.01" clamp="true" label="Relief"/>
+      <xvg:param name="reflectionBlur" type="number" default="0" min="0" max="1" step="0.01" clamp="true"
+        label="Reflection Blur"/>
+    </xvg:group>
+
+    <xvg:group label="Lighting">
+      <xvg:param name="environment" type="string" default="Studio" strict="false" label="Environment"
+        desc="Bundled environment name or path, or none for neutral lighting."/>
+      <xvg:param name="rotation" type="number" default="90" min="-180" max="180" step="1" label="Rotation"/>
+      <xvg:param name="brightness" type="number" default="1.4" min="0.1" max="3" step="0.01" clamp="true"
+        label="Brightness"/>
+    </xvg:group>
+  </xvg:params>
+
+  <xvg:let name="scene" expr="if (lower-case($environment) = ('', 'none')) then '#neutralEnvironment'
+    else if (contains($environment, ':') or contains($environment, '.')) then $environment
+    else concat('environments:', $environment, '.svg')"/>
+
+  <!-- Fit a whole number of folds to the 712x400 tile, so that they repeat across its edges. -->
+
+  <xvg:let name="columns" expr="max((1, round(712 div $foldSize)))"/>
+  <xvg:let name="rows" expr="max((1, round(400 div (1.08 * $foldSize))))"/>
+  <xvg:let name="warp" expr="0.42 div $foldSize"/>
+
+  <defs>
+    <rect id="neutralEnvironment" width="512" height="256" fill="#777"/>
+
+    <!-- Keep the lattice origin fixed. Allow for the full warp plus the blur and normal samples. -->
+
+    <xvg:let name="margin" expr="ceiling(0.43 * $foldSize) + 10"/>
+
+    <filter id="metalsFoilFX" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="{-$margin}" y="{-$margin}" width="{712 + 2 * $margin}" height="{400 + 2 * $margin}" color-interpolation-filters="sRGB">
+      <xvg:maps diffuse="metal" bump="surface" bumpScale="{2 * $relief * $foldSize}" normalScale="{$relief * $foldSize}"
+        reflectivity="metal" metallic="metal" roughness="finishRoughness"/>
+
+      <!-- Exported for documents that light the maps themselves.  White metal supplies the other two maps. -->
+
+      <feFlood flood-color="rgb({100 * $reflectionBlur}%, {100 * $reflectionBlur}%, {100 * $reflectionBlur}%)"
+        result="finishRoughness"/>
+
+      <!-- Vary the height of each angular cell, then bend the creases along both axes. -->
+
+      <xvg:feCellular origin="{$margin - 88}" mode="weighted" heightMax=".24" metric="chebyshev" seed="{$seed}"
+        cellSize="{712 div $columns} {400 div $rows}" period="{$columns} {$rows}" angle="-9" anisotropy=".73"
+        numOctaves="2" persistence=".22" outputMode="height" result="facets"/>
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{$warp}" period="{712 * $warp} {400 * $warp}"
+        numOctaves="3" persistence=".38" normalise="true" seed="{$seed + 1}" outputMode="height" result="warpX"/>
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{$warp}" period="{712 * $warp} {400 * $warp}"
+        numOctaves="3" persistence=".38" normalise="true" seed="{$seed + 2}" outputMode="height" result="warpY"/>
+
+      <xvg:feTransform in="facets" edgeMode="mirror" resampleMethod="bilinear" result="folds">
+        <xvg:param target="xOffset" in="warpX" min="{-0.43 * $foldSize}" max="{0.43 * $foldSize}"/>
+        <xvg:param target="yOffset" in="warpY" min="{-0.43 * $foldSize}" max="{0.43 * $foldSize}"/>
+      </xvg:feTransform>
+
+      <!-- Round the creases before computing normals so highlights follow the bends. -->
+
+      <feGaussianBlur in="folds" stdDeviation="0.8" edgeMode="duplicate" xvg:outputMode="height" result="rounded"/>
+
+      <!-- Fine grain perturbs the reflection direction without adding light in shadow. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency=".45" period="320.4 180" seed="{$seed + 4}"
+        outputMode="height" result="grain"/>
+
+      <xvg:feMath in="rounded" in2="grain" expression="a + b * {0.08 div $foldSize}" result="surface"/>
+
+      <!-- The metal reflects the scene directly. -->
+
+      <feImage href="{$scene}" x="0" y="0" width="512" height="256" preserveAspectRatio="none" result="panorama"/>
+
+      <feGaussianBlur in="panorama" x="0" y="0" width="512" height="256" stdDeviation="1.1" edgeMode="wrap"
+        result="sky"/>
+
+      <feFlood flood-color="white" result="metal"/>
+
+      <xvg:feLighting in="surface" in2="metal" x="-8" y="-8" width="728" height="416"
+        surfaceScale="{$relief * $foldSize}" features="none"
+        matcap="#sky" matcapMode="reflect" matcapProjection="equirectangular" matcapRotation="{$rotation + 180}"
+        matcapBrightness="{$brightness}" materialModel="standard"
+        metalness="1" reflectivity="1" roughness="{$reflectionBlur}"
+        aoStrength="1.62" aoRadius="{$foldSize * 0.35}" diffuseConstant="0" specularConstant="0"/>
+    </filter>
+
+    <pattern id="pidMetalsFoil" patternUnits="userSpaceOnUse" width="712" height="400" viewBox="0 0 712 400">
+      <rect x="0" y="0" width="712" height="400" filter="url(#metalsFoilFX)"/>
+    </pattern>
+  </defs>
+
+  <!-- Apply the filter directly so the surface maps remain available. -->
+
+  <rect width="100%" height="100%" filter="url(#metalsFoilFX)"/>
+</svg>

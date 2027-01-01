@@ -1,0 +1,261 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2026-12-30 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="640" height="640" viewBox="0 0 640 640" preserveAspectRatio="xMidYMid slice">
+  <title>Verdigris</title>
+  <desc>Copper corroded by the weather, from the first powdery bloom to a thick and craggy crust.</desc>
+
+  <defs>
+    <rect id="verdigrisNeutral" width="512" height="256" fill="#777"/>
+    <path id="verdigrisScratch" d="M2 44 Q140 16 298 40 Q140 18.6 2 44 Z" fill="#fff"/>
+    <path id="verdigrisNick" d="M70 43 Q130 34 236 38 Q150 38.5 70 43 Z" fill="#fff"/>
+
+    <xvg:params>
+      <xvg:group label="Colours">
+        <xvg:param name="baseColour" type="colour" default="#f09e74" alpha="false" label="Metal Colour"/>
+        <xvg:param name="accent" type="colour" default="#58b7a4" label="Patina Colour"/>
+        <xvg:param name="shade" type="colour" default="#1f7a64" label="Deep Patina Colour"/>
+      </xvg:group>
+
+      <xvg:group label="Corrosion">
+        <xvg:param name="coverage" type="number" default="0.85" min="0" max="1" step="0.05" clamp="true"
+          label="Coverage" desc="Approximate share of the metal that is covered by patina."/>
+        <xvg:param name="crust" type="number" default="0.3" min="0" max="1" step="0.05" clamp="true" label="Crust"/>
+        <xvg:param name="powder" type="number" default="0" min="0" max="1" step="0.05" clamp="true" label="Powder"/>
+        <xvg:param name="pits" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Pits"/>
+        <xvg:param name="halo" type="number" default="1" min="0" max="1.5" step="0.05" clamp="true" label="Halo"/>
+        <xvg:param name="mottle" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Mottle"/>
+        <xvg:param name="scratches" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Scratches"/>
+        <xvg:param name="patches" type="int" default="4" min="1" max="12" step="1" clamp="true" label="Patches" desc="Approximate number across the tile."/>
+        <xvg:param name="seed" type="int" default="1" min="0" max="9999" step="1" label="Seed"/>
+      </xvg:group>
+
+      <xvg:group label="Metal">
+        <xvg:param name="polish" type="number" default="0.75" min="0" max="1" step="0.05" clamp="true" label="Polish"/>
+        <xvg:param name="reflectivity" type="number" default="0.7" min="0" max="1" step="0.05" clamp="true"
+          label="Reflectivity"/>
+      </xvg:group>
+
+      <xvg:group label="Lighting">
+        <xvg:param name="relief" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Relief"/>
+        <xvg:param name="environment" type="string" default="Studio" strict="false" label="Environment"
+          desc="Bundled environment name or path, or none for neutral lighting."/>
+        <xvg:param name="rotation" type="number" default="120" min="0" max="360" step="1" label="Rotation"/>
+        <xvg:param name="brightness" type="number" default="1" min="0" max="4" step="0.05" clamp="true" label="Brightness"/>
+      </xvg:group>
+    </xvg:params>
+
+    <xvg:let name="scene" expr="if (lower-case($environment) = ('', 'none')) then '#verdigrisNeutral'
+      else if (contains($environment, ':') or contains($environment, '.')) then $environment
+      else concat('environments:', $environment, '.svg')"/>
+
+    <!-- The number of standard deviations that puts the requested share of the noise above zero. -->
+
+    <xvg:let name="share" expr="xvg:clamp($coverage, 0.0000001, 0.9999999)"/>
+    <xvg:let name="level" expr="0.55 * math:log($share div (1 - $share))"/>
+
+    <!-- The depth of a height of 1, in units.  It follows the crust, so that the exported height fills most of the
+         range from 0 to 1 without exceeding it. -->
+
+    <xvg:let name="depth" expr="6 + 94 * $crust"/>
+
+    <!-- The filter region extends 16 units beyond the tile on every side, so that the lighting sees the neighbouring
+         tiles.  Every generator repeats after 640 units.  The order of the elements keeps few results alive at a time,
+         because the storage for a filter would otherwise run out at large display scales. -->
+
+    <filter id="metalsVerdigrisFX" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="-16" y="-16" width="672" height="672" color-interpolation-filters="sRGB">
+
+      <xvg:maps diffuse="albedo" bump="height" bumpScale="{$depth * $relief}"
+        normalScale="{0.5 * $depth * $relief}" normalEdge="repeat" roughness="finishRoughness" metallic="finishMetallic"
+        reflectivity="finishReflectivity"/>
+
+      <!-- One field drives the colour, finish and relief: the age of the corrosion.  Metal is bare below 0, black oxide
+           forms just below it, the youngest patina is just above, and the patina is mature from about 0.5. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{$patches div 640}" period="{$patches}" numOctaves="7"
+        persistence="{0.55 + 0.1 * $powder + 0.17 * $crust * $crust}" seed="{$seed + 3}" outputMode="height"
+        angle="36.87" result="wide"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{20 div 640}" period="20" numOctaves="4"
+        persistence="0.45" seed="{$seed + 11}" outputMode="height" angle="36.87" result="spots"/>
+      <xvg:feCellular cellSize="8" period="80" seed="{$seed + 21}" mode="f1" outputMode="height" result="cells"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{70 div 640}" period="70" numOctaves="4"
+        persistence="0.65" seed="{$seed + 21}" outputMode="height" result="fine"/>
+      <xvg:feMath in="wide" expression="(a - 0.5) * {9 - 1.6 * $crust * $crust} + {$level}" result="age2"/>
+
+      <!-- Pits and specks lower the age around them, which gives each its own oxide rim and halo. -->
+
+      <xvg:feMath in="spots" expression="({if ($pits = 0) then 9 else 0.8 - 0.05 * $pits} - a) * 11" result="pit"/>
+      <xvg:feMath in="age2" in2="pit" expression="min(a, b)" result="age3"/>
+      <xvg:feMath in="fine" in2="cells" expression="mix(a, b, 0.35)" result="grain"/>
+      <xvg:feMath in="grain" expression="a - 0.5" result="grain0"/>
+      <xvg:feMath in="grain" result="speck"
+        expression="max(({if ($pits = 0) then 9 else 0.84 - 0.04 * $pits} - a) * 6, 0.05)"/>
+      <xvg:feMath in="age3" in2="speck" expression="min(a, b)" result="age"/>
+
+      <!-- Cover is the share of each pixel that is patina.  Powder grows as a net of fine threads, which closes up as
+           it ages. -->
+
+      <xvg:feMath in="age" in2="grain0" expression="a - abs(b) * {7 * $powder}" result="net"/>
+      <xvg:feMath in="{if ($powder = 0) then 'age' else 'net'}" result="cover"
+        expression="smoothstep({-0.5 * $powder}, {0.12 + 1.3 * $powder}, a)"/>
+
+      <!-- Wear is how far the metal is from the patina, and so how clean it is. -->
+
+      <xvg:feMath in="age" in2="grain0" expression="a + b * {1 + 2.5 * $crust * $crust}" result="wear0"/>
+      <xvg:feMath in="wear0" expression="{0.35 * $powder + 0.15 * $crust * $crust} - a * 0.6" result="wear"/>
+
+      <!-- The tone of the patina varies slowly and in fine mottling, and paler plates lie over the deeper colour. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{4 div 640}" period="4" numOctaves="7"
+        persistence="0.66" seed="{$seed + 41}" outputMode="height" angle="36.87" result="slow"/>
+      <xvg:feMath in="slow" expression="smoothstep(0.49, 0.535, a)" result="plate"/>
+      <xvg:feMath in="grain0" in2="slow" result="mottled"
+        expression="a * {1.3 * $mottle} + (b - 0.5) * {0.8 * $mottle}"/>
+      <xvg:feMath in="mottled" in2="plate" result="tone"
+        expression="a + b * {(0.12 + 0.2 * $crust) * $mottle} + {0.62 - (0.06 + 0.12 * $crust) * $mottle}"/>
+
+      <!-- The fine relief, in units: the grain and the edges of the plates. -->
+
+      <xvg:feMath in="cover" expression="mix({0.05 + 0.9 * $crust * $crust}, 1, a)" result="bedded"/>
+      <xvg:feMath in="grain0" expression="a * {1.2 + 3.5 * $crust}" result="rough0"/>
+      <xvg:feMath in="rough0" in2="bedded" expression="a * b" result="rough"/>
+      <xvg:feMath in="plate" expression="a * {0.3 + 4 * $crust}" result="plate0"/>
+      <xvg:feMath in="rough" in2="plate0" expression="a + b" result="fineRelief"/>
+
+      <xvg:feGradientMap in="tone" interpolation="oklab" result="patina0">
+        <stop offset="0" stop-color="#12302a"/>
+        <stop offset="0.35" stop-color="{$shade}"/>
+        <stop offset="0.62" stop-color="{$accent}"/>
+        <stop offset="1" stop-color="#96d2c3"/>
+      </xvg:feGradientMap>
+
+      <!-- Some areas are slate blue, and the youngest patina is yellow-green. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{5 div 640}" period="5" numOctaves="6"
+        persistence="0.6" seed="{$seed + 51}" outputMode="height" angle="36.87" result="slate0"/>
+      <xvg:feMath in="slate0" expression="smoothstep(0.5, 0.8, a) * {0.7 * min((1, $mottle))}" result="slate"/>
+      <xvg:feMath in="age" expression="smoothstep(0.55, 0.1, a) * {0.6 * $halo * (1 - $powder)}" result="halo"/>
+      <xvg:feMath in="patina0" valueB="0.35 0.5 0.55 1" in3="slate" outputMode="image" result="patina1"
+        expression="mix(a, b, c)"/>
+      <xvg:feMath in="patina1" valueB="0.56 0.6 0.21 1" in3="halo" outputMode="image" result="patina"
+        expression="mix(a, b, c)"/>
+
+      <!-- The metal, from black oxide at the edge of the patina to clean copper, with faint brush marks. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.0125 0.5" period="8 320" numOctaves="3"
+        persistence="0.6" seed="{$seed + 81}" outputMode="height" result="brush"/>
+      <xvg:feMath in="brush" in2="wear" expression="mix(a, b, {0.9 - 0.05 * $powder}) * 0.5" result="shine"/>
+      <xvg:feGradientMap in="shine" interpolation="oklab" result="tarnish">
+        <stop offset="0.05" stop-color="#1a1512"/>
+        <stop offset="0.1" stop-color="#3b2a26"/>
+        <stop offset="0.18" stop-color="#87524a"/>
+        <stop offset="{0.45 - 0.2 * $polish}" stop-color="#cfaea2"/>
+        <stop offset="{0.9 - 0.45 * $polish}" stop-color="#fff"/>
+      </xvg:feGradientMap>
+      <feFlood flood-color="{$baseColour}" result="metalColour"/>
+      <xvg:feMath in="tarnish" in2="metalColour" outputMode="image" expression="a * b" result="metal"/>
+      <xvg:query>
+        if ($powder > 0) then (
+          <xvg:feMath in="age" expression="smoothstep(-1.3, 1.2, a) * {0.8 * $powder}" result="haze"/>,
+          <xvg:feMath in="metal" valueB="0.35 0.45 0.39 1" in3="haze" outputMode="image" result="hazy"
+            expression="mix(a, b, c)"/>
+        ) else ()
+      </xvg:query>
+
+      <xvg:feMath in="fineRelief" expression="smoothstep(0.5, 4.5, a) * {0.75 * $crust * $crust}" result="ochre"/>
+      <xvg:feMath in="{if ($powder = 0) then 'metal' else 'hazy'}" valueB="0.68 0.5 0.33 1" in3="ochre"
+        outputMode="image" result="dull"
+        expression="mix(a, b, c)"/>
+      <xvg:feMath in="dull" in2="patina" in3="cover" outputMode="image" expression="mix(a, b, c)" result="skin"/>
+
+      <!-- Only bare metal is metallic, and more so where it is clean. -->
+
+      <xvg:feMath in="wear" in2="cover" expression="smoothstep(0.05, {1 - 0.5 * $polish}, a) * (1 - b)" result="clean"/>
+
+      <!-- Scratches cut through to dull copper, which shows on the patina and on bright metal alike. -->
+
+      <feImage href="#verdigrisScratch" x="0" y="0" width="300" height="80" result="longMark"/>
+      <feImage href="#verdigrisNick" x="0" y="0" width="300" height="80" result="shortMark"/>
+      <xvg:feScatter seed="{$seed + 31}" cellSize="160" period="4" density="{2.5 * $scratches}" size="180"
+        sizeJitter="0.8" rotationJitter="180" flipX="0.5" flipY="0.5" opacity="0.9" outputMode="height"
+        result="scratch">
+        <xvg:particle in="longMark" weight="1"/>
+        <xvg:particle in="shortMark" weight="1.4"/>
+      </xvg:feScatter>
+      <xvg:feMath in="metalColour" valueB="0.62 0.52 0.53 1" outputMode="image" expression="a * b" result="scored"/>
+      <xvg:feMath in="skin" in2="scored" in3="scratch" outputMode="image" expression="mix(a, b, c)" result="albedo"/>
+
+      <!-- The crust breaks away in ledges, which are steps in the height of a craggy noise. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{6 div 640}" period="6" numOctaves="7"
+        persistence="0.6" seed="{$seed + 61}" outputMode="height" angle="36.87" result="crag"/>
+      <xvg:feMath in="crag" expression="a * 9" result="ledge0"/>
+      <xvg:feMath in="ledge0" expression="floor(a) + smoothstep(0, 0.35, fract(a))" result="ledge4"/>
+      <xvg:feMath in="ledge0" in2="ledge4" expression="mix(a, b, 0.6)" result="ledge5"/>
+      <xvg:feMath in="ledge5" expression="a * {9 * $crust}" result="ledge"/>
+      <xvg:feMath in="ledge" in2="fineRelief" expression="a + b" result="relief0"/>
+      <xvg:feMath in="relief0" expression="a + {1 + 3 * $crust}" result="relief1"/>
+      <xvg:feMath in="cover" expression="mix({0.9 * $crust * $crust}, {1 - 0.4 * $powder}, a)" result="thick"/>
+      <xvg:feMath in="relief1" in2="thick" expression="a * b" result="relief2"/>
+      <xvg:feMath in="scratch" expression="1 - a * 0.5" result="cut"/>
+      <xvg:feMath in="relief2" in2="cut" expression="a + b" result="relief3"/>
+      <xvg:feMath in="relief3" expression="a * {1 div $depth}" result="height"/>
+
+      <!-- Exported for documents that light the maps themselves. -->
+
+      <xvg:feMath in="clean" expression="mix(0.85, {0.75 - 0.45 * $polish}, a)" result="finishRoughness"/>
+      <xvg:feMath in="clean" result="finishMetallic"
+        expression="a * {(0.25 + 0.75 * $reflectivity) * (1 - 0.7 * $crust)}"/>
+      <xvg:feMath in="clean" expression="mix(0.15, {$reflectivity}, a)" result="finishReflectivity"/>
+
+      <!-- The sheet undulates slowly, which turns parts of it towards the light, and has fine brush marks. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{3 div 640}" period="3" numOctaves="2"
+        persistence="0.35" seed="{$seed + 71}" outputMode="height" result="wave0"/>
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.0375 0.6" period="24 384" numOctaves="2"
+        persistence="0.5" seed="{$seed + 91}" outputMode="height" result="brushed0"/>
+
+      <xvg:feMath in="wave0" expression="a * {28 div $depth}" result="wave"/>
+      <xvg:feMath in="height" in2="wave" expression="a + b" result="surface0"/>
+      <xvg:feMath in="brushed0" expression="a * {0.1 div $depth}" result="brushed"/>
+      <xvg:feMath in="surface0" in2="brushed" expression="a + b" result="surface"/>
+
+      <!-- The surface is lit at half strength and the tone map doubles it again, which keeps highlights of up to twice
+           white in an 8-bit result. -->
+
+      <feImage href="{$scene}" x="0" y="0" width="384" height="192" preserveAspectRatio="none" xvg:outputMode="hdr"
+        result="panorama"/>
+
+      <xvg:feLighting in="surface" in2="albedo" surfaceScale="{0.5 * $depth * $relief}" materialModel="standard"
+        features="cavity" aoStrength="{0.8 * $crust}"
+        roughness="0.7" matcap="#panorama" matcapMode="environment" matcapProjection="equirectangular"
+        matcapRotation="{180 + $rotation}" matcapBrightness="{(0.52 - 0.22 * $crust) * $brightness}"
+        matcapSaturation="0.4" color-interpolation-filters="linearRGB" result="lit">
+
+        <feDistantLight azimuth="{115 + $rotation}" elevation="{48 - 18 * $crust}"
+          xvg:intensity="{(0.3 + 0.2 * $crust) * $brightness}"/>
+
+        <xvg:param target="reflectionBlur" in="clean" min="0.8" max="{0.75 - 0.45 * $polish}"/>
+
+        <xvg:param target="metalness" in="clean" min="0"
+          max="{(0.25 + 0.75 * $reflectivity) * (1 - 0.7 * $crust)}"/>
+
+        <xvg:param target="reflectivity" in="clean" min="0.15" max="{$reflectivity}"/>
+      </xvg:feLighting>
+
+      <xvg:feToneMap in="lit" operator="pbrNeutral" exposure="1"/>
+    </filter>
+
+    <pattern id="pidMetalsVerdigris" patternUnits="userSpaceOnUse" width="640" height="640" viewBox="0 0 640 640">
+      <rect x="-16" y="-16" width="672" height="672" fill="#fff" filter="url(#metalsVerdigrisFX)"/>
+    </pattern>
+  </defs>
+
+  <!-- Drawn with the filter itself, because surface maps are not available from within a pattern. -->
+
+  <rect x="-16" y="-16" width="672" height="672" fill="#fff" filter="url(#metalsVerdigrisFX)"/>
+</svg>

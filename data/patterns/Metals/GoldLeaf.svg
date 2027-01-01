@@ -1,0 +1,256 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2027-01-01 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="640" height="640" viewBox="0 0 640 640" preserveAspectRatio="xMidYMid slice">
+  <title>Gold Leaf</title>
+  <desc>Overlapping sheets of thin gold leaf, wrinkled and creased where they were laid.</desc>
+
+  <defs>
+    <rect id="goldLeafNeutral" width="512" height="256" fill="#777"/>
+
+    <xvg:params>
+      <xvg:group label="Colours">
+        <xvg:param name="baseColour" type="colour" default="#dfad48" label="Leaf Colour"/>
+        <xvg:param name="accent" type="colour" default="#7d332000" alpha="true" label="Ground Colour"/>
+      </xvg:group>
+
+      <xvg:group label="Sheets">
+        <xvg:param name="sheets" type="int" default="3" min="0" max="10" step="1" clamp="true" label="Sheets"
+          desc="Number across the tile, or 0 for a single surface."/>
+        <xvg:param name="seams" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Seams"/>
+        <xvg:param name="tears" type="number" default="0.2" min="0" max="1" step="0.05" clamp="true" label="Tears"/>
+        <xvg:param name="seed" type="int" default="1" min="0" max="9999" step="1" label="Seed"/>
+      </xvg:group>
+
+      <xvg:group label="Surface">
+        <xvg:param name="folds" type="number" default="0.5" min="0" max="2" step="0.05" clamp="true" label="Folds"/>
+        <xvg:param name="creases" type="number" default="0.6" min="0" max="2" step="0.05" clamp="true"
+          label="Creases"/>
+        <xvg:param name="crinkle" type="number" default="0.6" min="0" max="1.5" step="0.05" clamp="true"
+          label="Crinkle"/>
+        <xvg:param name="grain" type="number" default="1" min="0" max="2" step="0.05" clamp="true" label="Grain"/>
+        <xvg:param name="burnish" type="number" default="0.3" min="0" max="2" step="0.05" clamp="true"
+          label="Burnishing"/>
+        <xvg:param name="mottle" type="number" default="0.5" min="0" max="2" step="0.05" clamp="true" label="Mottle"/>
+        <xvg:param name="polish" type="number" default="0.6" min="0" max="1" step="0.05" clamp="true" label="Polish"/>
+      </xvg:group>
+
+      <xvg:group label="Lighting">
+        <xvg:param name="environment" type="string" default="Studio" strict="false" label="Environment"
+          desc="Bundled environment name or path, or none for neutral lighting."/>
+        <xvg:param name="rotation" type="number" default="120" min="0" max="360" step="1" label="Rotation"/>
+        <xvg:param name="brightness" type="number" default="1" min="0" max="4" step="0.05" clamp="true"
+          label="Brightness"/>
+      </xvg:group>
+    </xvg:params>
+
+    <xvg:let name="scene" expr="if (lower-case($environment) = ('', 'none')) then '#goldLeafNeutral'
+      else if (contains($environment, ':') or contains($environment, '.')) then $environment
+      else concat('environments:', $environment, '.svg')"/>
+
+    <!-- The size of a sheet, in units, and the visibility of its seams. -->
+
+    <xvg:let name="count" expr="max((1, $sheets))"/>
+    <xvg:let name="size" expr="640 div $count"/>
+    <xvg:let name="seam" expr="if ($sheets = 0) then 0 else $seams"/>
+
+    <!-- The greatest fall and rise of the leaf, in units.  Their sum is the depth of a height of 1. -->
+
+    <xvg:let name="fall" expr="0.5 + 2.3 * $crinkle + 0.006 * $size * $seam"/>
+    <xvg:let name="depth" expr="$fall + 1 + 3 * $creases + 0.006 * $size * $seam + 0.35 * $seam + 0.5 * $grain
+      + 0.35 * $burnish"/>
+
+    <!-- The filter region extends 16 units beyond the tile on every side, so that the lighting sees the neighbouring
+         tiles.  Every generator repeats after 640 units.  The order of the elements keeps few results alive at a time,
+         because the storage for a filter would otherwise run out at large display scales. -->
+
+    <filter id="metalsGoldLeafFX" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="-16" y="-16" width="672" height="672" color-interpolation-filters="sRGB">
+
+      <xvg:maps diffuse="albedo" bump="height" bumpScale="{$depth}" normalScale="{0.5 * $depth}" normalEdge="repeat"
+        roughness="finishRoughness" metallic="leaf" reflectivity="finishReflectivity"/>
+
+      <!-- The panorama is softened, more so for satin leaf. -->
+
+      <feImage href="{$scene}" x="0" y="0" width="384" height="192" preserveAspectRatio="none" xvg:outputMode="hdr"
+        result="scene"/>
+      <feGaussianBlur in="scene" x="0" y="0" width="384" height="192" stdDeviation="{14 - 11 * $polish}"
+        edgeMode="wrap" xvg:outputMode="native" result="panorama"/>
+
+      <!-- Position in sheets, wavering slightly.  The whole part is the row or column of a sheet, and the fraction is
+           the position within it.  Each row slides by its own distance. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{8 div 640}" period="8" numOctaves="4" persistence="0.4"
+        seed="{$seed + 3}" outputMode="height" result="waverX"/>
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{8 div 640}" period="8" numOctaves="4" persistence="0.4"
+        xvg:if="$sheets > 0" seed="{$seed + 7}" outputMode="height" result="waverY"/>
+      <xvg:feMath outputMode="vector" result="place" expression="pos * {672 div $size}"/>
+      <xvg:feMath in="place" expression="a.x" result="placeX"/>
+      <xvg:feMath in="place" expression="a.y" result="placeY"/>
+      <xvg:feMath in="{if ($sheets = 0) then 'none' else 'waverY'}" expression="a * {9 div $size}" result="bendY"/>
+      <xvg:feMath in="placeY" in2="bendY" expression="a + b" result="v0"/>
+      <xvg:feMath in="v0" expression="a + {4 + (0.4 + 0.13 * $seed) mod 1 - 16 div $size}" result="v"/>
+      <xvg:feMath in="v" expression="mod(floor(a), {$count})" result="row"/>
+      <xvg:feMath in="v" expression="fract(a)" result="down"/>
+      <xvg:feMath in="row" expression="a * 2.399" result="slide0"/>
+      <xvg:feMath in="slide0" expression="a + {(0.7 * $seed) mod 6.2831853}" result="slide1"/>
+      <xvg:feMath in="slide1" expression="sin(a)" result="slide"/>
+      <xvg:feMath in="waverX" expression="a * {9 div $size}" result="bendX"/>
+      <xvg:feMath in="placeX" in2="bendX" expression="a + b" result="u0"/>
+      <xvg:feMath in="u0" in2="slide" expression="a + b" result="u1"/>
+      <xvg:feMath in="u1" expression="a + {4 - 16 div $size}" result="u"/>
+      <xvg:feMath in="u" expression="mod(floor(a), {$count})" result="column"/>
+      <xvg:feMath in="u" expression="fract(a)" result="across"/>
+
+      <!-- Two random numbers for each sheet.  Round each step to float32 to keep the same numbers for a given seed. -->
+
+      <xvg:feMath in="column" expression="a * 12.9898" result="name0"/>
+      <xvg:feMath in="row" expression="a * 78.233" result="name1"/>
+      <xvg:feMath in="name0" in2="name1" expression="a + b" result="name2"/>
+      <xvg:feMath in="name2" expression="a + {(0.37 * $seed) mod 6.2831853}" result="name3"/>
+      <xvg:feMath in="name3" expression="sin(a)" result="name4"/>
+      <xvg:feMath in="name4" expression="a * 437.5453" result="name5"/>
+      <xvg:feMath in="name5" expression="fract(a)" result="chance"/>
+      <xvg:feMath in="chance" expression="a * 17.3" result="chance0"/>
+      <xvg:feMath in="chance0" expression="fract(a)" result="side"/>
+      <xvg:feMath in="chance" expression="a - 0.5" result="offset"/>
+
+      <!-- The distance from the edge of the sheet, in units.  Sheets overlap by 12 units, and the hidden edge of the
+           lower sheet shows through the upper one.  Each sheet also leans and differs slightly in tone. -->
+
+      <xvg:feMath in="across" in2="down" expression="min(a, b) * {$size}" result="edge"/>
+      <xvg:feMath in="edge" expression="smoothstep(13, 11, a)" result="lap"/>
+      <xvg:feMath in="edge" expression="smoothstep(0, 1.5, a)" result="rise"/>
+      <xvg:feMath in="across" in2="down" in3="side" expression="mix(a, b, c)" result="lean0"/>
+      <xvg:feMath in="lean0" in2="offset" expression="a * b" result="lean1"/>
+      <xvg:feMath in="lean1" expression="a * {0.012 * $size * $seam}" result="lean"/>
+      <xvg:feMath in="lap" in2="rise" expression="a * b" result="step0"/>
+      <xvg:feMath in="step0" expression="a * {0.35 * $seam}" result="step"/>
+      <xvg:feMath in="lean" in2="step" expression="a + b" result="relief0"/>
+      <xvg:feMath in="offset" in2="lap" expression="a * {0.45 * $seam} + b * {0.08 * $seam}" result="tint"/>
+      <xvg:feMath in="waverX" expression="smoothstep(0.4, 0.75, a)" result="cluster"/>
+
+      <!-- The leaf splits where a ragged noise is high, and more readily near its edges. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{10 div 640}" period="10" numOctaves="6"
+        persistence="0.65" angle="36.87" seed="{$seed + 13}" outputMode="height" result="ragged"/>
+      <xvg:feMath in="{if ($sheets = 0) then 'none' else 'edge'}" expression="min(a * 0.03, 0.2)" result="hold"/>
+      <xvg:feMath in="ragged" in2="hold" expression="a - b" result="split0"/>
+      <xvg:feMath in="split0" result="split"
+        expression="a - {if ($tears = 0) then 9 else (if ($sheets = 0) then 0.87 else 0.75) - 0.35 * $tears}"/>
+      <xvg:feMath in="split" expression="smoothstep(0.006, -0.006, a)" result="leaf"/>
+
+      <!-- Colour, which is metal for the leaf and matt for the ground. -->
+
+      <xvg:feMath in="{if ($seam = 0) then 'none' else 'tint'}" in2="ragged" result="tone0"
+        expression="a + (b - 0.5) * {0.35 * $mottle}"/>
+      <xvg:feMath in="tone0" in2="leaf" expression="clamp(a * 0.65 * b + 0.89, 0, 1)" result="tone"/>
+      <xvg:feMath in="ragged" expression="smoothstep(0.25, 0.75, a)" result="vary"/>
+      <xvg:feGradientMap in="leaf" result="colour">
+        <stop offset="0" stop-color="{$accent}"/>
+        <stop offset="1" stop-color="{$baseColour}"/>
+      </xvg:feGradientMap>
+      <xvg:feMath in="colour" in2="tone" outputMode="image" expression="a * b" result="albedo"/>
+
+      <!-- Fine wrinkles run along the lines where a noise crosses its middle value, which are thin and curly.  They are
+           stronger in some places than in others. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{80 div 640} {115 div 640}" period="80 115"
+        numOctaves="3" persistence="0.45" angle="36.87" seed="{$seed + 21}" outputMode="height"
+        result="wrinkle0" xvg:if="$crinkle > 0"/>
+      <xvg:feMath in="{if ($crinkle = 0) then 'none' else 'wrinkle0'}" expression="abs(a - 0.5)" result="wrinkle2"/>
+      <xvg:feMath in="vary" expression="mix({-0.8 * $crinkle}, {-4.5 * $crinkle}, a)" result="strength"/>
+      <xvg:feMath in="wrinkle2" in2="strength" expression="a * b" result="wrinkle"/>
+      <xvg:feMath in="{if ($seam = 0) then 'none' else 'relief0'}" in2="wrinkle" expression="a + b" result="relief1"/>
+
+      <!-- Rubbing marks from the burnisher. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="0.025 0.3" period="16 192" numOctaves="4"
+        persistence="0.7" seed="{$seed + 61}" outputMode="height" result="rub0" xvg:if="$burnish > 0"/>
+      <xvg:feMath in="{if ($burnish = 0) then 'none' else 'rub0'}" in2="vary" expression="a * b" result="rub1"/>
+      <xvg:feMath in="rub1" expression="a * {0.35 * $burnish}" result="rub"/>
+      <xvg:feMath in="relief1" in2="rub" expression="a + b" result="relief2"/>
+
+      <!-- Creases are longer, run diagonally and gather in clusters. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{10 div 640} {25 div 640}" period="10 25" numOctaves="3"
+        persistence="0.5" angle="-36.87" seed="{$seed + 31}" outputMode="height"
+        result="crease0" xvg:if="$creases > 0"/>
+      <xvg:feMath in="{if ($creases = 0) then 'none' else 'crease0'}" result="crest"
+        expression="smoothstep(0.3, 0, abs(a - 0.5))"/>
+      <xvg:feMath in="crest" in2="cluster" expression="a * b" result="crease3"/>
+      <xvg:feMath in="crease3" expression="a * {3 * $creases}" result="crease"/>
+      <xvg:feMath in="relief2" in2="crease" expression="a + b" result="relief3"/>
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{200 div 640}" period="200" numOctaves="2"
+        persistence="0.5" seed="{$seed + 41}" outputMode="height" result="grain0" xvg:if="$grain > 0"/>
+      <xvg:feMath in="{if ($grain = 0) then 'none' else 'grain0'}" expression="a * {0.5 * $grain}" result="grain"/>
+      <xvg:feMath in="relief3" in2="grain" expression="a + b" result="relief4"/>
+
+      <!-- The ground is flat, and lies below the leaf around it. -->
+
+      <xvg:feMath in="relief4" expression="a + 1" result="relief5"/>
+      <xvg:feMath in="relief5" in2="leaf" expression="a * b" result="relief"/>
+      <xvg:feMath in="relief" expression="a + {$fall}" result="height0"/>
+      <xvg:feMath in="height0" expression="a * {1 div $depth}" result="height"/>
+
+      <!-- Exported for documents that light the maps themselves. -->
+
+      <xvg:feMath in="leaf" expression="mix(0.85, {0.7 - 0.6 * $polish}, a)" result="finishRoughness"/>
+      <xvg:feMath in="leaf" expression="mix(0.1, 1, a)" result="finishReflectivity"/>
+
+      <!-- Broad folds turn the leaf towards different parts of the panorama.  They are left out of the exported height,
+           because they would leave little of its range for the detail. -->
+
+      <xvg:feFractalNoise type="fractalNoise" baseFrequency="{3 div 640} {1 div 640}" period="3 1" numOctaves="2"
+        persistence="0.3" seed="{$seed + 51}" outputMode="height" result="fold0" xvg:if="$folds > 0"/>
+      <xvg:feMath in="{if ($folds = 0) then 'none' else 'fold0'}" result="fold"
+        expression="a * {160 * $folds div $depth}"/>
+      <xvg:feMath in="height" in2="fold" expression="a + b" result="surface"/>
+
+      <!-- The surface is lit at half strength and the tone map doubles it again, which keeps highlights of up to twice
+           white in an 8-bit result. -->
+
+      <xvg:feLighting in="surface" in2="albedo" surfaceScale="{0.5 * $depth}" materialModel="standard" features="none"
+        roughness="{0.7 - 0.5 * $polish}" matcap="#panorama" matcapMode="environment"
+        matcapProjection="equirectangular" matcapRotation="{180 + $rotation}"
+        matcapBrightness="{1.15 * $brightness}" matcapSaturation="0.2" color-interpolation-filters="linearRGB"
+        result="lit0">
+        <feDistantLight azimuth="{115 + $rotation}" elevation="50" xvg:intensity="{0.5 * $brightness}"/>
+        <xvg:param target="reflectionBlur" in="leaf" min="0.8" max="{0.7 - 0.6 * $polish}"/>
+        <xvg:param target="metalness" in="leaf" min="0" max="1"/>
+        <xvg:param target="reflectivity" in="leaf" min="0.1" max="1"/>
+      </xvg:feLighting>
+
+      <!-- A little light everywhere stands in for the reflections of the leaf in itself, which keep its shadows
+           golden. -->
+
+      <xvg:feMath in="lit0" in2="albedo" color-interpolation-filters="linearRGB" outputMode="image" result="lit"
+        expression="a + b * {0.115 * $brightness}"/>
+
+      <!-- As light on gold grows stronger, its colour moves from brown through yellow to nearly white. -->
+
+      <xvg:feChannel in="lit" channel="luminance" result="light"/>
+      <xvg:feGradientMap in="light" result="cast">
+        <stop offset="0" stop-color="#ffd49a"/>
+        <stop offset="0.16" stop-color="#fff8ee"/>
+        <stop offset="0.3" stop-color="#ebfff4"/>
+      </xvg:feGradientMap>
+      <xvg:feMath in="lit" in2="cast" outputMode="image" expression="a * b" result="warm"/>
+      <xvg:feMath in="light" expression="smoothstep(0.16, 0.6, a)" result="bleach"/>
+      <xvg:feMath in="warm" valueB="0.86 0.83 0.7 1" in3="bleach" outputMode="image" result="bright"
+        expression="mix(a, b, c)"/>
+      <xvg:feToneMap in="bright" operator="pbrNeutral" exposure="1"/>
+    </filter>
+
+    <pattern id="pidMetalsGoldLeaf" patternUnits="userSpaceOnUse" width="640" height="640" viewBox="0 0 640 640">
+      <rect x="-16" y="-16" width="672" height="672" fill="#fff" filter="url(#metalsGoldLeafFX)"/>
+    </pattern>
+  </defs>
+
+  <!-- Drawn with the filter itself, because surface maps are not available from within a pattern. -->
+
+  <rect x="-16" y="-16" width="672" height="672" fill="#fff" filter="url(#metalsGoldLeafFX)"/>
+</svg>

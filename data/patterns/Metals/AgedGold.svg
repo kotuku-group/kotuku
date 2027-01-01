@@ -1,0 +1,185 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Created in 2026 by Paul Manias.  SPDX-License-Identifier: CC0-1.0 -->
+<!-- Last optimised: 2027-01-01 -->
+
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xvg="http://www.kotuku.dev/xmlns/svg"
+  width="512" height="512" viewBox="0 0 512 512" preserveAspectRatio="xMidYMid slice">
+  <title>Aged Gold</title>
+  <desc>Mottled warm gold with fine scratches, chips and scuffs.</desc>
+
+  <defs>
+    <xvg:params>
+      <xvg:group label="Pattern">
+        <xvg:param name="seed" type="int" default="1" min="1" max="99999" label="Seed"/>
+        <xvg:param name="seamless" type="bool" default="1" label="Seamless Tiling" expr="if ($seamless) then 1 else 0"/>
+      </xvg:group>
+
+      <xvg:group label="Colours">
+        <xvg:param name="colour1" type="colour" default="#ffd070" label="Gold Light"/>
+        <xvg:param name="colour2" type="colour" default="#603000" label="Gold Shade"/>
+      </xvg:group>
+
+      <xvg:group label="Surface &amp; Grunge">
+        <xvg:param name="scratches" type="number" default="0.56" min="0" max="1" step="0.01" label="Scratches"/>
+        <xvg:param name="scratchesSize" type="int" default="15" min="1" max="20" step="1" clamp="true"
+          label="Scratch Size"/>
+        <xvg:param name="scratchesDensity" type="int" default="5" min="1" max="5" step="1" clamp="true"
+          label="Scratch Density"/>
+        <xvg:param name="bumpRoughness" type="number" default="0.04" min="0" max="1" step="0.01"
+          label="Bump Roughness"/>
+        <xvg:param name="height" type="number" default="0.2" min="0" max="1" step="0.01" label="Height"
+          expr="512 * $height"/>
+      </xvg:group>
+
+      <xvg:group label="Lighting">
+        <xvg:param name="brightness" type="number" default="2" min="0" max="4" step="0.05" label="Brightness"/>
+        <xvg:param name="reflectivity" type="number" default="0.38" min="0" max="1" step="0.01" label="Reflectivity"
+          expr="math:exp10(-0.98 + 0.66 * $reflectivity)"/>
+        <xvg:param name="reflectionsBlur" type="number" default="0" min="0" max="1" step="0.01" label="Reflection Blur"
+          expr="math:exp10(2 * $reflectionsBlur - 1)"/>
+        <xvg:param name="metallicity" type="number" default="0.2" min="0" max="1" step="0.01" label="Metallicity"
+          expr="math:exp10(2 * $metallicity - 1)"/>
+      </xvg:group>
+    </xvg:params>
+
+    <xvg:let name="exposure" expr="math:sqrt($brightness div 2)"/>
+    <xvg:let name="pitch" expr="21 - $scratchesSize"/>
+
+    <!-- Each motif has a small frame at the origin, because the scatter visits every pixel of a frame.  The chips are
+         an eighth of the width of the scores, and so is their particle size. -->
+
+    <ellipse id="score" cx="256" cy="16" rx="245" ry="1.45"/>
+    <ellipse id="nick" cx="256" cy="16" rx="62" ry="0.85"/>
+    <path id="chip" d="M12 24l13 1 4 -6 12 3 -2 6 10 3 -6 9 -9 -2 -4 7 -10 -5Z
+      M14 39l5 5 -8 2Z M49 22l5 4 -7 1Z"/>
+    <path id="flake" d="M4 27l15 -4 6 5 18 -3 9 5 -14 2 -3 8 -13 -2 -2 -6Z
+      M28 18l8 3 -6 2Z M46 36l12 -3 -6 7Z"/>
+
+    <filter id="metalsAgedGoldFX" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse"
+      x="0" y="0" width="512" height="512" color-interpolation-filters="sRGB">
+      <xvg:maps diffuse="albedo" bump="relief" bumpScale="{1.24 * $height}" normalScale="{0.62 * $height}"
+        normalEdge="{if ($seamless) then 'repeat' else 'clamp'}"
+        roughness="roughness" metallic="finish" reflectivity="finish"/>
+
+      <!-- Combine the broad mottling, cell patches and vertical grain
+        before reducing the field to the narrow range used in the surface maps. -->
+
+      <xvg:feFractalNoise type="fractalNoise" seed="{$seed}" baseFrequency="{3 div 512}"
+        period="{3 * $seamless}" numOctaves="6" persistence="0.72" normalise="true"
+        outputMode="height" result="clouds"/>
+
+      <xvg:feCellular mode="cell" seed="{$seed + 1}" cellSize="32" period="{16 * $seamless}"
+        numOctaves="4" persistence="0.6" outputMode="height" result="patches"/>
+
+      <xvg:feFractalNoise type="fractalNoise" seed="{$seed + 2}" baseFrequency="{96 div 512} {13 div 512}"
+        period="{96 * $seamless} {13 * $seamless}" numOctaves="3" persistence="0.72"
+        normalise="true" outputMode="height" result="grain"/>
+
+      <xvg:feMath in="clouds" in2="patches" in3="grain" expression="a * 1.37 + b * 0.22 + c * 0.42 - 0.452"
+        result="noise"/>
+
+      <!-- The reversed size control gives six cells at the default of 15.
+        Supersample the scores. Keep them separate from the deeper chips so that
+        the narrow cuts can catch light without casting a wide dark rim. -->
+
+      <feImage href="#score" x="0" y="0" width="512" height="32" result="line"/>
+      <feImage href="#nick" x="0" y="0" width="512" height="32" result="short"/>
+
+      <xvg:feScatter cellSize="{512 div $pitch}" period="{$pitch * $seamless}" seed="{$seed}"
+        size="{512 div $pitch}" sizeJitter="0.52" jitter="1" density="{$scratchesDensity * 0.55}"
+        rotationJitter="180" aspectJitter="0.22" resampleMethod="neighbour" resolutionScale="2"
+        outputMode="height" result="scores">
+        <xvg:particle in="line"/>
+        <xvg:particle in="short" weight="1.5"/>
+      </xvg:feScatter>
+
+      <feImage href="#chip" x="0" y="0" width="64" height="64" result="chip"/>
+      <feImage href="#flake" x="0" y="0" width="64" height="64" result="flake"/>
+
+      <xvg:feScatter cellSize="{512 div $pitch}" period="{$pitch * $seamless}" seed="{$seed + 8126}"
+        size="{64 div $pitch}" sizeJitter="0.58" jitter="1" density="{$scratchesDensity * 0.9}"
+        rotationJitter="180" aspectJitter="0.5" flipX="0.5" outputMode="height" result="fragments">
+        <xvg:particle in="chip"/>
+        <xvg:particle in="flake"/>
+      </xvg:feScatter>
+
+      <!-- Break up the chip edges and vary the grey deposits with fine grain. -->
+
+      <xvg:feFractalNoise type="fractalNoise" seed="{$seed + 3376}" baseFrequency="0.375"
+        period="{192 * $seamless}" numOctaves="2" persistence="0.7" normalise="true" outputMode="height" result="dust"/>
+      <xvg:feMath in="dust" expression="smoothstep(0.34, 0.65, a)" result="speckle"/>
+      <xvg:feMath in="fragments" in2="speckle" expression="a * b" result="chips"/>
+      <xvg:feMath in="chips" in2="scores" expression="mix(0.5, 0, max(a, b * 0.58))" result="scratches"/>
+
+      <!-- Scale the cuts about neutral grey so the default of 0.56 preserves the original gold ramp. -->
+
+      <xvg:feMath in="noise" in2="scratches" expression="mix(a, mix(0.5, b, {$scratches div 0.56}), 0.3)"
+        result="patina"/>
+      <xvg:feMath in="patina" expression="clamp((min((1 - a) / 0.7, 1) - 0.38) / 0.62, 0, 1)" result="gold"/>
+
+      <!-- Keep the small height changes in floating point. -->
+
+      <xvg:feMath in="scratches" in2="noise"
+        expression="mix(mix(0.5, a, {0.006 * $scratches}), b, {0.1 * $bumpRoughness})" result="relief"/>
+
+      <!-- Broad reflected light and a narrow highlight. -->
+
+      <xvg:feMath in="relief" expression="clamp((a - 0.47) / 0.05, 0, 1)^{1 div $reflectivity}" result="reflection"/>
+      <xvg:feMath in="reflection" expression="max((0.2 - a) / 0.2, 0)" result="dull"/>
+      <xvg:feMath in="dull" expression="max(a^{1 div $reflectionsBlur}, 0.352)" result="roughness"/>
+      <xvg:feMath in="dull" expression="a^{1 div $metallicity}" result="metallicity"/>
+      <xvg:feMath in="reflection" expression="mix(0.12, 1, a)" result="reflectivity"/>
+
+      <feFlood flood-color="param(colour1)" result="light"/>
+      <feFlood flood-color="param(colour2)" result="shade"/>
+      <feComposite in="light" in2="shade" operator="over" xvg:amountMask="gold" result="albedo"/>
+
+      <xvg:feLighting in="relief" in2="albedo" surfaceScale="{$height * 0.62}" features="none"
+        materialModel="standard" metallicMap="metallicity" roughnessMap="roughness" reflectivityMap="reflectivity"
+        diffuseConstant="0" fresnel="0.5" specularConstant="0.48" result="shine">
+        <feDistantLight azimuth="225" elevation="84" xvg:intensity="{$exposure}"/>
+        <feDistantLight azimuth="55" elevation="55" xvg:intensity="{$exposure * 2.8}"/>
+      </xvg:feLighting>
+
+      <xvg:feMath in="albedo" in2="shine" valueC="{1.13 * $exposure} {1.095 * $exposure} {$exposure} 1"
+        outputMode="image" expression="hypot(min(a * c, 1), b)" result="lit"/>
+
+      <!-- Grey scuffing. The same scattered chips and scores that disturb
+        the height also pick up light against the surrounding gold. -->
+
+      <xvg:feFractalNoise type="fractalNoise" seed="{$seed + 13876}" baseFrequency="{48 div 512} {28 div 512}"
+        period="{48 * $seamless} {28 * $seamless}" numOctaves="4" persistence="0.77" normalise="true"
+        outputMode="height" result="smudges"/>
+
+      <xvg:feMath in="smudges" in2="speckle" expression="smoothstep(0.55, 0.655, a) * b" result="scuffs"/>
+      <xvg:feMath in="smudges" in2="speckle" expression="smoothstep(0.43, 0.345, a) * b" result="dustMask"/>
+      <xvg:feMath in="scores" in2="patches" expression="a * smoothstep(0.35, 0.59, b)" result="brightCuts"/>
+      <xvg:feMath in="scores" in2="brightCuts" expression="a - b" result="darkCuts"/>
+      <xvg:feMath in="fragments" in2="chips" expression="a - b" result="recesses"/>
+      <xvg:feMath in="dustMask" in2="recesses" in3="darkCuts" expression="max(a, max(b, c) * {$scratches})"
+        result="dirt"/>
+
+      <!-- Importers receive clean metal, dulled by the grime at the strengths painted below.  The metallicity and
+        reflectivity fields above are balanced for this filter's own lights and are not exported. -->
+
+      <xvg:feMath in="dirt" in2="scuffs" expression="1 - max(a * 0.42, b * 0.2)" result="finish"/>
+
+      <feFlood flood-color="#251e17" result="umber"/>
+      <feBlend in="umber" in2="lit" mode="multiply" xvg:amountMask="dirt" xvg:amount="0.42" result="dirty"/>
+
+      <feFlood flood-color="#aaa9a1" result="grey"/>
+      <feBlend in="grey" in2="dirty" mode="lighten" xvg:amountMask="scuffs" xvg:amount="{0.2 * $exposure}"
+        result="rubbed"/>
+
+      <xvg:feMath in="chips" in2="brightCuts" expression="max(a, b)" result="edges"/>
+      <feBlend in="grey" in2="rubbed" xvg:mode="linear-dodge" xvg:amountMask="edges"
+        xvg:amount="{0.4 * $scratches * $exposure}"/>
+    </filter>
+
+    <pattern id="pidMetalsAgedGold" patternUnits="userSpaceOnUse" width="512" height="512" viewBox="0 0 512 512">
+      <rect width="512" height="512" filter="url(#metalsAgedGoldFX)"/>
+    </pattern>
+  </defs>
+
+  <rect width="512" height="512" filter="url(#metalsAgedGoldFX)"/>
+</svg>
